@@ -1,0 +1,4 @@
+# Keep simulation source hashes reproducible across platforms.
+tests/simulation/dip32/* text eol=lf
+docs/verification/dip32/*.json text eol=lf
+docs/verification/dip32/replication/*.json text eol=lf
