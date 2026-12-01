@@ -21,3 +21,7 @@ Model outputs are synthetic conditional episodes, not measured user behaviour, c
 ## Next steps
 
 Approve the H1 protocol with the supervisor; review model assumptions; collect phone and laptop benchmarks from the DIP-29 implementation; execute the notification pilot; integrate authenticated Mini App flows; conduct expert and usability sessions. Two Android devices are available for scheduling; a third phone, including an iPhone for M11, still needs to be arranged.
+
+## Review links
+
+Frontend/Mini App: PR #34. DIP-32: PR #35. Notification measurement toolkit: PR #36. The combined PR #31 is superseded without merging. YouTrack implementation tasks DIP-28 to DIP-34 are registered; prepared artefacts do not close live/device test obligations.
