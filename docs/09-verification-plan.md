@@ -190,3 +190,15 @@ No names, phone numbers or other personal data are committed.
 ### 9.5.8 Limits of the test
 
 The prototype has no real encryption, no real Telegram and no real SMS, so it measures understanding and flow and cannot measure the delay of key derivation or the behavior of Telegram SecureStorage on different phones (CON-03). Eight participants cannot confirm the SUS target statistically. The Kazakh interface is not covered in this round; it is tested after the Kazakh texts are reviewed by a native speaker (NFR-L10N-05). A moderated session gives the observer's hints some influence on the time results, which is why hints are recorded and reported separately.
+
+## 9.7 Proposed H1 and additional metrics (2 December 2026)
+
+H1, pending supervisor approval: at n=3/k=2, default interval 30 days and waiting 7 days, the hybrid reduces living-owner false releases against the same-schedule timer control; the upper 95% Wilson bound on deceased-owner non-receipt must be <=10%. The exploratory model uses a 180-day approximation; it does not implement a legal six-calendar-month deadline. Paired exact two-sided McNemar alpha=.05 and a waiting-only control are described in [sources-and-h1.md](verification/dip32/sources-and-h1.md). Both endpoints must pass in the agreed primary scenario; no post-hoc selection of favourable cells. H1 is not approved or confirmed by adding this section.
+
+| ID | Definition | Status |
+|---|---|---|
+| M13 | Deceased-owner non-receipt by declared horizon; upper 95% Wilson bound <=10% in proposed H1 | Proposed; exploratory results in verification/dip32/h1-summary.md |
+| M14 | State-machine properties P1-P3 and deliberately broken variants in TLA+/TLC | Planned, DIP-30; results owned by Alisher |
+| M15 | Usability SUS and task outcomes for eight consenting participants (section 9.5) | Planned; actual sessions not run |
+
+M10 remains 10 MB encryption/sharing performance. M11 remains Argon2id performance with recorded device parameters, including iPhone. A model is not a substitute for these measurements.
