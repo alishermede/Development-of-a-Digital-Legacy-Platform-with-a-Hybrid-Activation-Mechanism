@@ -1,0 +1,66 @@
+@startuml 05-threat-model-dfd
+' DIP-28 — Data flow diagram for the threat model (section 14.3)
+' Element IDs D1–D8 and trust boundaries TB1–TB3 are referenced in docs/14-threat-model.md
+
+skinparam defaultFontName Arial
+skinparam shadowing false
+skinparam rectangle {
+  BackgroundColor #FFFFFF
+  BorderColor #444444
+}
+skinparam database {
+  BackgroundColor #FFFFFF
+  BorderColor #444444
+}
+skinparam frame {
+  BorderColor #C0392B
+  FontColor #C0392B
+}
+top to bottom direction
+skinparam nodesep 60
+skinparam ranksep 70
+
+title Data flow diagram with trust boundaries — Digital Legacy Platform
+
+actor "Owner" as owner
+actor "Trusted person /\nRecipient" as invited
+
+frame "TB1: Owner's browser (trusted)" {
+  rectangle "D1\nOwner Web App +\nCrypto Core" as D1
+}
+
+frame "TB2: Phone of trusted person / recipient (trusted)" {
+  rectangle "D2\nTelegram Mini App +\nCrypto Core\n(keys in SecureStorage)" as D2
+}
+
+frame "Server: untrusted for confidentiality, trusted for timing" {
+  rectangle "D8\nStatic asset hosting\n(application code)" as D8
+  rectangle "D3\nREST API +\nIdentity & Auth" as D3
+  rectangle "D4\nActivation Engine\n+ timers" as D4
+  database "D5\nPostgreSQL\n(+ backups)" as D5
+}
+
+frame "TB3: External providers" {
+  rectangle "D6\nTelegram platform\n+ Bot API" as D6
+  rectangle "D7\nSMS gateway" as D7
+}
+
+owner --> D1 : master password,\ncapsule content
+invited --> D2 : confirmation,\nkey check
+D8 --> D1 : JavaScript bundle
+D8 --> D2 : JavaScript bundle
+D1 --> D3 : auth key, ciphertext,\nsealed shares, encrypted keys
+D3 --> D1 : Argon2id parameters, salt,\npublic keys, ciphertext
+D2 --> D3 : initData, public key,\nsigned confirmation,\nre-sealed shares
+D3 --> D2 : sealed shares,\nciphertext after release
+D3 --> D4 : answers, confirmations,\ncancellation
+D4 --> D3 : release of shares
+D3 --> D5 : read / write
+D4 --> D5 : state and timers
+D4 --> D6 : notifications
+D4 --> D7 : check-ins, invitations
+D6 --> invited : bot messages
+D7 --> owner : SMS check-in links
+D7 --> invited : SMS invitations
+
+@enduml
