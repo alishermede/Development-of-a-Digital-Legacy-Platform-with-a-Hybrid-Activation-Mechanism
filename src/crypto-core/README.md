@@ -1,5 +1,101 @@
 # Crypto Core
 
-Client-side cryptography used in the owner's browser and in the Telegram Mini App: AES-256-GCM, Argon2id + HKDF (encryption and authentication keys), X25519 sealed boxes, Shamir's Secret Sharing for *k* ≥ 2, safety codes.
+Client-side cryptography for the owner's web application and the Telegram Mini App (DIP-29). The server never runs this code and receives only ciphertext, sealed shares, public keys and the authentication key.
 
-Requirements: FR-CRY-01…12, NFR-SEC-01, NFR-SEC-02. Responsible: Alisher Medebaev.
+Responsible: Alisher Medebaev. Requirements: FR-CRY-01…17, NFR-SEC-01, NFR-SEC-02. Threats: section 14.
+
+## Libraries
+
+| Library | Used for |
+|---|---|
+| WebCrypto API | AES-256-GCM, HKDF-SHA-256 |
+| `libsodium-wrappers-sumo` | Argon2id (`crypto_pwhash`), Ed25519 signatures, X25519 sealed boxes (`crypto_box_seal`), BLAKE2b |
+| `shamir-secret-sharing` | Shamir's Secret Sharing over GF(2^8), audited by Cure53 and Zellic |
+
+No cryptographic primitive is implemented here (NFR-SEC-02).
+
+## Key hierarchy
+
+```
+master password ──Argon2id──► master key ──HKDF──► encryption key (stays in the browser)
+                                         └─HKDF──► authentication key (sent at login; server stores a slow hash)
+
+encryption key ──wraps──► account key (random)  ◄──wraps── recovery key (random, shown once, never sent)
+account key    ──wraps──► owner's Ed25519 secret key
+account key    ──wraps──► capsule keys (owner's copy, for editing and re-splitting)
+
+capsule key ──AES-256-GCM──► capsule title, content, files
+capsule key ──Shamir k-of-n (or copies if k = 1)──► shares ──sealed box──► one per trusted person
+```
+
+Every person (owner, trusted person, recipient) has one Ed25519 key pair; the X25519 key for sealed boxes is derived from it, so a phone needs a single SecureStorage item (CON-02).
+
+## Formats
+
+| Object | Format |
+|---|---|
+| Ciphertext (FR-CRY-13) | `version (1) ‖ IV (12) ‖ ciphertext ‖ tag (16)`; associated data binds version, purpose, object ID and field |
+| Share package | `version (1) ‖ scheme (1: 0 copy, 1 Shamir) ‖ k (1) ‖ n (1) ‖ share` |
+| Recovery key | 32 random bytes, base32 in 13 groups of four characters |
+| Safety code (FR-CRY-11) | 12 digits from BLAKE2b-256 of the Ed25519 public key, in groups of four |
+| Confirmation signature (FR-CRY-16) | Ed25519 over `owner, trusted person, activation, time, digest of re-sealed shares` |
+
+HKDF labels: `dl/v1/owner-encryption-key`, `dl/v1/owner-authentication-key`, `dl/v1/recovery-wrapping-key`.
+
+## Argon2id parameters
+
+| | Iterations | Memory | Source |
+|---|---|---|---|
+| Client minimum (FR-CRY-14) | 2 | 19 MiB | OWASP Password Storage Cheat Sheet |
+| Default for new accounts | 3 | 64 MiB | Starting value; replaced by the result of the device benchmark (M11, ≤ 2 s) |
+
+Parallelism is 1 (libsodium). The client refuses parameters below the minimum, whatever the server sends.
+
+## Modules
+
+| File | Contents | Requirements |
+|---|---|---|
+| `src/aead.ts` | Versioned AES-256-GCM with context binding | FR-CRY-01, 13 |
+| `src/kdf.ts` | Argon2id, HKDF, owner keys, parameter minimum | FR-CRY-02, 12, 14 |
+| `src/account.ts` | Account key, recovery key, owner private key | FR-CRY-03, 09 |
+| `src/identity.ts` | Ed25519 identities, sealed boxes, signed confirmations, safety codes | FR-CRY-03a, 05, 06, 11, 16 |
+| `src/sharing.ts` | Split, share packages, reconstruction with key check and detection of invalid shares | FR-CRY-04, 07, 15 |
+| `src/capsule.ts` | Capsule encryption, owner copy of the key, split-and-seal, re-seal, opening on release | FR-CRY-01, 04…08, 15 |
+
+## Run
+
+Node.js 22 or later:
+
+```sh
+cd src/crypto-core
+npm ci
+npm test            # 75 tests
+npm run typecheck
+npm run bench       # benchmark page at http://127.0.0.1:5173
+```
+
+## Tests
+
+| File | What it checks |
+|---|---|
+| `test/vectors.test.ts` | Known answers: HKDF (RFC 5869 test case 1), AES-256-GCM (GCM specification test cases 13 and 14), BLAKE2b (RFC 7693 appendix A), Ed25519 (RFC 8032 test 1), Argon2id (see note) |
+| `test/aead.test.ts` | Round trip, fresh IV, modified bits, moved or swapped ciphertexts, retired versions, non-extractable keys |
+| `test/kdf-account.test.ts` | Parameter minimum, determinism, NFKC normalisation, key separation, password change, recovery key |
+| `test/identity.test.ts` | Sealed boxes, signatures over every field, forged signature from another device, safety codes |
+| `test/sharing.test.ts` | M4: every (k, n) with 2 ≤ k ≤ n ≤ 5, k − 1 shares do not give the key, 1,000 random reconstructions for every (k, n); corrupted shares; k = 1 |
+| `test/flow.test.ts` | Owner → 2 of 3 trusted persons → recipient; canary string absent from everything the server stores (M5) |
+
+**Argon2id vector.** libsodium accepts only 16-byte salts and parallelism 1, so the RFC 9106 vector (parallelism 4, secret and associated data) and the 8-byte-salt reference vector cannot be passed through its API. The test uses values computed with the reference C implementation (phc-winner-argon2 via argon2-cffi). All other vectors were also cross-checked with independent Python implementations.
+
+## Benchmark (M10, M11)
+
+`npm run bench` serves `bench/index.html`. It measures, as the median of 10 runs after a warm-up:
+
+- Argon2id with four parameter sets (target ≤ 2 s on a mid-range phone, M11);
+- encryption of 10 MB, a 2-of-3 split and sealing (target ≤ 3 s on a mid-range laptop, M10).
+
+"Скопировать результаты" copies JSON with the device, browser and all runs. Results from three phones (one iPhone) and one laptop are recorded in the verification report, and the default parameters are set from them.
+
+## Not covered here
+
+The server side (slow hash of the authentication key, signature verification in Java, release rules) belongs to the backend (DIP-31). Key storage in Telegram SecureStorage is the Mini App adapter (DIP-33).

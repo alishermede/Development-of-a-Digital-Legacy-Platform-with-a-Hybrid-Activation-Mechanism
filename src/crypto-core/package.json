@@ -1,0 +1,25 @@
+{
+  "name": "@digital-legacy/crypto-core",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Client-side cryptography for the owner web app and the Telegram Mini App (DIP-29)",
+  "main": "src/index.ts",
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "bench": "vite bench --host 127.0.0.1",
+    "build:bench": "vite build bench --outDir ../dist --emptyOutDir"
+  },
+  "dependencies": {
+    "libsodium-wrappers-sumo": "^0.8.4",
+    "shamir-secret-sharing": "^0.0.4"
+  },
+  "devDependencies": {
+    "@types/libsodium-wrappers-sumo": "^0.7.8",
+    "@types/node": "^26.6.11",
+    "typescript": "~5.7.2",
+    "vite": "^8.4.0",
+    "vitest": "^5.1.2"
+  }
+}
