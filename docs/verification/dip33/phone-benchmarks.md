@@ -27,3 +27,7 @@ Copy reviewed result JSON to a local evidence folder. The current runner's `tele
 ## Status
 
 Android A: NOT RUN. Android B: NOT RUN. Third phone/iPhone: NOT ARRANGED. Laptop: NOT RUN in this round. Default Argon2 parameters must not be claimed calibrated until these results are reviewed. Ask Alisher to confirm the runner commit and staging URL before the phone sessions.
+
+## Workstation smoke check, 2 December
+
+The existing runner was exercised in Windows/Chrome on commit 780f9c9. Raw values: workstation-smoke.json. Displayed median: default Argon2id 64 MiB/3 iterations 445 ms; encryption/split/sealing 29 ms. Physical computer model, thermal conditions and foreground/background activity were not controlled, so these are functional smoke measurements, not target-laptop or phone qualification and not evidence that the three-phone requirement is met.
