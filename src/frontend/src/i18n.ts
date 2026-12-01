@@ -188,5 +188,5 @@ const ru=Object.fromEntries(Object.keys(kk).map(k=>[k,k]));
 Object.assign(ru,{checkinSaved:'Вы отметились. Следующая проверка через {{days}} дней.',helpCheckin:'MURA регулярно спрашивает, всё ли хорошо. Интервал: {{days}} дней.',helpTrustees:'Если ответа нет, нужны подтверждения от {{count}} доверенных лиц. Одного пропущенного сообщения недостаточно.',helpWaiting:'Перед передачей предусмотрено {{days}} дней ожидания. При полном сбое каналов процесс приостанавливается.'});
 Object.assign(kk,{checkinSaved:'Жауабыңыз сақталды. Келесі тексеру {{days}} күннен кейін.',helpCheckin:'MURA жағдайыңызды тұрақты сұрайды. Аралық: {{days}} күн.',helpTrustees:'Жауап болмаса, {{count}} сенімді адамның растауы қажет. Бір өткізіп алған хабарлама жеткіліксіз.',helpWaiting:'Беруге дейін {{days}} күн күту қарастырылған. Барлық арналар істемесе, процесс тоқтайды.'});
 void i18n.use(initReactI18next).init({resources:{ru:{translation:ru},kk:{translation:kk}},lng:'ru',fallbackLng:'ru',keySeparator:false,nsSeparator:false,interpolation:{escapeValue:false},initAsync:false});
-export const tr=(text:string,values?:Record<string,string|number>)=>String(i18n.t(text,values));
+export const tr=(text:string,values?:Record<string,string|number>)=>String(i18n.t(text,values ?? {}));
 export default i18n;
