@@ -9,7 +9,7 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "bench": "vite bench --host 127.0.0.1",
-    "build:bench": "vite build bench --outDir ../dist --emptyOutDir"
+    "build:bench": "vite build bench --base ./ --outDir ../dist --emptyOutDir"
   },
   "dependencies": {
     "libsodium-wrappers-sumo": "^0.8.4",

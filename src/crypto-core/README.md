@@ -71,7 +71,7 @@ cd src/crypto-core
 npm ci
 npm test            # 75 tests
 npm run typecheck
-npm run bench       # benchmark page at http://127.0.0.1:5173
+npm run bench       # benchmark page at http://127.0.0.1:5173 (laptop only, see below)
 ```
 
 ## Tests
@@ -89,12 +89,16 @@ npm run bench       # benchmark page at http://127.0.0.1:5173
 
 ## Benchmark (M10, M11)
 
-`npm run bench` serves `bench/index.html`. It measures, as the median of 10 runs after a warm-up:
+`bench/index.html` measures, as the median of 10 runs after a warm-up:
 
 - Argon2id with four parameter sets (target ≤ 2 s on a mid-range phone, M11);
-- encryption of 10 MB, a 2-of-3 split and sealing (target ≤ 3 s on a mid-range laptop, M10).
+- encryption of a 10 MB capsule (10,000,000 bytes, decimal megabytes as in M10), a 2-of-3 split and sealing (target ≤ 3 s on a mid-range laptop, M10).
 
-"Скопировать результаты" copies JSON with the device, browser and all runs. Results from three phones (one iPhone) and one laptop are recorded in the verification report, and the default parameters are set from them.
+**Where to open it.** WebCrypto works only in a secure context, so a phone cannot use the page over plain HTTP on a local network (the page detects this and disables the buttons). After this module is merged into `main`, the workflow `.github/workflows/crypto-core.yml` publishes the page to GitHub Pages over HTTPS; the same link also opens inside Telegram. One-time setup: repository Settings → Pages → Source: GitHub Actions. On a laptop, `npm run bench` serves it at `http://127.0.0.1:5173` (localhost counts as a secure context).
+
+**What is exported.** "Скопировать результаты" copies JSON with the date, user agent, CPU count, device memory, the Telegram platform and Bot API version (if opened in Telegram), the capsule size and every run. Nothing else from the Telegram WebApp object is exported: it contains initData and account details. The page sends nothing to the network.
+
+Results from three phones (one iPhone) and one laptop are recorded in the verification report, and the default Argon2id parameters are set from them.
 
 ## Not covered here
 

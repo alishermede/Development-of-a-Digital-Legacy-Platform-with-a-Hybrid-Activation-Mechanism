@@ -10,6 +10,8 @@ import { utf8 } from "../src/encoding.js";
 
 const RUNS = 10;
 const MiB = 1024 * 1024;
+/** M10 is stated in decimal megabytes: 10 MB = 10,000,000 bytes (not 10 MiB). */
+const CAPSULE_BYTES = 10_000_000;
 
 /** Candidate parameter sets; the chosen one becomes DEFAULT_KDF_PARAMS. */
 const KDF_CANDIDATES: (KdfParams & { label: string })[] = [
@@ -73,14 +75,25 @@ function render() {
   ($("copy") as HTMLButtonElement).disabled = rows.length === 0;
 }
 
+/**
+ * Only the platform and the Bot API version are exported. The WebApp object also
+ * holds initData and account details, which must never end up in a report.
+ */
+function telegramInfo(): { platform: string; version: string } | null {
+  const app = (window as { Telegram?: { WebApp?: { platform?: unknown; version?: unknown } } }).Telegram?.WebApp;
+  if (!app) return null;
+  return { platform: String(app.platform ?? "unknown"), version: String(app.version ?? "unknown") };
+}
+
 function report() {
   return {
     date: new Date().toISOString(),
     userAgent: navigator.userAgent,
-    telegram: (window as { Telegram?: { WebApp?: { platform?: string; version?: string } } }).Telegram?.WebApp,
+    telegram: telegramInfo(),
     hardwareConcurrency: navigator.hardwareConcurrency,
     deviceMemoryGb: (navigator as { deviceMemory?: number }).deviceMemory ?? null,
     runs: RUNS,
+    capsuleBytes: CAPSULE_BYTES,
     results: rows.map((r) => ({ name: r.name, medianMs: Math.round(r.medianMs), runsMs: r.runsMs.map(Math.round) })),
   };
 }
@@ -93,10 +106,10 @@ async function runKdf() {
 }
 
 async function runCapsule() {
-  const data = new Uint8Array(10 * MiB);
+  const data = new Uint8Array(CAPSULE_BYTES);
   for (let i = 0; i < data.length; i += 65536) crypto.getRandomValues(data.subarray(i, i + 65536));
   const trusted = await Promise.all([generateIdentity(), generateIdentity(), generateIdentity()]);
-  await measure("Шифрование 10 МБ + разделение 2 из 3 + запечатывание", 3000, async () => {
+  await measure("Шифрование 10 МБ (10 000 000 байт) + разделение 2 из 3 + запечатывание", 3000, async () => {
     const key = generateCapsuleKey();
     await encryptField(key, "bench", "file:1", data);
     await splitAndSeal(key, 2, trusted.map((t) => t.publicKey));
@@ -119,6 +132,13 @@ function guard(fn: () => Promise<void>) {
 }
 
 $("device").textContent = navigator.userAgent;
+
+// WebCrypto and the clipboard work only in a secure context (HTTPS or localhost).
+if (!window.isSecureContext || !crypto.subtle) {
+  $("status").textContent =
+    "Страница открыта не по HTTPS: WebCrypto недоступен, замер невозможен. Откройте ссылку на опубликованный бенчмарк.";
+  document.querySelectorAll("button").forEach((b) => (b.disabled = true));
+}
 $("run-kdf").addEventListener("click", guard(runKdf));
 $("run-capsule").addEventListener("click", guard(runCapsule));
 $("copy").addEventListener("click", () => navigator.clipboard.writeText(JSON.stringify(report(), null, 2)));
