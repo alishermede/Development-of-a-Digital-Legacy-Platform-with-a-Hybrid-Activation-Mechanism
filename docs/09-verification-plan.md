@@ -190,3 +190,7 @@ No names, phone numbers or other personal data are committed.
 ### 9.5.8 Limits of the test
 
 The prototype has no real encryption, no real Telegram and no real SMS, so it measures understanding and flow and cannot measure the delay of key derivation or the behavior of Telegram SecureStorage on different phones (CON-03). Eight participants cannot confirm the SUS target statistically. The Kazakh interface is not covered in this round; it is tested after the Kazakh texts are reviewed by a native speaker (NFR-L10N-05). A moderated session gives the observer's hints some influence on the time results, which is why hints are recorded and reported separately.
+
+## Device measurements recorded on 9 December 2026
+
+See [DIP-29 device benchmark report](verification/dip29/device-benchmark-report.md) and its 200 timing samples. Browser thresholds were met on three phones and a Firefox laptop run. M10's specified Chrome run and M11's Mini App runs remain pending; these measurements do not close the complete verification gates.
