@@ -62,13 +62,13 @@ Full responsibility matrix: `docs/10-project-management.md`.
 | Project management and risks | [docs/10-project-management.md](docs/10-project-management.md) | Done for pre-defense 1 |
 | Supervisor feedback | [docs/11-supervisor-feedback.md](docs/11-supervisor-feedback.md) | Done for pre-defense 1: round 1 (24.10.2026) processed; legal analysis ([docs/12](docs/12-legal-analysis.md)) and notification specification ([docs/13](docs/13-notification-reliability.md)) prepared; expert interview and live tests pending |
 | Threat model | [docs/14-threat-model.md](docs/14-threat-model.md), [diagrams/](diagrams/) | DIP-28: STRIDE threat model with OWASP risk rating, data flow diagram, 32 threats, 10 new or amended requirements, 7 residual risks |
-| Source code and tests | [src/](src/), [tests/](tests/) | Application implementation pending (M8); standalone model and recorded results available |
+| Source code and tests | [src/](src/), [tests/](tests/) | Client-side crypto core implemented and tested ([src/crypto-core](src/crypto-core/), DIP-29, 75 tests); backend and application integration pending; standalone model and recorded results available |
 
 ## Selected technologies (preliminary, justified in [docs/05](docs/05-technology-comparison.md))
 
 | Area | Choice |
 |---|---|
-| Client-side encryption | WebCrypto API (AES-256-GCM), libsodium.js (`libsodium-wrappers-sumo`, sealed boxes for share delivery) |
+| Client-side encryption | WebCrypto API (AES-256-GCM, HKDF), libsodium.js (`libsodium-wrappers-sumo`: Argon2id, Ed25519 signatures, X25519 sealed boxes for share delivery) |
 | Key derivation | Argon2id (libsodium.js) |
 | Secret sharing | `shamir-secret-sharing` (audited by Cure53 and Zellic) for *k* ≥ 2 |
 | Trusted person and recipient client | Telegram Bot API + Telegram Mini App, keys in SecureStorage |

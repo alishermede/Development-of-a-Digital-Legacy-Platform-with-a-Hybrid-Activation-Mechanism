@@ -52,9 +52,10 @@ paths:
               email: owner@example.kz
               kdf: { kdf: argon2id, memoryKiB: 65536, iterations: 3, parallelism: 1, salt: "base64:8f1c…" }
               authKey: "base64:Jr9m…"
-              publicKey: "base64:Q2uX…(X25519)"
-              encryptedPrivateKey: "base64:nZ0a…(AES-256-GCM, key from master password)"
-              encryptedPrivateKeyByRecoveryKey: "base64:7kLp…(AES-256-GCM, key from recovery key)"
+              publicKey: "base64:Q2uX…(Ed25519)"
+              encryptedAccountKey: "base64:Hq4t…(AES-256-GCM, key from master password)"
+              encryptedAccountKeyByRecoveryKey: "base64:7kLp…(AES-256-GCM, key from recovery key)"
+              encryptedPrivateKey: "base64:nZ0a…(AES-256-GCM, account key)"
       responses:
         '201': { description: Account created; email confirmation link sent }
 
@@ -76,10 +77,10 @@ paths:
             example: { email: owner@example.kz, authKey: "base64:Jr9m…" }
       responses:
         '200':
-          description: Session cookie set; encrypted private key returned for local decryption
+          description: Session cookie set; encrypted account key and private key returned for local decryption
           content:
             application/json:
-              example: { encryptedPrivateKey: "base64:nZ0a…", publicKey: "base64:Q2uX…" }
+              example: { encryptedAccountKey: "base64:Hq4t…", encryptedPrivateKey: "base64:nZ0a…", publicKey: "base64:Q2uX…" }
         '401': { description: Wrong credentials }
         '429': { description: Rate limit exceeded (NFR-SEC-05) }
 
@@ -102,7 +103,7 @@ paths:
         content:
           application/json:
             schema: { $ref: '#/components/schemas/CapsuleCreate' }
-            example: { encryptedTitle: "base64:Yk3…", releaseDelayDays: 30, recipientIds: ["p-04b1"] }
+            example: { encryptedTitle: "base64:Yk3…", ownerWrappedKey: "base64:Pk7w…(capsule key, AES-256-GCM, account key)", releaseDelayDays: 30, recipientIds: ["p-04b1"] }
       responses:
         '201': { description: Created, content: { application/json: { example: { id: "c-19a2" } } } }
 
@@ -299,7 +300,7 @@ paths:
         required: true
         content:
           application/json:
-            example: { consent: true, publicKey: "base64:Ux8…(X25519)" }
+            example: { consent: true, publicKey: "base64:Ux8…(Ed25519)" }
       responses:
         '200': { description: Accepted, content: { application/json: { example: { role: TRUSTED_PERSON, ownerName: "Alexei", status: ACCEPTED } } } }
         '403': { description: Phone number does not match the invitation }
@@ -344,8 +345,11 @@ paths:
             schema: { $ref: '#/components/schemas/Confirmation' }
             example:
               confirmed: true
+              activationId: "a-7f21"
+              issuedAt: "2026-12-01T12:00:00Z"
               reencryptedShares:
                 - { capsuleId: "c-19a2", recipientId: "p-04b1", sealedShare: "base64:Qm9y…(X25519 sealed box for the recipient)" }
+              signature: "base64:3vQx…(Ed25519 over owner, trusted person, activation, time and digest of the re-sealed shares)"
       responses:
         '202': { description: Confirmation recorded; the number of other confirmations is not returned (FR-TRU-02) }
         '409': { description: Process is not in AWAITING CONFIRMATION }
@@ -413,18 +417,20 @@ components:
         salt: { type: string }
     RegisterRequest:
       type: object
-      required: [email, kdf, authKey, publicKey, encryptedPrivateKey]
+      required: [email, kdf, authKey, publicKey, encryptedAccountKey, encryptedAccountKeyByRecoveryKey, encryptedPrivateKey]
       properties:
         email: { type: string, format: email }
         kdf: { $ref: '#/components/schemas/KdfParams' }
         authKey: { type: string, description: "Derived from the master password; the server stores only a slow hash" }
-        publicKey: { type: string }
-        encryptedPrivateKey: { type: string }
-        encryptedPrivateKeyByRecoveryKey: { type: string, description: "For recovery with the recovery key (FR-CRY-09)" }
+        publicKey: { type: string, description: "Ed25519 public key (FR-CRY-03)" }
+        encryptedAccountKey: { type: string, description: "Random account key encrypted with the key from the master password (FR-CRY-03)" }
+        encryptedAccountKeyByRecoveryKey: { type: string, description: "Account key encrypted with the recovery key, for recovery (FR-CRY-09)" }
+        encryptedPrivateKey: { type: string, description: "Ed25519 private key encrypted with the account key" }
     CapsuleCreate:
       type: object
       properties:
         encryptedTitle: { type: string }
+        ownerWrappedKey: { type: string, description: "Capsule key encrypted with the account key, for editing and re-splitting (FR-CRY-08, FR-CRY-18)" }
         releaseDelayDays: { type: integer, minimum: 0, maximum: 365 }
         recipientIds: { type: array, items: { type: string } }
     ShareSet:
@@ -459,9 +465,13 @@ components:
         waitingPeriodDays: { type: integer, minimum: 1, maximum: 60 }
     Confirmation:
       type: object
-      required: [confirmed, reencryptedShares]
+      required: [confirmed, activationId, issuedAt, reencryptedShares, signature]
+      description: The server recomputes the digest of the re-sealed shares and counts the confirmation only if the signature verifies against the registered Ed25519 key (FR-CRY-16).
       properties:
         confirmed: { type: boolean }
+        activationId: { type: string }
+        issuedAt: { type: string, format: date-time }
+        signature: { type: string }
         reencryptedShares:
           type: array
           items:
