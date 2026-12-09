@@ -92,7 +92,7 @@ Note: the selected library requires at least 2 shares and a threshold of at leas
 
 **Decision:** WebCrypto API for AES-256-GCM; libsodium.js (`libsodium-wrappers-sumo`) for Argon2id and X25519 sealed boxes; `shamir-secret-sharing` for key splitting when *k* ≥ 2.
 
-**Rationale:** the browser's native AES-GCM is the fastest option and keeps keys non-extractable. libsodium covers the operations that WebCrypto lacks or supports unevenly. The Shamir library is the only option with a public independent audit. An own implementation is excluded by NFR-SEC-02; known implementation pitfalls (for example, a zero leading coefficient reducing the effective threshold) are another argument against writing it ourselves.
+**Rationale:** the browser's native AES-GCM is the fastest option, and keys imported for encryption are non-extractable. The capsule key itself is kept as raw bytes, because it must be split into shares (FR-CRY-04); it is imported as a non-extractable key for each encryption and the raw bytes are wiped after use. libsodium covers the operations that WebCrypto lacks or supports unevenly. The Shamir library is the only option with a public independent audit. An own implementation is excluded by NFR-SEC-02; known implementation pitfalls (for example, a zero leading coefficient reducing the effective threshold) are another argument against writing it ourselves.
 
 ### e) Storage of the private key of trusted persons and recipients (FR-CRY-03a, FR-INV-01)
 

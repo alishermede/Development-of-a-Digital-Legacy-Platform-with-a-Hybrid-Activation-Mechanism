@@ -1,0 +1,50 @@
+name: Crypto Core
+
+on:
+  pull_request:
+    paths: ["src/crypto-core/**", ".github/workflows/crypto-core.yml"]
+  push:
+    branches: [main]
+    paths: ["src/crypto-core/**", ".github/workflows/crypto-core.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: src/crypto-core
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: src/crypto-core/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build:bench
+      - uses: actions/upload-pages-artifact@v3
+        if: github.ref == 'refs/heads/main'
+        with:
+          path: src/crypto-core/dist
+
+  # Publishes the benchmark page over HTTPS for phones (M10, M11).
+  # The page is static, sends nothing to the network and contains no secrets.
+  deploy-benchmark:
+    if: github.ref == 'refs/heads/main'
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
