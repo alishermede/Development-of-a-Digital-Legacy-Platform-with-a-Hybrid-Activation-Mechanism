@@ -20,7 +20,7 @@ Task: DIP-28. Responsible: Alisher Medebaev. Reviewer: Aibyn Samat. Requirement:
 | Adversary | Capabilities |
 |---|---|
 | Malicious server | Full control of the backend, database and responses to clients. Can read stored data, change responses and substitute keys. **Cannot** break the cryptography or read the owner's or a trusted person's device. |
-| Malicious trusted person | Holds their own key and can confirm or withhold. Collusion of up to *k* − 1 trusted persons and collusion of *k* are analysed separately. |
+| Malicious trusted person | Holds their own key and can confirm or withhold. Collusion of up to *k* − 1 trusted persons and collusion of *k* (one when *k* = 1) are analysed separately; *k* colluding trusted persons are outside the confidentiality guarantee (see trust decisions). |
 | Malicious recipient | Wants access earlier than allowed. |
 | External attacker | Network attacker, phishing, SIM swap, theft of a phone, stolen database dump or leaked secrets. |
 | Person holding the owner's phone | Can answer check-ins after the owner's death. |
@@ -28,6 +28,7 @@ Task: DIP-28. Responsible: Alisher Medebaev. Reviewer: Aibyn Samat. Requirement:
 **Trust decisions.**
 
 - **Confidentiality:** the server is treated as malicious. It must not be able to read A1–A4 or substitute keys unnoticed.
+- **Confidentiality boundary for trusted persons:** the cryptography protects capsules against the server and against fewer than *k* trusted persons. *k* trusted persons (one when *k* = 1) together hold the capsule key by design: once they have opened their sealed shares, they can rebuild the key outside the application, and with the capsule ciphertext they can decrypt it. The waiting period and the owner's cancellation do not prevent this; they only stop the server from releasing data. Against *k* colluding trusted persons the platform relies on server-mediated controls only: an honest server returns a trusted person's sealed share only in AWAITING CONFIRMATION (after all check-ins are missed) and the ciphertext only to recipients after release (FR-ACT-11). These controls do not hold when a trusted person is also a recipient after release, or when the server is compromised (residual risk RR-6).
 - **Timing:** the server is trusted. A compromised server can ignore the waiting period and the capsule delay after *k* trusted persons have confirmed. This is accepted as residual risk RR-1, because enforcing time cryptographically requires several independent servers or time-lock encryption, which is outside the scope of the project.
 
 **Out of scope:** malware on the owner's or a trusted person's device, compromise of Telegram's infrastructure, and physical coercion.
@@ -83,7 +84,7 @@ L = likelihood, I = impact. "New" marks a requirement added in section 14.6. Tes
 | T-09 | T | D8 | Server delivers modified JavaScript that steals the master password [5] | L / H → Medium | Strict CSP, Subresource Integrity, static assets separated from the API, no third-party scripts or fonts, published build hashes | NFR-SEC-08 (new) | DIP-34 (header check); **residual RR-2** |
 | T-10 | S | D2 | One trusted person falsely confirms death | M / H → High | *k* ≥ 2 by default; owner notified; waiting period | FR-ACT-04, 05, 10 | E4, M1 |
 | T-11 | I | D2 | Fewer than *k* trusted persons collude to read capsules | M / H → High | Shamir's Secret Sharing: *k* − 1 shares reveal nothing | FR-CRY-04 | M2, M4 |
-| T-12 | S | D2 | *k* trusted persons collude while the owner is alive | L / H → Medium | Waiting period with notifications on all channels and cancellation | FR-ACT-05, 10, FR-NOT-01…10 | E5, M1; **residual RR-6** |
+| T-12 | I, S | D2 | *k* trusted persons (one when *k* = 1) collude while the owner is alive to read capsules | L / H → Medium | **Not prevented cryptographically.** Server-mediated controls only: sealed shares are returned to trusted persons only in AWAITING CONFIRMATION and the ciphertext only to recipients after release; the waiting period with notifications on all channels and the owner's cancellation stop the server's release, not decryption of shares already opened; after a cancelled activation the owner's client rotates the capsule keys | FR-ACT-05, 10, 11, FR-NOT-01…10, FR-CRY-18 (new) | E5, M1; **residual RR-6** |
 | T-13 | S | D6, D2 | A trusted person's Telegram account is hijacked (SIM swap) and used from a new device | M / H → High | The private key stays in SecureStorage on the original device [6]; a confirmation counts only if signed with the device key | FR-CRY-03a, FR-CRY-16 (new), CON-02 | DIP-34 |
 | T-14 | S | D2 | A trusted person's unlocked phone is stolen | L / M → Low | Counts as one confirmation; *k* are needed | FR-ACT-04 | E4 |
 | T-15 | S | D3 | Replay of captured Mini App initData | M / M → Medium | Hash validated with constant-time comparison; stale `auth_date` rejected; `initDataUnsafe` never used [6] | NFR-SEC-09 (new) | DIP-34 |
@@ -110,7 +111,9 @@ L = likelihood, I = impact. "New" marks a requirement added in section 14.6. Tes
 **Goal A: read the capsules of a living owner.**
 
 - A1. Obtain *k* shares:
-  - A1.1. *k* trusted persons collude → blocked by the waiting period and the owner's cancellation (T-12).
+  - A1.1. *k* trusted persons collude (one when *k* = 1) → **not prevented by the cryptography** (T-12):
+    - honest server: they receive their sealed shares only after the owner misses all check-ins, and the ciphertext only if one of them is a recipient after release. The waiting period and cancellation stop the server's release but not decryption by trusted persons who already opened their shares and obtain the ciphertext. After a cancellation the capsule keys are rotated (FR-CRY-18), so shares opened during the cancelled activation do not open the new ciphertext → residual RR-6;
+    - compromised server (A3) cooperating with them: shares and ciphertext can be handed over at any time → residual RR-6 combined with RR-1.
   - A1.2. Hijack *k* Telegram accounts → no keys on new devices; unsigned confirmations are rejected (T-13).
   - A1.3. Fewer than *k* collude → Shamir's scheme reveals nothing (T-11).
 - A2. Obtain the owner's keys:
@@ -139,6 +142,7 @@ These requirements are added to section 6.
 | FR-CRY-15 | If the rebuilt capsule key fails the AES-GCM check, the recipient's Mini App shall try other *k*-subsets of the available shares and report which share is invalid; the system then requests confirmations from the remaining trusted persons. | Should | T-18 |
 | FR-CRY-16 | Each trusted person's and recipient's device shall hold an Ed25519 key pair in SecureStorage; the X25519 key for sealed boxes is derived from it. A confirmation is counted only if it is signed with this key and the signature verifies against the registered public key. | Must | T-13, T-16, T-19 |
 | FR-CRY-17 | Any change of a trusted person's or recipient's public key shall reset its status to unverified and warn the owner. No new shares are sealed to an unverified key. | Must | T-04 |
+| FR-CRY-18 | After an activation is cancelled, the owner's client shall generate new capsule keys, re-encrypt the capsules and re-split the new keys, so that shares opened during the cancelled activation cannot decrypt the new ciphertext. | Must | T-12 |
 | FR-CRY-09 (amended) | The recovery key shall be generated in the browser and never sent to the server; it only encrypts the account key. | Should | T-27 |
 | NFR-SEC-08 | The web application shall be served with a strict Content Security Policy and Subresource Integrity for all scripts, from a host separate from the API, without third-party scripts or fonts; the hashes of each release build are published in the repository. | Must | T-09 |
 | NFR-SEC-09 | The server shall validate Mini App initData with a constant-time hash comparison, reject data whose `auth_date` is older than 1 hour, and never use `initDataUnsafe`. The bot token is stored only in server secrets and rotated on suspicion of leakage. | Must | T-15, T-16 |
@@ -155,7 +159,7 @@ The existing constraint CON-02 (at most 10 SecureStorage items per user and bot,
 | RR-3 | If the service shuts down, recipients get nothing | Offline paper shares were removed from scope | T-32 |
 | RR-4 | Phishing of the master password | Needs hardware security keys or passkeys bound to key derivation, beyond scope | T-25 |
 | RR-5 | A person holding the owner's phone can delay activation indefinitely, but cannot read the data | Inherent to check-in based activation | T-20, E9 |
-| RR-6 | *k* colluding trusted persons succeed if the owner cannot react during the waiting period | The owner chooses *k*, *n* and the waiting period | T-12, E5 |
+| RR-6 | *k* colluding trusted persons (one when *k* = 1) can rebuild capsule keys and, with access to the ciphertext, decrypt capsules regardless of the waiting period and cancellation. With an honest server this requires the owner to miss all check-ins and a colluding recipient after release; with a compromised server it is possible at any time | Inherent to *k*-of-*n* threshold trust: by choosing *k* and *n* the owner decides which group is trusted with the key. Preventing it would require trusted hardware or several independent servers, beyond the project's resources. The setup wizard tells the owner this | T-12, A1.1, E5 |
 | RR-7 | The server, Telegram and the SMS gateway see metadata | Needed to deliver messages | T-26, section 12 |
 
 ## 14.8 Coverage of NFR-SEC-03
