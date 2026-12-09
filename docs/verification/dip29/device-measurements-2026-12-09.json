@@ -326,6 +326,85 @@
           37
         ]
       ]
+    },
+    {
+      "device": "ASUS Vivobook K6602ZC (Chrome session)",
+      "os": "Windows 11 IoT Enterprise LTSC 24H2; build 26100.9974",
+      "cpu": "Intel Core i5-12500H",
+      "physicalRamGb": 16,
+      "date": "2026-12-09T16:00:01.125Z",
+      "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
+      "hardwareConcurrency": 16,
+      "deviceMemoryGb": 16,
+      "reportedMediansMs": [
+        79,
+        139,
+        438,
+        891,
+        28
+      ],
+      "samplesMs": [
+        [
+          79,
+          81,
+          82,
+          81,
+          83,
+          74,
+          75,
+          77,
+          76,
+          78
+        ],
+        [
+          68,
+          140,
+          141,
+          139,
+          140,
+          137,
+          139,
+          140,
+          140,
+          136
+        ],
+        [
+          440,
+          435,
+          437,
+          434,
+          435,
+          439,
+          434,
+          447,
+          445,
+          459
+        ],
+        [
+          916,
+          924,
+          943,
+          792,
+          888,
+          828,
+          895,
+          866,
+          912,
+          885
+        ],
+        [
+          30,
+          28,
+          27,
+          23,
+          23,
+          25,
+          28,
+          32,
+          32,
+          30
+        ]
+      ]
     }
   ]
 }

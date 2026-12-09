@@ -193,4 +193,4 @@ The prototype has no real encryption, no real Telegram and no real SMS, so it me
 
 ## Device measurements recorded on 9 December 2026
 
-See [DIP-29 device benchmark report](verification/dip29/device-benchmark-report.md) and its 200 timing samples. Browser thresholds were met on three phones and a Firefox laptop run. M10's specified Chrome run and M11's Mini App runs remain pending; these measurements do not close the complete verification gates.
+See [DIP-29 device benchmark report](verification/dip29/device-benchmark-report.md) and its 250 timing samples. Browser thresholds were met on three phones and Chrome and Firefox laptop runs. M10's specified Chrome run is now recorded (28 ms); M11's Mini App runs remain pending; these measurements do not close the complete verification gates.

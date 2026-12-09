@@ -106,4 +106,4 @@ The server side (slow hash of the authentication key, signature verification in 
 
 ## Recorded device measurements
 
-The [9 December 2026 device report](../../docs/verification/dip29/device-benchmark-report.md) records three phones and one laptop, all 200 samples and verification limitations. The current-default Argon2id browser medians were 267 ms (POCO F6), 92 ms (iPhone 15 Pro) and 648 ms (Redmi 10C). The laptop capsule median was 28 ms in Firefox; the specified Chrome and Mini App checks remain pending.
+The [9 December 2026 device report](../../docs/verification/dip29/device-benchmark-report.md) records three phones and one laptop, all 250 samples and verification limitations. The current-default Argon2id browser medians were 267 ms (POCO F6), 92 ms (iPhone 15 Pro) and 648 ms (Redmi 10C). The laptop capsule median was 28 ms in both Chrome and Firefox; Mini App checks remain pending.
