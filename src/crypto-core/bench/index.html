@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Crypto Core benchmark</title>
+    <style>
+      :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+      body { margin: 0 auto; max-width: 640px; padding: 16px; line-height: 1.4; }
+      h1 { font-size: 1.3rem; }
+      button { font-size: 1rem; padding: 10px 16px; margin: 4px 8px 4px 0; }
+      table { border-collapse: collapse; width: 100%; margin-top: 12px; font-size: 0.9rem; }
+      td, th { border: 1px solid #8888; padding: 6px; text-align: left; }
+      .ok { color: #1a7f37; } .fail { color: #c62828; }
+      pre { white-space: pre-wrap; word-break: break-all; font-size: 0.8rem; }
+    </style>
+  </head>
+  <body>
+    <h1>Crypto Core: замер на устройстве (M10, M11)</h1>
+    <p>Страница ничего не отправляет в сеть. Закройте другие приложения и не сворачивайте браузер во время замера.</p>
+    <p id="device"></p>
+    <button id="run-kdf">Argon2id (M11)</button>
+    <button id="run-capsule">Капсула 10 МБ (M10)</button>
+    <button id="copy" disabled>Скопировать результаты</button>
+    <p id="status"></p>
+    <table>
+      <thead><tr><th>Замер</th><th>Медиана, мс</th><th>Мин–макс, мс</th><th>Цель</th></tr></thead>
+      <tbody id="results"></tbody>
+    </table>
+    <pre id="json"></pre>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

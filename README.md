@@ -61,6 +61,7 @@ Full responsibility matrix: `docs/10-project-management.md`.
 | Verification and evaluation plan | [docs/09-verification-plan.md](docs/09-verification-plan.md) | Done for pre-defense 1 |
 | Project management and risks | [docs/10-project-management.md](docs/10-project-management.md) | Done for pre-defense 1 |
 | Supervisor feedback | [docs/11-supervisor-feedback.md](docs/11-supervisor-feedback.md) | Done for pre-defense 1: round 1 (24.10.2026) processed; legal analysis ([docs/12](docs/12-legal-analysis.md)) and notification specification ([docs/13](docs/13-notification-reliability.md)) prepared; expert interview and live tests pending |
+| Threat model | [docs/14-threat-model.md](docs/14-threat-model.md), [diagrams/](diagrams/) | DIP-28: STRIDE threat model with OWASP risk rating, data flow diagram, 32 threats, 10 new or amended requirements, 7 residual risks |
 | Source code and tests | [src/](src/), [tests/](tests/) | Application implementation pending (M8); standalone model and recorded results available |
 
 ## Selected technologies (preliminary, justified in [docs/05](docs/05-technology-comparison.md))
