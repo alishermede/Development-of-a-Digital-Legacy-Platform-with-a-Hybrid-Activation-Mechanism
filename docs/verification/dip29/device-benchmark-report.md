@@ -25,7 +25,7 @@ The successful [publication workflow 48314465482](https://github.com/alishermede
 | Redmi 10C | Android 13; MIUI Global 14.0.9 | Snapdragon 680 | 4 GB | Chrome 156 |
 | ASUS Vivobook K6602ZC | Windows 11 IoT Enterprise LTSC 24H2, build 26100.9974 | Intel Core i5-12500H | 16 GB | Firefox 161 and Chrome 158 (separate sessions) |
 
-OS values are transcribed from settings screenshots, not inferred from reduced user agents. The iPhone export says iPhone OS 18_7 while the settings screenshot says 27.2.1; both sources are retained without silently reconciling them. POCO reports deviceMemoryGb=8 despite 12 GB installed; browser-reported memory and physical RAM are separate values. Memory expansion is excluded from physical RAM. Screenshots with phone numbers, device IDs, serial numbers or IMEI are not published.
+OS values are transcribed from settings screenshots, not inferred from reduced user agents. The iPhone export says iPhone OS 18_7 while the settings screenshot says 27.2.1; both sources are retained. Safari freezes the OS token starting with iOS 26, as documented in the [Safari 26 release notes](https://developer.apple.com/documentation/safari-release-notes/safari-26-release-notes); the user agent is therefore not an authoritative installed-OS report. The exact installed version here comes from the supplied settings screenshot. POCO reports deviceMemoryGb=8 despite 12 GB installed; browser-reported memory and physical RAM are separate values. Memory expansion is excluded from physical RAM. Screenshots with phone numbers, device IDs, serial numbers or IMEI are not published.
 
 ## Results
 
@@ -54,3 +54,5 @@ The slowest measured phone default was 648 ms, below the 2000 ms target. Retain 
 - Three phones and one laptop are a convenience sample, not a representative population. The Redmi's long use is a participant observation, not a controlled aging experiment.
 - No Mini App, SecureStorage, server activation, notification delivery, key rotation or attack resistance result follows from these timings.
 - Complete Mini App device runs; attach exports and update this table. Implementation of all requirements and security testing remain separate acceptance gates.
+
+Mini App follow-up must use the deployment after PR #38, which adds launch platform/version detection, known-answer self-check and a build commit. Record those exported fields. The historical browser exports are preserved unchanged; their missing build/selfCheck fields are not retroactively fabricated.

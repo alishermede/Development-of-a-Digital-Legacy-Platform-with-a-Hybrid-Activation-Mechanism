@@ -35,8 +35,8 @@ Cryptographic code uses only established libraries (NFR-SEC-02). Its tests there
 | M7 | Time from the owner's death to release with default settings | Reported, not a target: 30 + 3 days + time to *k* confirmations + 7 days | Protocol simulation with confirmations after 1, 3 and 7 days | FR-ACT-01…05 |
 | M8 | Notification delivery when one channel fails | 100% delivered through the remaining channels; at least 3 retries logged | Integration test with the SMS gateway double returning errors | NFR-REL-02 |
 | M9 | Check-in token misuse | 0 accepted answers from a link preview, a used token or an expired token | Security test: GET without the button press, repeated POST, POST after expiry | FR-ACT-16 |
-| M10 | Encryption and splitting of a 10 MB capsule | ≤ 3 s (median of 10 runs) | Benchmark page in Chrome on a mid-range laptop | NFR-PERF-01 |
-| M11 | Argon2id key derivation | ≤ 2 s (median of 10 runs) | Benchmark page in the mobile browser and in the Mini App on a mid-range Android phone and an iPhone | NFR-PERF-02 |
+| M10 | Encryption and splitting of a 10 MB capsule | ≤ 3 s (median of 10 runs) | Benchmark page in Chrome on a mid-range laptop; [recorded device results](verification/dip29/device-benchmark-report.md) | NFR-PERF-01 |
+| M11 | Argon2id key derivation | ≤ 2 s (median of 10 runs) | Benchmark page in the mobile browser and in the Mini App on a mid-range Android phone and an iPhone; [browser results and pending Mini App runs](verification/dip29/device-benchmark-report.md) | NFR-PERF-02 |
 | M12 | Unsafe progress caused by notification transport failure | 0 outage-caused escalations or releases | E10/E11 and NR-02/03/04/06/07 with controllable clock, transient/permanent provider doubles and restart | FR-NOT-12, FR-NOT-13, FR-NOT-14, NFR-REL-01, NFR-REL-02 |
 
 M1 counts false releases only in the stated living-owner scenarios with honest trustees. E3 has a deceased owner; E5 is an adversarial collusion case whose cancellation outcome assumes reachable owner channels and an owner who actually cancels. No zero-false-release guarantee is made for an unreachable owner and k colluding trustees. The one-hour final reply window is rounded away in day-granularity M1b; exact timer tests must include it.
@@ -190,7 +190,3 @@ No names, phone numbers or other personal data are committed.
 ### 9.5.8 Limits of the test
 
 The prototype has no real encryption, no real Telegram and no real SMS, so it measures understanding and flow and cannot measure the delay of key derivation or the behavior of Telegram SecureStorage on different phones (CON-03). Eight participants cannot confirm the SUS target statistically. The Kazakh interface is not covered in this round; it is tested after the Kazakh texts are reviewed by a native speaker (NFR-L10N-05). A moderated session gives the observer's hints some influence on the time results, which is why hints are recorded and reported separately.
-
-## Device measurements recorded on 9 December 2026
-
-See [DIP-29 device benchmark report](verification/dip29/device-benchmark-report.md) and its 250 timing samples. Browser thresholds were met on three phones and Chrome and Firefox laptop runs. M10's specified Chrome run is now recorded (28 ms); M11's Mini App runs remain pending; these measurements do not close the complete verification gates.
