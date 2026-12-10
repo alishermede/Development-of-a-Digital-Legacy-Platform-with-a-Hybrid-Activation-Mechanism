@@ -101,9 +101,9 @@ The backend is a **modular monolith** on Spring Boot 4.1 (section 5.1): one depl
 | Zone | Component | Responsibility | Main requirements |
 |---|---|---|---|
 | Owner's browser | Owner Web App | Capsule editor, setup wizard, dashboard, settings | FR-OWN-01…13, NFR-USE-04 |
-| Owner's browser | Crypto Core | AES-256-GCM, Argon2id + HKDF (encryption and authentication keys), X25519 sealed boxes, key splitting, safety codes | FR-CRY-01…05, FR-CRY-11, FR-CRY-12 |
+| Owner's browser | Crypto Core (`src/crypto-core`) | AES-256-GCM with versioned format, Argon2id + HKDF (encryption and authentication keys), account and recovery keys, Ed25519 keys with X25519 sealed boxes, key splitting, safety codes | FR-CRY-01…05, FR-CRY-09, FR-CRY-11…15, FR-CRY-17, FR-CRY-18 |
 | Phone of trusted person / recipient | Telegram Mini App | Invitation and consent, key check, confirmation, opening capsules | FR-INV-04…08, FR-TRU-01…10 |
-| Phone of trusted person / recipient | Crypto Core + SecureStorage adapter | Key pair in SecureStorage, share re-encryption, key reconstruction | FR-CRY-03a, FR-CRY-06, FR-CRY-07, FR-CRY-10 |
+| Phone of trusted person / recipient | Crypto Core + SecureStorage adapter | Ed25519 key pair in SecureStorage, share re-encryption, signed confirmations, key reconstruction with detection of invalid shares | FR-CRY-03a, FR-CRY-06, FR-CRY-07, FR-CRY-10, FR-CRY-15, FR-CRY-16 |
 | Server | REST API | Single entry point for both clients; per-endpoint rate limiting | NFR-SEC-04, NFR-SEC-05 |
 | Server | Identity & Auth | Owner accounts and sessions, TOTP, validation of Telegram init data | FR-OWN-01, FR-CRY-12, NFR-SEC-06 |
 | Server | Capsule Service | Stores and returns ciphertext through the `FileStorage` interface; 50 MB limit | FR-OWN-02…05, NFR-CAP-01 |

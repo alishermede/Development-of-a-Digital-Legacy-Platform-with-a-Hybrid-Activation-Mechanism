@@ -90,7 +90,7 @@ Note: `crypto_pwhash` is included only in the sumo build of libsodium.js (`libso
 
 Note: the selected library requires at least 2 shares and a threshold of at least 2, which is standard for Shamir's scheme (with *k* = 1 the polynomial is a constant, so every share equals the secret). Therefore *k* = 1 is handled without splitting: the capsule key is encrypted separately for each trusted person (FR-CRY-04).
 
-**Decision:** WebCrypto API for AES-256-GCM; libsodium.js (`libsodium-wrappers-sumo`) for Argon2id and X25519 sealed boxes; `shamir-secret-sharing` for key splitting when *k* ≥ 2.
+**Decision:** WebCrypto API for AES-256-GCM and HKDF; libsodium.js (`libsodium-wrappers-sumo`) for Argon2id, Ed25519 signatures and X25519 sealed boxes (X25519 keys derived from Ed25519 keys); `shamir-secret-sharing` for key splitting when *k* ≥ 2.
 
 **Rationale:** the browser's native AES-GCM is the fastest option, and keys imported for encryption are non-extractable. The capsule key itself is kept as raw bytes, because it must be split into shares (FR-CRY-04); it is imported as a non-extractable key for each encryption and the raw bytes are wiped after use. libsodium covers the operations that WebCrypto lacks or supports unevenly. The Shamir library is the only option with a public independent audit. An own implementation is excluded by NFR-SEC-02; known implementation pitfalls (for example, a zero leading coefficient reducing the effective threshold) are another argument against writing it ourselves.
 
