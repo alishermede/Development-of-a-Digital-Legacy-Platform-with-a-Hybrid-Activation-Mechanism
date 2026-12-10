@@ -1,0 +1,92 @@
+{
+  "evidence": "workstation smoke check, not phone qualification",
+  "codeCommit": "780f9c9",
+  "conditions": "Physical device model not recorded; browser tab/background activity and thermal conditions not controlled. Do not use as M10 target-laptop or M11 phone acceptance evidence.",
+  "date": "2026-12-01T20:39:45.285Z",
+  "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Safari/537.36",
+  "hardwareConcurrency": 16,
+  "deviceMemoryGb": 16,
+  "runs": 10,
+  "results": [
+    {
+      "name": "Argon2id 19 MiB, 2 it. (минимум)",
+      "medianMs": 82,
+      "runsMs": [
+        79,
+        84,
+        83,
+        82,
+        85,
+        82,
+        84,
+        77,
+        79,
+        78
+      ]
+    },
+    {
+      "name": "Argon2id 32 MiB, 2 it.",
+      "medianMs": 144,
+      "runsMs": [
+        135,
+        139,
+        145,
+        144,
+        144,
+        145,
+        143,
+        144,
+        146,
+        146
+      ]
+    },
+    {
+      "name": "Argon2id 64 MiB, 3 it. (по умолчанию)",
+      "medianMs": 445,
+      "runsMs": [
+        446,
+        444,
+        447,
+        448,
+        447,
+        429,
+        438,
+        445,
+        437,
+        443
+      ]
+    },
+    {
+      "name": "Argon2id 128 MiB, 3 it.",
+      "medianMs": 899,
+      "runsMs": [
+        904,
+        907,
+        863,
+        887,
+        901,
+        898,
+        880,
+        901,
+        903,
+        891
+      ]
+    },
+    {
+      "name": "Шифрование 10 МБ + разделение 2 из 3 + запечатывание",
+      "medianMs": 29,
+      "runsMs": [
+        34,
+        30,
+        31,
+        29,
+        30,
+        31,
+        25,
+        29,
+        27,
+        28
+      ]
+    }
+  ]
+}

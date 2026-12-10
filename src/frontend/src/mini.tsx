@@ -1,0 +1,139 @@
+import {
+  init,
+  retrieveLaunchParams,
+  retrieveRawInitData,
+  secureStorage,
+  miniApp,
+  viewport,
+} from "@tma.js/sdk-react";
+import { sdkTelegramApp } from "./telegram-sdk";
+import type { TelegramApp } from "./telegram";
+import { AppRoot, Button } from "@telegram-apps/telegram-ui";
+import "@telegram-apps/telegram-ui/dist/styles.css";
+import { tr } from "./i18n";
+import { useTranslation } from "react-i18next";
+import { LanguagePicker } from "./components/LanguagePicker";
+import React, { useState } from "react";
+import { createRoot } from "react-dom/client";
+import { Leaf, ShieldCheck, Smartphone, LockKeyhole } from "lucide-react";
+import { probe, supported } from "./telegram";
+import "./styles.css";
+import "./mini.css";
+let app: TelegramApp | undefined;
+let sdkReady = false;
+try {
+  const launch = retrieveLaunchParams();
+  init({ acceptCustomStyles: false });
+  app = sdkTelegramApp(
+    launch.tgWebAppPlatform,
+    launch.tgWebAppVersion,
+    retrieveRawInitData() ?? "",
+    secureStorage.setItem.isAvailable() &&
+      secureStorage.getItem.isAvailable() &&
+      secureStorage.deleteItem.isAvailable()
+      ? secureStorage
+      : undefined,
+  );
+  if (miniApp.ready.isAvailable()) miniApp.ready();
+  if (viewport.expand.isAvailable()) viewport.expand();
+  sdkReady = true;
+} catch {
+  /* Browser preview has no Telegram launch parameters. */
+}
+app?.ready();
+app?.expand();
+function Mini() {
+  useTranslation();
+  const [status, setStatus] = useState("Проверка ещё не запускалась.");
+  const [busy, setBusy] = useState(false);
+  async function check() {
+    if (!app || busy) return;
+    setBusy(true);
+    setStatus("Проверяем запись, чтение и удаление…");
+    try {
+      await probe(app, crypto.randomUUID());
+      setStatus(
+        "Запись, чтение и удаление прошли. Это проверка API на устройстве, а не аудит защиты ключей.",
+      );
+    } catch (e) {
+      setStatus(e instanceof Error ? e.message : tr("Проверка не завершена."));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <main className="mini-shell">
+      <header className="mini-brand">
+        <LanguagePicker />
+        <Leaf />
+        <strong>MURA</strong>
+        <span>{tr("Для близких")}</span>
+      </header>
+      <section className="mini-hero">
+        <span>Telegram Mini App</span>
+        <h1>{tr("Капсулы для близких")}</h1>
+        <p>
+          {tr(
+            "Приглашения, подтверждения события и капсулы, которые вам передали.",
+          )}
+        </p>
+        <ShieldCheck size={48} strokeWidth={1.2} />
+      </section>
+      <section className="mini-card">
+        <LockKeyhole />
+        <h2>{tr("Подключение аккаунта")}</h2>
+        <p>
+          {sdkReady && app?.initData
+            ? tr(
+                "Вход из Telegram обнаружен. Серверная проверка аккаунта ещё не подключена.",
+              )
+            : tr(
+                "Откройте приложение через бота Telegram. В браузере доступен предварительный просмотр.",
+              )}
+        </p>
+        <p>
+          {tr(
+            "Приглашения, подтверждения события и получение капсул появятся после подключения сервера.",
+          )}
+        </p>
+      </section>
+      <section className="mini-card">
+        <Smartphone />
+        <h2>{tr("Хранилище на телефоне")}</h2>
+        <p>
+          {supported(app)
+            ? tr("Можно проверить работу с безвредным тестовым маркером.")
+            : tr(
+                "Для проверки нужен Telegram для Android или iOS с поддержкой SecureStorage.",
+              )}
+        </p>
+        <Button
+          size="l"
+          stretched
+          disabled={!sdkReady || !supported(app) || busy}
+          onClick={check}
+        >
+          {busy ? tr("Проверяем…") : tr("Проверить хранилище")}
+        </Button>
+        <p role="status" aria-live="polite">
+          {tr(status)}
+        </p>
+      </section>
+      <footer>
+        {tr("Прототип. Реальные данные и ключи не используются")}
+        <br />
+        <a href="/">{tr("Кабинет владельца")}</a>
+      </footer>
+    </main>
+  );
+}
+createRoot(document.getElementById("root")!).render(
+  <React.StrictMode>
+    <AppRoot
+      appearance="light"
+      platform={app?.platform === "ios" ? "ios" : "base"}
+    >
+      <Mini />
+    </AppRoot>
+  </React.StrictMode>,
+);
