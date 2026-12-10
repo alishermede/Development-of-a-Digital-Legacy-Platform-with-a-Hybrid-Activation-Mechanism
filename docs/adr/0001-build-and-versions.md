@@ -36,7 +36,7 @@ On 10.12.2026, with the contract v0.3.1 from PR #40:
 - Testcontainers 2.0.5 starts `postgres:18-alpine` (server 18.7) on Docker Desktop 29.2.1 (API 1.53) on Windows; Flyway 12.11.0 connects to it.
 - The local JDK is 25; `release=21` keeps the code on the Java 21 API. GitHub Actions with Temurin 21 is the reference build.
 
-Not checked yet: the same build in GitHub Actions (DIP-36, step 8).
+Not checked yet: the same build in GitHub Actions (workflow `backend.yml`, Temurin 21); it runs on the first pull request.
 
 ## Consequences
 
