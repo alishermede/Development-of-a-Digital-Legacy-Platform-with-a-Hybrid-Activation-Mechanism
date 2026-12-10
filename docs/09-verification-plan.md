@@ -190,3 +190,19 @@ No names, phone numbers or other personal data are committed.
 ### 9.5.8 Limits of the test
 
 The prototype has no real encryption, no real Telegram and no real SMS, so it measures understanding and flow and cannot measure the delay of key derivation or the behavior of Telegram SecureStorage on different phones (CON-03). Eight participants cannot confirm the SUS target statistically. The Kazakh interface is not covered in this round; it is tested after the Kazakh texts are reviewed by a native speaker (NFR-L10N-05). A moderated session gives the observer's hints some influence on the time results, which is why hints are recorded and reported separately.
+
+## 9.7 Proposed H1 and additional metrics (2 December 2026)
+
+H1, pending supervisor approval: at n=3/k=2, default interval 30 days and waiting 7 days, the hybrid reduces living-owner false releases against the same-schedule timer control; the upper 95% Wilson bound on deceased-owner non-receipt must be <=10%. The exploratory model uses a 180-day approximation; it does not implement a legal six-calendar-month deadline. Report paired absolute risk reduction with a 95% CI against both timer-only and timer-plus-the-same-wait controls, so the benefit of waiting is not attributed entirely to trustees. The primary timer-only effect is paired absolute risk reduction with a 95% CI; its lower bound must be >0, alongside the non-receipt bound. McNemar is supplementary, not the acceptance rule. A waiting-only control are described in [sources-and-h1.md](verification/dip32/sources-and-h1.md). The proposed primary scenario is absence median 10 days, q=0, rho=0, availability=.9, mistake probability=.04, response model=tail5, n=3/k=2/interval=30/waiting=7/horizon=180. This choice is recorded after exploratory results and before supervisor approval; it is not pre-registration. Other cells are sensitivity analyses. H1 is not approved or confirmed by adding this section.
+
+| ID | Definition | Status |
+|---|---|---|
+| M13 | Deceased-owner non-receipt by declared horizon; upper 95% Wilson bound <=10% in proposed H1 | Proposed; exploratory results in verification/dip32/h1-summary.md |
+| M14 | State-machine properties S1-S4 and deliberately broken variants in TLA+/TLC | Planned, DIP-30; results owned by Alisher |
+| M15 | Usability SUS and task outcomes for eight consenting participants (section 9.5) | Planned; actual sessions not run |
+
+M10 remains 10 MB encryption/sharing performance. M11 remains Argon2id performance with recorded device parameters, including iPhone. A model is not a substitute for these measurements.
+
+## 9.8 Formal activation properties (DIP-30; specification pending)
+
+S1-S4 are reserved for the four formal safety/progress properties to be defined by Alisher in the TLA+ specification. The intended quorum-and-wait guard belongs to this work, not to a Monte Carlo p-value. No TLC result or completed formal proof is claimed. P1-P3 denote interview respondent profiles elsewhere; they are not formal property identifiers. The legacy mapping and exact S1-S4 definitions must be recorded in DIP-30 before model checking.
