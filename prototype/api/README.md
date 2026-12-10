@@ -41,7 +41,8 @@ The server receives only ciphertext, sealed shares, public keys, signatures and 
 | Check-in page | `GET /checkins/{token}`; `POST /checkins/{token}/answer` | FR-ACT-16, FR-NOT-02, FR-NOT-03 |
 | Mini App | `GET /mini/me`; `GET /mini/invitations/{token}`; `POST …/accept`, `…/decline`; `POST /mini/owners/{id}/decline-role`; `GET/POST /mini/key-check`; `POST /mini/key/lost`; `PUT /mini/key`; `GET/POST/DELETE /mini/confirmations/{ownerId}`; `GET /mini/capsules`, `/mini/capsules/{id}`, `/mini/capsules/{id}/content` | FR-INV-04, 05, 08, FR-TRU-01…09, FR-CRY-03a, 06, 07, 10, 15, 16, FR-ACT-08, 12 |
 | Telegram | `POST /telegram/webhook` | FR-INV-04, FR-INV-05 |
-| System | `GET /health`; demo only: `GET/PUT /dev/clock`, `POST /dev/clock/advance` | — |
+| System | `GET /health` | — |
+| Dev (demo profile only) | `GET/PUT /dev/clock`, `POST /dev/clock/advance` | — |
 
 ## Changes in v0.3.1 (review of 10.12.2026)
 
@@ -55,7 +56,7 @@ The server receives only ciphertext, sealed shares, public keys, signatures and 
 | 6 | Demo clock mixed with security time | Two clocks (see Conventions); `issuedAt` and `auth_date` against the real clock |
 | 7 | No path for a lost Mini App key | `POST /mini/key/lost` and `PUT /mini/key`; key status `LOST`; new key starts `UNVERIFIED` for every owner; re-split required; no silent replacement |
 | 8 | File format not defined | One encrypted content container per capsule (text and files), at most 50,000,000 bytes of plaintext |
-| 12 | Demo endpoints public | `/dev/clock` only on localhost, not in the tunnel; deterministic processing of due events; only positive durations |
+| 12 | Demo endpoints public | `/dev/clock` only on localhost, not in the tunnel; own tag `dev`, so the server maps these endpoints only in the demo profile; deterministic processing of due events; only positive durations |
 | 15 | CSRF, contacts, readiness, recipients' keys, IDs | CSRF rules above; contact counts only if `contact.user_id` = sender; role, k and recipient changes invalidate readiness and are refused during an activation; recipients' keys must be `VERIFIED` before arm; `readinessIssues` in the state |
 
 ## Changes from the draft (v0.1)

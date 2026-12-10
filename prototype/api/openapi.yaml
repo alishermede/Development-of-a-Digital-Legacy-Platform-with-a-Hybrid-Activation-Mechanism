@@ -74,7 +74,9 @@ tags:
   - name: telegram
     description: Telegram bot updates
   - name: system
-    description: Health and demo-only endpoints
+    description: Health check
+  - name: dev
+    description: Demo profile only, localhost only. Business clock control
 
 security:
   - ownerSession: []
@@ -957,7 +959,7 @@ paths:
   /dev/clock:
     get:
       operationId: getDemoClock
-      tags: [system]
+      tags: [dev]
       summary: Demo profile only. Current business time and speed
       description: Localhost only; never routed through the public tunnel.
       security:
@@ -966,7 +968,7 @@ paths:
         '200': { description: Clock, content: { application/json: { schema: { $ref: '#/components/schemas/DemoClock' } } } }
     put:
       operationId: setDemoClockSpeed
-      tags: [system]
+      tags: [dev]
       summary: Demo profile only. Set the business clock speed; default 1 day = 10 seconds (speed 8640)
       description: Localhost only; never routed through the public tunnel. The real clock is not affected.
       security:
@@ -982,7 +984,7 @@ paths:
   /dev/clock/advance:
     post:
       operationId: advanceDemoClock
-      tags: [system]
+      tags: [dev]
       summary: Demo profile only. Move the business clock forward and process due events
       description: |
         Localhost only; never routed through the public tunnel. Accepts only strictly positive durations. Due events
