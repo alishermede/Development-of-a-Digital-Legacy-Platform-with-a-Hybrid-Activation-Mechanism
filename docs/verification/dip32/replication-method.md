@@ -4,7 +4,7 @@ Updated 2 December 2026. Model version 0.3.0. The proposed H1 awaits supervisor 
 
 ## Reproduce
 
-From repository root, Node.js 24; no packages/network needed:
+From repository root, Node.js 22+; no packages/network needed:
 
 ```sh
 node --test tests/simulation/dip32/model.test.cjs

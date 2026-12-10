@@ -12,7 +12,7 @@ The old `pre-defense-model.cjs` and its historical report remain intact. This ex
 
 ## Reproduce
 
-From the repository root, with Node.js 24 (no packages or network required):
+From the repository root, with Node.js 22+ (no packages or network required):
 
 ```sh
 node --test tests/simulation/dip32/model.test.cjs

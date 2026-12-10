@@ -1,25 +1,25 @@
 # Proposed H1: exploratory results
 
-H1 is awaiting approval. These are synthetic exploratory checks, not confirmation of a pre-registered hypothesis or evidence of backend security. 100,000 worlds, default n=3/k=2/interval=30/waiting=7; horizon 180 days.
+H1 is awaiting approval. These are synthetic exploratory checks, not confirmation of a pre-registered hypothesis or evidence of backend security. 100,000 worlds, default n=3/k=2/interval=30/waiting=7; horizon 180 days. Primary scenario proposed after inspection of exploratory results: absence median 10 days, q=0, rho=0, availability=.9, mistake probability=.04, response model=tail5. Supervisor approval remains pending.
 
-| Absence median (assumed days) | q (assumed) | rho | Timer false | Timer + wait false | Hybrid false | Non-receipt [Wilson 95%] | McNemar log(p), two-sided |
-|---|---|---|---|---|---|---|---|
-| 5 | 0 | 0 | 15.02% | 5.77% | 0.02% | 2.87% [2.77%, 2.97%] | -10396.5 |
-| 5 | 0.04 | 0 | 15.02% | 5.77% | 0.08% | 5.07% [4.93%, 5.20%] | -10351.5 |
-| 5 | 0.04 | 0.5 | 15.02% | 5.77% | 0.18% | 6.00% [5.85%, 6.15%] | -10284.2 |
-| 5 | 0.45 | 0 | 15.02% | 5.77% | 2.57% | 50.90% [50.59%, 51.20%] | -8628.3 |
-| 5 | 0.45 | 0.5 | 15.02% | 5.77% | 2.64% | 48.98% [48.67%, 49.29%] | -8581.2 |
-| 10 | 0 | 0 | 33.71% | 19.23% | 0.07% | 2.87% [2.77%, 2.97%] | -23318.2 |
-| 10 | 0.04 | 0 | 33.71% | 19.23% | 0.29% | 5.07% [4.93%, 5.20%] | -23167.8 |
-| 10 | 0.04 | 0.5 | 33.71% | 19.23% | 0.59% | 6.00% [5.85%, 6.15%] | -22959.1 |
-| 10 | 0.45 | 0 | 33.71% | 19.23% | 8.78% | 50.90% [50.59%, 51.20%] | -17278.1 |
-| 10 | 0.45 | 0.5 | 33.71% | 19.23% | 8.80% | 48.98% [48.67%, 49.29%] | -17264.9 |
-| 20 | 0 | 0 | 58.45% | 43.53% | 0.16% | 2.87% [2.77%, 2.97%] | -40403.5 |
-| 20 | 0.04 | 0 | 58.45% | 43.53% | 0.66% | 5.07% [4.93%, 5.20%] | -40058.4 |
-| 20 | 0.04 | 0.5 | 58.45% | 43.53% | 1.35% | 6.00% [5.85%, 6.15%] | -39575.2 |
-| 20 | 0.45 | 0 | 58.45% | 43.53% | 19.82% | 50.90% [50.59%, 51.20%] | -26776.3 |
-| 20 | 0.45 | 0.5 | 58.45% | 43.53% | 19.88% | 48.98% [48.67%, 49.29%] | -26731.9 |
+| Absence median (assumed days) | q (assumed) | rho | Timer false | Timer + wait false | Hybrid false | Absolute reduction [95% CI], percentage points | Non-receipt [Wilson 95%] | Primary |
+|---|---|---|---|---|---|---|---|---|
+| 5 | 0 | 0 | 15.02% | 5.77% | 0.02% | 15.00 [14.78, 15.22] | 2.87% [2.77%, 2.97%] | sensitivity |
+| 5 | 0.04 | 0 | 15.02% | 5.77% | 0.08% | 14.94 [14.72, 15.16] | 5.07% [4.93%, 5.20%] | sensitivity |
+| 5 | 0.04 | 0.5 | 15.02% | 5.77% | 0.18% | 14.84 [14.62, 15.06] | 6.00% [5.85%, 6.15%] | sensitivity |
+| 5 | 0.45 | 0 | 15.02% | 5.77% | 2.57% | 12.45 [12.25, 12.66] | 50.90% [50.59%, 51.20%] | sensitivity |
+| 5 | 0.45 | 0.5 | 15.02% | 5.77% | 2.64% | 12.38 [12.18, 12.59] | 48.98% [48.67%, 49.29%] | sensitivity |
+| 10 | 0 | 0 | 33.71% | 19.23% | 0.07% | 33.64 [33.35, 33.94] | 2.87% [2.77%, 2.97%] | proposed primary |
+| 10 | 0.04 | 0 | 33.71% | 19.23% | 0.29% | 33.42 [33.13, 33.72] | 5.07% [4.93%, 5.20%] | sensitivity |
+| 10 | 0.04 | 0.5 | 33.71% | 19.23% | 0.59% | 33.12 [32.83, 33.42] | 6.00% [5.85%, 6.15%] | sensitivity |
+| 10 | 0.45 | 0 | 33.71% | 19.23% | 8.78% | 24.93 [24.66, 25.20] | 50.90% [50.59%, 51.20%] | sensitivity |
+| 10 | 0.45 | 0.5 | 33.71% | 19.23% | 8.80% | 24.91 [24.64, 25.18] | 48.98% [48.67%, 49.29%] | sensitivity |
+| 20 | 0 | 0 | 58.45% | 43.53% | 0.16% | 58.29 [57.99, 58.60] | 2.87% [2.77%, 2.97%] | sensitivity |
+| 20 | 0.04 | 0 | 58.45% | 43.53% | 0.66% | 57.79 [57.49, 58.10] | 5.07% [4.93%, 5.20%] | sensitivity |
+| 20 | 0.04 | 0.5 | 58.45% | 43.53% | 1.35% | 57.10 [56.79, 57.40] | 6.00% [5.85%, 6.15%] | sensitivity |
+| 20 | 0.45 | 0 | 58.45% | 43.53% | 19.82% | 38.63 [38.33, 38.93] | 50.90% [50.59%, 51.20%] | sensitivity |
+| 20 | 0.45 | 0.5 | 58.45% | 43.53% | 19.88% | 38.57 [38.27, 38.87] | 48.98% [48.67%, 49.29%] | sensitivity |
 
-A p-value displayed numerically as 0 in JSON denotes floating-point underflow: logP is retained. Risk ratios and paired asymptotic intervals are in JSON; null means a zero event count prevents this approximation. The two-sided test is exploratory across sensitivity cells; no multiplicity-adjusted claim is made.
+The main false-release endpoint is the paired absolute reduction with its 95% interval. Under the structural subset relation, baseline-only discordance is Bernoulli, so a Wilson interval is used for its probability. Paired risk ratios and McNemar are supplementary in JSON; McNemar is not an acceptance criterion. A p-value displayed numerically as 0 denotes floating-point underflow: logP is retained. Risk ratios and paired asymptotic intervals are in JSON; null means a zero event count prevents this approximation. The two-sided test is exploratory across sensitivity cells; no multiplicity-adjusted claim is made.
 
 The hybrid subset relationship follows from its extra gates. A small p-value therefore does not establish real security. The waiting-only control isolates some benefit due to delay. Neither control estimates Google or other commercial services. The non-receipt endpoint can fail the 10% criterion in adverse scenarios; no universal H1 acceptance is claimed. See sources-and-h1.md.
