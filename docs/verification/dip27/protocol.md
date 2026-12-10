@@ -21,7 +21,7 @@ No credentials or real recipients are configured by this harness. It reads an al
 
 See tests/notifications/example.fixture.json for the exact input shape. Top-level: evidence (`fixture` or `live`), observedUntil, messages. Each message has id, recipientAlias, channel, startedAt, deadlineAt and attempts. Each attempt has number, sentAt, optional acceptedAt, optional deliveredAt (SMS only), and costKzt (number or null). All times must be ISO 8601 with explicit UTC/time-zone offset. Input must contain one row per logical message, including all failures. SMS deliveredAt requires prior acceptedAt. Acceptance and delivery are distinct.
 
-From repository root, Node.js 24, no dependencies:
+From repository root, Node.js 22+, no dependencies:
 
 ```sh
 node --test tests/notifications/analyse.test.cjs
