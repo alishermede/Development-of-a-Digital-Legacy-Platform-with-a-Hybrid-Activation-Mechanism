@@ -1,4 +1,4 @@
-import {policyReady,releaseDelayErrors} from "./domain";
+import { policyReady, releaseDelayErrors } from "./domain";
 import { describe, expect, it } from "vitest";
 import {
   cancelRelease,
@@ -27,7 +27,13 @@ describe("configuration gates", () => {
   it("accepts boundary values with enough trustees", () =>
     expect(
       policyErrors(
-        { ...initialPolicy, interval: 180, waiting: 60, threshold: 5, trustedCount: 5 },
+        {
+          ...initialPolicy,
+          interval: 180,
+          waiting: 60,
+          threshold: 5,
+          trustedCount: 5,
+        },
         5,
       ),
     ).toEqual([]));
@@ -45,7 +51,24 @@ describe("owner cancellation UI model", () => {
     expect(() => cancelRelease(seedCapsules[0])).toThrow());
 });
 
-it('supports one trustee and the 30-day default',()=>{expect(policyErrors({...initialPolicy,trustedCount:1,threshold:1},1)).toEqual([]);expect(policyErrors({...initialPolicy,trustedCount:1,threshold:0},1)).not.toEqual([]);expect(initialPolicy.interval).toBe(30)});
+it("supports one trustee and the 30-day default", () => {
+  expect(
+    policyErrors({ ...initialPolicy, trustedCount: 1, threshold: 1 }, 1),
+  ).toEqual([]);
+  expect(
+    policyErrors({ ...initialPolicy, trustedCount: 1, threshold: 0 }, 1),
+  ).not.toEqual([]);
+  expect(initialPolicy.interval).toBe(30);
+});
 
-it("allows pending invitations in settings but does not arm",()=>{const p={...initialPolicy,threshold:3};expect(policyErrors(p,2)).toEqual([]);expect(policyReady(p,2)).toBe(false);expect(policyReady(p,3)).toBe(true)});
-it("bounds capsule delay independently from account policy",()=>{expect(releaseDelayErrors(365)).toEqual([]);expect(releaseDelayErrors(-1)).not.toEqual([]);expect(releaseDelayErrors(366)).not.toEqual([])});
+it("allows pending invitations in settings but does not arm", () => {
+  const p = { ...initialPolicy, threshold: 3 };
+  expect(policyErrors(p, 2)).toEqual([]);
+  expect(policyReady(p, 2)).toBe(false);
+  expect(policyReady(p, 3)).toBe(true);
+});
+it("bounds capsule delay independently from account policy", () => {
+  expect(releaseDelayErrors(365)).toEqual([]);
+  expect(releaseDelayErrors(-1)).not.toEqual([]);
+  expect(releaseDelayErrors(366)).not.toEqual([]);
+});

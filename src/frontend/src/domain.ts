@@ -30,7 +30,12 @@ export const initialPolicy: Policy = {
 };
 export function policyErrors(p: Policy, accepted: number): string[] {
   const errors: string[] = [];
-  if (!Number.isInteger(p.trustedCount) || p.trustedCount < 1 || p.trustedCount > 5) errors.push("Выберите от 1 до 5 доверенных лиц.");
+  if (
+    !Number.isInteger(p.trustedCount) ||
+    p.trustedCount < 1 ||
+    p.trustedCount > 5
+  )
+    errors.push("Выберите от 1 до 5 доверенных лиц.");
   if (!Number.isInteger(p.interval) || p.interval < 1 || p.interval > 180)
     errors.push("Интервал проверки: от 1 до 180 дней.");
   if (!Number.isInteger(p.waiting) || p.waiting < 1 || p.waiting > 60)
@@ -41,9 +46,7 @@ export function policyErrors(p: Policy, accepted: number): string[] {
     p.threshold > 5 ||
     p.threshold > p.trustedCount
   )
-    errors.push(
-      "Нужен порог от 1 до числа выбранных доверенных лиц.",
-    );
+    errors.push("Нужен порог от 1 до числа выбранных доверенных лиц.");
   if (!p.telegram && !p.sms)
     errors.push("Выберите хотя бы один канал проверки.");
   return errors;
@@ -95,6 +98,12 @@ export const seedCapsules: Capsule[] = [
   },
 ];
 
-export function releaseDelayErrors(days: number): string[] { return Number.isInteger(days) && days >= 0 && days <= 365 ? [] : ["Задержка раскрытия: от 0 до 365 дней."]; }
+export function releaseDelayErrors(days: number): string[] {
+  return Number.isInteger(days) && days >= 0 && days <= 365
+    ? []
+    : ["Задержка раскрытия: от 0 до 365 дней."];
+}
 
-export function policyReady(p: Policy, accepted: number): boolean { return policyErrors(p, accepted).length === 0 && accepted >= p.threshold; }
+export function policyReady(p: Policy, accepted: number): boolean {
+  return policyErrors(p, accepted).length === 0 && accepted >= p.threshold;
+}
