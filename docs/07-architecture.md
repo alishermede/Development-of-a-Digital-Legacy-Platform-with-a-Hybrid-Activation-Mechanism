@@ -96,7 +96,7 @@ The diagrams show what each actor can do in the platform. The actors are the sam
 
 Source: [`diagrams/src/03-components.puml`](../diagrams/src/03-components.puml) (C4 model, levels 2–3)
 
-The backend is a **modular monolith** on Spring Boot 4.1 (section 5.1): one deployable application with modules separated by interfaces. For a team of two this keeps one deployment, one database transaction for a state change and its timer (section 5.4b), and still allows a module to be extracted later. The frontend is one React code base with two entry points: the owner web application and the Telegram Mini App (section 5.6).
+The backend is a **modular monolith** on Spring Boot 4.2 (section 5.1): one deployable application with modules separated by interfaces. For a team of two this keeps one deployment, one database transaction for a state change and its timer (section 5.4b), and still allows a module to be extracted later. The frontend is one React code base with two entry points: the owner web application and the Telegram Mini App (section 5.6).
 
 | Zone | Component | Responsibility | Main requirements |
 |---|---|---|---|

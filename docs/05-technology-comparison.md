@@ -19,11 +19,11 @@ Each key decision compares 2–3 alternatives against criteria derived from the 
 | Team experience | — | 4 | 4 | 3 |
 | **Total** | | **27** | 24 | 19 |
 
-**Decision:** Java 21 with Spring Boot 4.1.
+**Decision:** Java 21 with Spring Boot 4.2.
 
 **Rationale:** under the zero-knowledge architecture (NFR-SEC-01) all encryption happens in the browser, so the server language does not need cryptographic libraries. The server's main job is to run the activation state machine reliably. Its correctness depends on transactions, persistent timers and security, which are the strengths of Spring (Spring Data JPA, Spring Security, Quartz). The difference in languages between frontend and backend is covered by generating a TypeScript client from the OpenAPI specification.
 
-**Version:** Spring Boot 3.5 reached the end of open-source support on 30 June 2026, so the project starts on Spring Boot 4.1, the current stable line recommended for new projects. Spring Boot 4 requires Java 17 or later; Java 21 (LTS) is used.
+**Version:** Spring Boot 3.5 reached the end of open-source support on 30 June 2026. The project uses Spring Boot 4.2, released in November 2026: its open-source support lasts until 31 December 2027, while support of 4.1 ends on 31 July 2027 [22]. Spring Boot 4 requires Java 17 or later; Java 21 (LTS) is used. All versions are fixed in ADR 0001 (`docs/adr/`).
 
 ## 5.2 Data storage
 
@@ -162,7 +162,7 @@ Trusted persons and recipients have no account, so their private key cannot be p
 
 | Decision | Choice |
 |---|---|
-| Server platform | Java 21 + Spring Boot 4.1 |
+| Server platform | Java 21 + Spring Boot 4.2 |
 | Data storage | PostgreSQL (Spring Data JPA), encrypted files in `bytea` behind a `FileStorage` interface |
 | Capsule encryption | WebCrypto API (AES-256-GCM), in the browser |
 | Key derivation | libsodium.js `libsodium-wrappers-sumo` (Argon2id), in the browser |
@@ -253,11 +253,11 @@ Telegram has no cost for the bot. A bot can send about 30 messages per second to
 | Dependency risk | NFR-SEC-02 | 3 (community library) | 5 (no extra dependency) | 4 |
 | **Total** | | **23** | 21 | 17 |
 
-**Decision:** the TelegramBots library with its Spring Boot webhook starter, behind a `TelegramGateway` interface.
+**Decision:** the TelegramBots library (Bot API types and the HTTP client) behind a `TelegramGateway` interface. The webhook is handled by the backend's own controller generated from the API contract, not by the library's webhook starter (ADR 0004).
 
 **Rationale:** the bot needs no secrets of its own: keys stay in the Mini App (section 5.3e), and the bot only sends messages and receives button presses. Running it inside the backend keeps timers, state changes and notifications in one transaction.
 
-**Limitations:** compatibility of the library with Spring Boot 4.1 is not checked yet and is the first task of the prototype. If it fails, the fallback is direct Bot API calls behind the same interface. A bot cannot write first (CON-01), so the first contact is always an SMS invitation.
+**Limitations:** version 10.4.0 was checked with Spring Boot 4.2 on 10.12.2026 (ADR 0004) and works, but its Spring Boot starters are built against Spring Boot 3.5. The webhook starter maps its own path outside the API contract and does not check the secret header, so it is not used. If a later release stops working, the fallback is direct Bot API calls behind the same interface. A bot cannot write first (CON-01), so the first contact is always an SMS invitation.
 
 ### 5.7.4 WhatsApp as an additional channel
 
@@ -307,3 +307,4 @@ One respondent named WhatsApp for check-ins (F-05), and trusted persons without 
 19. rubenlagus, TelegramBots Java library (accessed 22.10.2026). https://github.com/rubenlagus/TelegramBots
 20. Sent.dm, "Kazakhstan SMS pricing", secondary source (accessed 22.10.2026). https://sent.dm/en/resources/sms-pricing/kazakhstan-sms-pricing
 21. Twilio, "SMS pricing for Kazakhstan" (accessed 22.10.2026). https://www.twilio.com/en-us/sms/pricing/kz
+22. Spring, "Spring Boot support generations" (accessed 10.12.2026). https://api.spring.io/projects/spring-boot/generations
