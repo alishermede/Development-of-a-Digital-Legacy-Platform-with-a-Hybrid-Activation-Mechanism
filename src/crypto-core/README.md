@@ -38,9 +38,11 @@ Every person (owner, trusted person, recipient) has one Ed25519 key pair; the X2
 | Share package | `version (1) ‖ scheme (1: 0 copy, 1 Shamir) ‖ k (1) ‖ n (1) ‖ share` |
 | Recovery key | 32 random bytes, base32 in 13 groups of four characters |
 | Safety code (FR-CRY-11) | 12 digits from BLAKE2b-256 of the Ed25519 public key, in groups of four |
-| Confirmation signature (FR-CRY-16) | Ed25519 over `owner, trusted person, activation, time, digest of re-sealed shares` |
+| Capsule content | One container per capsule: `version (1) ‖ u32 manifest length ‖ manifest JSON (text, file names, types, sizes) ‖ file bytes`, encrypted as the field `content`; at most 50,000,000 bytes of plaintext (ciphertext is 29 bytes larger) |
+| Confirmation signature (FR-CRY-16) | Ed25519 over the canonical binary encoding `"dl/v2/confirmation" 0x00 ‖ str(owner) ‖ str(trusted person) ‖ str(activation) ‖ str(issuedAt) ‖ u32(count) ‖ for each item: str(capsule) ‖ u32(key version) ‖ str(recipient) ‖ bytes(sealed share)`; str/bytes are u32 big-endian length + data. At least one item, no duplicate (capsule, recipient). `issuedAt` uses the real clock |
+| Key check (FR-CRY-10) | Ed25519 over `"dl/v1/key-check" 0x00 ‖ challenge` (challenge ≥ 16 bytes) |
 
-HKDF labels: `dl/v1/owner-encryption-key`, `dl/v1/owner-authentication-key`, `dl/v1/recovery-wrapping-key`.
+HKDF labels: `dl/v1/owner-encryption-key`, `dl/v1/owner-authentication-key`, `dl/v1/recovery-wrapping-key`, `dl/v1/recovery-authentication-key` (proves the recovery key to the server; the server stores only a slow hash).
 
 ## Argon2id parameters
 
@@ -57,8 +59,9 @@ Parallelism is 1 (libsodium). The client refuses parameters below the minimum, w
 |---|---|---|
 | `src/aead.ts` | Versioned AES-256-GCM with context binding | FR-CRY-01, 13 |
 | `src/kdf.ts` | Argon2id, HKDF, owner keys, parameter minimum | FR-CRY-02, 12, 14 |
-| `src/account.ts` | Account key, recovery key, owner private key | FR-CRY-03, 09 |
-| `src/identity.ts` | Ed25519 identities, sealed boxes, signed confirmations, safety codes | FR-CRY-03a, 05, 06, 11, 16 |
+| `src/account.ts` | Account key, recovery key and recovery authentication key, owner private key | FR-CRY-03, 09 |
+| `src/bundle.ts` | Capsule content container (text and files), 50 MB limit | FR-CRY-01, NFR-CAP-01 |
+| `src/identity.ts` | Ed25519 identities, sealed boxes, signed confirmations (format v2), key-check signatures, safety codes | FR-CRY-03a, 05, 06, 10, 11, 16 |
 | `src/sharing.ts` | Split, share packages, reconstruction with key check and detection of invalid shares | FR-CRY-04, 07, 15 |
 | `src/capsule.ts` | Capsule encryption, owner copy of the key, split-and-seal, re-seal, opening on release | FR-CRY-01, 04…08, 15 |
 
@@ -69,7 +72,7 @@ Node.js 22 or later:
 ```sh
 cd src/crypto-core
 npm ci
-npm test            # 75 tests
+npm test            # 88 tests
 npm run typecheck
 npm run bench       # benchmark page at http://127.0.0.1:5173 (laptop only, see below)
 ```
@@ -78,10 +81,11 @@ npm run bench       # benchmark page at http://127.0.0.1:5173 (laptop only, see 
 
 | File | What it checks |
 |---|---|
-| `test/vectors.test.ts` | Known answers: HKDF (RFC 5869 test case 1), AES-256-GCM (GCM specification test cases 13 and 14), BLAKE2b (RFC 7693 appendix A), Ed25519 (RFC 8032 test 1), Argon2id (see note) |
+| `test/vectors.test.ts` | Known answers: HKDF (RFC 5869 test case 1), AES-256-GCM (GCM specification test cases 13 and 14), BLAKE2b (RFC 7693 appendix A), Ed25519 (RFC 8032 test 1), Argon2id (see note); project formats: confirmation v2 encoding and signature, key-check signature, recovery authentication key (computed independently in Python; the same inputs are used by the Java tests) |
 | `test/aead.test.ts` | Round trip, fresh IV, modified bits, moved or swapped ciphertexts, retired versions, non-extractable keys |
 | `test/kdf-account.test.ts` | Parameter minimum, determinism, NFKC normalisation, key separation, password change, recovery key |
-| `test/identity.test.ts` | Sealed boxes, signatures over every field, forged signature from another device, safety codes |
+| `test/identity.test.ts` | Sealed boxes; confirmation v2: every field and item metadata covered, swapped shares, unambiguous boundaries, empty or duplicate items; key check and domain separation; safety codes |
+| `test/bundle.test.ts` | Content container round trip, binding to the capsule, size limit, malformed input; recovery authentication key |
 | `test/sharing.test.ts` | M4: every (k, n) with 2 ≤ k ≤ n ≤ 5, k − 1 shares do not give the key, 1,000 random reconstructions for every (k, n); corrupted shares; k = 1 |
 | `test/flow.test.ts` | Owner → 2 of 3 trusted persons → recipient; canary string absent from everything the server stores (M5) |
 

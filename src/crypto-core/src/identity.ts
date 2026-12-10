@@ -50,43 +50,93 @@ export async function openSealed(identity: Identity, sealed: Uint8Array): Promis
   }
 }
 
-/** What a trusted person signs when confirming the event (FR-CRY-16). */
+/**
+ * One re-sealed share sent with a confirmation. Every field is covered by the
+ * signature, so the server cannot move a share to another capsule, recipient
+ * or key version without the signature failing.
+ */
+export interface ConfirmationItem {
+  capsuleId: string;
+  /** Key version of the capsule the share belongs to (see the API contract). */
+  keyVersion: number;
+  recipientId: string;
+  /** Share sealed to the recipient's public key. */
+  sealedShare: Uint8Array;
+}
+
+/** What a trusted person signs when confirming the event (FR-CRY-16), format version 2. */
 export interface Confirmation {
   ownerId: string;
+  /** The person's ID in the owner's list (not the Telegram user ID). */
   trustedPersonId: string;
   /** Identifies one activation episode, so a signature cannot be reused in a later one. */
   activationId: string;
-  /** ISO 8601 time of signing. */
+  /** ISO 8601 time of signing by the phone's real clock (never the accelerated demo clock). */
   issuedAt: string;
-  /** Hex BLAKE2b-256 digest of the re-sealed shares sent with the confirmation (see sharesDigest). */
-  sharesDigest: string;
+  /** At least one item; each (capsuleId, recipientId) pair at most once. */
+  items: ConfirmationItem[];
 }
 
-const CONFIRMATION_DOMAIN = "dl/v1/confirmation";
+export const CONFIRMATION_DOMAIN = "dl/v2/confirmation";
+const MAX_U32 = 0xffffffff;
 
-function confirmationMessage(c: Confirmation): Uint8Array {
-  const fields: (keyof Confirmation)[] = ["activationId", "issuedAt", "ownerId", "sharesDigest", "trustedPersonId"];
-  const canonical = JSON.stringify(fields.map((k) => [k, c[k]]));
-  return concat(utf8(CONFIRMATION_DOMAIN), new Uint8Array([0]), utf8(canonical));
+function u32(value: number): Uint8Array {
+  if (!Number.isInteger(value) || value < 0 || value > MAX_U32) throw new CryptoCoreError("Value out of uint32 range");
+  const out = new Uint8Array(4);
+  new DataView(out.buffer).setUint32(0, value);
+  return out;
 }
 
-/** Digest over the re-sealed shares, in the order they are sent, each length-prefixed. */
-export async function sharesDigest(sealedShares: Uint8Array[]): Promise<string> {
-  const s = await sodium();
-  const parts = sealedShares.flatMap((share) => {
-    const len = new Uint8Array(4);
-    new DataView(len.buffer).setUint32(0, share.length);
-    return [len, share];
-  });
-  return s.to_hex(s.crypto_generichash(32, concat(utf8("dl/v1/shares"), ...parts), null));
+function field(bytes: Uint8Array): Uint8Array {
+  return concat(u32(bytes.length), bytes);
+}
+
+function text(value: string): Uint8Array {
+  if (value.length === 0) throw new CryptoCoreError("Empty field in confirmation");
+  return field(utf8(value));
+}
+
+/**
+ * Canonical bytes that are signed (FR-CRY-16). Binary, not JSON, so that the
+ * Java backend reproduces it exactly:
+ *
+ *   "dl/v2/confirmation" 0x00
+ *   str(ownerId) str(trustedPersonId) str(activationId) str(issuedAt)
+ *   u32(item count)
+ *   for each item in the order sent: str(capsuleId) u32(keyVersion) str(recipientId) bytes(sealedShare)
+ *
+ * str = u32 length (big-endian) + UTF-8 bytes; bytes = u32 length + raw bytes.
+ */
+export function encodeConfirmation(c: Confirmation): Uint8Array {
+  if (c.items.length === 0) throw new CryptoCoreError("A confirmation must carry at least one re-sealed share");
+  const seen = new Set<string>();
+  const items: Uint8Array[] = [];
+  for (const item of c.items) {
+    const key = `${item.capsuleId}\u0000${item.recipientId}`;
+    if (seen.has(key)) throw new CryptoCoreError("Duplicate capsule and recipient in confirmation");
+    seen.add(key);
+    if (item.keyVersion < 1) throw new CryptoCoreError("Key version must be at least 1");
+    if (item.sealedShare.length === 0) throw new CryptoCoreError("Empty sealed share");
+    items.push(text(item.capsuleId), u32(item.keyVersion), text(item.recipientId), field(item.sealedShare));
+  }
+  return concat(
+    utf8(CONFIRMATION_DOMAIN),
+    new Uint8Array([0]),
+    text(c.ownerId),
+    text(c.trustedPersonId),
+    text(c.activationId),
+    text(c.issuedAt),
+    u32(c.items.length),
+    ...items,
+  );
 }
 
 export async function signConfirmation(identity: Identity, confirmation: Confirmation): Promise<Uint8Array> {
   const s = await sodium();
-  return s.crypto_sign_detached(confirmationMessage(confirmation), identity.secretKey);
+  return s.crypto_sign_detached(encodeConfirmation(confirmation), identity.secretKey);
 }
 
-/** Used by the server (same algorithm in Java) and in tests; a confirmation without a valid signature is not counted. */
+/** Used by the server (same encoding in Java) and in tests; a confirmation without a valid signature is not counted. */
 export async function verifyConfirmation(
   publicKey: Uint8Array,
   confirmation: Confirmation,
@@ -94,7 +144,29 @@ export async function verifyConfirmation(
 ): Promise<boolean> {
   const s = await sodium();
   try {
-    return s.crypto_sign_verify_detached(signature, confirmationMessage(confirmation), publicKey);
+    return s.crypto_sign_verify_detached(signature, encodeConfirmation(confirmation), publicKey);
+  } catch {
+    return false;
+  }
+}
+
+const KEY_CHECK_DOMAIN = "dl/v1/key-check";
+
+function keyCheckMessage(challenge: Uint8Array): Uint8Array {
+  if (challenge.length < 16) throw new CryptoCoreError("Challenge is too short");
+  return concat(utf8(KEY_CHECK_DOMAIN), new Uint8Array([0]), challenge);
+}
+
+/** Proves that the key is still on the device by signing a server challenge (FR-CRY-10). */
+export async function signKeyCheck(identity: Identity, challenge: Uint8Array): Promise<Uint8Array> {
+  const s = await sodium();
+  return s.crypto_sign_detached(keyCheckMessage(challenge), identity.secretKey);
+}
+
+export async function verifyKeyCheck(publicKey: Uint8Array, challenge: Uint8Array, signature: Uint8Array) {
+  const s = await sodium();
+  try {
+    return s.crypto_sign_verify_detached(signature, keyCheckMessage(challenge), publicKey);
   } catch {
     return false;
   }

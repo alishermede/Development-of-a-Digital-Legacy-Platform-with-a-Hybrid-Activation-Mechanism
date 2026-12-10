@@ -15,6 +15,7 @@ import { hkdfSha256 } from "./kdf.js";
 export const ACCOUNT_KEY_BYTES = 32;
 export const RECOVERY_KEY_BYTES = 32;
 export const INFO_RECOVERY = "dl/v1/recovery-wrapping-key";
+export const INFO_RECOVERY_AUTH = "dl/v1/recovery-authentication-key";
 
 export function generateAccountKey(): Uint8Array {
   return randomBytes(ACCOUNT_KEY_BYTES);
@@ -60,6 +61,16 @@ async function recoveryWrappingKey(recoveryKey: Uint8Array): Promise<CryptoKey> 
   } finally {
     wipe(raw);
   }
+}
+
+/**
+ * Proves possession of the recovery key to the server during recovery (FR-CRY-09).
+ * Independent of the wrapping key, so the server cannot derive one from the other.
+ * The server stores only a slow hash of it.
+ */
+export async function deriveRecoveryAuthKey(recoveryKey: Uint8Array): Promise<Uint8Array> {
+  if (recoveryKey.length !== RECOVERY_KEY_BYTES) throw new Error("Recovery key must be 32 bytes");
+  return hkdfSha256(recoveryKey, new Uint8Array(0), utf8(INFO_RECOVERY_AUTH), 32);
 }
 
 export async function wrapAccountKeyWithRecovery(accountKey: Uint8Array, recoveryKey: Uint8Array, ownerId: string) {

@@ -3,6 +3,7 @@
  * (FR-CRY-01, FR-CRY-04…08, FR-CRY-15).
  */
 import { canDecrypt, decrypt, encrypt, importAesKey } from "./aead.js";
+import { decodeBundle, encodeBundle, type CapsuleBundle } from "./bundle.js";
 import { randomBytes } from "./encoding.js";
 import { openSealed, sealTo, type Identity } from "./identity.js";
 import { reconstructKey, splitKey, type Reconstruction } from "./sharing.js";
@@ -18,6 +19,15 @@ export async function encryptField(capsuleKey: Uint8Array, capsuleId: string, fi
 
 export async function decryptField(capsuleKey: Uint8Array, capsuleId: string, field: string, ciphertext: Uint8Array) {
   return decrypt(await importAesKey(capsuleKey), ciphertext, { purpose: "capsule", objectId: capsuleId, field });
+}
+
+/** Encrypts the whole capsule content (text and files) as one container, field "content". */
+export async function encryptContent(capsuleKey: Uint8Array, capsuleId: string, bundle: CapsuleBundle) {
+  return encryptField(capsuleKey, capsuleId, "content", encodeBundle(bundle));
+}
+
+export async function decryptContent(capsuleKey: Uint8Array, capsuleId: string, ciphertext: Uint8Array) {
+  return decodeBundle(await decryptField(capsuleKey, capsuleId, "content", ciphertext));
 }
 
 /** Keeps the capsule key available to the owner for editing and re-splitting (FR-CRY-08). */
