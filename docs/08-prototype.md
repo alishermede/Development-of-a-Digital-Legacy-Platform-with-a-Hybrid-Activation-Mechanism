@@ -143,15 +143,15 @@ Recipient, Mini App. Requirements: FR-NOT-06, FR-TRU-08, FR-TRU-09, FR-CRY-07, F
 
 ## 8.2 API examples
 
-For external systems and for the Mini App the interaction is described by a REST API contract (version 0.3, the working contract for implementation; the pre-defense draft was version 0.1):
+For external systems and for the Mini App the interaction is described by a REST API contract (version 0.3.1, the working contract for implementation; the pre-defense draft was version 0.1):
 
-- Specification: [`prototype/api/openapi.yaml`](../prototype/api/openapi.yaml) — OpenAPI 3.0.3, 40 paths and 51 operations with security schemes, error format and examples (validated with `openapi-spec-validator` and Redocly CLI; can be opened in Swagger Editor).
+- Specification: [`prototype/api/openapi.yaml`](../prototype/api/openapi.yaml) — OpenAPI 3.0.3, 42 paths and 53 operations with security schemes, error format and examples (validated with `openapi-spec-validator` and Redocly CLI; can be opened in Swagger Editor).
 - Explanation and example flow: [`prototype/api/README.md`](../prototype/api/README.md).
 
 | Client | Authentication | Main endpoints | Requirements |
 |---|---|---|---|
 | Owner web application | Session after login with the authentication key derived from the master password | `/auth/*`, `/capsules`, `/capsules/{id}/content`, `/capsules/{id}/shares`, `/persons`, `/activation/*` | FR-CRY-12, FR-OWN-01…13, FR-ACT-01…16 |
-| Telegram Mini App | Telegram init data, no account | `/mini/me`, `/mini/invitations/{token}/*`, `/mini/key-check`, `/mini/confirmations/{ownerId}`, `/mini/capsules/*` | FR-INV-01…08, FR-CRY-03a, FR-CRY-06, FR-CRY-07, FR-CRY-10, FR-CRY-16, FR-TRU-01…10 |
+| Telegram Mini App | Telegram init data, no account | `/mini/me`, `/mini/invitations/{token}/*`, `/mini/key-check`, `/mini/key`, `/mini/confirmations/{ownerId}`, `/mini/capsules/*` | FR-INV-01…08, FR-CRY-03a, FR-CRY-06, FR-CRY-07, FR-CRY-10, FR-CRY-16, FR-TRU-01…10 |
 | SMS check-in page | Single-use token in the link | `/checkins/{token}`, `/checkins/{token}/answer` | FR-ACT-16, FR-NOT-02, FR-NOT-03 |
 | Telegram bot | Long polling in development; webhook secret in deployment | `/telegram/webhook` | FR-INV-04, FR-INV-05 |
 

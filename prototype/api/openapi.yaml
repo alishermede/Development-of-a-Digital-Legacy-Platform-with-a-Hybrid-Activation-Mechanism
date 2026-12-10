@@ -1,36 +1,60 @@
 openapi: 3.0.3
 info:
   title: Digital Legacy Platform API
-  version: 0.3.0
+  version: 0.3.1
   description: |
     Contract between the owner web application, the Telegram Mini App and the backend (DIP-35).
-    Version 0.3 is the working contract for implementation: the backend (DIP-31) and both clients
+    Version 0.3.1 is the working contract for implementation: the backend (DIP-31) and both clients
     (DIP-33, DIP-45) are built against it, and changes go through a pull request that edits this file first.
 
     **What the server receives.** Only ciphertext, sealed shares, public keys, signatures and the
-    authentication key (NFR-SEC-01). Formats are defined in `src/crypto-core/README.md`.
+    authentication keys (NFR-SEC-01). Formats are defined in `src/crypto-core/README.md`.
 
     **Conventions.**
     - Base path `/api/v1`, JSON in UTF-8. Binary values are standard Base64 (RFC 4648, with padding), type `string`, format `byte`.
       Capsule content is sent as raw bytes (`application/octet-stream`).
+    - Base64 values in examples are short placeholders, not real keys or ciphertexts. Test fixtures come from the
+      crypto core vectors (`src/crypto-core/test/vectors.test.ts`), not from this file.
     - Identifiers are UUIDs. Times are ISO 8601 with offset; the server stores UTC.
     - Errors use `application/problem+json` (RFC 9457) with a machine-readable `code`.
     - Rate-limited endpoints (NFR-SEC-05) return `429` with `Retry-After`.
     - The server never logs request bodies of the endpoints in this file (NFR-SEC-07).
 
+    **Identifiers of people.** `personId` (`Person.id`) is the UUID of one link between an owner and one person.
+    The Telegram numeric user ID is never used as `personId`, never appears in signed data and is not returned
+    to owners. In the Mini App the server finds the person's links through the Telegram user ID from verified
+    `initData`, and takes `trustedPersonId` for a signed confirmation from that verified link.
+
     **Authentication.**
     - `ownerSession`: HttpOnly, Secure, SameSite=Strict cookie `DL_SESSION`, issued by `POST /auth/login`.
-      State-changing requests must also send the header `X-DL-CSRF` with the value from the `DL_CSRF` cookie.
+    - CSRF: login also sets the cookie `DL_CSRF` (32 random bytes, Base64url, Secure, SameSite=Strict, not HttpOnly).
+      The server keeps the SHA-256 of this value in the session, so the token is bound to one session and changes
+      with every login and password change. Every POST, PUT, PATCH and DELETE with `ownerSession` must send the
+      header `X-DL-CSRF` with the cookie value; otherwise `403` with code `CSRF`. Endpoints without a session
+      (`/auth/prelogin`, `/auth/register`, `/auth/login`, `/auth/confirm-email`, `/auth/recovery/*`) instead
+      require an `Origin` header equal to the application origin. The generated client adds the header in one
+      middleware.
     - `telegramInitData`: the raw `initData` string of the Mini App in the header `X-Telegram-Init-Data`.
       The server checks the HMAC-SHA-256 signature with constant-time comparison, rejects `auth_date` older
-      than 1 hour and never uses `initDataUnsafe` (NFR-SEC-09). The Telegram user ID from it identifies the person.
-    - Check-in links and invitations: single-use tokens of at least 128 bits in the path (FR-ACT-16, FR-INV-06).
+      than 1 hour by the real clock and never uses `initDataUnsafe` (NFR-SEC-09).
+    - Check-in links and invitations: single-use tokens of 256 bits in the path (FR-ACT-16, FR-INV-06).
       The server stores only SHA-256 of each token.
     - Telegram bot: long polling in development; webhook with the secret token header in deployment.
 
-    **Demo mode.** With the Spring profile `demo`, the server clock runs at 1 day = 10 seconds (speed 8640) and
-    every answer window (check-in, confirmation, cancellation) lasts at least 15 seconds of real time. The
-    `/dev/clock` endpoints change the speed or move the clock forward. They do not exist in other profiles.
+    **Two clocks.** The server uses two `java.time.Clock` instances.
+    - The *business clock* drives only the activation process: check-in schedule and stages, answer windows,
+      waiting period and capsule release delay. Times in `ActivationState`, `CheckInPage`, `AuditEvent` and
+      `RecipientCapsule.availableFrom` are business times.
+    - The *real clock* drives everything about security: `initData` `auth_date`, sessions and CSRF tokens,
+      invitation expiry, key-check challenges, `issuedAt` of confirmations, upload expiry and rate limits.
+      Clients compare their own time only with real-clock values.
+
+    **Demo mode.** With the Spring profile `demo`, the business clock runs at 1 day = 10 seconds (speed 8640) and
+    every answer window (check-in, confirmation, cancellation) lasts at least 15 seconds of real time. The real
+    clock is never accelerated. Because of the 15-second minimum the demo is a visual check only and is not used
+    to compare timings with the Monte Carlo model; that comparison uses `/dev/clock/advance`. The `/dev/clock`
+    endpoints exist only in the `demo` profile, are bound to localhost and are never exposed through the
+    public tunnel; the demo token is not part of any client bundle.
 servers:
   - url: /api/v1
     description: Same origin as the web application (local Docker Compose or the development tunnel)
@@ -58,6 +82,7 @@ security:
 paths:
   /health:
     get:
+      operationId: getHealth
       tags: [system]
       summary: Liveness check for the tunnel and Docker Compose
       security: []
@@ -66,10 +91,12 @@ paths:
           description: Server is running
           content:
             application/json:
-              example: { status: UP, version: "0.3.0", clock: { demo: false } }
+              schema: { $ref: '#/components/schemas/Health' }
+              example: { status: UP, version: "0.3.1", clock: { demo: false } }
 
   /auth/prelogin:
     post:
+      operationId: prelogin
       tags: [auth]
       summary: Get Argon2id parameters and salt for an email (FR-CRY-12, FR-CRY-14)
       description: |
@@ -82,11 +109,7 @@ paths:
         required: true
         content:
           application/json:
-            schema:
-              type: object
-              required: [email]
-              properties:
-                email: { type: string, format: email }
+            schema: { $ref: '#/components/schemas/EmailRequest' }
             example: { email: owner@example.kz }
       responses:
         '200':
@@ -99,12 +122,16 @@ paths:
 
   /auth/register:
     post:
+      operationId: register
       tags: [auth]
       summary: Register an owner (FR-OWN-01, FR-CRY-02, FR-CRY-03, FR-CRY-09, FR-CRY-12)
       description: |
-        The browser generates the salt, the account key, the Ed25519 key pair and the recovery key, derives the
-        encryption and authentication keys from the master password, and sends only the values below. The server
-        stores a slow hash of `authKey` and of `recoveryAuthKey` (FR-CRY-12) and sends an email confirmation link.
+        The browser generates `ownerId` (UUID v4), the salt, the account key, the Ed25519 key pair and the recovery
+        key, derives the encryption and authentication keys from the master password, and wraps the keys with
+        `ownerId` in the associated data (FR-CRY-13). Only the values below are sent. `ownerId` never changes.
+        The server checks that `ownerId` and the email are unused, stores a slow hash of `authKey` and of
+        `recoveryAuthKey` (FR-CRY-12) and sends an email confirmation link. On `409` the browser generates a new
+        `ownerId` and wraps the keys again.
       security: []
       requestBody:
         required: true
@@ -112,24 +139,26 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/RegisterRequest' }
             example:
+              ownerId: "3d6f0a51-7c2e-4b8a-9f13-5e7d2c4b1a90"
               email: owner@example.kz
               kdf: { algorithm: argon2id13, opsLimit: 3, memLimitBytes: 67108864, salt: "8f1cXq0yU2Fh3kLmN5pQ7w==" }
-              authKey: "Jr9mT0x…"
-              recoveryAuthKey: "Wq2pZ7c…"
-              publicKey: "Q2uXh1A…"
-              encryptedAccountKey: "AYbC1d…"
-              encryptedAccountKeyByRecoveryKey: "AX7kLp…"
-              encryptedPrivateKey: "AdnZ0a…"
+              authKey: "Jr9mT0xA"
+              recoveryAuthKey: "Wq2pZ7cA"
+              publicKey: "Q2uXh1AA"
+              encryptedAccountKey: "AYbC1dAA"
+              encryptedAccountKeyByRecoveryKey: "AX7kLpAA"
+              encryptedPrivateKey: "AdnZ0aAA"
               language: ru
               timeZone: Asia/Almaty
       responses:
         '201': { description: Account created; confirmation email sent }
-        '409': { $ref: '#/components/responses/Conflict' }
+        '409': { description: "Email or ownerId already used (code EMAIL_TAKEN or OWNER_ID_TAKEN)", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
         '422': { $ref: '#/components/responses/Invalid' }
         '429': { $ref: '#/components/responses/RateLimited' }
 
   /auth/confirm-email:
     post:
+      operationId: confirmEmail
       tags: [auth]
       summary: Confirm the email with the token from the confirmation link (FR-OWN-01)
       security: []
@@ -144,6 +173,7 @@ paths:
 
   /auth/login:
     post:
+      operationId: login
       tags: [auth]
       summary: Log in with the authentication key; the master password is never sent (FR-CRY-12, NFR-SEC-06)
       security: []
@@ -151,14 +181,8 @@ paths:
         required: true
         content:
           application/json:
-            schema:
-              type: object
-              required: [email, authKey]
-              properties:
-                email: { type: string, format: email }
-                authKey: { type: string, format: byte }
-                totp: { type: string, pattern: '^[0-9]{6}$', description: "Required when 2FA is enabled" }
-            example: { email: owner@example.kz, authKey: "Jr9mT0x…" }
+            schema: { $ref: '#/components/schemas/LoginRequest' }
+            example: { email: owner@example.kz, authKey: "Jr9mT0xA" }
       responses:
         '200':
           description: Session and CSRF cookies set; encrypted keys returned for decryption in the browser
@@ -173,6 +197,7 @@ paths:
 
   /auth/logout:
     post:
+      operationId: logout
       tags: [auth]
       summary: End the session
       responses:
@@ -180,8 +205,13 @@ paths:
 
   /auth/session:
     get:
+      operationId: getSession
       tags: [auth]
       summary: Current owner and encrypted keys, used after a page reload
+      description: |
+        Returns the same data as login, including the KDF parameters. After a reload the browser asks for the master
+        password again and unlocks the keys locally; decrypted keys are kept only in memory, never in localStorage
+        or sessionStorage.
       responses:
         '200':
           description: Session is valid
@@ -192,68 +222,59 @@ paths:
 
   /auth/password:
     put:
+      operationId: changePassword
       tags: [auth]
       summary: Change the master password; only the wrapped account key changes (FR-CRY-03)
       requestBody:
         required: true
         content:
           application/json:
-            schema:
-              type: object
-              required: [currentAuthKey, kdf, authKey, encryptedAccountKey]
-              properties:
-                currentAuthKey: { type: string, format: byte }
-                kdf: { $ref: '#/components/schemas/KdfParams' }
-                authKey: { type: string, format: byte }
-                encryptedAccountKey: { type: string, format: byte }
+            schema: { $ref: '#/components/schemas/PasswordChange' }
       responses:
-        '204': { description: Changed; other sessions are ended }
+        '204': { description: Changed; other sessions are ended and the CSRF token is replaced }
         '401': { $ref: '#/components/responses/Unauthorized' }
 
   /auth/recovery/start:
     post:
+      operationId: startRecovery
       tags: [auth]
-      summary: Get the account key encrypted with the recovery key (FR-CRY-09)
+      summary: Get the owner ID and the account key encrypted with the recovery key (FR-CRY-09)
       description: |
-        Returns a deterministic fake value for unknown emails. The recovery key has 256 bits of entropy, so the
-        encrypted value cannot be attacked offline.
+        Used in a clean browser where only the email and the recovery key are known. `ownerId` is returned because
+        the encrypted account key is bound to it (FR-CRY-13). For an unknown email the server returns a deterministic
+        pseudorandom `ownerId` and value derived from HMAC(server secret, normalised email), with the same shape,
+        encoding and length as a real response, and applies the same rate limits. This reduces, but does not by
+        itself remove, account enumeration (timing and email confirmation also matter). The recovery key has 256 bits
+        of entropy, so the encrypted value cannot be attacked offline.
       security: []
       requestBody:
         required: true
         content:
           application/json:
-            schema:
-              type: object
-              required: [email]
-              properties:
-                email: { type: string, format: email }
+            schema: { $ref: '#/components/schemas/EmailRequest' }
       responses:
         '200':
-          description: Encrypted account key
+          description: Owner ID and encrypted account key
           content:
             application/json:
-              example: { encryptedAccountKeyByRecoveryKey: "AX7kLp…" }
+              schema: { $ref: '#/components/schemas/RecoveryStartResponse' }
+              example: { ownerId: "3d6f0a51-7c2e-4b8a-9f13-5e7d2c4b1a90", encryptedAccountKeyByRecoveryKey: "AX7kLpAA" }
         '429': { $ref: '#/components/responses/RateLimited' }
 
   /auth/recovery/complete:
     post:
+      operationId: completeRecovery
       tags: [auth]
       summary: Set a new master password after proving possession of the recovery key (FR-CRY-09)
-      description: The browser derives `recoveryAuthKey` from the recovery key with HKDF; the server compares it with the stored hash.
+      description: |
+        The browser derives `recoveryAuthKey` from the recovery key with HKDF (`deriveRecoveryAuthKey` in the crypto
+        core); the server compares it with the stored hash. The account key, the key pair and all capsules stay the same.
       security: []
       requestBody:
         required: true
         content:
           application/json:
-            schema:
-              type: object
-              required: [email, recoveryAuthKey, kdf, authKey, encryptedAccountKey]
-              properties:
-                email: { type: string, format: email }
-                recoveryAuthKey: { type: string, format: byte }
-                kdf: { $ref: '#/components/schemas/KdfParams' }
-                authKey: { type: string, format: byte }
-                encryptedAccountKey: { type: string, format: byte }
+            schema: { $ref: '#/components/schemas/RecoveryComplete' }
       responses:
         '204': { description: New password set; all sessions ended }
         '401': { $ref: '#/components/responses/Unauthorized' }
@@ -261,6 +282,7 @@ paths:
 
   /account:
     delete:
+      operationId: deleteAccount
       tags: [auth]
       summary: Delete the account and all its data (FR-OWN-11)
       requestBody:
@@ -274,6 +296,7 @@ paths:
 
   /capsules:
     get:
+      operationId: listCapsules
       tags: [capsules]
       summary: List the owner's capsules (metadata only)
       responses:
@@ -285,11 +308,13 @@ paths:
                 type: array
                 items: { $ref: '#/components/schemas/Capsule' }
     post:
+      operationId: createCapsule
       tags: [capsules]
       summary: Create a capsule (FR-OWN-02, FR-CRY-01, FR-CRY-08)
       description: |
-        The browser generates the capsule ID and key, encrypts the title with AAD bound to this ID (FR-CRY-13)
-        and sends the capsule key encrypted with the account key. Content and shares are uploaded next.
+        The browser generates the capsule ID and the key of version 1, encrypts the title with AAD bound to this ID
+        (FR-CRY-13) and sends the capsule key encrypted with the account key. The capsule has `keyVersion` 0 until
+        content and shares of version 1 are committed.
       requestBody:
         required: true
         content:
@@ -297,8 +322,8 @@ paths:
             schema: { $ref: '#/components/schemas/CapsuleCreate' }
             example:
               id: "6f1c2a7e-8b0d-4c55-9e2f-1d3a4b5c6d7e"
-              encryptedTitle: "AYk3pW…"
-              ownerWrappedKey: "APk7wQ…"
+              encryptedTitle: "AYk3pWAA"
+              ownerWrappedKey: "APk7wQAA"
               releaseDelayDays: 0
               recipientIds: ["0b7e5f3a-2c1d-4e8f-9a6b-5c4d3e2f1a0b"]
       responses:
@@ -310,14 +335,21 @@ paths:
     parameters:
       - $ref: '#/components/parameters/CapsuleId'
     get:
+      operationId: getCapsule
       tags: [capsules]
       summary: Get capsule metadata
       responses:
         '200': { description: Capsule, content: { application/json: { schema: { $ref: '#/components/schemas/Capsule' } } } }
         '404': { $ref: '#/components/responses/NotFound' }
     patch:
+      operationId: updateCapsule
       tags: [capsules]
       summary: Update the title, recipients or release delay (FR-OWN-04, FR-ACT-15)
+      description: |
+        A new `encryptedTitle` must be encrypted with the current capsule key and sent together with `keyVersion`
+        equal to the current version; while an upload is pending the title changes only through `PUT /shares`.
+        Changing recipients invalidates readiness (see `ActivationState.readinessIssues`) and is refused in
+        CHECK_IN_PENDING, AWAITING_CONFIRMATION and WAITING_PERIOD.
       requestBody:
         required: true
         content:
@@ -326,8 +358,9 @@ paths:
       responses:
         '200': { description: Updated, content: { application/json: { schema: { $ref: '#/components/schemas/Capsule' } } } }
         '404': { $ref: '#/components/responses/NotFound' }
-        '409': { description: Not allowed after RELEASED, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '409': { description: "Released, process not in NOT_ARMED or ACTIVE, keyVersion not current, or upload pending", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
     delete:
+      operationId: deleteCapsule
       tags: [capsules]
       summary: Delete the capsule, its ciphertext and shares in one transaction (FR-OWN-05)
       responses:
@@ -338,24 +371,36 @@ paths:
     parameters:
       - $ref: '#/components/parameters/CapsuleId'
     put:
+      operationId: uploadCapsuleContent
       tags: [capsules]
-      summary: Upload encrypted content (versioned AES-256-GCM format, at most 50 MB, NFR-CAP-01)
+      summary: Upload encrypted content for the next key version (NFR-CAP-01)
       description: |
-        Uploads a new key version of the content. The new version becomes current only when the shares for the
-        same `keyVersion` are stored (`PUT /shares`); until then the previous version stays current. This makes
-        re-encryption after a cancelled activation (FR-CRY-18) atomic.
+        The body is the encrypted content container: `encryptContent` in the crypto core, field `content`, AAD bound
+        to the capsule ID. The container holds the text and all files with their names, types and sizes, so the
+        recipient needs no other metadata. The plaintext container is at most 50,000,000 bytes; the ciphertext is
+        29 bytes larger (version, nonce, tag).
+
+        The upload is stored as *pending* and becomes current only when `PUT /shares` commits it with the returned
+        `uploadId`. A new upload for the same `keyVersion` replaces the pending one and makes its `uploadId` invalid,
+        so a client can never commit another client's upload. A pending upload that is not committed within
+        24 hours of the real clock is deleted.
       parameters:
-        - { name: X-DL-Key-Version, in: header, required: true, schema: { type: integer, minimum: 1 }, description: "Increases by one with every new capsule key" }
+        - { name: X-DL-Key-Version, in: header, required: true, schema: { type: integer, minimum: 1 }, description: "Must be the current key version + 1" }
       requestBody:
         required: true
         content:
           application/octet-stream:
             schema: { type: string, format: binary }
       responses:
-        '204': { description: Stored as pending }
+        '201':
+          description: Stored as pending
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PendingUpload' }
         '409': { description: keyVersion is not current + 1, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
-        '413': { description: Larger than 50 MB }
+        '413': { description: "Ciphertext larger than 50,000,029 bytes" }
     get:
+      operationId: downloadCapsuleContent
       tags: [capsules]
       summary: Download the current encrypted content for editing
       responses:
@@ -372,36 +417,48 @@ paths:
     parameters:
       - $ref: '#/components/parameters/CapsuleId'
     put:
+      operationId: commitCapsuleShares
       tags: [capsules]
       summary: Store shares of the capsule key, each sealed to one trusted person (FR-CRY-04, FR-CRY-05, FR-CRY-08, FR-CRY-17)
       description: |
-        Replaces all previous shares. Accepted only if every trusted person has an accepted key whose safety code
-        the owner verified (FR-CRY-17). When `keyVersion` matches pending content, content, shares and
-        `ownerWrappedKey` switch to the new version in one transaction.
+        Two cases:
+        - **New key version** (`keyVersion` = current + 1, `uploadId` required): commits the pending content, the new
+          `encryptedTitle`, `ownerWrappedKey` and shares in one transaction. No reader ever sees a title, wrapped key,
+          content or shares of different versions.
+        - **Re-split of the current key** (`keyVersion` = current, no `uploadId`): replaces the shares after adding a
+          trusted person or changing k. Not allowed while `rekeyRequired` is set.
+
+        Validation: 1 ≤ k ≤ n ≤ 5; `shares` has exactly n items with distinct `trustedPersonId`; `scheme` is `copy`
+        exactly when k = 1; k equals the owner's activation setting; every trusted person has an accepted key with
+        status VERIFIED (FR-CRY-17). Repeating a commit that already succeeded returns `409` with code `STALE_VERSION`.
       requestBody:
         required: true
         content:
           application/json:
             schema: { $ref: '#/components/schemas/ShareSet' }
             example:
-              keyVersion: 1
+              keyVersion: 2
+              uploadId: "c1d2e3f4-5a6b-4c7d-8e9f-0a1b2c3d4e5f"
               k: 2
               n: 3
               scheme: shamir
-              ownerWrappedKey: "APk7wQ…"
+              encryptedTitle: "AZt8qLAA"
+              ownerWrappedKey: "APk7wQAA"
               shares:
-                - { trustedPersonId: "1a2b3c4d-0000-4000-8000-000000000001", sealedShare: "Wc0F9k…" }
-                - { trustedPersonId: "1a2b3c4d-0000-4000-8000-000000000002", sealedShare: "p9QeT2…" }
-                - { trustedPersonId: "1a2b3c4d-0000-4000-8000-000000000003", sealedShare: "Lm2rS8…" }
+                - { trustedPersonId: "1a2b3c4d-0000-4000-8000-000000000001", sealedShare: "Wc0F9kAA" }
+                - { trustedPersonId: "1a2b3c4d-0000-4000-8000-000000000002", sealedShare: "p9QeT2AA" }
+                - { trustedPersonId: "1a2b3c4d-0000-4000-8000-000000000003", sealedShare: "Lm2rS8AA" }
       responses:
         '204': { description: Stored }
-        '409': { description: "A trusted person has no accepted or no verified key, or keyVersion does not match", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '409': { description: "Key not verified (KEY_NOT_VERIFIED), unknown or replaced upload (STALE_UPLOAD), version mismatch (STALE_VERSION), or rekey required (REKEY_REQUIRED)", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
         '422': { $ref: '#/components/responses/Invalid' }
 
   /persons:
     get:
+      operationId: listPersons
       tags: [persons]
       summary: Trusted persons and recipients with invitation and key status (FR-INV-07, FR-CRY-11, FR-CRY-17)
+      description: Includes each person's current public key and safety code, so the owner can compare codes for recipients as well as trusted persons.
       responses:
         '200':
           description: Persons
@@ -411,6 +468,7 @@ paths:
                 type: array
                 items: { $ref: '#/components/schemas/Person' }
     post:
+      operationId: createPerson
       tags: [persons]
       summary: Add a person and send the invitation (FR-INV-02, FR-INV-03, FR-OWN-06, FR-OWN-13)
       requestBody:
@@ -431,31 +489,36 @@ paths:
     parameters:
       - $ref: '#/components/parameters/PersonId'
     patch:
+      operationId: updatePerson
       tags: [persons]
       summary: Rename a person or change roles (FR-OWN-06)
+      description: |
+        A role change invalidates readiness: affected capsules lose `sharesReady` and the process goes back to NOT_ARMED
+        until the owner re-splits and arms again. Refused in CHECK_IN_PENDING, AWAITING_CONFIRMATION and WAITING_PERIOD.
       requestBody:
         required: true
         content:
           application/json:
-            schema:
-              type: object
-              properties:
-                name: { type: string, maxLength: 80 }
-                roles: { type: array, items: { $ref: '#/components/schemas/Role' }, minItems: 1 }
+            schema: { $ref: '#/components/schemas/PersonUpdate' }
       responses:
         '200': { description: Updated, content: { application/json: { schema: { $ref: '#/components/schemas/Person' } } } }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: Process is not in NOT_ARMED or ACTIVE, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
     delete:
+      operationId: deletePerson
       tags: [persons]
       summary: Remove a person; the owner client must re-split affected capsule keys (FR-CRY-08)
+      description: Same readiness rules as a role change.
       responses:
         '204': { description: Removed }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: Process is not in NOT_ARMED or ACTIVE, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
 
   /persons/{personId}/resend:
     parameters:
       - $ref: '#/components/parameters/PersonId'
     post:
+      operationId: resendInvitation
       tags: [persons]
       summary: Resend the invitation with a new single-use link; the old link stops working (FR-INV-06)
       responses:
@@ -466,31 +529,33 @@ paths:
     parameters:
       - $ref: '#/components/parameters/PersonId'
     post:
+      operationId: verifyPersonKey
       tags: [persons]
       summary: Mark the key as verified after comparing safety codes (FR-CRY-11, FR-CRY-17)
-      description: The browser sends the public key whose safety code the owner compared; if it is no longer the current key, the server refuses.
+      description: |
+        Used for trusted persons and recipients. The browser sends the public key whose safety code the owner
+        compared by phone or in person; if it is no longer the current key, the server refuses.
       requestBody:
         required: true
         content:
           application/json:
-            schema:
-              type: object
-              required: [publicKey]
-              properties:
-                publicKey: { type: string, format: byte }
+            schema: { $ref: '#/components/schemas/PublicKeyRequest' }
       responses:
         '204': { description: Marked as verified }
         '409': { description: The key changed since the code was shown, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
 
   /activation/settings:
     get:
+      operationId: getActivationSettings
       tags: [activation]
       summary: Owner-level activation settings (FR-OWN-07, FR-ACT-14)
       responses:
         '200': { description: Settings, content: { application/json: { schema: { $ref: '#/components/schemas/ActivationSettings' } } } }
     put:
+      operationId: updateActivationSettings
       tags: [activation]
       summary: Update activation settings (FR-ACT-01, FR-ACT-02, FR-ACT-04, FR-ACT-05, FR-NOT-09)
+      description: A change of k invalidates readiness like a role change and is refused in CHECK_IN_PENDING, AWAITING_CONFIRMATION and WAITING_PERIOD.
       requestBody:
         required: true
         content:
@@ -502,11 +567,14 @@ paths:
           description: Saved; total silence before trusted persons are asked is returned (FR-ACT-03)
           content:
             application/json:
-              example: { totalSilenceDays: 33, rekeyRequired: true }
+              schema: { $ref: '#/components/schemas/ActivationSettingsResult' }
+              example: { totalSilenceDays: 33, rekeyRequired: false }
+        '409': { description: Process is not in NOT_ARMED or ACTIVE, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
         '422': { $ref: '#/components/responses/Invalid' }
 
   /activation:
     get:
+      operationId: getActivationState
       tags: [activation]
       summary: Current state for the dashboard (FR-OWN-08, FR-ACT-06)
       responses:
@@ -514,14 +582,22 @@ paths:
 
   /activation/arm:
     post:
+      operationId: armActivation
       tags: [activation]
-      summary: Start the process once at least k trusted persons and all recipients have accepted (FR-INV-07)
+      summary: Start the process when the configuration is ready (FR-INV-07)
+      description: |
+        Refused with the list of `readinessIssues` unless all of the following hold: `rekeyRequired` is false; no upload
+        is pending; every capsule has title, content, wrapped key and shares of the same current key version; the
+        shares follow the current k and trusted persons; at least k distinct trusted persons have accepted with
+        VERIFIED keys; every recipient of every capsule has accepted with a VERIFIED key. Accepted invitations alone
+        are not enough.
       responses:
         '200': { description: ACTIVE, content: { application/json: { schema: { $ref: '#/components/schemas/ActivationState' } } } }
-        '409': { description: Configuration not ready, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '409': { description: Configuration not ready; `readinessIssues` in the problem detail, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
 
   /activation/check-in:
     post:
+      operationId: ownerCheckIn
       tags: [activation]
       summary: '"I''m OK" from the dashboard; counts as an answer to the current check-in (FR-NOT-02)'
       responses:
@@ -530,9 +606,14 @@ paths:
 
   /activation/cancel:
     post:
+      operationId: cancelActivation
       tags: [activation]
       summary: Cancel the process before RELEASED; requires the authentication key again (FR-ACT-10, FR-OWN-09)
-      description: Returns the process to ACTIVE, deletes submitted shares and sets `rekeyRequired` (FR-CRY-18).
+      description: |
+        Returns the process to ACTIVE, deletes submitted shares and sets `rekeyRequired` (FR-CRY-18). Until every
+        affected capsule has committed a new key version, no new activation can start: the process stays in ACTIVE
+        but cannot move to AWAITING_CONFIRMATION, and the dashboard shows the warning. Cancellation cannot revoke
+        old shares together with an old ciphertext that someone already saved; rotation protects only new versions.
       requestBody:
         required: true
         content:
@@ -545,6 +626,7 @@ paths:
 
   /activation/history:
     get:
+      operationId: listActivationHistory
       tags: [activation]
       summary: Audit log of transitions and notifications (FR-ACT-13, FR-OWN-10)
       parameters:
@@ -563,6 +645,7 @@ paths:
     parameters:
       - $ref: '#/components/parameters/Token'
     get:
+      operationId: getCheckIn
       tags: [checkins]
       summary: Data for the check-in page; opening the page changes nothing (FR-ACT-16)
       security: []
@@ -571,6 +654,7 @@ paths:
           description: Check-in is open
           content:
             application/json:
+              schema: { $ref: '#/components/schemas/CheckInPage' }
               example: { ownerName: "Alexei", stage: REPEATED, expiresAt: "2026-12-14T10:00:00+05:00" }
         '410': { $ref: '#/components/responses/Gone' }
 
@@ -578,17 +662,24 @@ paths:
     parameters:
       - $ref: '#/components/parameters/Token'
     post:
+      operationId: answerCheckIn
       tags: [checkins]
       summary: '"I''m OK" button on the check-in page (FR-ACT-16, FR-NOT-02, FR-NOT-03)'
       security: []
       responses:
-        '200': { description: Answer counted, content: { application/json: { example: { nextCheckInAt: "2027-01-10T10:00:00+05:00" } } } }
+        '200':
+          description: Answer counted
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CheckInAnswer' }
+              example: { nextCheckInAt: "2027-01-10T10:00:00+05:00" }
         '409': { description: The process is in WAITING PERIOD; cancellation needs the web application, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
         '410': { $ref: '#/components/responses/Gone' }
         '429': { $ref: '#/components/responses/RateLimited' }
 
   /mini/me:
     get:
+      operationId: miniGetMe
       tags: [mini-app]
       summary: Roles of the current Telegram user for each owner (FR-TRU-01)
       security:
@@ -605,6 +696,7 @@ paths:
     parameters:
       - $ref: '#/components/parameters/Token'
     get:
+      operationId: miniGetInvitation
       tags: [mini-app]
       summary: Invitation details for the welcome screen (FR-INV-04, FR-INV-08)
       security:
@@ -614,6 +706,7 @@ paths:
           description: Invitation
           content:
             application/json:
+              schema: { $ref: '#/components/schemas/InvitationDetails' }
               example: { ownerName: "Alexei", roles: [TRUSTED_PERSON], phoneVerified: false, expiresAt: "2026-12-24T10:00:00+05:00" }
         '410': { $ref: '#/components/responses/Gone' }
 
@@ -621,31 +714,32 @@ paths:
     parameters:
       - $ref: '#/components/parameters/Token'
     post:
+      operationId: miniAcceptInvitation
       tags: [mini-app]
       summary: Accept with consent and the public key generated on the phone (FR-INV-05, FR-INV-08, FR-CRY-03a)
-      description: Allowed only after the phone number shared in the bot matched the invited number (FR-INV-05).
+      description: |
+        Allowed only after the bot received a contact whose `user_id` equals the Telegram user who sent it and whose
+        number matches the invited number (FR-INV-05); a forwarded contact of someone else does not count. The link is
+        then bound to that Telegram user. One Telegram user has one key for all owners: if a key is already registered,
+        `publicKey` must equal it, otherwise `409` (code `KEY_MISMATCH`; use `PUT /mini/key` after reporting loss).
       security:
         - telegramInitData: []
       requestBody:
         required: true
         content:
           application/json:
-            schema:
-              type: object
-              required: [consent, publicKey]
-              properties:
-                consent: { type: boolean, enum: [true] }
-                publicKey: { type: string, format: byte, description: "Ed25519 public key" }
-                language: { type: string, enum: [kk, ru] }
+            schema: { $ref: '#/components/schemas/InvitationAccept' }
       responses:
         '200': { description: Accepted, content: { application/json: { schema: { $ref: '#/components/schemas/MiniMe' } } } }
-        '403': { description: Phone number not shared or does not match, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '403': { description: "Phone number not shared, not the sender's own contact, or does not match", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '409': { description: A different key is already registered for this Telegram user, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
         '410': { $ref: '#/components/responses/Gone' }
 
   /mini/invitations/{token}/decline:
     parameters:
       - $ref: '#/components/parameters/Token'
     post:
+      operationId: miniDeclineInvitation
       tags: [mini-app]
       summary: Decline the invitation; name and phone are deleted (FR-INV-08)
       security:
@@ -658,8 +752,10 @@ paths:
     parameters:
       - $ref: '#/components/parameters/OwnerId'
     post:
+      operationId: miniDeclineRole
       tags: [mini-app]
       summary: Give up an accepted role at any time (FR-TRU-06)
+      description: The owner is notified and readiness is invalidated as for a removed person.
       security:
         - telegramInitData: []
       responses:
@@ -667,41 +763,87 @@ paths:
 
   /mini/key-check:
     get:
+      operationId: miniGetKeyCheckChallenge
       tags: [mini-app]
       summary: Get a challenge for the key check (FR-CRY-10, FR-TRU-07)
       security:
         - telegramInitData: []
       responses:
         '200':
-          description: Single-use challenge, valid for 5 minutes
+          description: Single-use challenge of 32 random bytes, valid for 5 minutes of the real clock
           content:
             application/json:
-              example: { challenge: "c2FsdC1jaGFsbGVuZ2U…", expiresAt: "2026-12-10T12:05:00+05:00" }
+              schema: { $ref: '#/components/schemas/KeyCheckChallenge' }
+              example: { challenge: "c2FsdC1jaGFsbGVuZ2UA", expiresAt: "2026-12-10T12:05:00+05:00" }
     post:
+      operationId: miniSubmitKeyCheck
       tags: [mini-app]
       summary: Prove that the key is still in SecureStorage by signing the challenge (FR-CRY-10)
+      description: |
+        Shows only that the phone still holds the registered key. It does not restore a lost key; that needs
+        `POST /mini/key/lost` and `PUT /mini/key`.
       security:
         - telegramInitData: []
       requestBody:
         required: true
         content:
           application/json:
-            schema:
-              type: object
-              required: [challenge, signature]
-              properties:
-                challenge: { type: string, format: byte }
-                signature: { type: string, format: byte, description: "Ed25519 over 'dl/v1/key-check' || 0x00 || challenge" }
+            schema: { $ref: '#/components/schemas/KeyCheckResponse' }
       responses:
         '204': { description: Key present }
+        '410': { description: Challenge expired or already used, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
         '422': { description: Signature does not verify; the owner is notified (FR-NOT-05), content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+
+  /mini/key/lost:
+    post:
+      operationId: miniReportKeyLost
+      tags: [mini-app]
+      summary: Report that the private key is gone (reinstalled Telegram, cleared SecureStorage, new phone)
+      description: |
+        Sets `keyStatus` LOST on every link of this Telegram user. From now on the old key is not accepted for
+        key checks or confirmations and no new shares are sealed to it. Every affected owner is notified and sees
+        which capsules need a re-split. Shares already sealed to the old key stay stored until the owner re-splits;
+        without the private key nobody can open them.
+      security:
+        - telegramInitData: []
+      responses:
+        '204': { description: Marked as lost; owners notified }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /mini/key:
+    put:
+      operationId: miniReplaceKey
+      tags: [mini-app]
+      summary: Register a new public key after the old one was reported lost (FR-CRY-03a, FR-CRY-17)
+      description: |
+        Allowed only when the current status is LOST, so a single Telegram login cannot silently swap a working key.
+        The new key applies to all links of this Telegram user; every link becomes UNVERIFIED and every owner is asked
+        to compare the new safety code. Shares are sealed to the new key only after the owner marks it VERIFIED and
+        re-splits.
+      security:
+        - telegramInitData: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PublicKeyRequest' }
+      responses:
+        '200': { description: New key registered as UNVERIFIED, content: { application/json: { schema: { $ref: '#/components/schemas/MiniMe' } } } }
+        '409': { description: The current key was not reported lost, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '429': { $ref: '#/components/responses/RateLimited' }
 
   /mini/confirmations/{ownerId}:
     parameters:
       - $ref: '#/components/parameters/OwnerId'
     get:
+      operationId: miniGetConfirmationTask
       tags: [mini-app]
-      summary: The trusted person's own sealed shares and recipients' keys; only in AWAITING CONFIRMATION
+      summary: The trusted person's own sealed shares and recipients' verified keys; only in AWAITING CONFIRMATION
+      description: |
+        Lists every capsule where this trusted person holds a share of the current key version, with its recipients.
+        Only recipients whose key is VERIFIED are listed; a recipient whose key is LOST or UNVERIFIED appears in
+        `blockedRecipients` and is notified to restore the key (how the share reaches them later is an open question
+        of DIP-42).
       security:
         - telegramInitData: []
       responses:
@@ -710,8 +852,9 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ConfirmationTask' }
-        '409': { description: Not in AWAITING CONFIRMATION, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '409': { description: "Not in AWAITING CONFIRMATION, or this person's key is LOST", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
     post:
+      operationId: miniSubmitConfirmation
       tags: [mini-app]
       summary: Confirm the event with re-sealed shares and an Ed25519 signature (FR-CRY-06, FR-CRY-16, FR-ACT-08)
       security:
@@ -724,9 +867,10 @@ paths:
       responses:
         '202': { description: Recorded; the number of other confirmations is not returned (FR-TRU-02) }
         '409': { description: Not in AWAITING CONFIRMATION or activation ID is not current, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
-        '422': { description: Signature does not verify against the registered key; not counted, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '422': { description: "Signature does not verify, items do not match the task exactly, or issuedAt is outside 10 minutes of the real clock; not counted", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
         '429': { $ref: '#/components/responses/RateLimited' }
     delete:
+      operationId: miniWithdrawConfirmation
       tags: [mini-app]
       summary: Withdraw the confirmation before the waiting period (FR-ACT-12, FR-TRU-05)
       security:
@@ -737,6 +881,7 @@ paths:
 
   /mini/capsules:
     get:
+      operationId: miniListCapsules
       tags: [mini-app]
       summary: Recipient's capsules after release (FR-TRU-08)
       security:
@@ -754,6 +899,7 @@ paths:
     parameters:
       - $ref: '#/components/parameters/CapsuleId'
     get:
+      operationId: miniGetCapsuleKeys
       tags: [mini-app]
       summary: Shares sealed for this recipient and the encrypted title; decryption happens in the Mini App (FR-CRY-07, FR-CRY-15)
       security:
@@ -763,30 +909,40 @@ paths:
           description: Data to rebuild the key
           content:
             application/json:
+              schema: { $ref: '#/components/schemas/RecipientCapsuleKeys' }
               example:
                 id: "6f1c2a7e-8b0d-4c55-9e2f-1d3a4b5c6d7e"
                 keyVersion: 1
-                encryptedTitle: "AYk3pW…"
-                sealedShares: ["Qm9yX1…", "Zx1Tq8…", "Hv4Lm2…"]
+                encryptedTitle: "AYk3pWAA"
+                sealedShares: ["Qm9yX1AA", "Zx1Tq8AA", "Hv4Lm2AA"]
         '403': { description: Not AVAILABLE for this recipient, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
 
   /mini/capsules/{capsuleId}/content:
     parameters:
       - $ref: '#/components/parameters/CapsuleId'
     get:
+      operationId: miniDownloadCapsuleContent
       tags: [mini-app]
-      summary: Encrypted content for an AVAILABLE capsule (FR-TRU-09)
+      summary: Encrypted content container for an AVAILABLE capsule (FR-TRU-09)
       security:
         - telegramInitData: []
       responses:
-        '200': { description: Ciphertext, content: { application/octet-stream: { schema: { type: string, format: binary } } } }
+        '200':
+          description: Ciphertext of the same key version as `GET /mini/capsules/{capsuleId}`
+          headers:
+            X-DL-Key-Version: { schema: { type: integer } }
+          content: { application/octet-stream: { schema: { type: string, format: binary } } }
         '403': { description: Not AVAILABLE for this recipient, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
 
   /telegram/webhook:
     post:
+      operationId: telegramWebhook
       tags: [telegram]
       summary: Telegram Bot API updates (Start with invitation token, contact sharing, check-in buttons)
-      description: Used in deployment. In development the bot uses long polling and this endpoint is disabled.
+      description: |
+        Used in deployment. In development the bot uses long polling and this endpoint is disabled. A shared contact
+        counts only when `message.contact.user_id` equals `message.from.id`; the number is then compared with the
+        invited number and the link is bound to that Telegram user.
       security:
         - telegramWebhookSecret: []
       requestBody:
@@ -800,46 +956,48 @@ paths:
 
   /dev/clock:
     get:
+      operationId: getDemoClock
       tags: [system]
-      summary: Demo profile only. Current server time and speed
+      summary: Demo profile only. Current business time and speed
+      description: Localhost only; never routed through the public tunnel.
       security:
         - demoToken: []
       responses:
         '200': { description: Clock, content: { application/json: { schema: { $ref: '#/components/schemas/DemoClock' } } } }
     put:
+      operationId: setDemoClockSpeed
       tags: [system]
-      summary: Demo profile only. Set the clock speed; default 1 day = 10 seconds (speed 8640)
+      summary: Demo profile only. Set the business clock speed; default 1 day = 10 seconds (speed 8640)
+      description: Localhost only; never routed through the public tunnel. The real clock is not affected.
       security:
         - demoToken: []
       requestBody:
         required: true
         content:
           application/json:
-            schema:
-              type: object
-              required: [speed]
-              properties:
-                speed: { type: number, minimum: 1, maximum: 86400 }
+            schema: { $ref: '#/components/schemas/DemoClockSpeed' }
       responses:
         '200': { description: Clock, content: { application/json: { schema: { $ref: '#/components/schemas/DemoClock' } } } }
 
   /dev/clock/advance:
     post:
+      operationId: advanceDemoClock
       tags: [system]
-      summary: Demo profile only. Move the clock forward; due timers fire in order
+      summary: Demo profile only. Move the business clock forward and process due events
+      description: |
+        Localhost only; never routed through the public tunnel. Accepts only strictly positive durations. Due events
+        are processed in the calling thread, not by the Quartz worker pool, in order of due time; events with the same
+        due time are ordered by owner ID and then by event type, so the same run always gives the same sequence.
       security:
         - demoToken: []
       requestBody:
         required: true
         content:
           application/json:
-            schema:
-              type: object
-              required: [duration]
-              properties:
-                duration: { type: string, example: "P3D", description: "ISO 8601 duration" }
+            schema: { $ref: '#/components/schemas/DemoClockAdvance' }
       responses:
         '200': { description: Clock, content: { application/json: { schema: { $ref: '#/components/schemas/DemoClock' } } } }
+        '422': { $ref: '#/components/responses/Invalid' }
 
 components:
   securitySchemes:
@@ -903,6 +1061,23 @@ components:
         status: { type: integer }
         detail: { type: string }
         code: { type: string, example: "KEY_NOT_VERIFIED" }
+        readinessIssues: { type: array, items: { $ref: '#/components/schemas/ReadinessIssue' }, description: "Only for a refused arm" }
+    Health:
+      type: object
+      required: [status, version, clock]
+      properties:
+        status: { type: string, enum: [UP] }
+        version: { type: string }
+        clock:
+          type: object
+          required: [demo]
+          properties:
+            demo: { type: boolean }
+    EmailRequest:
+      type: object
+      required: [email]
+      properties:
+        email: { type: string, format: email }
     TokenRequest:
       type: object
       required: [token]
@@ -925,8 +1100,9 @@ components:
         salt: { type: string, format: byte, description: "16 bytes" }
     RegisterRequest:
       type: object
-      required: [email, kdf, authKey, recoveryAuthKey, publicKey, encryptedAccountKey, encryptedAccountKeyByRecoveryKey, encryptedPrivateKey]
+      required: [ownerId, email, kdf, authKey, recoveryAuthKey, publicKey, encryptedAccountKey, encryptedAccountKeyByRecoveryKey, encryptedPrivateKey]
       properties:
+        ownerId: { type: string, format: uuid, description: "UUID v4 generated in the browser before wrapping; bound as AAD and never changed" }
         email: { type: string, format: email }
         kdf: { $ref: '#/components/schemas/KdfParams' }
         authKey: { type: string, format: byte, description: "HKDF 'dl/v1/owner-authentication-key'; server stores a slow hash" }
@@ -937,12 +1113,43 @@ components:
         encryptedPrivateKey: { type: string, format: byte, description: "Ed25519 secret key, AES-256-GCM with the account key" }
         language: { type: string, enum: [kk, ru], default: ru }
         timeZone: { type: string, example: Asia/Almaty }
+    LoginRequest:
+      type: object
+      required: [email, authKey]
+      properties:
+        email: { type: string, format: email }
+        authKey: { type: string, format: byte }
+        totp: { type: string, pattern: '^[0-9]{6}$', description: "Required when 2FA is enabled" }
+    PasswordChange:
+      type: object
+      required: [currentAuthKey, kdf, authKey, encryptedAccountKey]
+      properties:
+        currentAuthKey: { type: string, format: byte }
+        kdf: { $ref: '#/components/schemas/KdfParams' }
+        authKey: { type: string, format: byte }
+        encryptedAccountKey: { type: string, format: byte }
+    RecoveryStartResponse:
+      type: object
+      required: [ownerId, encryptedAccountKeyByRecoveryKey]
+      properties:
+        ownerId: { type: string, format: uuid, description: "Needed as associated data by unwrapAccountKeyWithRecovery" }
+        encryptedAccountKeyByRecoveryKey: { type: string, format: byte }
+    RecoveryComplete:
+      type: object
+      required: [email, recoveryAuthKey, kdf, authKey, encryptedAccountKey]
+      properties:
+        email: { type: string, format: email }
+        recoveryAuthKey: { type: string, format: byte }
+        kdf: { $ref: '#/components/schemas/KdfParams' }
+        authKey: { type: string, format: byte }
+        encryptedAccountKey: { type: string, format: byte }
     OwnerSession:
       type: object
-      required: [ownerId, email, publicKey, encryptedAccountKey, encryptedPrivateKey]
+      required: [ownerId, email, kdf, publicKey, encryptedAccountKey, encryptedPrivateKey, language, totpEnabled]
       properties:
         ownerId: { type: string, format: uuid }
         email: { type: string, format: email }
+        kdf: { $ref: '#/components/schemas/KdfParams' }
         publicKey: { type: string, format: byte }
         encryptedAccountKey: { type: string, format: byte }
         encryptedPrivateKey: { type: string, format: byte }
@@ -950,23 +1157,24 @@ components:
         totpEnabled: { type: boolean }
     Capsule:
       type: object
-      required: [id, encryptedTitle, keyVersion, releaseDelayDays, recipientIds]
+      required: [id, encryptedTitle, keyVersion, releaseDelayDays, recipientIds, sharesReady, uploadPending]
       properties:
         id: { type: string, format: uuid }
         encryptedTitle: { type: string, format: byte }
         ownerWrappedKey: { type: string, format: byte }
-        keyVersion: { type: integer, description: "0 until content and shares are stored" }
-        sizeBytes: { type: integer }
+        keyVersion: { type: integer, minimum: 0, description: "0 until content and shares of version 1 are committed" }
+        sizeBytes: { type: integer, description: "Ciphertext size of the current version" }
         releaseDelayDays: { type: integer, minimum: 0, maximum: 365 }
         recipientIds: { type: array, items: { type: string, format: uuid } }
-        sharesReady: { type: boolean, description: "Shares stored for the current key version" }
+        sharesReady: { type: boolean, description: "Shares of the current key version match the current k, trusted persons and verified keys" }
+        uploadPending: { type: boolean }
         updatedAt: { type: string, format: date-time }
     CapsuleCreate:
       type: object
       required: [id, encryptedTitle, ownerWrappedKey, recipientIds]
       properties:
         id: { type: string, format: uuid, description: "Generated in the browser, because the title AAD is bound to it (FR-CRY-13)" }
-        encryptedTitle: { type: string, format: byte }
+        encryptedTitle: { type: string, format: byte, description: "Encrypted with the key of version 1" }
         ownerWrappedKey: { type: string, format: byte, description: "Capsule key encrypted with the account key (FR-CRY-08)" }
         releaseDelayDays: { type: integer, minimum: 0, maximum: 365, default: 0 }
         recipientIds: { type: array, items: { type: string, format: uuid }, minItems: 1 }
@@ -974,16 +1182,27 @@ components:
       type: object
       properties:
         encryptedTitle: { type: string, format: byte }
+        keyVersion: { type: integer, minimum: 1, description: "Required with encryptedTitle; must be the current version" }
         releaseDelayDays: { type: integer, minimum: 0, maximum: 365 }
         recipientIds: { type: array, items: { type: string, format: uuid }, minItems: 1 }
+    PendingUpload:
+      type: object
+      required: [uploadId, keyVersion, sizeBytes, expiresAt]
+      properties:
+        uploadId: { type: string, format: uuid }
+        keyVersion: { type: integer, minimum: 1 }
+        sizeBytes: { type: integer }
+        expiresAt: { type: string, format: date-time, description: "Real clock; 24 hours after upload" }
     ShareSet:
       type: object
-      required: [keyVersion, k, n, scheme, ownerWrappedKey, shares]
+      required: [keyVersion, k, n, scheme, encryptedTitle, ownerWrappedKey, shares]
       properties:
         keyVersion: { type: integer, minimum: 1 }
+        uploadId: { type: string, format: uuid, description: "Required for a new key version; absent for a re-split of the current key" }
         k: { type: integer, minimum: 1, maximum: 5 }
         n: { type: integer, minimum: 1, maximum: 5 }
-        scheme: { type: string, enum: [shamir, copy], description: "copy when k = 1 (FR-CRY-04)" }
+        scheme: { type: string, enum: [shamir, copy], description: "copy exactly when k = 1 (FR-CRY-04)" }
+        encryptedTitle: { type: string, format: byte, description: "Title encrypted with the key of keyVersion; committed in the same transaction" }
         ownerWrappedKey: { type: string, format: byte }
         shares:
           type: array
@@ -998,17 +1217,22 @@ components:
     Role:
       type: string
       enum: [TRUSTED_PERSON, RECIPIENT]
+    KeyStatus:
+      type: string
+      enum: [NONE, UNVERIFIED, VERIFIED, LOST]
+      description: "Any key change resets to UNVERIFIED (FR-CRY-17); LOST after the person reported the key lost"
     Person:
       type: object
       required: [id, roles, name, invitation, keyStatus]
       properties:
-        id: { type: string, format: uuid }
+        id: { type: string, format: uuid, description: "Link between this owner and the person; not a Telegram ID" }
         roles: { type: array, items: { $ref: '#/components/schemas/Role' } }
         name: { type: string }
         phoneMasked: { type: string, example: "+7 701 *** ** 00" }
         invitation: { type: string, enum: [SENT, ACCEPTED, DECLINED, EXPIRED] }
-        publicKey: { type: string, format: byte }
-        keyStatus: { type: string, enum: [NONE, UNVERIFIED, VERIFIED], description: "Any key change resets to UNVERIFIED (FR-CRY-17)" }
+        publicKey: { type: string, format: byte, description: "Current Ed25519 public key, when one is registered" }
+        safetyCode: { type: string, pattern: '^[0-9]{12}$', description: "Computed by the server from publicKey for display; the browser recomputes it before verify-key" }
+        keyStatus: { $ref: '#/components/schemas/KeyStatus' }
         lastKeyCheckAt: { type: string, format: date-time }
     PersonCreate:
       type: object
@@ -1017,14 +1241,39 @@ components:
         roles: { type: array, items: { $ref: '#/components/schemas/Role' }, minItems: 1 }
         name: { type: string, maxLength: 80 }
         phone: { type: string, pattern: '^\+7[0-9]{10}$' }
+    PersonUpdate:
+      type: object
+      properties:
+        name: { type: string, maxLength: 80 }
+        roles: { type: array, items: { $ref: '#/components/schemas/Role' }, minItems: 1 }
+    PublicKeyRequest:
+      type: object
+      required: [publicKey]
+      properties:
+        publicKey: { type: string, format: byte, description: "Ed25519 public key, 32 bytes" }
     InvitationCreated:
       type: object
-      required: [personId, botLink, expiresAt]
+      required: [personId, botLink, smsSent, expiresAt]
       properties:
         personId: { type: string, format: uuid }
         botLink: { type: string, example: "https://t.me/dl_test_bot?start=inv_q8Zr…", description: "Contains the single-use token; shown once" }
-        smsSent: { type: boolean }
-        expiresAt: { type: string, format: date-time, description: "14 days (FR-INV-06)" }
+        smsSent: { type: boolean, description: "The SMS gateway accepted the message; not proof of delivery" }
+        expiresAt: { type: string, format: date-time, description: "Real clock; 14 days (FR-INV-06)" }
+    InvitationDetails:
+      type: object
+      required: [ownerName, roles, phoneVerified, expiresAt]
+      properties:
+        ownerName: { type: string }
+        roles: { type: array, items: { $ref: '#/components/schemas/Role' } }
+        phoneVerified: { type: boolean, description: "The sender's own contact matched the invited number" }
+        expiresAt: { type: string, format: date-time }
+    InvitationAccept:
+      type: object
+      required: [consent, publicKey]
+      properties:
+        consent: { type: boolean, enum: [true] }
+        publicKey: { type: string, format: byte, description: "Ed25519 public key" }
+        language: { type: string, enum: [kk, ru] }
     ActivationSettings:
       type: object
       required: [checkInIntervalDays, checkInTime, timeZone, channels, k, waitingPeriodDays]
@@ -1035,9 +1284,22 @@ components:
         channels: { type: array, items: { type: string, enum: [SMS, TELEGRAM] }, minItems: 1 }
         k: { type: integer, minimum: 1, maximum: 5, default: 2 }
         waitingPeriodDays: { type: integer, minimum: 1, maximum: 60, default: 7 }
+    ActivationSettingsResult:
+      type: object
+      required: [totalSilenceDays, rekeyRequired]
+      properties:
+        totalSilenceDays: { type: number, description: "Business days from the last answer until trusted persons are asked, including all reminder stages and the final answer window (FR-ACT-03)" }
+        rekeyRequired: { type: boolean }
+    ReadinessIssue:
+      type: object
+      required: [code]
+      properties:
+        code: { type: string, enum: [REKEY_REQUIRED, UPLOAD_PENDING, NO_CAPSULES, SHARES_MISSING, SHARES_OUTDATED, NOT_ENOUGH_TRUSTED_PERSONS, INVITATION_NOT_ACCEPTED, KEY_NOT_VERIFIED, KEY_LOST] }
+        capsuleId: { type: string, format: uuid }
+        personId: { type: string, format: uuid }
     ActivationState:
       type: object
-      required: [state, k, confirmations, rekeyRequired]
+      required: [state, k, confirmations, rekeyRequired, readinessIssues, deliveryFault]
       properties:
         state: { type: string, enum: [NOT_ARMED, ACTIVE, CHECK_IN_PENDING, AWAITING_CONFIRMATION, WAITING_PERIOD, RELEASED, CANCELLED] }
         stage: { type: string, enum: [SCHEDULED, REPEATED, FINAL], description: "Only in CHECK_IN_PENDING" }
@@ -1047,8 +1309,9 @@ components:
         lastCheckInAnsweredAt: { type: string, format: date-time }
         nextCheckInAt: { type: string, format: date-time }
         waitingPeriodEndsAt: { type: string, format: date-time }
-        deliveryFault: { type: boolean, description: "A check-in or notice could not be delivered (FR-NOT-13, FR-NOT-14)" }
+        deliveryFault: { type: boolean, description: "A check-in or notice could not be sent (FR-NOT-13, FR-NOT-14)" }
         rekeyRequired: { type: boolean, description: "Capsule keys must be rotated before the next activation (FR-CRY-18)" }
+        readinessIssues: { type: array, items: { $ref: '#/components/schemas/ReadinessIssue' }, description: "Empty when the configuration is ready" }
     AuditEvent:
       type: object
       required: [at, type]
@@ -1059,12 +1322,25 @@ components:
         to: { type: string }
         channel: { type: string, enum: [SMS, TELEGRAM, EMAIL, WEB] }
         personId: { type: string, format: uuid }
+    CheckInPage:
+      type: object
+      required: [ownerName, stage, expiresAt]
+      properties:
+        ownerName: { type: string }
+        stage: { type: string, enum: [SCHEDULED, REPEATED, FINAL] }
+        expiresAt: { type: string, format: date-time, description: "Business clock" }
+    CheckInAnswer:
+      type: object
+      required: [nextCheckInAt]
+      properties:
+        nextCheckInAt: { type: string, format: date-time }
     MiniMe:
       type: object
-      required: [roles]
+      required: [keyStatus, roles]
       properties:
         language: { type: string, enum: [kk, ru] }
-        keyRegistered: { type: boolean }
+        keyStatus: { $ref: '#/components/schemas/KeyStatus' }
+        publicKey: { type: string, format: byte, description: "The key registered for this Telegram user, when there is one" }
         roles:
           type: array
           items:
@@ -1075,19 +1351,34 @@ components:
               ownerName: { type: string }
               roles: { type: array, items: { $ref: '#/components/schemas/Role' } }
               status: { type: string, enum: [ACCEPTED, CONFIRMATION_REQUESTED, CONFIRMED, CAPSULES_AVAILABLE] }
+    KeyCheckChallenge:
+      type: object
+      required: [challenge, expiresAt]
+      properties:
+        challenge: { type: string, format: byte, description: "32 random bytes" }
+        expiresAt: { type: string, format: date-time, description: "Real clock" }
+    KeyCheckResponse:
+      type: object
+      required: [challenge, signature]
+      properties:
+        challenge: { type: string, format: byte }
+        signature: { type: string, format: byte, description: "signKeyCheck in the crypto core: Ed25519 over 'dl/v1/key-check' || 0x00 || challenge" }
     ConfirmationTask:
       type: object
-      required: [activationId, trustedPersonId, shares]
+      required: [ownerId, activationId, trustedPersonId, capsules, blockedRecipients]
       properties:
+        ownerId: { type: string, format: uuid }
         activationId: { type: string, format: uuid }
-        trustedPersonId: { type: string, format: uuid, description: "Signed in the confirmation (FR-CRY-16)" }
-        shares:
+        trustedPersonId: { type: string, format: uuid, description: "Person.id of this trusted person for this owner; signed in the confirmation (FR-CRY-16)" }
+        capsules:
           type: array
+          minItems: 1
           items:
             type: object
-            required: [capsuleId, sealedShare, recipients]
+            required: [capsuleId, keyVersion, sealedShare, recipients]
             properties:
               capsuleId: { type: string, format: uuid }
+              keyVersion: { type: integer, minimum: 1 }
               sealedShare: { type: string, format: byte }
               recipients:
                 type: array
@@ -1096,28 +1387,43 @@ components:
                   required: [recipientId, publicKey]
                   properties:
                     recipientId: { type: string, format: uuid }
-                    publicKey: { type: string, format: byte }
-    Confirmation:
-      type: object
-      required: [activationId, issuedAt, reencryptedShares, signature]
-      description: |
-        `signature` is Ed25519 (`signConfirmation` in the crypto core) over ownerId, trustedPersonId, activationId,
-        issuedAt and the digest of the `sealedShare` values in the order sent (`sharesDigest`). The server takes
-        ownerId from the path and trustedPersonId from the verified initData, recomputes the digest and counts the
-        confirmation only if the signature verifies against the registered key (FR-CRY-16). issuedAt must be
-        within 10 minutes of server time.
-      properties:
-        activationId: { type: string, format: uuid }
-        issuedAt: { type: string, format: date-time }
-        reencryptedShares:
+                    publicKey: { type: string, format: byte, description: "VERIFIED key only" }
+        blockedRecipients:
           type: array
+          description: Recipients left out because their key is not VERIFIED
           items:
             type: object
-            required: [capsuleId, recipientId, sealedShare]
+            required: [capsuleId, recipientId]
             properties:
               capsuleId: { type: string, format: uuid }
               recipientId: { type: string, format: uuid }
-              sealedShare: { type: string, format: byte }
+    Confirmation:
+      type: object
+      required: [activationId, issuedAt, items, signature]
+      description: |
+        `signature` is Ed25519 (`signConfirmation` in the crypto core, format `dl/v2/confirmation`) over the canonical
+        binary encoding of ownerId, trustedPersonId, activationId, issuedAt (the exact string sent) and every item
+        (capsuleId, keyVersion, recipientId, sealedShare) in the order sent. The server takes ownerId from the path and
+        trustedPersonId from the link found through the verified initData, rebuilds the encoding from the received
+        values and counts the confirmation only if:
+        - the signature verifies against this person's current key, whose status is not LOST;
+        - `issuedAt` is within 10 minutes of the **real** clock;
+        - the items cover exactly the pairs (capsuleId, recipientId) of the current task, once each, with the current
+          keyVersion of each capsule; an empty list is refused.
+      properties:
+        activationId: { type: string, format: uuid }
+        issuedAt: { type: string, format: date-time, description: "Real clock of the phone" }
+        items:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required: [capsuleId, keyVersion, recipientId, sealedShare]
+            properties:
+              capsuleId: { type: string, format: uuid }
+              keyVersion: { type: integer, minimum: 1 }
+              recipientId: { type: string, format: uuid }
+              sealedShare: { type: string, format: byte, description: "The trusted person's share sealed to the recipient's key" }
         signature: { type: string, format: byte }
     RecipientCapsule:
       type: object
@@ -1127,10 +1433,28 @@ components:
         ownerName: { type: string }
         status: { type: string, enum: [AVAILABLE, SCHEDULED] }
         encryptedTitle: { type: string, format: byte, description: "Only when AVAILABLE" }
-        availableFrom: { type: string, format: date, description: "Only when SCHEDULED" }
+        availableFrom: { type: string, format: date-time, description: "Only when SCHEDULED; business clock" }
+    RecipientCapsuleKeys:
+      type: object
+      required: [id, keyVersion, encryptedTitle, sealedShares]
+      properties:
+        id: { type: string, format: uuid }
+        keyVersion: { type: integer, minimum: 1 }
+        encryptedTitle: { type: string, format: byte }
+        sealedShares: { type: array, minItems: 1, items: { type: string, format: byte }, description: "Shares of keyVersion sealed to this recipient, at least k" }
     DemoClock:
       type: object
       required: [now, speed]
       properties:
-        now: { type: string, format: date-time }
+        now: { type: string, format: date-time, description: "Business clock" }
         speed: { type: number }
+    DemoClockSpeed:
+      type: object
+      required: [speed]
+      properties:
+        speed: { type: number, minimum: 1, maximum: 86400 }
+    DemoClockAdvance:
+      type: object
+      required: [duration]
+      properties:
+        duration: { type: string, pattern: '^P(?!$)([0-9]+D)?(T(?=[0-9])([0-9]+H)?([0-9]+M)?([0-9]+S)?)?$', example: "P3D", description: "ISO 8601 duration in days, hours, minutes and seconds; must be greater than zero" }

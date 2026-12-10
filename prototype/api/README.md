@@ -1,8 +1,8 @@
-# API contract (v0.3)
+# API contract (v0.3.1)
 
-Specification: [`openapi.yaml`](openapi.yaml) (OpenAPI 3.0.3, 40 paths, 51 operations; validated with `openapi-spec-validator` and Redocly CLI). Open it in [Swagger Editor](https://editor.swagger.io) to browse the endpoints, schemas and examples.
+Specification: [`openapi.yaml`](openapi.yaml) (OpenAPI 3.0.3, 42 paths, 53 operations, each with an `operationId`; validated with `openapi-spec-validator` and Redocly CLI; TypeScript types generated with `openapi-typescript` without errors). Open it in [Swagger Editor](https://editor.swagger.io) to browse the endpoints, schemas and examples.
 
-Version 0.3 replaces the pre-defense draft (DIP-20) and is the **working contract** between the backend (DIP-31) and both clients (owner web application, Telegram Mini App). Any change to the API starts with a pull request that edits `openapi.yaml`; the backend and the generated TypeScript client follow it.
+Version 0.3.1 (after Aibyn's review of 10.12.2026) replaces the pre-defense draft (DIP-20) and is the **working contract** between the backend (DIP-31) and both clients (owner web application, Telegram Mini App). Any change to the API starts with a pull request that edits `openapi.yaml`; the backend and the generated TypeScript client follow it.
 
 The server receives only ciphertext, sealed shares, public keys, signatures and the authentication key (NFR-SEC-01). Byte formats (ciphertext, share packages, safety codes, signatures) are defined in [`src/crypto-core/README.md`](../../src/crypto-core/README.md).
 
@@ -12,8 +12,10 @@ The server receives only ciphertext, sealed shares, public keys, signatures and 
 |---|---|
 | Base path | `/api/v1`, same origin as the web application |
 | Binary values | Standard Base64 with padding (`format: byte`); capsule content as raw `application/octet-stream` |
-| Identifiers | UUID; capsule IDs are generated in the browser because the title is bound to them (FR-CRY-13) |
+| Identifiers | UUID; owner and capsule IDs are generated in the browser because encrypted values are bound to them (FR-CRY-13). `personId` is the owner–person link, never a Telegram user ID |
+| Examples | Base64 values are short placeholders; test fixtures come from the crypto core vectors |
 | Time | ISO 8601 with offset; stored in UTC |
+| Two clocks | Business clock (accelerated in the demo): check-ins, answer windows, waiting period, release delay. Real clock (never accelerated): `auth_date`, sessions, CSRF, invitations, challenges, `issuedAt`, uploads, rate limits |
 | Errors | `application/problem+json` (RFC 9457) with a `code` field |
 | Rate limits | `429` with `Retry-After` on login, recovery, check-in and confirmation endpoints (NFR-SEC-05) |
 | Logging | Request bodies of these endpoints are never logged (NFR-SEC-07) |
@@ -22,11 +24,11 @@ The server receives only ciphertext, sealed shares, public keys, signatures and 
 
 | Client | Scheme | Requirements |
 |---|---|---|
-| Owner web application | `DL_SESSION` cookie (HttpOnly, Secure, SameSite=Strict) after login with the authentication key; state-changing requests also send `X-DL-CSRF` | FR-CRY-12, FR-OWN-01 |
+| Owner web application | `DL_SESSION` cookie (HttpOnly, Secure, SameSite=Strict) after login with the authentication key. CSRF: random `DL_CSRF` cookie bound to the session (server keeps its hash), sent back in `X-DL-CSRF` on every state-changing request; endpoints without a session check `Origin` | FR-CRY-12, FR-OWN-01 |
 | Telegram Mini App | Raw `initData` in `X-Telegram-Init-Data`; signature, freshness (`auth_date` ≤ 1 hour) checked on the server; `initDataUnsafe` never used | FR-INV-01, NFR-SEC-09 |
 | SMS check-in page, invitations | Single-use 256-bit token in the path; the server stores only its SHA-256 | FR-ACT-16, FR-INV-06 |
 | Telegram bot | Long polling in development; webhook with the secret header in deployment | CON-01 |
-| Demo clock | `X-DL-Demo-Token`; endpoints exist only in the `demo` profile | — |
+| Demo clock | `X-DL-Demo-Token`; endpoints exist only in the `demo` profile, listen on localhost and are never routed through the tunnel | — |
 
 ## Endpoints
 
@@ -37,9 +39,24 @@ The server receives only ciphertext, sealed shares, public keys, signatures and 
 | Persons | `GET/POST /persons`; `PATCH/DELETE /persons/{id}`; `POST /persons/{id}/resend`, `/persons/{id}/verify-key` | FR-OWN-06, FR-OWN-13, FR-INV-02, 03, 06, 07, FR-CRY-11, 17 |
 | Activation | `GET/PUT /activation/settings`; `GET /activation`; `POST /activation/arm`, `/activation/check-in`, `/activation/cancel`; `GET /activation/history` | FR-ACT-01…06, 10, 13, 14, FR-OWN-07…10, FR-NOT-09, 13, 14, FR-CRY-18 |
 | Check-in page | `GET /checkins/{token}`; `POST /checkins/{token}/answer` | FR-ACT-16, FR-NOT-02, FR-NOT-03 |
-| Mini App | `GET /mini/me`; `GET /mini/invitations/{token}`; `POST …/accept`, `…/decline`; `POST /mini/owners/{id}/decline-role`; `GET/POST /mini/key-check`; `GET/POST/DELETE /mini/confirmations/{ownerId}`; `GET /mini/capsules`, `/mini/capsules/{id}`, `/mini/capsules/{id}/content` | FR-INV-04, 05, 08, FR-TRU-01…09, FR-CRY-03a, 06, 07, 10, 15, 16, FR-ACT-08, 12 |
+| Mini App | `GET /mini/me`; `GET /mini/invitations/{token}`; `POST …/accept`, `…/decline`; `POST /mini/owners/{id}/decline-role`; `GET/POST /mini/key-check`; `POST /mini/key/lost`; `PUT /mini/key`; `GET/POST/DELETE /mini/confirmations/{ownerId}`; `GET /mini/capsules`, `/mini/capsules/{id}`, `/mini/capsules/{id}/content` | FR-INV-04, 05, 08, FR-TRU-01…09, FR-CRY-03a, 06, 07, 10, 15, 16, FR-ACT-08, 12 |
 | Telegram | `POST /telegram/webhook` | FR-INV-04, FR-INV-05 |
 | System | `GET /health`; demo only: `GET/PUT /dev/clock`, `POST /dev/clock/advance` | — |
+
+## Changes in v0.3.1 (review of 10.12.2026)
+
+| # | Problem | Decision |
+|---|---|---|
+| 1 | The browser needs `ownerId` before wrapping keys | `ownerId` generated in the browser and sent in `RegisterRequest`; `409 OWNER_ID_TAKEN` on collision |
+| 2 | Recovery in a clean browser does not know `ownerId` | `RecoveryStartResponse` returns `ownerId` with the wrapped account key; fake response of the same shape for unknown emails |
+| 3 | Title not switched with the key version; concurrent uploads | `encryptedTitle` and `uploadId` in `ShareSet`; content, title, wrapped key and shares switch in one transaction; a newer upload invalidates the older `uploadId`; pending uploads expire after 24 hours |
+| 4 | Responses without schemas | Schemas for every JSON response; `kdf` in `OwnerSession`; `operationId` everywhere; `required` set on real fields |
+| 5 | Signature did not bind capsule, recipient and key version | Confirmation format v2: `items` of `{capsuleId, keyVersion, recipientId, sealedShare}` signed as `dl/v2/confirmation` (crypto core); exact coverage of the task checked |
+| 6 | Demo clock mixed with security time | Two clocks (see Conventions); `issuedAt` and `auth_date` against the real clock |
+| 7 | No path for a lost Mini App key | `POST /mini/key/lost` and `PUT /mini/key`; key status `LOST`; new key starts `UNVERIFIED` for every owner; re-split required; no silent replacement |
+| 8 | File format not defined | One encrypted content container per capsule (text and files), at most 50,000,000 bytes of plaintext |
+| 12 | Demo endpoints public | `/dev/clock` only on localhost, not in the tunnel; deterministic processing of due events; only positive durations |
+| 15 | CSRF, contacts, readiness, recipients' keys, IDs | CSRF rules above; contact counts only if `contact.user_id` = sender; role, k and recipient changes invalidate readiness and are refused during an activation; recipients' keys must be `VERIFIED` before arm; `readinessIssues` in the state |
 
 ## Changes from the draft (v0.1)
 
@@ -55,15 +72,15 @@ The server receives only ciphertext, sealed shares, public keys, signatures and 
 
 ## Example flow: from setup to release
 
-1. **Owner registers.** The browser derives the encryption and authentication keys from the master password (Argon2id + HKDF), creates the account key, the Ed25519 key pair and the recovery key, and sends only `authKey`, `recoveryAuthKey`, the public key and the encrypted keys (`POST /auth/register`).
+1. **Owner registers.** The browser derives the encryption and authentication keys from the master password (Argon2id + HKDF), generates `ownerId`, creates the account key, the Ed25519 key pair and the recovery key, wraps them with `ownerId` in the associated data, and sends only `authKey`, `recoveryAuthKey`, the public key and the encrypted keys (`POST /auth/register`).
 2. **Owner adds a trusted person** (`POST /persons`) and gets a single-use bot link. The person opens the bot, shares the phone number, gives consent; the Mini App creates an Ed25519 key pair in SecureStorage and sends only the public key (`POST /mini/invitations/{token}/accept`).
 3. **Owner compares safety codes** by phone and marks the key as verified (`POST /persons/{id}/verify-key`).
-4. **Owner creates a capsule** (`POST /capsules`), uploads the ciphertext (`PUT /capsules/{id}/content`, key version 1), splits the capsule key and seals each share to a verified key (`PUT /capsules/{id}/shares`), then arms the process (`POST /activation/arm`).
+4. **Owner creates a capsule** (`POST /capsules`), uploads the encrypted content container (`PUT /capsules/{id}/content`, key version 1, returns `uploadId`), splits the capsule key and seals each share to a verified key, and commits content, title and shares together (`PUT /capsules/{id}/shares` with the `uploadId`), then arms the process (`POST /activation/arm`).
 5. **The owner stops answering.** After the final check-in the state becomes AWAITING_CONFIRMATION and trusted persons are notified.
 6. **A trusted person confirms.** The Mini App gets its sealed shares (`GET /mini/confirmations/{ownerId}`), opens them, seals them again for each recipient and signs the confirmation (`POST /mini/confirmations/{ownerId}`):
    ```json
    { "activationId": "…", "issuedAt": "2026-12-01T12:00:00Z",
-     "reencryptedShares": [ { "capsuleId": "…", "recipientId": "…", "sealedShare": "Qm9yX1…" } ],
+     "items": [ { "capsuleId": "…", "keyVersion": 1, "recipientId": "…", "sealedShare": "Qm9yX1…" } ],
      "signature": "3vQx…" }
    ```
    The response does not show how many others have confirmed (FR-TRU-02).
@@ -83,4 +100,5 @@ The server receives only ciphertext, sealed shares, public keys, signatures and 
 
 - Error codes are listed per endpoint as they are implemented (DIP-31).
 - Pagination exists only for the history; other lists are small (at most 5 persons, a few capsules).
-- The recovery authentication key (`dl/v1/recovery-authentication-key`) and the key-check signature (`dl/v1/key-check`) still have to be added to the crypto core (task DIP-37).
+- How a recipient whose key was lost during an activation gets the share later (`blockedRecipients` in the confirmation task) is decided in DIP-42.
+- `totalSilenceDays` depends on the reminder stages defined in DIP-27 (section 13).
