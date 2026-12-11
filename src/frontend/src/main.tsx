@@ -43,6 +43,7 @@ import {
   seedCapsules,
 } from "./domain";
 import "./styles.css";
+import "./motion.css";
 const phases = {
   notarmed: "Ожидает принятия приглашений",
   draft: "Черновик",
@@ -219,7 +220,7 @@ function App() {
             <span className="avatar small">{tr("АС")}</span>
           </div>
         </header>
-        <main>
+        <main key={page} className="page-view">
           <div className="demo-banner">
             <span>
               {" " +
@@ -270,7 +271,7 @@ function App() {
           </div>
           {page === "overview" && (
             <>
-              <section className="hero">
+              <section className={`hero ${checked ? "checkin-complete" : ""}`}>
                 <div className="hero-copy">
                   <div className="hero-label">{tr("Проверка активности")}</div>
                   <h2>{checked ? tr("Ответ записан") : tr("Вы на связи?")}</h2>
@@ -289,10 +290,13 @@ function App() {
                 </div>
                 <div className="checkin-action">
                   <button
-                    className="button primary"
+                    className="button primary checkin-button"
                     onClick={checkin}
                     disabled={checked}
                   >
+                    <span className="checkin-symbol" aria-hidden="true">
+                      {checked ? <Check size={18} /> : <Heart size={18} />}
+                    </span>
                     {checked ? tr("Вы отметились") : tr("Со мной всё хорошо")}
                   </button>
                   <span>

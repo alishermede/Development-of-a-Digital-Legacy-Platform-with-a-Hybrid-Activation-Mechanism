@@ -1,0 +1,23 @@
+# Frontend ownership and integration
+
+The existing owner cabinet in `src/frontend` is the frontend to connect to the backend. Do not replace it with a second owner UI. Aibyn maintains the owner cabinet, the account integration and Mini App interface; coordinate API changes with him.
+
+- React/Vite entry `index.html`: cabinet, capsule draft flow, people, activity and settings. Its current in-memory data must be replaced incrementally with API-backed state.
+- `connected.html`: crypto-backed account registration/login/logout, currently separate from the demo cabinet. Integrate this account/session layer into the cabinet rather than create another login application.
+- `mini.html`: Telegram role interface and storage capability check. Server validation of initData and actual invitation/confirmation flows remain required.
+- Canonical API: `prototype/api/openapi.yaml`; client types currently target PR #40 v0.3.1. Production frontend and API must share one HTTPS origin, with `/api/v1` routed to the backend. GitHub Pages alone hosts only static resources.
+- Client encryption stays in the browser through `src/crypto-core`; server authorization, activation readiness, timers and release guards stay authoritative on the backend.
+
+Integration order: merge crypto/API prerequisites, merge account frontend, implement server account methods, wire the existing capsule/person/settings screens, then test actual multi-phone owner/trustee/recipient flows. Preserve explicit demo labels until the corresponding data and action use the real API.
+
+## Interface motion
+
+The cabinet retains its green palette and system font. Local motion provides a short check-in confirmation, card feedback, page entrance and modal focus. These effects do not indicate a successful server action in the demo; check-in remains explicitly local. CSS animations stop under `prefers-reduced-motion`. No animation framework, remote font or video asset is added.
+
+References studied on 11 December 2026:
+
+- [UI/UX examples supplied by Aibyn](https://www.instagram.com/p/Dgsuu7HOfMY/): observed confirmation pulse and focus staging; adapted interaction ideas, no copied assets.
+- [Linear interface refresh](https://linear.app/now/behind-the-latest-design-refresh): consistent action placement and quieter navigation.
+- [Stripe frontend experience](https://stripe.com/blog/connect-front-end-experience): controlled motion and reduced-motion support.
+
+The exact animation of every example in the video is not replicated. Motion is limited to useful feedback in this product.
