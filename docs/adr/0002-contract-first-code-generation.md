@@ -6,7 +6,7 @@
 
 ## Context
 
-`prototype/api/openapi.yaml` is the only source of truth for the API. The web application and the Mini App already generate their TypeScript types from it. If the backend described the API by hand, the two sides could drift apart without anyone noticing.
+`prototype/api/openapi.yaml` is the only source of truth for the API. The web application and the Mini App will generate their TypeScript types from it (section 5.6); the frontend does not call the API yet. If the backend described the API by hand, the two sides could drift apart without anyone noticing.
 
 ## Decision
 
