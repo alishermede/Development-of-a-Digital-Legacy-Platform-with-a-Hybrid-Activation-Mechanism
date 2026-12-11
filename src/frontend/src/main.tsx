@@ -8,6 +8,7 @@ import { Wizard } from "./components/Wizard";
 import { people } from "./people";
 import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { flushSync } from "react-dom";
 import {
   Bell,
   Check,
@@ -32,6 +33,9 @@ import {
   Activity,
   Send,
   CalendarDays,
+  ArrowUpRight,
+  ArrowRight,
+  SlidersHorizontal,
 } from "lucide-react";
 import {
   Capsule,
@@ -44,6 +48,8 @@ import {
 } from "./domain";
 import "./styles.css";
 import "./motion.css";
+import "@fontsource-variable/golos-text";
+import "./visual.css";
 const phases = {
   notarmed: "Ожидает принятия приглашений",
   draft: "Черновик",
@@ -136,6 +142,14 @@ function App() {
     setChecked(true);
     addEvent("Демонстрационная проверка активности пройдена");
     flash(tr("checkinSaved", { days: policy.interval }));
+  };
+  const transitionDetail = (id: string | null) => {
+    const doc = document as Document & { startViewTransition?: (update: () => void) => { finished: Promise<void> } };
+    if (!doc.startViewTransition || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      setDetail(id);
+      return;
+    }
+    doc.startViewTransition(() => flushSync(() => setDetail(id))).finished.catch(() => {});
   };
   return (
     <div className="shell">
@@ -250,6 +264,10 @@ function App() {
             <>
               <section className={`hero ${checked ? "checkin-complete" : ""}`}>
                 <div className="hero-copy">
+                  <div className="checkin-emblem" aria-hidden="true">
+                    {checked ? <Check size={28} strokeWidth={2.2} /> : <ShieldCheck size={28} strokeWidth={1.7} />}
+                    <svg className="confirm-ring" viewBox="0 0 64 64"><circle cx="32" cy="32" r="29" /></svg>
+                  </div>
                   <div className="hero-label">{tr("Проверка активности")}</div>
                   <h2>{checked ? tr("Ответ записан") : tr("Всё в порядке?")}</h2>
                   <p>
@@ -261,24 +279,26 @@ function App() {
                           "Подтвердите, что вы на связи.",
                         )}
                   </p>
-                </div>
                 <div className="checkin-action">
                   <button
                     className="button primary checkin-button"
                     onClick={checkin}
                     disabled={checked}
                   >
-                    <span className="checkin-symbol" aria-hidden="true">
-                      {checked ? <Check size={18} /> : <Heart size={18} />}
-                    </span>
                     {checked ? tr("Вы отметились") : tr("Со мной всё хорошо")}
                   </button>
                   <button
-                    className="text-button"
+                    className="icon-button checkin-settings"
+                    aria-label={tr("Настройки проверок")}
+                    title={tr("Настройки проверок")}
                     onClick={() => navigate("settings")}
                   >
-                    {tr("Настройки проверок")}
+                    <SlidersHorizontal size={20} aria-hidden="true" />
                   </button>
+                </div>
+                </div>
+                <div className="hero-photograph" aria-hidden="true">
+                  <img src="./images/alpine-lake.jpg" alt="" width="1600" height="1067" />
                 </div>
               </section>
             </>
@@ -300,6 +320,7 @@ function App() {
                     onClick={() => navigate("capsules")}
                   >
                     {" " + tr("Все капсулы") + " "}
+                    <ArrowRight size={17} aria-hidden="true" />
                   </button>
                 ) : (
                   <div className="tools">
@@ -332,14 +353,21 @@ function App() {
                     <button
                       className={`capsule-card ${c.color}`}
                       key={c.id}
-                      onClick={() => setDetail(c.id)}
+                      onClick={() => transitionDetail(c.id)}
                     >
+                      <div className={`capsule-cover ${c.id === "letter" ? "forest-cover" : ""}`} style={{viewTransitionName: detail === c.id ? undefined : `capsule-${c.id}`}} aria-hidden="true">
+                        {c.id === "family" || c.id === "letter" ?
+                          <img src={c.id === "family" ? "./images/alpine-lake.jpg" : "./images/forest-light.jpg"} alt="" width="900" height="600" loading="lazy" /> :
+                          <div className="cover-object"><FolderLock size={56} strokeWidth={1.1} /></div>}
+                        <span className="cover-type">{c.category === "Личное сообщение" ? <FileText size={20} /> : <FolderLock size={20} />}</span>
+                        <span className="cover-open"><ArrowUpRight size={22} /></span>
+                      </div>
                       <span
                         className={`status ${c.phase === "draft" ? "draft" : displayPhase}`}
                       >
                         <span />
                         {tr(
-                          phases[c.phase === "draft" ? "draft" : accountPhase],
+                          phases[c.phase === "draft" ? "draft" : displayPhase],
                         )}
                       </span>
                       <h3>{c.title}</h3>
@@ -383,6 +411,7 @@ function App() {
                     onClick={() => navigate("activity")}
                   >
                     {" " + tr("История") + " "}
+                    <ArrowRight size={17} aria-hidden="true" />
                   </button>
                 </div>
                 {events.slice(0, 3).map((e, i) => (
@@ -524,11 +553,16 @@ function App() {
         <Dialog
           title={selected.title}
           onClose={() => {
-            setDetail(null);
+            transitionDetail(null);
             setCancel(false);
             setCancelText("");
           }}
         >
+          <div className="detail-cover" style={{viewTransitionName: `capsule-${selected.id}`}} aria-hidden="true">
+            {selected.id === "family" || selected.id === "letter" ?
+              <img src={selected.id === "family" ? "./images/alpine-lake.jpg" : "./images/forest-light.jpg"} alt="" width="900" height="600" /> :
+              <div className="cover-object"><FolderLock size={64} strokeWidth={1.1} /></div>}
+          </div>
           <span className={`status ${selected.phase}`}>
             <span />
             {tr(phases[selected.phase])}

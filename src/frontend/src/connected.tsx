@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ApiError, OwnerApi, loginOwner, registerOwner, type UnlockedOwner } from './owner-api';
 import './connected.css';
+import '@fontsource-variable/golos-text';
 const api = new OwnerApi();
 function App() {
   const [register, setRegister] = useState(false);

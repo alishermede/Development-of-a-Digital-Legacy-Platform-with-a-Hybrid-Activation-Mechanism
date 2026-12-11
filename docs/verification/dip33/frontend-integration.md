@@ -12,7 +12,7 @@ Integration order: merge crypto/API prerequisites, merge account frontend, imple
 
 ## Interface motion
 
-The cabinet retains its green palette and system font. Local motion provides a short check-in confirmation, card feedback, page entrance and modal focus. These effects do not indicate a successful server action in the demo; check-in remains explicitly local. CSS animations stop under `prefers-reduced-motion`. No animation framework, remote font or video asset is added.
+The cabinet retains its green palette. The latest visual revision uses locally bundled Golos Text, licensed stock cover photographs and a split check-in composition. Icons occupy separate controls or image badges; check-in settings are an icon button rather than an underlined label. Native View Transitions expand capsule covers into the detail dialog, with a direct fallback. Cover zoom, image settling and a confirmation ring provide visible motion without an animation framework. These effects do not indicate a successful server action in the demo; check-in remains explicitly local. Motion is disabled under `prefers-reduced-motion`. No remote font or video request is added.
 
 References studied on 11 December 2026:
 

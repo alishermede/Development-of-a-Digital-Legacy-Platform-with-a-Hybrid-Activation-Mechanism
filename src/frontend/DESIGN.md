@@ -5,10 +5,11 @@ MURA helps a person prepare private messages and files for chosen recipients. Th
 ## Established choices
 
 - Keep the green palette: navigation #153c32, action #214d40, text #233c32, page #f6f7f3, borders #e4e8df, check-in surface #e0e8d2.
-- Use Segoe UI with Arial and sans-serif fallbacks. No remote font requests. Body text 14–16px; mobile form inputs at least 16px. Page titles 28px, section titles 18px, card titles 17px; use clear weights rather than extra typefaces.
+- Use locally bundled Golos Text with Arial and sans-serif fallbacks. No remote font requests. Body text 14–16px; mobile form inputs at least 16px. Page titles 32–36px, section titles 22px, card titles 18px. The user's latest direction replaces the original system-font choice while retaining the palette.
 - Keep content left aligned. One obvious primary action per work area. On the overview, show check-in, capsules and recent events. Transfer policy belongs in Settings; detailed explanations belong in Help.
 - Use real capsules, recipient names and actionable states. Do not add invented statistics, testimonials, security guarantees or charts to fill space. Demo data must remain visibly identified.
 - Reserve the strongest color for the next action. A capsule card contains its state, title, type and recipient. Avoid repeated labels and decorative icons when text already identifies the content.
+- Give photographic content room: check-in uses a split composition; demonstration capsules have cover images. Stock images are decorative demo covers, never asserted to be private user content. Sources and license are recorded in `public/images/SOURCES.md`. New drafts use a file illustration instead of an invented private photograph.
 
 ## Writing
 
@@ -18,7 +19,7 @@ Do not remove important information to make a screen shorter: encryption status,
 
 ## Interaction and review
 
-Motion answers a person's action: opening, closing, selecting or confirming. Avoid routine fade-and-rise navigation, scroll hijacking, magnetic buttons, looping decoration and motion on every heading. Respect reduced motion. No animation should imply a real server success when an action is only simulated.
+Motion answers a person's action: opening, closing, selecting or confirming. Capsule covers expand into detail windows using native View Transitions where supported, with a direct fallback. Photo settling, cover zoom, modal movement and confirmation rings provide more visible feedback. Avoid routine fade-and-rise text navigation, scroll hijacking and looping decoration. Respect reduced motion. No animation should imply a real server success when an action is only simulated.
 
 Use visible keyboard focus, native controls and meaningful labels. Do not imply that a static account label is a dropdown. Provide keyboard access to main content. Keep long titles readable and avoid horizontal overflow at phone widths.
 
