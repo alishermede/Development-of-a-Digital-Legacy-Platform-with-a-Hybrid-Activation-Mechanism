@@ -73,7 +73,7 @@ Full responsibility matrix: `docs/10-project-management.md`.
 | Secret sharing | `shamir-secret-sharing` (audited by Cure53 and Zellic) for *k* ≥ 2 |
 | Trusted person and recipient client | Telegram Bot API + Telegram Mini App, keys in SecureStorage |
 | Frontend | React, TypeScript, Vite (single-page application) |
-| Backend | Java 21, Spring Boot 4.1, Quartz Scheduler |
+| Backend | Java 21, Spring Boot 4.2, Quartz Scheduler |
 | Database | PostgreSQL (metadata, encrypted shares and encrypted capsule files) |
 | Notifications | SMS (SMSC.kz), email (Resend), Telegram Bot API (TelegramBots library) |
 | Infrastructure | Docker, GitHub Actions |
