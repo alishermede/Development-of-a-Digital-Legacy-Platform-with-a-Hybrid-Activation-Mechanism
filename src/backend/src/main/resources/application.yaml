@@ -1,6 +1,9 @@
 spring:
   application:
     name: dl-backend
+  flyway:
+    # A migration with a wrong file name is an error instead of being skipped without a word.
+    validate-migration-naming: true
 
 dl:
   version: "@project.version@"
