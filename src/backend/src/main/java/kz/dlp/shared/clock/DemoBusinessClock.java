@@ -1,0 +1,86 @@
+package kz.dlp.shared.clock;
+
+import java.math.BigDecimal;
+import java.math.BigInteger;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.concurrent.atomic.AtomicReference;
+
+/**
+ * Accelerated business time for the {@code demo} profile (ADR 0003, contract "Demo mode").
+ * Starts at the current real time and runs {@code speed} times faster than {@link SecurityClock};
+ * the default speed 8640 makes 1 day pass in 10 seconds. The arithmetic is exact, so long runs do not drift.
+ */
+public final class DemoBusinessClock implements BusinessClock {
+
+    public static final BigDecimal MIN_SPEED = BigDecimal.ONE;
+    public static final BigDecimal MAX_SPEED = BigDecimal.valueOf(86_400);
+
+    private static final BigInteger NANOS_PER_SECOND = BigInteger.valueOf(1_000_000_000L);
+
+    /** Business time {@code businessAnchor} corresponds to real time {@code realAnchor}. */
+    private record State(Instant realAnchor, Instant businessAnchor, BigDecimal speed) {
+    }
+
+    private final SecurityClock real;
+    private final AtomicReference<State> state;
+    private final Clock clock = new SuppliedClock(this::now);
+
+    public DemoBusinessClock(SecurityClock real, BigDecimal speed) {
+        checkSpeed(speed);
+        this.real = real;
+        Instant start = real.now();
+        this.state = new AtomicReference<>(new State(start, start, speed));
+    }
+
+    @Override
+    public Instant now() {
+        return businessTime(state.get(), real.now());
+    }
+
+    @Override
+    public Clock clock() {
+        return clock;
+    }
+
+    @Override
+    public boolean demo() {
+        return true;
+    }
+
+    public BigDecimal speed() {
+        return state.get().speed();
+    }
+
+    /** Changes the speed from now on; business time does not jump. */
+    public void setSpeed(BigDecimal speed) {
+        checkSpeed(speed);
+        state.updateAndGet(current -> {
+            Instant realNow = real.now();
+            return new State(realNow, businessTime(current, realNow), speed);
+        });
+    }
+
+    /** Moves business time forward; real time is not affected. */
+    public void advance(Duration duration) {
+        if (duration == null || duration.isNegative() || duration.isZero()) {
+            throw new IllegalArgumentException("Duration must be greater than zero");
+        }
+        state.updateAndGet(current -> new State(
+                current.realAnchor(), current.businessAnchor().plus(duration), current.speed()));
+    }
+
+    private static Instant businessTime(State state, Instant realNow) {
+        BigInteger realNanos = BigInteger.valueOf(Duration.between(state.realAnchor(), realNow).toNanos());
+        BigInteger[] scaled = new BigDecimal(realNanos).multiply(state.speed()).toBigInteger()
+                .divideAndRemainder(NANOS_PER_SECOND);
+        return state.businessAnchor().plusSeconds(scaled[0].longValueExact()).plusNanos(scaled[1].longValue());
+    }
+
+    private static void checkSpeed(BigDecimal speed) {
+        if (speed == null || speed.compareTo(MIN_SPEED) < 0 || speed.compareTo(MAX_SPEED) > 0) {
+            throw new IllegalArgumentException("Speed must be between 1 and 86400");
+        }
+    }
+}
