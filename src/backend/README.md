@@ -16,9 +16,19 @@ Requires JDK 21 or later and Docker (tests start PostgreSQL 18 with Testcontaine
 
 The build generates the Spring interfaces and models from [`prototype/api/openapi.yaml`](../../prototype/api/openapi.yaml) into `target/generated-sources/openapi` (ADR 0002). Controllers implement these interfaces; the generated code is never edited or committed.
 
-## Layout
+## Modules
 
-| Package | Content |
+Each direct sub-package of `kz.dlp` is a Spring Modulith module; the names follow the components in section 7.3. A module may use only the top-level package of another module, and cycles are not allowed. `ModularityTests` checks this in every build.
+
+| Package | Component (section 7.3) |
 |---|---|
-| `kz.dlp.contract.api`, `kz.dlp.contract.model` | Generated from the contract |
-| `kz.dlp.shared` | Clocks, errors, security, `/api/v1/health` |
+| `kz.dlp.contract` | Interfaces and models generated from the contract (open module, ADR 0002) |
+| `kz.dlp.shared` | Shared kernel: clocks, errors, security, `/api/v1/health` |
+| `kz.dlp.auth` | Identity & Auth |
+| `kz.dlp.capsules` | Capsule Service |
+| `kz.dlp.trust` | Trust Network Service |
+| `kz.dlp.shares` | Share Vault |
+| `kz.dlp.activation` | Activation Engine |
+| `kz.dlp.notifications` | Notification Service |
+| `kz.dlp.telegram` | Telegram Bot Adapter |
+| `kz.dlp.audit` | Audit Log |
