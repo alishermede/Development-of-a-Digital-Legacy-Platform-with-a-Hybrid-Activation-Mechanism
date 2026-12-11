@@ -38,7 +38,7 @@ If all code used one accelerated clock, security checks would break: a session w
 
 ## Checked
 
-Implemented in DIP-36 (11.12.2026): points 1–4 in step 4, point 5 in step 5. Tests: the demo clock (1 day in 10 seconds, speed change without a jump, exact fractional speed, 30 days at the maximum speed, values outside the contract and steps past the latest time rejected), the beans in both profiles, and the rule, which finds all five ways of reading the system clock in a test fixture and accepts `now(clock)`. Point 5 is tested over real HTTP (`DemoAccessTests`): the dev connector listens on `127.0.0.1` only, `/dev/clock` needs the right token, the main port answers 401 even with the token, the dev port serves nothing else, and a wrong speed or duration gives 422.
+Implemented in DIP-36 (11.12.2026): points 1–4 with the clocks, point 5 with the security configuration. Tests: the demo clock (1 day in 10 seconds, speed change without a jump, exact fractional speed, 30 days at the maximum speed, values outside the contract and steps past the latest time rejected), the beans in both profiles, and the rule, which finds all five ways of reading the system clock in a test fixture and accepts `now(clock)`. Point 5 is tested over real HTTP (`DemoAccessTests`): the dev connector listens on `127.0.0.1` only, `/dev/clock` needs the right token, the main port answers 401 even with the token, the dev port serves nothing else, and a wrong speed or duration gives 422.
 
 One point found while writing it: a check of the client address is not enough for "localhost only". Both tunnels run on the same machine and forward requests from `127.0.0.1`, so a request from the internet would look local. Hence the separate port in point 5.
 

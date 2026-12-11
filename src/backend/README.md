@@ -16,9 +16,13 @@ Requires JDK 21 or later and Docker (tests start PostgreSQL 18 with Testcontaine
 
 The build generates the Spring interfaces and models from [`prototype/api/openapi.yaml`](../../prototype/api/openapi.yaml) into `target/generated-sources/openapi` (ADR 0002). Controllers implement these interfaces; the generated code is never edited or committed.
 
+The Java extension of VS Code compiles into the same `target/classes`. If a test fails with `NoClassDefFoundError` or a class looks out of date, run `./mvnw clean verify`.
+
+What the 84 tests check: [`docs/verification/dip36/backend-skeleton.md`](../../docs/verification/dip36/backend-skeleton.md). The compatibility check of TelegramBots is a separate project: [`tests/telegram-compat`](../../tests/telegram-compat/).
+
 ## Modules
 
-Each direct sub-package of `kz.dlp` is a Spring Modulith module; the names follow the components in section 7.3. A module may use only the top-level package of another module, and cycles are not allowed. `ModularityTests` checks this in every build.
+Each direct sub-package of `kz.dlp` is a Spring Modulith module; the names follow the components in [section 7.3](../../docs/07-architecture.md#73-components). A module may use only the top-level package of another module, and cycles are not allowed. `ModularityTests` checks this in every build.
 
 | Package | Component (section 7.3) |
 |---|---|
@@ -32,3 +36,38 @@ Each direct sub-package of `kz.dlp` is a Spring Modulith module; the names follo
 | `kz.dlp.notifications` | Notification Service |
 | `kz.dlp.telegram` | Telegram Bot Adapter |
 | `kz.dlp.audit` | Audit Log |
+
+Inside `shared`, other modules may use only the packages `kz.dlp.shared.clock` and `kz.dlp.shared.error` (named interfaces). Security and the demo clock are internal to `shared`.
+
+## How to work
+
+### Add an endpoint
+
+1. The operation must already be in [`openapi.yaml`](../../prototype/api/openapi.yaml). An API change starts with a pull request to the contract, then the code follows.
+2. `./mvnw compile` generates the interface of the operation's tag, for example `kz.dlp.contract.api.AuthApi`.
+3. A package-private `@RestController` in the module that owns the component implements that interface. It must implement every operation of the tag, or the build fails; it adds no paths of its own.
+4. Open the path in `SecurityConfiguration` (`kz.dlp.shared.security`) with the security scheme the contract gives it. A path that is not listed there gets 401.
+5. Add at least one test that checks a real response against the contract: over HTTP with `TestHttp.assertMatchesContract` (see `DemoAccessTests`) or with MockMvc and `openApi().isValid(TestHttp.contract())` (see `ContractValidationTests`).
+
+### Time
+
+Never read the system clock: `ClockRuleTests` fails the build on `Instant.now()`, `LocalDate.now()`, `System.currentTimeMillis()`, `new Date()` and the like. Inject one of the two clocks (ADR 0003):
+
+- `BusinessClock` for the activation process: check-ins, answer windows, waiting period, release delay. The `demo` profile runs it faster.
+- `SecurityClock` for everything about security: sessions, CSRF, tokens, `initData`, signatures, uploads, rate limits. It is never accelerated.
+
+### Errors
+
+Every error is `application/problem+json` with a `code` (contract, "Conventions"). Throw `ApiException` from `kz.dlp.shared.error`: `ApiException.notFound()`, `ApiException.invalid(detail)`, or `new ApiException(status, code, detail)` with a code that the operation's description in the contract names. The `detail` never contains submitted values or data of another owner (NFR-SEC-07). Validation errors, security errors and container errors are turned into the same format by the shared handler, so a controller does not catch them; a 400 is always sent as 422 `INVALID`.
+
+### Database
+
+- Data access with `JdbcClient` and explicit SQL, no JPA (ADR 0005, proposed). Every query on owner data has `owner_id = ?` in its `WHERE` (NFR-SEC-10).
+- The schema changes only through Flyway migrations in `src/main/resources/db/migration`, named `V<n>__<what>.sql`. A migration that is in `main` is never edited; a change is a new migration. Each table arrives with the code that uses it.
+- Tokens are stored only as SHA-256 hashes. Times are `timestamptz` written by the application from one of the two clocks; columns have no `now()` defaults.
+- Email (V1): stored as typed without spaces at the ends; the part before `@` keeps its case, the domain is lower case, only printable ASCII. An `owner` row exists only for a confirmed email; pending registrations get their own table in DIP-38.
+- The tests that need a database import `TestcontainersConfiguration`: one PostgreSQL 18 container for the whole test run.
+
+### Demo profile
+
+With the Spring profile `demo` the business clock runs at speed 8640 (1 day = 10 seconds), and `/api/v1/dev/clock` is served on a second port, 8081 by default (`dl.demo.dev-port`), bound to `127.0.0.1`. Every request to it needs the header `X-DL-Demo-Token` with the value of `DL_DEMO_TOKEN` from `.env`, at least 32 characters; without it the application does not start. Never point a tunnel at the dev port, and never put the token in a file of the repository.

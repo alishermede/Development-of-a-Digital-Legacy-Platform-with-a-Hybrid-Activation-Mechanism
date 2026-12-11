@@ -2,12 +2,16 @@
 
 Automated tests and test materials. The test levels, metrics M1–M12 (including M1b) and evaluation scenarios E1–E11 are defined in `docs/09-verification-plan.md`; usability materials are in `docs/usability/`.
 
-| Folder (planned) | Content |
-|---|---|
-| `crypto/` | Unit tests of the Crypto Core, known test vectors (RFC 9106, NIST SP 800-38D) |
-| `backend/` | Integration tests with Testcontainers (PostgreSQL), state machine and timer tests |
-| `simulation/` | Protocol simulation of scenarios E1–E11 with a controllable clock, baseline comparison |
-| `e2e/` | Playwright scenarios S1–S8 |
+Unit and integration tests live next to the code they test; this folder holds the tests and models that stand apart from it.
+
+| Location | Content | Task |
+|---|---|---|
+| [`src/crypto-core/test/`](../src/crypto-core/test/) | Unit tests and known test vectors of the Crypto Core (`npm test` in `src/crypto-core`) | DIP-29 |
+| [`src/backend/src/test/`](../src/backend/src/test/) | Backend tests: modules, clocks, security, error format, migrations on PostgreSQL with Testcontainers (`./mvnw verify` in `src/backend`); see the [report](../docs/verification/dip36/backend-skeleton.md) | DIP-36 |
+| [`telegram-compat/`](telegram-compat/) | TelegramBots with Spring Boot 4.2 against a local stand-in for the Bot API (ADR 0004); run by hand before updates | DIP-36 |
+| [`notifications/`](notifications/) | Analyser of notification delivery measurements | DIP-27 |
+| [`simulation/`](simulation/) | Pre-defense design model; Monte Carlo sensitivity model and proposed H1 (`dip32/`) | DIP-32 |
+| `e2e/` (planned) | Playwright scenarios S1–S8 | — |
 
 ## Pre-defense design model
 
