@@ -17,7 +17,7 @@ import {
 } from "../src/capsule.js";
 import { generateAccountKey } from "../src/account.js";
 import { concat, fromUtf8, toHex, utf8 } from "../src/encoding.js";
-import { generateIdentity, sharesDigest, signConfirmation, verifyConfirmation } from "../src/identity.js";
+import { generateIdentity, signConfirmation, verifyConfirmation, type Confirmation } from "../src/identity.js";
 
 const CANARY = "CANARY-7f3a9c-do-not-leak";
 
@@ -47,12 +47,12 @@ describe("protocol flow (FR-CRY-01…08, FR-CRY-15, FR-CRY-16)", () => {
     const confirmations = await Promise.all(
       [0, 2].map(async (i) => {
         const [resealed] = await reseal(trusted[i], sealed[i].sealedShare, [recipient.publicKey]);
-        const c = {
+        const c: Confirmation = {
           ownerId: "o1",
           trustedPersonId: `p${i}`,
           activationId: "a1",
           issuedAt: "2026-12-01T12:00:00Z",
-          sharesDigest: await sharesDigest([resealed]),
+          items: [{ capsuleId, keyVersion: 1, recipientId: "r1", sealedShare: resealed }],
         };
         const signature = await signConfirmation(trusted[i], c);
         return { resealed, c, signature, publicKey: trusted[i].publicKey };

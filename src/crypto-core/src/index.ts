@@ -1,5 +1,6 @@
 export * from "./aead.js";
 export * from "./account.js";
+export * from "./bundle.js";
 export * from "./capsule.js";
 export * from "./encoding.js";
 export * from "./errors.js";

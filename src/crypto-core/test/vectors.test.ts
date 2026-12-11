@@ -7,6 +7,8 @@
 import { describe, expect, it } from "vitest";
 import { importAesKey } from "../src/aead.js";
 import { fromHex, toHex, utf8 } from "../src/encoding.js";
+import { deriveRecoveryAuthKey } from "../src/account.js";
+import { encodeConfirmation, identityFromSecretKey, signConfirmation, signKeyCheck } from "../src/identity.js";
 import { argon2id, hkdfSha256 } from "../src/kdf.js";
 import { sodium } from "../src/sodium.js";
 
@@ -60,5 +62,47 @@ describe("known-answer vectors", () => {
       "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e06522490155" +
         "5fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b",
     );
+  });
+
+  // Project formats. Expected values computed independently in Python (struct, PyNaCl,
+  // pyca/cryptography). The Java backend tests use the same inputs and outputs (DIP-37).
+  it("confirmation v2: canonical encoding and Ed25519 signature (RFC 8032 test key)", async () => {
+    const s = await sodium();
+    const kp = s.crypto_sign_seed_keypair(fromHex("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"));
+    const id = await identityFromSecretKey(kp.privateKey);
+    const c = {
+      ownerId: "owner-1",
+      trustedPersonId: "person-1",
+      activationId: "activation-1",
+      issuedAt: "2026-12-10T10:00:00Z",
+      items: [
+        { capsuleId: "capsule-1", keyVersion: 1, recipientId: "recipient-1", sealedShare: new Uint8Array([1, 2, 3]) },
+        { capsuleId: "capsule-2", keyVersion: 3, recipientId: "recipient-1", sealedShare: new Uint8Array([4, 5]) },
+      ],
+    };
+    const encoded = encodeConfirmation(c);
+    expect(encoded.length).toBe(163);
+    expect(toHex(new Uint8Array(await crypto.subtle.digest("SHA-256", encoded)))).toBe(
+      "2fb4a495c9eb4cfe45adb85b860979177c0c208d5df65e9952750229cdfc50cf",
+    );
+    expect(toHex(await signConfirmation(id, c))).toBe(
+      "b4e0a4cea30660dce60d8248c7e78c899de838eac7d4f61ac405dd79769ef532" +
+        "f3b90516ed1b43a3c2cf334d2bb7dd6c03b939ef96c45f05e66e363ca31d8207",
+    );
+  });
+
+  it("key check signature over 'dl/v1/key-check' 0x00 challenge", async () => {
+    const s = await sodium();
+    const kp = s.crypto_sign_seed_keypair(fromHex("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"));
+    const challenge = Uint8Array.from({ length: 32 }, (_, i) => i);
+    expect(toHex(await signKeyCheck(await identityFromSecretKey(kp.privateKey), challenge))).toBe(
+      "f17c9082ef3a88a0ecb0f91a8d79faba587952a23f48b54f07b17c8880ee9204" +
+        "cfffbd859a77fce7e9da50dc44f80a727f1d79ac058b84f3429be30810779d0f",
+    );
+  });
+
+  it("recovery authentication key: HKDF-SHA-256 'dl/v1/recovery-authentication-key'", async () => {
+    const out = await deriveRecoveryAuthKey(Uint8Array.from({ length: 32 }, (_, i) => i));
+    expect(toHex(out)).toBe("7c5a980249a110031be66993f77ad173d2c5eec9344401ee503c37180c9d8420");
   });
 });
