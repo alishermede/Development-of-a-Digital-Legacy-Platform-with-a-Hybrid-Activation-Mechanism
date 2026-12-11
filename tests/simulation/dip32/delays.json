@@ -1,0 +1,14 @@
+{
+  "seed": 20261211,
+  "trials": 5000,
+  "intervals": [7, 30, 90],
+  "quorums": [{"n":1,"k":1},{"n":3,"k":2},{"n":5,"k":3},{"n":5,"k":5}],
+  "waiting": [1, 7, 30],
+  "capsuleDelays": [0, 30, 180],
+  "scenarios": [
+    {"id":"perfect","availability":1,"mistakeProbability":0,"compromiseProbability":0,"responseModel":"uniform2","horizon":180},
+    {"id":"available-uniform","availability":0.9,"mistakeProbability":0,"compromiseProbability":0,"responseModel":"uniform2","horizon":180},
+    {"id":"available-tail","availability":0.9,"mistakeProbability":0,"compromiseProbability":0,"responseModel":"tail5","horizon":180},
+    {"id":"withholding-tail","availability":0.9,"mistakeProbability":0,"compromiseProbability":0.1,"responseModel":"tail5","horizon":180}
+  ]
+}
