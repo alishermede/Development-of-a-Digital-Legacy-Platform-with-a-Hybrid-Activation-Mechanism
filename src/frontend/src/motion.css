@@ -4,11 +4,6 @@
   --motion-quick: 140ms;
   --motion-enter: 240ms;
 }
-.page-view { animation: page-enter var(--motion-enter) var(--ease-out) both; }
-@keyframes page-enter {
-  from { opacity: 0; transform: translateY(6px); }
-  to { opacity: 1; transform: translateY(0); }
-}
 .sidebar nav button {
   transition: background-color 160ms ease, color 160ms ease;
 }

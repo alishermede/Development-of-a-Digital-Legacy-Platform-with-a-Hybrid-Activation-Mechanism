@@ -1,5 +1,7 @@
 # Frontend
 
+Interface choices and review criteria are recorded in [DESIGN.md](DESIGN.md). Preserve these choices when adding API-backed screens.
+
 Owner: Aibyn Samat. React 18 + TypeScript + Vite; demo cabinet `/`, Telegram Mini App `/mini.html`, API account integration `/connected.html`.
 
 ```sh

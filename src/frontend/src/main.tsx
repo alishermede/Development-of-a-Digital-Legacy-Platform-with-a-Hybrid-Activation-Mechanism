@@ -139,6 +139,7 @@ function App() {
   };
   return (
     <div className="shell">
+      <a className="skip-link" href="#main-content">{tr("Перейти к содержимому")}</a>
       <aside className={`sidebar ${mobile ? "open" : ""}`}>
         <a
           className="brand"
@@ -153,15 +154,6 @@ function App() {
           </span>
           MURA
         </a>
-        <div className="workspace">
-          <span className="avatar small">{tr("АС")}</span>
-          <div>
-            {" " + tr("Личный кабинет")}
-            <small>{tr("Демо-аккаунт")}</small>
-          </div>
-          <ChevronDown size={15} />
-        </div>
-
         <nav>
           {nav.map((n) => (
             <button
@@ -220,7 +212,7 @@ function App() {
             <span className="avatar small">{tr("АС")}</span>
           </div>
         </header>
-        <main key={page} className="page-view">
+        <main id="main-content" tabIndex={-1} key={page} className="page-view">
           <div className="demo-banner">
             <span>
               {" " +
