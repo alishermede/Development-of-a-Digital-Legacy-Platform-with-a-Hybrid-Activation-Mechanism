@@ -3,6 +3,7 @@ package kz.dlp.shared.clock;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.time.Clock;
+import java.time.DateTimeException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.concurrent.atomic.AtomicReference;
@@ -16,6 +17,10 @@ public final class DemoBusinessClock implements BusinessClock {
 
     public static final BigDecimal MIN_SPEED = BigDecimal.ONE;
     public static final BigDecimal MAX_SPEED = BigDecimal.valueOf(86_400);
+    /** Later times need a sign and more than four year digits in ISO 8601, which clients do not expect. */
+    public static final Instant LATEST = Instant.parse("9999-12-31T23:59:59Z");
+
+    private static final String TOO_FAR = "Business time cannot pass " + LATEST;
 
     private static final BigInteger NANOS_PER_SECOND = BigInteger.valueOf(1_000_000_000L);
 
@@ -62,13 +67,27 @@ public final class DemoBusinessClock implements BusinessClock {
         });
     }
 
-    /** Moves business time forward; real time is not affected. */
+    /**
+     * Moves business time forward; real time is not affected. Business time cannot pass {@link #LATEST}, so a huge
+     * duration is rejected instead of breaking every later call.
+     */
     public void advance(Duration duration) {
         if (duration == null || duration.isNegative() || duration.isZero()) {
             throw new IllegalArgumentException("Duration must be greater than zero");
         }
-        state.updateAndGet(current -> new State(
-                current.realAnchor(), current.businessAnchor().plus(duration), current.speed()));
+        state.updateAndGet(current -> {
+            Instant realNow = real.now();
+            Instant moved;
+            try {
+                moved = businessTime(current, realNow).plus(duration);
+            } catch (DateTimeException | ArithmeticException e) {
+                throw new IllegalArgumentException(TOO_FAR, e);
+            }
+            if (moved.isAfter(LATEST)) {
+                throw new IllegalArgumentException(TOO_FAR);
+            }
+            return new State(realNow, moved, current.speed());
+        });
     }
 
     private static Instant businessTime(State state, Instant realNow) {

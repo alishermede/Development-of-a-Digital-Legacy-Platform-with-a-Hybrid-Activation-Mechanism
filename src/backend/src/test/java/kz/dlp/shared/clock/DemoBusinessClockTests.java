@@ -60,6 +60,25 @@ class DemoBusinessClockTests {
     }
 
     @Test
+    void advanceKeepsRunningAtTheSameSpeed() {
+        real.tick(Duration.ofSeconds(10));
+        business.advance(Duration.ofHours(1));
+        real.tick(Duration.ofSeconds(10));
+
+        assertThat(business.now()).isEqualTo(START.plus(Duration.ofDays(2)).plus(Duration.ofHours(1)));
+    }
+
+    @Test
+    void advanceCannotPassTheLatestTime() {
+        assertThatIllegalArgumentException().isThrownBy(() -> business.advance(Duration.ofDays(3_000_000)));
+        assertThatIllegalArgumentException().isThrownBy(() -> business.advance(Duration.ofSeconds(Long.MAX_VALUE)));
+        assertThat(business.now()).isEqualTo(START);
+
+        business.advance(Duration.between(START, DemoBusinessClock.LATEST));
+        assertThat(business.now()).isEqualTo(DemoBusinessClock.LATEST);
+    }
+
+    @Test
     void longRunAtMaximumSpeedDoesNotOverflow() {
         business.setSpeed(DemoBusinessClock.MAX_SPEED);
         real.tick(Duration.ofDays(30));

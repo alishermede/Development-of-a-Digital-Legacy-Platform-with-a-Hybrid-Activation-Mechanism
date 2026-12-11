@@ -4,3 +4,11 @@ spring:
 
 dl:
   version: "@project.version@"
+  # Read only with the Spring profile "demo" (ADR 0003, contract "Demo mode").
+  demo:
+    # Business clock speed: 8640 makes 1 day pass in 10 seconds.
+    clock-speed: 8640
+    # Second connector for /api/v1/dev/**, bound to 127.0.0.1. Never point a tunnel at it.
+    dev-port: 8081
+    # From DL_DEMO_TOKEN in .env, at least 32 characters. Never put a value in this file.
+    token: ${DL_DEMO_TOKEN:}
