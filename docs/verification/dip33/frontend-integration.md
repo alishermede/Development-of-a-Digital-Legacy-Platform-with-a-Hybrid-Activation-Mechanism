@@ -3,7 +3,7 @@
 The existing owner cabinet in `src/frontend` is the frontend to connect to the backend. Do not replace it with a second owner UI. Aibyn maintains the owner cabinet, the account integration and Mini App interface; coordinate API changes with him.
 
 - React/Vite entry `index.html`: cabinet, capsule draft flow, people, activity and settings. Its current in-memory data must be replaced incrementally with API-backed state.
-- `connected.html`: crypto-backed account registration/login/logout, currently separate from the demo cabinet. Integrate this account/session layer into the cabinet rather than create another login application.
+- `connected.html`: crypto-backed registration/login/logout and the API-connected owner cabinet (capsules, people, settings). Uses the existing cabinet styles and components. `index.html` remains the explicitly local visual prototype.
 - `mini.html`: Telegram role interface and storage capability check. Server validation of initData and actual invitation/confirmation flows remain required.
 - Canonical API: `prototype/api/openapi.yaml`; client types currently target PR #40 v0.3.1. Production frontend and API must share one HTTPS origin, with `/api/v1` routed to the backend. GitHub Pages alone hosts only static resources.
 - Client encryption stays in the browser through `src/crypto-core`; server authorization, activation readiness, timers and release guards stay authoritative on the backend.

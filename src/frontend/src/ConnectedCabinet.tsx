@@ -1,0 +1,923 @@
+import React, { useEffect, useState } from "react";
+import {
+  Plus,
+  FolderLock,
+  Users,
+  Settings2,
+  LogOut,
+  RefreshCw,
+  Check,
+  ArrowUpRight,
+  ShieldCheck,
+} from "lucide-react";
+import { Dialog } from "./components/Dialog";
+import { CapsuleArtwork } from "./components/CapsuleArtwork";
+import {
+  CabinetApi,
+  cabinetMessage,
+  IncompleteSave,
+  type Workspace,
+  type Person,
+  type CapsuleView,
+  type SaveStage,
+  type Settings,
+} from "./cabinet-api";
+import { OwnerApi, type UnlockedOwner } from "./owner-api";
+import { wipe, type CapsuleBundle } from "../../crypto-core/src/index";
+import "./styles.css";
+import "./motion.css";
+import "./visual.css";
+import "./workspace.css";
+
+const mock = import.meta.env.MODE === "mock";
+const stateNames: Record<string, string> = {
+  NOT_ARMED: "Не готова к передаче",
+  ACTIVE: "На связи",
+  CHECK_IN_PENDING: "Ждём вашего ответа",
+  AWAITING_CONFIRMATION: "Ожидаются подтверждения",
+  WAITING_PERIOD: "Период ожидания",
+  RELEASED: "Данные переданы",
+  CANCELLED: "Передача отменена",
+};
+const stages: Record<SaveStage, string> = {
+  encrypting: "Шифруем на устройстве",
+  creating: "Создаём капсулу",
+  uploading: "Загружаем зашифрованные данные",
+  committing: "Подтверждаем сохранение",
+};
+function initials(name: string) {
+  return name
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((s) => s[0])
+    .join("");
+}
+
+export function ConnectedCabinet({
+  api,
+  owner,
+  onLogout,
+}: {
+  api: OwnerApi;
+  owner: UnlockedOwner;
+  onLogout: () => void;
+}) {
+  const [client] = useState(() => new CabinetApi(api, owner));
+  const [data, setData] = useState<Workspace>();
+  const [page, setPage] = useState("capsules");
+  const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [message, setMessage] = useState("");
+  const [create, setCreate] = useState(false);
+  const [invite, setInvite] = useState(false);
+  const [compare, setCompare] = useState<Person>();
+  const [opened, setOpened] = useState<{
+    capsule: CapsuleView;
+    bundle: CapsuleBundle;
+  }>();
+  const [remove, setRemove] = useState<CapsuleView>();
+  const [link, setLink] = useState("");
+  const [fixtures, setFixtures] = useState<Record<string, string>>();
+  async function reload() {
+    setLoading(true);
+    setMessage("");
+    try {
+      setData(await client.load());
+    } catch (e) {
+      setMessage(cabinetMessage(e));
+    } finally {
+      setLoading(false);
+    }
+  }
+  useEffect(() => {
+    void reload();
+  }, [client]);
+  useEffect(
+    () => () => {
+      opened?.bundle.files.forEach((f) => wipe(f.data));
+    },
+    [opened],
+  );
+  async function run(action: () => Promise<unknown>, success?: string) {
+    setBusy(true);
+    setMessage("");
+    try {
+      await action();
+      await reload();
+      if (success) setMessage(success);
+    } catch (e) {
+      setMessage(cabinetMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function open(capsule: CapsuleView) {
+    setBusy(true);
+    setMessage("");
+    try {
+      const result = await client.open(capsule.id);
+      setOpened({ capsule, bundle: result.bundle });
+    } catch (e) {
+      setMessage(cabinetMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="shell connected-shell">
+      <aside className="sidebar">
+        <a className="brand" href="./">
+          MURA
+        </a>
+        <nav aria-label="Разделы кабинета">
+          {[
+            ["capsules", "Капсулы", FolderLock],
+            ["people", "Близкие люди", Users],
+            ["settings", "Настройки", Settings2],
+          ].map(([id, label, Icon]) => {
+            const Glyph = Icon as typeof FolderLock;
+            return (
+              <button
+                key={String(id)}
+                className={page === id ? "selected" : ""}
+                aria-current={page === id ? "page" : undefined}
+                onClick={() => setPage(String(id))}
+              >
+                <Glyph size={19} />
+                {String(label)}
+              </button>
+            );
+          })}
+        </nav>
+        <div className="sidebar-bottom">
+          <p className="workspace-email">{owner.session.email}</p>
+          <button className="help-link" onClick={onLogout}>
+            <LogOut size={18} />
+            Выйти
+          </button>
+        </div>
+      </aside>
+      <div className="main-shell">
+        <main>
+          {mock && (
+            <p className="test-server-banner">
+              Тестовый сервер. Данные хранятся только до его перезапуска.
+              Уведомления не отправляются.
+            </p>
+          )}
+          <div className="page-heading">
+            <h1>
+              {page === "capsules"
+                ? "Капсулы"
+                : page === "people"
+                  ? "Близкие люди"
+                  : "Настройки"}
+            </h1>
+            <div className="workspace-actions">
+              <button
+                className="icon-button"
+                aria-label="Обновить данные"
+                onClick={reload}
+                disabled={loading || busy}
+              >
+                <RefreshCw size={19} />
+              </button>
+              {page === "capsules" && (
+                <button
+                  className="button primary"
+                  disabled={!data || busy}
+                  onClick={() => setCreate(true)}
+                >
+                  <Plus size={18} />
+                  Создать капсулу
+                </button>
+              )}
+              {page === "people" && (
+                <button
+                  className="button primary"
+                  disabled={busy}
+                  onClick={() => setInvite(true)}
+                >
+                  <Plus size={18} />
+                  Пригласить
+                </button>
+              )}
+            </div>
+          </div>
+          {message && (
+            <p className="workspace-message" role="status">
+              {message}
+            </p>
+          )}
+          {loading && <p role="status">Загружаем данные…</p>}
+          {!loading && !data && (
+            <section className="empty">
+              <h2>Данные недоступны</h2>
+              <button className="button secondary" onClick={reload}>
+                Попробовать снова
+              </button>
+            </section>
+          )}
+          {data && (
+            <>
+              {page === "capsules" && (
+                <>
+                  <section className="workspace-activation">
+                    <ShieldCheck size={24} />
+                    <div>
+                      <strong>
+                        {stateNames[data.activation.state] ||
+                          data.activation.state}
+                      </strong>
+                      {data.activation.nextCheckInAt && (
+                        <p>
+                          Следующая проверка:{" "}
+                          {new Date(
+                            data.activation.nextCheckInAt,
+                          ).toLocaleString("ru-RU")}
+                        </p>
+                      )}
+                      {data.activation.deliveryFault && (
+                        <p>Есть проблема с доставкой уведомлений.</p>
+                      )}
+                      {data.activation.rekeyRequired && (
+                        <p>
+                          Перед новой активацией нужно обновить ключи капсул.
+                        </p>
+                      )}
+                      {data.activation.readinessIssues.length > 0 && (
+                        <p>
+                          Условия передачи ещё не выполнены:{" "}
+                          {data.activation.readinessIssues.length}.
+                        </p>
+                      )}
+                    </div>
+                    <button
+                      className="button secondary"
+                      disabled={
+                        busy || data.activation.state !== "CHECK_IN_PENDING"
+                      }
+                      onClick={() =>
+                        run(() => client.checkIn(), "Ответ сохранён.")
+                      }
+                    >
+                      Со мной всё хорошо
+                    </button>
+                  </section>
+                  {data.capsules.length === 0 && (
+                    <section className="empty">
+                      <FolderLock size={32} />
+                      <h2>Пока нет капсул</h2>
+                      <p>Добавьте сообщение или файлы для получателя.</p>
+                    </section>
+                  )}
+                  <div className="capsule-grid">
+                    {data.capsules.map((c) => (
+                      <article className="capsule-card" key={c.id}>
+                        <button
+                          className="workspace-card-open"
+                          disabled={busy || c.keyVersion === 0 || c.unreadable}
+                          onClick={() => open(c)}
+                        >
+                          <div className="capsule-cover">
+                            <CapsuleArtwork category="Инструкции" />
+                            <span className="cover-open">
+                              <ArrowUpRight size={22} />
+                            </span>
+                          </div>
+                          <span
+                            className={`status ${c.keyVersion === 0 ? "draft" : ""}`}
+                          >
+                            {c.keyVersion === 0
+                              ? "Сохранение не завершено"
+                              : c.sharesReady
+                                ? "Данные сохранены"
+                                : "Нужны доли ключа"}
+                          </span>
+                          <h3>{c.title}</h3>
+                          <p>
+                            {c.recipientIds
+                              .map(
+                                (id) =>
+                                  data.persons.find((p) => p.id === id)?.name ||
+                                  "Получатель недоступен",
+                              )
+                              .join(", ")}
+                          </p>
+                        </button>
+                        <button
+                          className="text-button"
+                          disabled={busy}
+                          onClick={() => setRemove(c)}
+                        >
+                          Удалить
+                        </button>
+                      </article>
+                    ))}
+                  </div>
+                </>
+              )}
+              {page === "people" && (
+                <div className="people-grid">
+                  {data.persons.map((p) => (
+                    <article className="person-card" key={p.id}>
+                      <span className="avatar large">{initials(p.name)}</span>
+                      <h3>{p.name}</h3>
+                      <p>
+                        {p.roles
+                          .map((r) =>
+                            r === "RECIPIENT"
+                              ? "Получатель"
+                              : "Доверенное лицо",
+                          )
+                          .join(", ")}
+                      </p>
+                      <p>
+                        {p.invitation === "ACCEPTED"
+                          ? "Приглашение принято"
+                          : p.invitation === "EXPIRED"
+                            ? "Приглашение истекло"
+                            : "Ожидает ответа"}
+                      </p>
+                      {client.isCompared(p) ? (
+                        <span>
+                          <Check size={16} /> Код сверен
+                        </span>
+                      ) : (
+                        <button
+                          className="button secondary"
+                          disabled={
+                            busy ||
+                            p.invitation !== "ACCEPTED" ||
+                            !p.publicKey ||
+                            p.keyStatus === "LOST"
+                          }
+                          onClick={() => setCompare(p)}
+                        >
+                          Сверить код
+                        </button>
+                      )}
+                    </article>
+                  ))}
+                </div>
+              )}
+              {page === "settings" && (
+                <SettingsForm
+                  value={data.settings}
+                  busy={busy}
+                  save={(value) =>
+                    run(
+                      () => client.updateSettings(value),
+                      "Настройки сохранены.",
+                    )
+                  }
+                />
+              )}
+            </>
+          )}
+          {mock && (
+            <details className="mock-tools">
+              <summary>Проверки тестового сервера</summary>
+              <button
+                onClick={async () => {
+                  const r = await fetch("/__mock__/fixtures");
+                  setFixtures(await r.json());
+                }}
+              >
+                Показать коды тестовых устройств
+              </button>
+              {fixtures && (
+                <ul>
+                  {Object.entries(fixtures).map(([id, code]) => (
+                    <li key={id}>
+                      {data?.persons.find((p) => p.id === id)?.name}: {code}
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <button
+                onClick={async () => {
+                  await fetch("/__mock__/expire", { method: "POST" });
+                  await reload();
+                }}
+              >
+                Проверить истечение сессии
+              </button>
+            </details>
+          )}
+        </main>
+      </div>
+      {create && data && (
+        <CreateForm
+          client={client}
+          persons={data.persons}
+          k={data.settings.k}
+          onClose={() => setCreate(false)}
+          onSaved={async () => {
+            setCreate(false);
+            await reload();
+            setMessage("Капсула сохранена.");
+          }}
+          onIncomplete={async () => {
+            setCreate(false);
+            await reload();
+            setMessage(
+              "Сохранение не подтверждено. Проверьте черновик в списке.",
+            );
+          }}
+        />
+      )}
+      {compare && (
+        <CompareForm
+          client={client}
+          person={compare}
+          close={() => setCompare(undefined)}
+          saved={async () => {
+            setCompare(undefined);
+            await reload();
+          }}
+        />
+      )}
+      {invite && (
+        <InviteForm
+          client={client}
+          close={() => setInvite(false)}
+          saved={async (value) => {
+            setInvite(false);
+            setLink(value);
+            await reload();
+          }}
+        />
+      )}
+      {link && (
+        <Dialog title="Приглашение создано" onClose={() => setLink("")}>
+          <p>
+            Скопируйте ссылку и передайте человеку. После закрытия она больше не
+            будет показана.
+          </p>
+          <input aria-label="Ссылка приглашения" readOnly value={link} />
+          <p>Отправка ссылки не означает, что человек принял приглашение.</p>
+        </Dialog>
+      )}
+      {opened && (
+        <Dialog
+          title={opened.capsule.title}
+          onClose={() => setOpened(undefined)}
+        >
+          <p className="opened-text">{opened.bundle.text}</p>
+          {opened.bundle.files.map((f, i) => (
+            <button
+              className="button secondary"
+              key={i}
+              onClick={() => {
+                const url = URL.createObjectURL(
+                  new Blob([f.data], { type: "application/octet-stream" }),
+                );
+                const a = document.createElement("a");
+                a.href = url;
+                a.download = f.name.replace(/[\\/]/g, "_");
+                a.click();
+                setTimeout(() => URL.revokeObjectURL(url), 1000);
+              }}
+            >
+              {f.name}
+            </button>
+          ))}
+        </Dialog>
+      )}
+      {remove && (
+        <Dialog
+          title="Удалить капсулу?"
+          onClose={() => !busy && setRemove(undefined)}
+        >
+          <p>{remove.title}</p>
+          <p>Содержимое и доли ключа будут удалены с сервера.</p>
+          <button
+            className="button secondary"
+            disabled={busy}
+            onClick={() => setRemove(undefined)}
+          >
+            Оставить
+          </button>
+          <button
+            className="button primary"
+            disabled={busy}
+            onClick={() =>
+              run(async () => {
+                await client.remove(remove.id);
+                setRemove(undefined);
+              }, "Капсула удалена.")
+            }
+          >
+            Удалить капсулу
+          </button>
+        </Dialog>
+      )}
+    </div>
+  );
+}
+
+function CreateForm({
+  client,
+  persons,
+  k,
+  onClose,
+  onSaved,
+  onIncomplete,
+}: {
+  client: CabinetApi;
+  persons: Person[];
+  k: number;
+  onClose: () => void;
+  onSaved: () => Promise<void>;
+  onIncomplete: () => Promise<void>;
+}) {
+  const [title, setTitle] = useState(""),
+    [text, setText] = useState(""),
+    [files, setFiles] = useState<File[]>([]);
+  const [recipients, setRecipients] = useState<string[]>([]),
+    [trustees, setTrustees] = useState<string[]>([]);
+  const [delay, setDelay] = useState(0),
+    [busy, setBusy] = useState(false),
+    [stage, setStage] = useState<SaveStage>(),
+    [error, setError] = useState("");
+  const people = (
+    role: "RECIPIENT" | "TRUSTED_PERSON",
+    ids: string[],
+    setIds: (v: string[]) => void,
+  ) =>
+    persons
+      .filter((p) => p.roles.includes(role))
+      .map((p) => (
+        <label className="checkbox" key={p.id}>
+          <input
+            type="checkbox"
+            disabled={
+              busy || !client.isCompared(p) || p.keyStatus !== "VERIFIED"
+            }
+            checked={ids.includes(p.id)}
+            onChange={(e) =>
+              setIds(
+                e.target.checked
+                  ? [...ids, p.id]
+                  : ids.filter((id) => id !== p.id),
+              )
+            }
+          />
+          {p.name}
+          {!client.isCompared(p) && " · Сначала сверьте код"}
+        </label>
+      ));
+  return (
+    <Dialog title="Новая капсула" wide onClose={() => !busy && onClose()}>
+      <form
+        className="workspace-form"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          setBusy(true);
+          setError("");
+          try {
+            await client.create(
+              {
+                title,
+                text,
+                files,
+                recipientIds: recipients,
+                trustedIds: trustees,
+                releaseDelayDays: delay,
+              },
+              setStage,
+            );
+            await onSaved();
+          } catch (e) {
+            if (e instanceof IncompleteSave) await onIncomplete();
+            else setError(cabinetMessage(e));
+          } finally {
+            setBusy(false);
+          }
+        }}
+      >
+        <label>
+          Название
+          <input
+            required
+            maxLength={80}
+            value={title}
+            disabled={busy}
+            onChange={(e) => setTitle(e.target.value)}
+          />
+        </label>
+        <label>
+          Сообщение
+          <textarea
+            rows={4}
+            value={text}
+            disabled={busy}
+            onChange={(e) => setText(e.target.value)}
+          />
+        </label>
+        <label>
+          Файлы
+          <input
+            type="file"
+            multiple
+            disabled={busy}
+            onChange={(e) => setFiles(Array.from(e.target.files || []))}
+          />
+        </label>
+        <fieldset>
+          <legend>Получатели</legend>
+          {people("RECIPIENT", recipients, setRecipients)}
+        </fieldset>
+        <fieldset>
+          <legend>Доверенные лица · Нужно подтверждений: {k}</legend>
+          {people("TRUSTED_PERSON", trustees, setTrustees)}
+        </fieldset>
+        <label>
+          Дополнительная задержка, дней
+          <input
+            type="number"
+            min={0}
+            max={365}
+            required
+            value={delay}
+            disabled={busy}
+            onChange={(e) => setDelay(Number(e.target.value))}
+          />
+          <small>После общего периода ожидания.</small>
+        </label>
+        {error && <p role="alert">{error}</p>}
+        {busy && stage && <p role="status">{stages[stage]}…</p>}
+        <button
+          className="button primary"
+          disabled={busy || !recipients.length || trustees.length < k}
+        >
+          Сохранить капсулу
+        </button>
+      </form>
+    </Dialog>
+  );
+}
+
+function CompareForm({
+  client,
+  person,
+  close,
+  saved,
+}: {
+  client: CabinetApi;
+  person: Person;
+  close: () => void;
+  saved: () => Promise<void>;
+}) {
+  const [code, setCode] = useState(""),
+    [expected, setExpected] = useState(""),
+    [busy, setBusy] = useState(false),
+    [error, setError] = useState("");
+  useEffect(() => {
+    client
+      .codeFor(person)
+      .then(setExpected)
+      .catch((e) => setError(cabinetMessage(e)));
+  }, [person]);
+  return (
+    <Dialog
+      title={`Код безопасности: ${person.name}`}
+      onClose={() => !busy && close()}
+    >
+      <p>
+        Попросите человека прочитать код со своего устройства по телефону или
+        лично. Не используйте код из присланной ссылки.
+      </p>
+      <p className="safety-code">{expected}</p>
+      <form
+        onSubmit={async (e) => {
+          e.preventDefault();
+          setBusy(true);
+          try {
+            await client.comparePerson(person, code);
+            await saved();
+          } catch (e) {
+            setError(cabinetMessage(e));
+          } finally {
+            setBusy(false);
+          }
+        }}
+      >
+        <label>
+          Код с другого устройства
+          <input
+            required
+            inputMode="numeric"
+            autoComplete="off"
+            value={code}
+            disabled={busy}
+            onChange={(e) => setCode(e.target.value)}
+          />
+        </label>
+        {error && <p role="alert">{error}</p>}
+        <button className="button primary" disabled={busy || !expected}>
+          Подтвердить совпадение
+        </button>
+      </form>
+    </Dialog>
+  );
+}
+
+function InviteForm({
+  client,
+  close,
+  saved,
+}: {
+  client: CabinetApi;
+  close: () => void;
+  saved: (link: string) => Promise<void>;
+}) {
+  const [name, setName] = useState(""),
+    [phone, setPhone] = useState(""),
+    [recipient, setRecipient] = useState(true),
+    [trustee, setTrustee] = useState(false),
+    [busy, setBusy] = useState(false),
+    [error, setError] = useState("");
+  return (
+    <Dialog title="Пригласить человека" onClose={() => !busy && close()}>
+      <form
+        onSubmit={async (e) => {
+          e.preventDefault();
+          setBusy(true);
+          try {
+            const r = await client.invite({
+              name: name.trim(),
+              phone,
+              roles: [
+                ...(recipient ? ["RECIPIENT" as const] : []),
+                ...(trustee ? ["TRUSTED_PERSON" as const] : []),
+              ],
+            });
+            await saved(r.botLink);
+          } catch (e) {
+            setError(cabinetMessage(e));
+          } finally {
+            setBusy(false);
+          }
+        }}
+      >
+        <label>
+          Имя
+          <input
+            required
+            maxLength={100}
+            disabled={busy}
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+          />
+        </label>
+        <label>
+          Телефон
+          <input
+            type="tel"
+            pattern="\+7[0-9]{10}"
+            placeholder="+77010000000"
+            required
+            disabled={busy}
+            value={phone}
+            onChange={(e) => setPhone(e.target.value)}
+          />
+        </label>
+        <label className="checkbox">
+          <input
+            type="checkbox"
+            disabled={busy}
+            checked={recipient}
+            onChange={(e) => setRecipient(e.target.checked)}
+          />
+          Получатель
+        </label>
+        <label className="checkbox">
+          <input
+            type="checkbox"
+            disabled={busy}
+            checked={trustee}
+            onChange={(e) => setTrustee(e.target.checked)}
+          />
+          Доверенное лицо
+        </label>
+        <p>Человек сам принимает приглашение и даёт согласие.</p>
+        {error && <p role="alert">{error}</p>}
+        <button
+          className="button primary"
+          disabled={busy || (!recipient && !trustee)}
+        >
+          Создать приглашение
+        </button>
+      </form>
+    </Dialog>
+  );
+}
+
+function SettingsForm({
+  value,
+  busy,
+  save,
+}: {
+  value: Settings;
+  busy: boolean;
+  save: (v: Settings) => Promise<void>;
+}) {
+  const [draft, setDraft] = useState(value);
+  useEffect(() => setDraft(value), [value]);
+  return (
+    <form
+      className="settings-panel"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void save(draft);
+      }}
+    >
+      <label>
+        Проверять раз в, дней
+        <input
+          type="number"
+          min={1}
+          max={180}
+          required
+          value={draft.checkInIntervalDays}
+          disabled={busy}
+          onChange={(e) =>
+            setDraft({ ...draft, checkInIntervalDays: Number(e.target.value) })
+          }
+        />
+      </label>
+      <label>
+        Время проверки
+        <input
+          type="time"
+          required
+          value={draft.checkInTime}
+          disabled={busy}
+          onChange={(e) => setDraft({ ...draft, checkInTime: e.target.value })}
+        />
+      </label>
+      <label>
+        Часовой пояс
+        <input
+          required
+          value={draft.timeZone}
+          disabled={busy}
+          onChange={(e) => setDraft({ ...draft, timeZone: e.target.value })}
+        />
+      </label>
+      <label>
+        Период ожидания, дней
+        <input
+          type="number"
+          min={1}
+          max={60}
+          required
+          value={draft.waitingPeriodDays}
+          disabled={busy}
+          onChange={(e) =>
+            setDraft({ ...draft, waitingPeriodDays: Number(e.target.value) })
+          }
+        />
+      </label>
+      <label>
+        Сколько подтверждений нужно
+        <input
+          type="number"
+          min={1}
+          max={5}
+          required
+          value={draft.k}
+          disabled={busy}
+          onChange={(e) => setDraft({ ...draft, k: Number(e.target.value) })}
+        />
+      </label>
+      {(["TELEGRAM", "SMS"] as const).map((channel) => (
+        <label className="checkbox" key={channel}>
+          <input
+            type="checkbox"
+            disabled={busy}
+            checked={draft.channels.includes(channel)}
+            onChange={(e) =>
+              setDraft({
+                ...draft,
+                channels: e.target.checked
+                  ? [...draft.channels, channel]
+                  : draft.channels.filter((c) => c !== channel),
+              })
+            }
+          />
+          {channel === "TELEGRAM" ? "Telegram" : "SMS"}
+        </label>
+      ))}
+      <button
+        className="button primary"
+        disabled={busy || !draft.channels.length}
+      >
+        Сохранить настройки
+      </button>
+    </form>
+  );
+}

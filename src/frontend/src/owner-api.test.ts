@@ -1,9 +1,19 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { OwnerApi, ApiError, registerOwner, loginOwner, unlockOwner, fromBase64 } from './owner-api';
 import { unwrapAccountKeyWithRecovery, generateRecoveryKey } from '../../crypto-core/src/index';
 import type { components } from './api.generated';
 
 describe('owner API boundary', () => {
+  it('calls the default browser fetch without binding it to OwnerApi', async () => {
+    const browserFetch = function (this: unknown) {
+      expect(this).not.toBeInstanceOf(OwnerApi);
+      return Promise.resolve(Response.json({ status: 'UP' }));
+    };
+    vi.stubGlobal('fetch', browserFetch);
+    try {
+      await expect(new OwnerApi().request('/health')).resolves.toEqual({ status: 'UP' });
+    } finally { vi.unstubAllGlobals(); }
+  });
   it('blocks logout without CSRF and sends a cookie-bound token when present', async () => {
     let calls = 0;
     const transport: typeof fetch = async (_url, init) => {
