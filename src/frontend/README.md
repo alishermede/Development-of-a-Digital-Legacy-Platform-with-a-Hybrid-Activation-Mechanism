@@ -1,5 +1,7 @@
 # Frontend
 
+Interface choices and review criteria are recorded in [DESIGN.md](DESIGN.md). Preserve these choices when adding API-backed screens.
+
 Owner: Aibyn Samat. React 18 + TypeScript + Vite; demo cabinet `/`, Telegram Mini App `/mini.html`, API account integration `/connected.html`.
 
 ```sh
@@ -24,7 +26,7 @@ The account page implements registration, prelogin/login with optional TOTP, and
 - Mini App SDK initialization through `@tma.js/sdk-react`, TelegramUI AppRoot/Button and a separate callback adapter for the official bridge's SecureStorage. React 18 is retained because TelegramUI 2.1.13 declares React 18 peer support. Server identity validation remains unimplemented.
 - Android and iOS capability-gated harmless storage probe. No key shares, contacts or sessions are written; there is no browser-storage fallback.
 
-Components are split into Dialog, Settings, PolicyFields and Wizard; static demo people and translations are separate modules. Fonts use the local system stack; no Google Fonts request is made. The Mini App uses the bundled SDK and a storage adapter; no external Telegram bridge script is loaded by the page.
+Components are split into Dialog, Settings, PolicyFields and Wizard; static demo people and translations are separate modules. Cabinet and account pages bundle Golos Text locally; no Google Fonts request is made. The font license is served in `public/licenses/golos-text-OFL.txt`. The Mini App uses the bundled SDK and a storage adapter; no external Telegram bridge script is loaded by the page.
 
 ## Evidence limits and next integration
 
