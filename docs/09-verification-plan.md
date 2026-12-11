@@ -203,6 +203,8 @@ H1, pending supervisor approval: at n=3/k=2, default interval 30 days and waitin
 
 M10 remains 10 MB encryption/sharing performance. M11 remains Argon2id performance with recorded device parameters, including iPhone. A model is not a substitute for these measurements.
 
+Release-delay sensitivity is reported separately in [delays.md](verification/dip32/delays.md): 432 configurations with conditional median/p90/p95 and explicit non-receipt counts. These are computational results under declared assumptions, not observed provider or backend timings. The proposed per-capsule delay anchor must be agreed with the backend before conformance testing.
+
 ## 9.8 Formal activation properties (DIP-30; specification pending)
 
 S1-S4 are reserved for the four formal safety/progress properties to be defined by Alisher in the TLA+ specification. The intended quorum-and-wait guard belongs to this work, not to a Monte Carlo p-value. No TLC result or completed formal proof is claimed. P1-P3 denote interview respondent profiles elsewhere; they are not formal property identifiers. The legacy mapping and exact S1-S4 definitions must be recorded in DIP-30 before model checking.
