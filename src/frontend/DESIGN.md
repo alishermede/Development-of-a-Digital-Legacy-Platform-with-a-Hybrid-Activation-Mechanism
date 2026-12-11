@@ -9,7 +9,7 @@ MURA helps a person prepare private messages and files for chosen recipients. Th
 - Keep content left aligned. One obvious primary action per work area. On the overview, show check-in, capsules and recent events. Transfer policy belongs in Settings; detailed explanations belong in Help.
 - Use real capsules, recipient names and actionable states. Do not add invented statistics, testimonials, security guarantees or charts to fill space. Demo data must remain visibly identified.
 - Reserve the strongest color for the next action. A capsule card contains its state, title, type and recipient. Avoid repeated labels and decorative icons when text already identifies the content.
-- Give photographic content room: check-in uses a split composition; demonstration capsules have cover images. Stock images are decorative demo covers, never asserted to be private user content. Sources and license are recorded in `public/images/SOURCES.md`. New drafts use a file illustration instead of an invented private photograph.
+- Visuals must relate to the task: capsule artwork represents a letter, documents or access keys according to the capsule category. Do not insert generic landscape or stock photographs to fill space. Actual personal cover photos require an explicit user-selected cover workflow, which is not implemented yet.
 
 ## Writing
 
@@ -19,7 +19,7 @@ Do not remove important information to make a screen shorter: encryption status,
 
 ## Interaction and review
 
-Motion answers a person's action: opening, closing, selecting or confirming. Capsule covers expand into detail windows using native View Transitions where supported, with a direct fallback. Photo settling, cover zoom, modal movement and confirmation rings provide more visible feedback. Avoid routine fade-and-rise text navigation, scroll hijacking and looping decoration. Respect reduced motion. No animation should imply a real server success when an action is only simulated.
+Motion answers a person's action: opening, closing, selecting or confirming. Capsule artwork expands into detail windows using native View Transitions where supported, with a direct fallback. Layer movement, modal movement and confirmation rings provide visible feedback. Avoid routine fade-and-rise text navigation, scroll hijacking and looping decoration. Respect reduced motion. No animation should imply a real server success when an action is only simulated.
 
 Use visible keyboard focus, native controls and meaningful labels. Do not imply that a static account label is a dropdown. Provide keyboard access to main content. Keep long titles readable and avoid horizontal overflow at phone widths.
 

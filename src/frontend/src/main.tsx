@@ -5,6 +5,7 @@ import { LanguagePicker } from "./components/LanguagePicker";
 import { Dialog } from "./components/Dialog";
 import { Settings } from "./components/Settings";
 import { Wizard } from "./components/Wizard";
+import { CapsuleArtwork } from "./components/CapsuleArtwork";
 import { people } from "./people";
 import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -297,9 +298,6 @@ function App() {
                   </button>
                 </div>
                 </div>
-                <div className="hero-photograph" aria-hidden="true">
-                  <img src="./images/alpine-lake.jpg" alt="" width="1600" height="1067" />
-                </div>
               </section>
             </>
           )}
@@ -355,11 +353,8 @@ function App() {
                       key={c.id}
                       onClick={() => transitionDetail(c.id)}
                     >
-                      <div className={`capsule-cover ${c.id === "letter" ? "forest-cover" : ""}`} style={{viewTransitionName: detail === c.id ? undefined : `capsule-${c.id}`}} aria-hidden="true">
-                        {c.id === "family" || c.id === "letter" ?
-                          <img src={c.id === "family" ? "./images/alpine-lake.jpg" : "./images/forest-light.jpg"} alt="" width="900" height="600" loading="lazy" /> :
-                          <div className="cover-object"><FolderLock size={56} strokeWidth={1.1} /></div>}
-                        <span className="cover-type">{c.category === "Личное сообщение" ? <FileText size={20} /> : <FolderLock size={20} />}</span>
+                      <div className="capsule-cover" style={{viewTransitionName: detail === c.id ? undefined : `capsule-${c.id}`}} aria-hidden="true">
+                        <CapsuleArtwork category={c.category} />
                         <span className="cover-open"><ArrowUpRight size={22} /></span>
                       </div>
                       <span
@@ -559,9 +554,7 @@ function App() {
           }}
         >
           <div className="detail-cover" style={{viewTransitionName: `capsule-${selected.id}`}} aria-hidden="true">
-            {selected.id === "family" || selected.id === "letter" ?
-              <img src={selected.id === "family" ? "./images/alpine-lake.jpg" : "./images/forest-light.jpg"} alt="" width="900" height="600" /> :
-              <div className="cover-object"><FolderLock size={64} strokeWidth={1.1} /></div>}
+            <CapsuleArtwork category={selected.category} />
           </div>
           <span className={`status ${selected.phase}`}>
             <span />
