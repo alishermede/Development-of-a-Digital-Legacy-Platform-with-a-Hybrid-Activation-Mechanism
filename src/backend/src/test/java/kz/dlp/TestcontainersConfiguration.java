@@ -1,17 +1,35 @@
 package kz.dlp;
 
 import org.springframework.boot.test.context.TestConfiguration;
-import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.context.annotation.Bean;
+import org.springframework.test.context.DynamicPropertyRegistrar;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
 
+/**
+ * One PostgreSQL 18 container for the whole test run, shared by every application context that imports this class.
+ *
+ * <p>The container is not a Spring bean on purpose. Spring Boot stops a container bean when its context closes, and
+ * a context can close in the middle of a run ({@code @DirtiesContext}, or the context cache dropping an old context);
+ * the other contexts would lose their database. Testcontainers removes the container when the JVM exits.
+ *
+ * <p>All contexts share one database. Flyway migrates it once; tests that write data use their own random keys.
+ */
 @TestConfiguration(proxyBeanMethods = false)
 public class TestcontainersConfiguration {
 
+    static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer(DockerImageName.parse("postgres:18-alpine"));
+
+    static {
+        POSTGRES.start();
+    }
+
     @Bean
-    @ServiceConnection
-    PostgreSQLContainer postgres() {
-        return new PostgreSQLContainer(DockerImageName.parse("postgres:18-alpine"));
+    DynamicPropertyRegistrar postgresProperties() {
+        return registry -> {
+            registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
+            registry.add("spring.datasource.username", POSTGRES::getUsername);
+            registry.add("spring.datasource.password", POSTGRES::getPassword);
+        };
     }
 }

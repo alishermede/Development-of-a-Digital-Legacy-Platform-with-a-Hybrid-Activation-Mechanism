@@ -4,6 +4,7 @@
 |---|---|
 | 8.1 Mockup scenarios (DIP-19) | Aibyn Samat |
 | 8.2 API examples (DIP-20) | Alisher Medebaev |
+| 8.3 Backend skeleton (DIP-36) | Alisher Medebaev |
 
 ## 8.1 Mockup scenarios
 
@@ -156,3 +157,29 @@ For external systems and for the Mini App the interaction is described by a REST
 | Telegram bot | Long polling in development; webhook secret in deployment | `/telegram/webhook` | FR-INV-04, FR-INV-05 |
 
 The examples follow the scenarios above: registration (S1) sends only the authentication key and the encrypted private key; capsule creation (S2, S3) uploads ciphertext and shares sealed for each trusted person; confirmation (S7) sends shares re-encrypted on the phone for the recipients; opening a capsule (S8) returns ciphertext and sealed shares that are decrypted in the Mini App. At no step does the server receive plaintext, the master password or a private key (NFR-SEC-01).
+
+## 8.3 Backend skeleton
+
+The backend ([`src/backend`](../src/backend/)) implements the contract of section 8.2 one task at a time; its modules and rules are described in section 7.3 and in the [architecture decision records](adr/). On 11.12.2026 it answers as follows:
+
+| Request | Answer |
+|---|---|
+| `GET /api/v1/health` | 200, for example `{"status": "UP", "version": "0.1.0-SNAPSHOT", "clock": {"demo": false}}`; `clock.demo` is `true` in the `demo` profile |
+| Any other path, in the contract or not | 401 `UNAUTHENTICATED` until the task that implements the path opens it (deny by default) |
+| `GET/PUT /api/v1/dev/clock`, `POST /api/v1/dev/clock/advance` | Only in the `demo` profile, only on port 8081 bound to `127.0.0.1`, only with the header `X-DL-Demo-Token`; on the main port they get the same 401 as above |
+
+Every error has the format of the contract, for example:
+
+```http
+HTTP/1.1 401
+Content-Type: application/problem+json
+
+{"type": "about:blank", "title": "Unauthorized", "status": 401, "code": "UNAUTHENTICATED"}
+```
+
+The database schema starts with the tables `owner` and `owner_session` (migration `V1__owner_and_session.sql`). It already follows two decisions on registration; the next change of the contract describes them before the code of DIP-38:
+
+- An owner row exists only for a confirmed email. Registration first creates a pending application (its table comes with DIP-38), and the account is created when the email is confirmed. The confirmation email can be sent again.
+- An email is stored as typed, without spaces at the ends. The part before `@` keeps its case, so `Owner@example.kz` and `owner@example.kz` are two accounts; the domain is stored in lower case. Only printable ASCII is accepted.
+
+The build runs 84 tests; what they check is listed in [`docs/verification/dip36/backend-skeleton.md`](verification/dip36/backend-skeleton.md). A Docker Compose setup for running the backend with PostgreSQL follows in a separate pull request; until then the application runs only inside the tests.
