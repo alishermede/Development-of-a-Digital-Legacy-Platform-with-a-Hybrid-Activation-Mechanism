@@ -225,7 +225,7 @@ function App() {
             <span>
               {" " +
                 tr(
-                  "Демо без подключения к серверу. Изменения сбрасываются при перезагрузке.",
+                  "Демо. Данные не сохраняются после перезагрузки.",
                 ) +
                 " "}
             </span>
@@ -243,21 +243,6 @@ function App() {
                         ? tr("История действий")
                         : tr("Настройки")}
               </h1>
-              <p>
-                {page === "overview"
-                  ? tr("Капсулы, получатели и условия передачи")
-                  : page === "capsules"
-                    ? tr("Файлы и сообщения, которые вы хотите передать")
-                    : page === "people"
-                      ? tr(
-                          "Выберите, кто получит капсулы и кто сможет подтвердить событие.",
-                        )
-                      : page === "activity"
-                        ? tr(
-                            "Изменения капсул, ответы на проверки и приглашения",
-                          )
-                        : tr("Частота проверок, уведомления и время на отмену")}
-              </p>
             </div>
             {(page === "overview" || page === "capsules") && (
               <button
@@ -274,19 +259,16 @@ function App() {
               <section className={`hero ${checked ? "checkin-complete" : ""}`}>
                 <div className="hero-copy">
                   <div className="hero-label">{tr("Проверка активности")}</div>
-                  <h2>{checked ? tr("Ответ записан") : tr("Вы на связи?")}</h2>
+                  <h2>{checked ? tr("Ответ записан") : tr("Всё в порядке?")}</h2>
                   <p>
                     {checked
                       ? tr(
-                          "Следующая проверка появится через выбранный интервал.",
+                          "На сегодня всё. Следующая проверка через {{days}} дней.", { days: policy.interval },
                         )
                       : tr(
-                          "Отметьтесь, чтобы подтвердить, что передавать капсулы пока не нужно.",
+                          "Подтвердите, что вы на связи.",
                         )}
                   </p>
-                  <span className="hero-footnote">
-                    {tr("В демо ответ сохраняется до перезагрузки страницы")}
-                  </span>
                 </div>
                 <div className="checkin-action">
                   <button
@@ -299,70 +281,14 @@ function App() {
                     </span>
                     {checked ? tr("Вы отметились") : tr("Со мной всё хорошо")}
                   </button>
-                  <span>
-                    {tr("Интервал проверки:") + " "}
-                    {policy.interval}
-                    {" " + tr("дней")}
-                  </span>
                   <button
                     className="text-button"
                     onClick={() => navigate("settings")}
                   >
-                    {tr("Изменить интервал")}
+                    {tr("Настройки проверок")}
                   </button>
                 </div>
               </section>
-              <div className="stats">
-                <div>
-                  <span className="stat-icon">
-                    <FolderLock />
-                  </span>
-                  <div>
-                    <small>{tr("Капсулы")}</small>
-                    <strong>
-                      {capsules.length}
-                      <span>
-                        {capsules.filter((c) => c.phase === "draft").length}
-                        {" " + tr("в черновиках") + " "}
-                      </span>
-                    </strong>
-                  </div>
-                </div>
-                <div>
-                  <span className="stat-icon">
-                    <Users />
-                  </span>
-                  <div>
-                    <small>{tr("Доверенные лица")}</small>
-                    <strong>
-                      {acceptedCount}
-                      <span>
-                        {tr("из") + " "}
-                        {policy.trustedCount}
-                        {" " + tr("приняли приглашение")}
-                      </span>
-                    </strong>
-                  </div>
-                </div>
-                <div>
-                  <span className="stat-icon">
-                    <ShieldCheck />
-                  </span>
-                  <div>
-                    <small>{tr("Условия передачи")}</small>
-                    <strong>
-                      {policy.threshold}
-                      {" " + tr("из") + " "}
-                      {policy.trustedCount}
-                      <span>
-                        {tr("Ожидание:") + " "}
-                        {policy.waiting}
-                        {" " + tr("дней")}
-                      </span>
-                    </strong>
-                  </div>
-                </div>
-              </div>
             </>
           )}
           {(page === "overview" || page === "capsules") && (
@@ -372,14 +298,9 @@ function App() {
                   <h2>
                     {page === "overview"
                       ? tr("Ваши капсулы")
-                      : tr("Список капсул")}{" "}
+                      : tr("Капсулы")}{" "}
                     <span>{capsules.length}</span>
                   </h2>
-                  <p>
-                    {tr(
-                      "Выберите капсулу, чтобы посмотреть содержимое и получателя.",
-                    )}
-                  </p>
                 </div>
                 {page === "overview" ? (
                   <button
@@ -421,17 +342,6 @@ function App() {
                       key={c.id}
                       onClick={() => setDetail(c.id)}
                     >
-                      <div className="card-top">
-                        <span className="card-icon">
-                          {c.category === "Личное сообщение" ? (
-                            <Heart size={22} />
-                          ) : c.category === "Деловые доступы" ? (
-                            <FolderLock size={22} />
-                          ) : (
-                            <FileText size={22} />
-                          )}
-                        </span>
-                      </div>
                       <span
                         className={`status ${c.phase === "draft" ? "draft" : displayPhase}`}
                       >
@@ -446,7 +356,6 @@ function App() {
                       <div className="card-recipient">
                         <span className="avatar tiny">{c.initials}</span>
                         <div>
-                          <small>{tr("Для получателя")}</small>
                           <strong>{c.recipient}</strong>
                         </div>
                       </div>
@@ -501,34 +410,6 @@ function App() {
                     </div>
                   </div>
                 ))}
-              </section>
-              <section className="how-panel">
-                <h2>{tr("Перед передачей")}</h2>
-                <p>
-                  {tr(
-                    "Если вы не отвечаете, система запрашивает подтверждения у доверенных лиц.",
-                  )}
-                </p>
-                <dl className="transfer-summary">
-                  <div>
-                    <dt>{tr("Нужно подтверждений")}</dt>
-                    <dd>
-                      {policy.threshold}
-                      {" " + tr("из") + " "}
-                      {policy.trustedCount}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt>{tr("Время на отмену")}</dt>
-                    <dd>
-                      {policy.waiting}
-                      {" " + tr("дней")}
-                    </dd>
-                  </div>
-                </dl>
-                <button className="text-button" onClick={() => setHelp(true)}>
-                  {tr("Подробнее о передаче")}
-                </button>
               </section>
             </div>
           )}
@@ -596,7 +477,7 @@ function App() {
           {page === "activity" && (
             <section className="activity-panel full">
               <div className="section-heading compact">
-                <h2>{tr("Журнал пространства")}</h2>
+                <h2>{tr("Последние события")}</h2>
                 <span className="muted">{tr("Демонстрационная сессия")}</span>
               </div>
               {events.map((e, i) => (

@@ -21,3 +21,9 @@ References studied on 11 December 2026:
 - [Stripe frontend experience](https://stripe.com/blog/connect-front-end-experience): controlled motion and reduced-motion support.
 
 The exact animation of every example in the video is not replicated. Motion is limited to useful feedback in this product.
+
+## Content and hierarchy revision
+
+Removed the overview statistics row and repeated transfer explainer; policy controls remain in Settings and Help. The overview now prioritizes check-in, capsules and recent events. Removed instructional subtitles for obvious actions, card category icons and repeated recipient labels. Shortened draft-flow notices while preserving the no-encryption warning. Settings show selected people by name and disclose the detailed check-in schedule on demand. The final draft review includes the per-capsule delay.
+
+Additional references: [NN/g writing for the web](https://www.nngroup.com/articles/be-succinct-writing-for-the-web/) and [DWP hint-text guidance](https://design-system.dwp.gov.uk/guidance/hint-text). These changes apply concise, task-focused content; they have not yet been validated in a participant usability study. Kazakh copy remains subject to native-speaker review.

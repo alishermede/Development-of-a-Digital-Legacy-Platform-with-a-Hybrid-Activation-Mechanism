@@ -70,7 +70,7 @@ export function PolicyFields({
           ))}
         </select>
         <small>
-          {tr("В демо выбираются первые n человек из списка близких.")}
+          {people.slice(0, value.trustedCount).map(person => person.name).join(", ")}
         </small>
       </label>
       <label>
@@ -94,9 +94,7 @@ export function PolicyFields({
           {people.slice(0, value.trustedCount).filter((p) => p.accepted).length}
           {" " + tr("из") + " "}
           {value.trustedCount}
-          {tr(
-            ". При k = 1 используется зашифрованная копия ключа, а не Shamir.",
-          )}
+          {value.threshold === 1 && " " + tr("Одного подтверждения достаточно для передачи.")}
         </small>
       </label>
       <fieldset>
@@ -118,6 +116,8 @@ export function PolicyFields({
           SMS
         </label>
       </fieldset>
+      <details className="schedule-details">
+      <summary>{tr("Расписание проверок")}</summary>
       <div className="info-strip small-info">
         <Clock3 size={18} />
         <p>
@@ -134,6 +134,7 @@ export function PolicyFields({
             " "}
         </p>
       </div>
+      </details>
     </>
   );
 }
