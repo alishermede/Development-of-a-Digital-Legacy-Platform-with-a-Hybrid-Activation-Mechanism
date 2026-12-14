@@ -2,10 +2,10 @@ name: Crypto Core
 
 on:
   pull_request:
-    paths: ["src/crypto-core/**", ".github/workflows/crypto-core.yml"]
+    paths: ["src/crypto-core/**", "test-vectors/**", ".github/workflows/crypto-core.yml"]
   push:
     branches: [main]
-    paths: ["src/crypto-core/**", ".github/workflows/crypto-core.yml"]
+    paths: ["src/crypto-core/**", "test-vectors/**", ".github/workflows/crypto-core.yml"]
   workflow_dispatch:
 
 permissions:
