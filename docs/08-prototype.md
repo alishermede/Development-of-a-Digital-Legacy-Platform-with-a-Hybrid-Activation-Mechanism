@@ -183,3 +183,22 @@ The database schema starts with the tables `owner` and `owner_session` (migratio
 - An email is stored as typed, without spaces at the ends. The part before `@` keeps its case, so `Owner@example.kz` and `owner@example.kz` are two accounts; the domain is stored in lower case. Only printable ASCII is accepted.
 
 The build runs 105 tests; what they check is listed in [`docs/verification/dip36/backend-skeleton.md`](verification/dip36/backend-skeleton.md) and, for the crypto formats shared with the browser and the slow hash of the authentication key, in [`docs/verification/dip37/hashing.md`](verification/dip37/hashing.md). `docker compose up --build` in the repository root starts the backend with PostgreSQL and Mailpit, every port on `127.0.0.1` only ([backend README](../src/backend/README.md#run-with-docker)).
+
+## 8.4 Development stand
+
+Telegram opens a Mini App only over HTTPS, and a phone cannot reach the `localhost` of a laptop. The stand (DIP-40) gives the system one HTTPS address. A web server in Docker (Caddy, [`deploy/web/`](../deploy/web/)) is the only thing the tunnel reaches:
+
+| Path on the public address | Served by |
+|---|---|
+| `/`, `/mini` and the built files | The web server, from the frontend built into its image; the backend serves none of these files (NFR-SEC-08) |
+| `/api/v1/**` | Passed to the backend on the same origin, so the session cookie stays `SameSite=Strict` |
+| `/api/v1/dev/**` | 404 from the web server itself; the demo clock is only on port 8081 of the laptop |
+| Mailpit, PostgreSQL | Not reachable |
+
+The address comes from Tailscale Funnel: it is permanent, `https://<machine>.<tailnet>.ts.net`, so the bot's menu button is set once. The fallback is a Cloudflare quick tunnel, which gives a new address at every start. `scripts/dev-stand.sh up` (or `dev-stand.ps1` on Windows) does four things:
+- starts the stand;
+- opens the tunnel;
+- checks from the internet side that `/api/v1/dev/clock` is 404;
+- sets the menu button of the developer's own test bot to the Mini App.
+
+The pages are sent with a strict Content-Security-Policy. CI opens them in headless Chrome under this policy, which found one blocked library: WebAssembly for libsodium, now allowed by `'wasm-unsafe-eval'` only. Guide: [`scripts/README.md`](../scripts/README.md); checks: [`docs/verification/dip40/stand.md`](verification/dip40/stand.md).
