@@ -164,9 +164,9 @@ The backend ([`src/backend`](../src/backend/)) implements the contract of sectio
 
 | Request | Answer |
 |---|---|
-| `GET /api/v1/health` | 200, for example `{"status": "UP", "version": "0.1.0-SNAPSHOT", "clock": {"demo": false}}`; `clock.demo` is `true` in the `demo` profile |
+| `GET /api/v1/health` | 200, for example `{"status": "UP", "version": "0beb36d", "clock": {"demo": false}}`: `version` is the commit the backend was built from, `clock.demo` is `true` in the `demo` profile |
 | Any other path, in the contract or not | 401 `UNAUTHENTICATED` until the task that implements the path opens it (deny by default) |
-| `GET/PUT /api/v1/dev/clock`, `POST /api/v1/dev/clock/advance` | Only in the `demo` profile, only on port 8081 bound to `127.0.0.1`, only with the header `X-DL-Demo-Token`; on the main port they get the same 401 as above |
+| `GET/PUT /api/v1/dev/clock`, `POST /api/v1/dev/clock/advance` | Only in the `demo` profile, only on port 8081, which is reachable only from this machine, and only with the header `X-DL-Demo-Token`; on the main port they get the same 401 as above |
 
 Every error has the format of the contract, for example:
 
@@ -182,4 +182,4 @@ The database schema starts with the tables `owner` and `owner_session` (migratio
 - An owner row exists only for a confirmed email. Registration first creates a pending application (its table comes with DIP-38), and the account is created when the email is confirmed. The confirmation email can be sent again.
 - An email is stored as typed, without spaces at the ends. The part before `@` keeps its case, so `Owner@example.kz` and `owner@example.kz` are two accounts; the domain is stored in lower case. Only printable ASCII is accepted.
 
-The build runs 84 tests; what they check is listed in [`docs/verification/dip36/backend-skeleton.md`](verification/dip36/backend-skeleton.md). A Docker Compose setup for running the backend with PostgreSQL follows in a separate pull request; until then the application runs only inside the tests.
+The build runs 92 tests; what they check is listed in [`docs/verification/dip36/backend-skeleton.md`](verification/dip36/backend-skeleton.md). `docker compose up --build` in the repository root starts the backend with PostgreSQL and Mailpit, every port on `127.0.0.1` only ([backend README](../src/backend/README.md#run-with-docker)).

@@ -2,3 +2,7 @@
 tests/simulation/dip32/* text eol=lf
 docs/verification/dip32/*.json text eol=lf
 docs/verification/dip32/replication/*.json text eol=lf
+
+# Shell scripts run in Linux containers and on CI runners.
+*.sh text eol=lf
+src/backend/mvnw text eol=lf

@@ -1,0 +1,14 @@
+# Demo profile on top of compose.yaml (ADR 0003, contract "Demo mode"):
+#   docker compose -f compose.yaml -f compose.demo.yaml up --build
+# The business clock runs at 1 day = 10 seconds, and /api/v1/dev/clock is served on port 8081 with the header
+# X-DL-Demo-Token. The dev connector listens on 0.0.0.0 inside the container, because a port bound to the
+# container's own loopback cannot be published; the host publishes it on 127.0.0.1 only. Never point a tunnel
+# at port 8081.
+services:
+  backend:
+    environment:
+      SPRING_PROFILES_ACTIVE: demo
+      DL_DEMO_TOKEN: ${DL_DEMO_TOKEN:?set DL_DEMO_TOKEN (at least 32 characters) in .env}
+      DL_DEMO_DEV_ADDRESS: 0.0.0.0
+    ports:
+      - "127.0.0.1:8081:8081"
