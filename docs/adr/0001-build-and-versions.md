@@ -24,6 +24,7 @@ The backend is built and tested by two people on Windows and in GitHub Actions, 
 | Spring Modulith | 2.2.0 through `spring-modulith-bom`, the line released together with Spring Boot 4.2 [2] | Module boundaries (section 7.3) |
 | ArchUnit | 1.5.1, test scope | Rule against reading the system clock (ADR 0003) |
 | openapi-request-validator | 3.0.0, test scope | ADR 0002 |
+| Bouncy Castle (`bcprov-jdk18on`) | 1.87, not managed by Spring Boot, so pinned in `pom.xml` | Ed25519, BLAKE2b and Argon2id on the server (DIP-37, `docs/verification/dip37/hashing.md`) |
 
 Rules:
 

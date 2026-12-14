@@ -72,7 +72,7 @@ Node.js 22 or later:
 ```sh
 cd src/crypto-core
 npm ci
-npm test            # 88 tests
+npm test            # 90 tests
 npm run typecheck
 npm run bench       # benchmark page at http://127.0.0.1:5173 (laptop only, see below)
 ```
@@ -87,6 +87,7 @@ npm run bench       # benchmark page at http://127.0.0.1:5173 (laptop only, see 
 | `test/identity.test.ts` | Sealed boxes; confirmation v2: every field and item metadata covered, swapped shares, unambiguous boundaries, empty or duplicate items; key check and domain separation; safety codes |
 | `test/bundle.test.ts` | Content container round trip, binding to the capsule, size limit, malformed input; recovery authentication key |
 | `test/sharing.test.ts` | M4: every (k, n) with 2 ≤ k ≤ n ≤ 5, k − 1 shares do not give the key, 1,000 random reconstructions for every (k, n); corrupted shares; k = 1 |
+| `test/shared-vectors.test.ts` | Writes and checks [`test-vectors/crypto.json`](../../test-vectors/crypto.json), the vectors that the Java backend checks too (DIP-37, [report](../../docs/verification/dip37/hashing.md)): confirmation v2, key check, safety code, Argon2id, owner and recovery authentication keys, token hashes. `WRITE_VECTORS=1` rewrites the file |
 | `test/flow.test.ts` | Owner → 2 of 3 trusted persons → recipient; canary string absent from everything the server stores (M5) |
 
 **Argon2id vector.** libsodium accepts only 16-byte salts and parallelism 1, so the RFC 9106 vector (parallelism 4, secret and associated data) and the 8-byte-salt reference vector cannot be passed through its API. The test uses values computed with the reference C implementation (phc-winner-argon2 via argon2-cffi). All other vectors were also cross-checked with independent Python implementations.
