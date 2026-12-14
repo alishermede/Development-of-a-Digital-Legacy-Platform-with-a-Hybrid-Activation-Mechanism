@@ -1,0 +1,36 @@
+# The development stand on top of compose.yaml (DIP-40): the web server that serves the owner cabinet and the
+# Mini App and passes /api/v1 to the backend. It is the only thing a tunnel may point at: port 8088.
+# scripts/dev-stand.sh (or dev-stand.ps1) starts it and opens the tunnel; by hand:
+#   docker compose -f compose.yaml -f compose.stand.yaml up --build
+# Add compose.demo.yaml for the demo clock. Profile quick-tunnel adds a Cloudflare quick tunnel, the fallback
+# when Tailscale Funnel is not available.
+services:
+  web:
+    build:
+      context: .
+      dockerfile: deploy/web/Dockerfile
+    ports:
+      - "127.0.0.1:8088:8088"
+    depends_on:
+      backend:
+        condition: service_healthy
+    read_only: true
+    tmpfs:
+      - /data
+      - /config
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8088/"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+
+  # Public HTTPS address *.trycloudflare.com, new at every start; no account. It reaches only the web server.
+  tunnel:
+    image: cloudflare/cloudflared:2026.12.0
+    profiles: [quick-tunnel]
+    command: ["tunnel", "--no-autoupdate", "--url", "http://web:8088"]
+    depends_on:
+      web:
+        condition: service_healthy

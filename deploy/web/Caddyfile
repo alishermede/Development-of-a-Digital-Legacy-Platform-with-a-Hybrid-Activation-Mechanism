@@ -1,0 +1,49 @@
+# Static file server and the only entry point that the tunnel reaches (DIP-40, NFR-SEC-08). It serves the owner
+# cabinet and the Mini App from /srv and passes /api/v1 to the backend, so both are on one origin and the
+# session cookie stays SameSite=Strict. The backend never serves these files. Not served here: /api/v1/dev/**
+# (the demo clock has its own port, reachable only from this machine, ADR 0003), Mailpit, the database.
+{
+	admin off
+	persist_config off
+	auto_https off
+}
+
+:8088 {
+	# The demo clock is never reachable through the tunnel. Path matchers see the cleaned, URL-decoded path in
+	# any case, so /api/v1/DEV/clock, /api/v1//dev/clock and /api/v1/%64ev/clock get the same 404.
+	handle /api/v1/dev {
+		respond 404
+	}
+	handle /api/v1/dev/* {
+		respond 404
+	}
+	handle /api/v1/* {
+		reverse_proxy backend:8080
+	}
+	handle /api/* {
+		respond 404
+	}
+
+	# The web application: scripts, styles and fonts only from this origin, no inline scripts and no eval
+	# (NFR-SEC-08). 'wasm-unsafe-eval' allows WebAssembly only, which the crypto core (libsodium) needs; it does
+	# not allow eval of JavaScript. Only the Mini App may be framed, and only by Telegram Web; Telegram's mobile
+	# and desktop apps do not use frames. /mini serves mini.html.
+	handle {
+		root * /srv
+		@mini path /mini /mini.html
+		@other not path /mini /mini.html
+		header @mini Content-Security-Policy "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors https://web.telegram.org"
+		header @other Content-Security-Policy "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+		header X-Content-Type-Options nosniff
+		header Referrer-Policy no-referrer
+		# Built files have a content hash in the name; pages are checked on every load, so a phone or the
+		# Telegram webview never keeps an old version.
+		@assets path /assets/*
+		@pages not path /assets/*
+		header @assets Cache-Control "public, max-age=31536000, immutable"
+		header @pages Cache-Control no-cache
+		encode zstd gzip
+		try_files {path} {path}.html
+		file_server
+	}
+}

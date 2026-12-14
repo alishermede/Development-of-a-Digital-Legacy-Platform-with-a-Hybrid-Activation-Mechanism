@@ -1,6 +1,7 @@
 # The backend with PostgreSQL and Mailpit on this machine. Every port is published on 127.0.0.1 only: from
-# outside, the application is reached only through the tunnel, which points at port 8080. Secrets come from .env
-# (see config/.env.example). Demo profile: add compose.demo.yaml.
+# outside, the application is reached only through the tunnel, which points at the web server of
+# compose.stand.yaml (port 8088), never at these ports. Secrets come from .env (see config/.env.example). Demo
+# profile: add compose.demo.yaml. The whole stand with the tunnel: scripts/dev-stand.sh or dev-stand.ps1.
 #   docker compose up --build
 name: digital-legacy
 
