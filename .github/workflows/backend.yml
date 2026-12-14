@@ -2,10 +2,10 @@ name: Backend
 
 on:
   pull_request:
-    paths: ["src/backend/**", "prototype/api/openapi.yaml", "compose*.yaml", "tests/docker/**", ".github/workflows/backend.yml"]
+    paths: ["src/backend/**", "prototype/api/openapi.yaml", ".github/workflows/backend.yml"]
   push:
     branches: [main]
-    paths: ["src/backend/**", "prototype/api/openapi.yaml", "compose*.yaml", "tests/docker/**", ".github/workflows/backend.yml"]
+    paths: ["src/backend/**", "prototype/api/openapi.yaml", ".github/workflows/backend.yml"]
   workflow_dispatch:
 
 permissions:
@@ -28,13 +28,3 @@ jobs:
       # Generates the API from the contract, compiles, and runs the tests
       # (Testcontainers uses the Docker engine of the runner).
       - run: ./mvnw -B -ntp verify
-
-  docker:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      # Every port that Compose publishes is bound to 127.0.0.1 of the host (ADR 0003).
-      - run: sh tests/docker/check-ports.sh
-      # Builds the image, starts the backend with the demo profile and checks it over HTTP.
-      # Throwaway values: this run has no secrets.
-      - run: DL_DB_PASSWORD=$(openssl rand -hex 16) DL_DEMO_TOKEN=$(openssl rand -hex 32) bash tests/docker/smoke.sh

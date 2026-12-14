@@ -1,0 +1,57 @@
+name: Docker
+
+# The development stand as it runs on a laptop: the backend image, the web server with the frontend, and the
+# Compose files. Moved here from backend.yml, because a frontend change can break the stand too.
+on:
+  pull_request:
+    paths:
+      - "src/backend/**"
+      - "src/frontend/**"
+      - "src/crypto-core/**"
+      - "prototype/api/openapi.yaml"
+      - "compose*.yaml"
+      - "deploy/**"
+      - "scripts/**"
+      - "tests/docker/**"
+      - ".github/workflows/docker.yml"
+  push:
+    branches: [main]
+    paths:
+      - "src/backend/**"
+      - "src/frontend/**"
+      - "src/crypto-core/**"
+      - "prototype/api/openapi.yaml"
+      - "compose*.yaml"
+      - "deploy/**"
+      - "scripts/**"
+      - "tests/docker/**"
+      - ".github/workflows/docker.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  stand:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      # Every port that Compose publishes is bound to 127.0.0.1 of the host (ADR 0003).
+      - run: sh tests/docker/check-ports.sh
+      - run: shellcheck scripts/*.sh tests/docker/*.sh
+      - name: Parse scripts/dev-stand.ps1
+        shell: pwsh
+        run: |
+          $errors = $null
+          $null = [System.Management.Automation.Language.Parser]::ParseFile("$PWD/scripts/dev-stand.ps1", [ref]$null, [ref]$errors)
+          if ($errors) { $errors; exit 1 }
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: tests/docker/package-lock.json
+      # playwright-core drives the Chrome of the runner image; it downloads no browser.
+      - run: npm ci --prefix tests/docker
+      # Builds both images, starts the stand with the demo profile and checks it over HTTP and in Chrome.
+      # Throwaway values: this run has no secrets.
+      - run: DL_DB_PASSWORD=$(openssl rand -hex 16) DL_DEMO_TOKEN=$(openssl rand -hex 32) bash tests/docker/smoke.sh
