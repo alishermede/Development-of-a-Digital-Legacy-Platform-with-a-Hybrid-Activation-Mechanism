@@ -59,6 +59,7 @@ Decided before the code of DIP-38. The generated TypeScript types change: the fr
 | 6 | TOTP (NFR-SEC-06) without a way to enable it | Postponed until after the demonstration; login's `403` stays for later |
 | 7 | A late withdrawal could hit a confirmation of a new activation | `DELETE /mini/confirmations/{ownerId}` needs `activationId`; another episode gives `409 STALE_ACTIVATION` |
 | 8 | `Health.version` not described | Short commit ID of the build, or the project version outside git |
+| 9 | `410` had no code, and the confirmation link no format | Generic code `GONE`; the link is `<origin>/#confirm-email=<token>`, the token stays out of server logs. A session-less auth request without the right `Origin` gets `403 FORBIDDEN` |
 
 Known limitation: `recovery/start` returns the real `ownerId` of an existing address. Someone who registers with that `ownerId` and an address they control learns from `confirm-email` (`410` instead of `204`) that the first address has an account. This costs one email per try and is rate-limited; the timing limits of `recovery/start` stay as well.
 

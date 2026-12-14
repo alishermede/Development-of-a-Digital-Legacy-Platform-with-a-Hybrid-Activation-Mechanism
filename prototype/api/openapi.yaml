@@ -23,8 +23,9 @@ info:
     - Errors use `application/problem+json` (RFC 9457) with a machine-readable `code`. Codes that any operation can
       return: `UNAUTHENTICATED` (401: no or invalid credentials), `FORBIDDEN` (403), `NOT_FOUND` (404: does not exist
       or is not the caller's, NFR-SEC-10), `METHOD_NOT_ALLOWED` (405), `NOT_ACCEPTABLE` (406),
-      `UNSUPPORTED_MEDIA_TYPE` (415), `TOO_LARGE` (413), `INVALID` (422: malformed JSON, wrong type, explicit `null`,
-      missing or out-of-range value), `RATE_LIMITED` (429), `INTERNAL` (500, no details). Codes of one operation, such
+      `UNSUPPORTED_MEDIA_TYPE` (415), `TOO_LARGE` (413), `GONE` (410: a token or link that is used, expired or
+      replaced), `INVALID` (422: malformed JSON, wrong type, explicit `null`, missing or out-of-range value),
+      `RATE_LIMITED` (429), `INTERNAL` (500, no details). Codes of one operation, such
       as `STALE_VERSION`, are named in its description. `detail` is for people and never contains submitted values.
     - Rate-limited endpoints (NFR-SEC-05) return `429` with `Retry-After`.
     - The server never logs request bodies of the endpoints in this file (NFR-SEC-07).
@@ -45,8 +46,8 @@ info:
       header `X-DL-CSRF` with the cookie value; otherwise `403` with code `CSRF`. Endpoints without a session
       (`/auth/prelogin`, `/auth/register`, `/auth/login`, `/auth/confirm-email`, `/auth/confirm-email/resend`,
       `/auth/recovery/*`) instead
-      require an `Origin` header equal to the application origin. The generated client adds the header in one
-      middleware.
+      require an `Origin` header equal to the application origin; without it they answer `403` `FORBIDDEN`. Browsers
+      send the header with every POST, so the client adds nothing.
     - `telegramInitData`: the raw `initData` string of the Mini App in the header `X-Telegram-Init-Data`.
       The server checks the HMAC-SHA-256 signature with constant-time comparison, rejects `auth_date` older
       than 1 hour by the real clock and never uses `initDataUnsafe` (NFR-SEC-09).
@@ -150,7 +151,10 @@ paths:
         The request creates a *pending registration*, not an account (FR-OWN-01). The server stores the values,
         with slow hashes of `authKey` and `recoveryAuthKey` (FR-CRY-12), for 24 hours of the real clock and sends
         a confirmation link to the address; `POST /auth/confirm-email` creates the account. A new registration
-        with the same address replaces the pending one, and the old link stops working.
+        with the same address replaces the pending one, and the old link stops working. The link is
+        `<application origin>/#confirm-email=<token>`: the token is in the fragment, so it never reaches a server
+        log or a `Referer`. The web application reads it, sends it to `POST /auth/confirm-email` and removes it
+        from the address bar.
 
         The answer is always `201` without a body, so it does not show whether the address has an account
         (NFR-SEC-13). If it has one, nothing is stored and the owner gets an email that someone tried to register
