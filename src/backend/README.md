@@ -40,8 +40,8 @@ docker compose down              # add --volumes to delete the database
 - Every port is published on `127.0.0.1` only, so another machine on the network cannot reach it; `tests/docker/check-ports.sh` checks this in CI. PostgreSQL is not published at all: use `docker compose exec postgres psql -U dl dl`.
 - On Linux use Docker Engine 28.3.3 or later. Before 28.0, ports published on `127.0.0.1` could be reached from other hosts on the same network segment, and 28.2.0–28.3.2 could open published ports to the network after a firewalld reload (CVE-2025-54388).
 - If port 8081 cannot be published on some machine, the dev endpoints are still reachable from inside the container: `docker compose exec backend curl -H "X-DL-Demo-Token: ..." http://127.0.0.1:8081/api/v1/dev/clock`.
-- `/api/v1/health` shows the short ID of the commit the image was built from.
-- [`tests/docker/smoke.sh`](../../tests/docker/smoke.sh) builds the image, starts the demo profile and checks it over HTTP; CI runs it too.
+- `/api/v1/health` shows the short ID of the commit the image was built from. Built from a source archive without `.git`, it shows the project version.
+- [`tests/docker/smoke.sh`](../../tests/docker/smoke.sh) builds the image, starts the demo profile and checks it over HTTP; CI runs it too. It runs as a separate Compose project and does not touch the database of `docker compose up`; stop that stack first, because the ports are the same.
 
 ## Modules
 

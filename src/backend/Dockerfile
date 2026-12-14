@@ -5,7 +5,8 @@
 
 FROM eclipse-temurin:21-jdk AS build
 WORKDIR /workspace
-COPY .git .git
+# The pattern makes .git optional: a source archive has none, and then /health shows the project version.
+COPY .gi[t] .git
 COPY prototype/api/openapi.yaml prototype/api/openapi.yaml
 COPY src/backend/.mvn src/backend/.mvn
 COPY src/backend/mvnw src/backend/pom.xml src/backend/

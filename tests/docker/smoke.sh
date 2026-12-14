@@ -2,11 +2,12 @@
 # Starts the backend in Docker with the demo profile and checks it over real HTTP from the host:
 # /health with the commit, deny by default on the main port, /dev/clock only on 8081 and only with the token.
 # Run from the repository root with a .env that has DL_DB_PASSWORD and DL_DEMO_TOKEN, or with both exported.
-# Stops the containers and deletes their data at the end.
+# It is a separate Compose project, so the database of your own `docker compose up` is never used or deleted;
+# stop that stack first, because the ports are the same. At the end it deletes its own containers and data.
 set -euo pipefail
 # jq from the PATH, or from its official image when it is not installed (Docker is needed anyway).
 command -v jq > /dev/null 2>&1 || jq() { docker run --rm -i ghcr.io/jqlang/jq:1.8.2 "$@"; }
-compose=(docker compose -f compose.yaml -f compose.demo.yaml)
+compose=(docker compose -p digital-legacy-smoke -f compose.yaml -f compose.demo.yaml)
 if [[ -z "${DL_DEMO_TOKEN:-}" && -f .env ]]; then
   DL_DEMO_TOKEN=$(sed -n 's/^DL_DEMO_TOKEN=//p' .env | tr -d '\r')
 fi

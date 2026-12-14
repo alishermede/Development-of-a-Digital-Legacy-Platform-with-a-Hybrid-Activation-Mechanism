@@ -29,5 +29,8 @@ class SystemControllerTests {
 
         assertThat(SystemController.version("0.1.0-SNAPSHOT", new GitProperties(git))).isEqualTo("0beb36d");
         assertThat(SystemController.version("0.1.0-SNAPSHOT", null)).isEqualTo("0.1.0-SNAPSHOT");
+        // Outside git the plugin still writes git.properties, but without a commit ID.
+        assertThat(SystemController.version("0.1.0-SNAPSHOT", new GitProperties(new Properties())))
+                .isEqualTo("0.1.0-SNAPSHOT");
     }
 }

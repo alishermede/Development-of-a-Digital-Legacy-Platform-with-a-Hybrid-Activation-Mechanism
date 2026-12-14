@@ -31,7 +31,7 @@ Updated 14 December 2026. Owner: Alisher Medebaev. Code: [`src/backend`](../../.
 | `ClockConfigurationTests` | 2 | Outside the `demo` profile business time is real time; the `demo` profile accelerates only business time |
 | `DemoBusinessClockTests` | 10 | 1 day passes in 10 seconds at the default speed; a speed change does not move time; fractional speeds are exact; `advance` moves only business time and never past 9999-12-31T23:59:59Z; 30 days at the maximum speed do not overflow; values outside the contract are rejected |
 | `SystemControllerTests` | 2 | `/health` reports whether the business clock is the demo clock; the version is the commit ID, or the project version for a build outside git |
-| `ApplicationTests` | 2 | The application connects to PostgreSQL 18; `/health` is served through the generated interface and shows the commit the build came from |
+| `ApplicationTests` | 2 | The application connects to PostgreSQL 18; `/health` is served through the generated interface and shows the commit the build came from, or the project version for a build outside git |
 | `ContractValidationTests` | 3 | The health response and the 401 problem for an unknown session match the contract; the validator rejects a path that is not in the contract |
 | `ApiExceptionHandlerTests` | 10 | Every error is `application/problem+json` with `type`, `status` and `code`; malformed JSON, wrong types, explicit `null` and out-of-range values give 422 `INVALID` and name only the fields; an unexpected error reveals nothing; HTML clients also get problem JSON |
 | `SecurityTests` | 10 | Over real HTTP: only `GET /api/v1/health` is open, with `nosniff` and `no-store` and without cookies; other paths, unknown paths and `/error` get 401; `/dev/clock` does not exist without the `demo` profile; a URL rejected by the firewall gives 422 |
@@ -47,7 +47,8 @@ Docker Desktop 4.65.0 (Engine 29.2.1) on Windows; the same scripts run in GitHub
 | Check | Result |
 |---|---|
 | `tests/docker/check-ports.sh` | Compose with the demo file publishes 8080, 8081 and 8025, all on `127.0.0.1`. With one port changed to `"8025:8025"` the script fails, as it should |
-| `tests/docker/smoke.sh` | The image builds; PostgreSQL, Mailpit and the backend become healthy; `/health` answers `{"status":"UP","version":"0beb36d","clock":{"demo":true}}`; `/auth/session` gets 401; `/dev/clock` gets 401 on port 8080 with the token, 401 on port 8081 without it and 200 with it |
+| `tests/docker/smoke.sh` | The image builds; PostgreSQL, Mailpit and the backend become healthy; `/health` answers `{"status":"UP","version":"0beb36d","clock":{"demo":true}}`; `/auth/session` gets 401; `/dev/clock` gets 401 on port 8080 with the token, 401 on port 8081 without it and 200 with it. It runs as the Compose project `digital-legacy-smoke`; afterwards none of its containers or volumes are left |
+| Build without `.git` (only the build context copied, as from a source archive) | The image builds and `/health` shows the project version `0.1.0-SNAPSHOT`; `ApplicationTests` and `SystemControllerTests` pass |
 | Network address of the machine | With the demo profile running, ports 8080, 8081 and 8025 answered on `127.0.0.1` and refused connections on the Wi-Fi address of the same machine |
 | Container user | The backend runs as `app` (uid 999), not as root |
 
