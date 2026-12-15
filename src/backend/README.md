@@ -18,14 +18,14 @@ The build generates the Spring interfaces and models from [`prototype/api/openap
 
 The Java extension of VS Code compiles into the same `target/classes`. If a test fails with `NoClassDefFoundError` or a class looks out of date, run `./mvnw clean verify`.
 
-What the 144 tests check: [`docs/verification/dip36/backend-skeleton.md`](../../docs/verification/dip36/backend-skeleton.md); for the crypto formats and the hash of the authentication key [`docs/verification/dip37/hashing.md`](../../docs/verification/dip37/hashing.md); for registration, login and sessions [`docs/verification/dip38/owner-auth.md`](../../docs/verification/dip38/owner-auth.md). The compatibility check of TelegramBots is a separate project: [`tests/telegram-compat`](../../tests/telegram-compat/).
+What the 178 tests check: [`docs/verification/dip36/backend-skeleton.md`](../../docs/verification/dip36/backend-skeleton.md); for the crypto formats and the hash of the authentication key [`docs/verification/dip37/hashing.md`](../../docs/verification/dip37/hashing.md); for registration, login and sessions [`docs/verification/dip38/owner-auth.md`](../../docs/verification/dip38/owner-auth.md); for capsules, persons and shares [`docs/verification/dip39/capsules.md`](../../docs/verification/dip39/capsules.md). The compatibility check of TelegramBots is a separate project: [`tests/telegram-compat`](../../tests/telegram-compat/).
 
 ## Run with Docker
 
 [`compose.yaml`](../../compose.yaml) in the repository root starts PostgreSQL 18, Mailpit and the backend, built by [`Dockerfile`](Dockerfile) in two stages (JDK for the build, JRE to run, as a user without root rights). It needs Docker with Compose, not a local JDK.
 
 ```sh
-cp config/.env.example .env      # then set DL_DB_PASSWORD, DL_SERVER_SECRET (and DL_DEMO_TOKEN for the demo)
+cp config/.env.example .env      # then set DL_DB_PASSWORD, DL_SERVER_SECRET, DL_TELEGRAM_BOT_USERNAME (and DL_DEMO_TOKEN for the demo)
 docker compose up --build                                       # http://127.0.0.1:8080/api/v1/health
 docker compose -f compose.yaml -f compose.demo.yaml up --build  # demo profile, /dev/clock on 8081
 docker compose down              # add --volumes to delete the database
@@ -60,7 +60,7 @@ Each direct sub-package of `kz.dlp` is a Spring Modulith module; the names follo
 | `kz.dlp.telegram` | Telegram Bot Adapter |
 | `kz.dlp.audit` | Audit Log |
 
-Inside `shared`, other modules may use only the packages `kz.dlp.shared.clock`, `kz.dlp.shared.crypto`, `kz.dlp.shared.error` and `kz.dlp.shared.security` (named interfaces). The demo clock is internal to `shared`.
+Inside `shared`, other modules may use only the packages `kz.dlp.shared.clock`, `kz.dlp.shared.crypto`, `kz.dlp.shared.data`, `kz.dlp.shared.error` and `kz.dlp.shared.security` (named interfaces). The demo clock is internal to `shared`.
 
 ## How to work
 
@@ -90,6 +90,7 @@ Every error is `application/problem+json` with a `code` (contract, "Conventions"
 - Tokens are stored only as SHA-256 hashes. Times are `timestamptz` written by the application from one of the two clocks; columns have no `now()` defaults.
 - Email (V1): stored as typed without spaces at the ends; the part before `@` keeps its case, the domain is lower case, only printable ASCII. An `owner` row exists only for a confirmed email; a registration waits in `pending_registration` (V2) for 24 hours.
 - Errors of the database name the constraint but not the values of the row (driver option `logServerErrorDetail=false`), so an unexpected error writes no personal data into the log.
+- Every change of an owner's configuration first takes `OwnerLock.lock(ownerId)` (`kz.dlp.shared.data`), a row lock on the owner inside the transaction. Limits and comparisons after it see a stable state (ADR 0005, point 4).
 - The tests that need a database import `TestcontainersConfiguration`: one PostgreSQL 18 container for the whole test run.
 
 ### Owner login (DIP-38)
@@ -100,6 +101,13 @@ Every error is `application/problem+json` with a `code` (contract, "Conventions"
   - `DL_SMTP_HOST`, `DL_SMTP_PORT`: Mailpit in Compose.
 - The registration link is `<first origin>/#confirm-email=<token>`. On a local stand, open it from Mailpit at `http://127.0.0.1:8025`.
 - Rate limits are counted in memory per client address and per account (`AuthLimits`); a restart resets them. The client address is the right-most address in `X-Forwarded-For` that is not private (`server.forward-headers-strategy: native`).
+
+### Capsules, persons and shares (DIP-39)
+
+- `DL_TELEGRAM_BOT_USERNAME`: the username of the stand's test bot, without `@`; the application does not start without it. Invitation links are `https://t.me/<bot>?start=inv_<token>`. The stand scripts warn when it is not the bot of `TELEGRAM_BOT_TOKEN`.
+- Content is stored by `FileStorage` (`DatabaseFileStorage`, table `capsule_content`). An upload is counted into a temporary file and written from a stream; a download reads slices of 1 MiB. The body of `PUT /capsules/{id}/content` goes to `StreamingUploads`, never into a byte array: the default reader of `Resource` would read up to 50 MB into memory.
+- Limits: 20 capsules, 20 persons of whom 5 trusted persons, 20 invitations in 24 hours per owner; the sizes of the encrypted values are in the contract, "Conventions".
+- Until the bot and the Mini App can accept invitations (DIP-41, DIP-42), tests write an accepted contact and its key directly with `TestOwners`.
 
 ### Demo profile
 

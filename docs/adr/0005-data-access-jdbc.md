@@ -2,7 +2,7 @@
 
 - Status: Proposed
 - Date: 11.12.2026
-- Task: DIP-36
+- Task: DIP-36; checks 1 and 2 in DIP-39 (15.12.2026)
 
 ## Context
 
@@ -30,7 +30,7 @@ Facts of the project that matter here:
 1. Data access uses `JdbcClient` (Spring Framework, from `spring-boot-starter-jdbc`) with explicit SQL. No JPA and no Spring Data repositories.
 2. The schema changes only through Flyway migrations in `src/main/resources/db/migration`.
 3. Capsule content is not read together with the capsule. It is read and written only through the `FileStorage` interface (section 5.2), so a list of capsules never loads content.
-4. Compare-and-write is a conditional `UPDATE` with a check of the number of changed rows. The re-split of the current key needs its own protection (a row lock or a revision number of the share set); it is chosen in DIP-39 after check 2 below.
+4. Every change of an owner's configuration (capsules, persons, settings, uploads and shares) first locks the owner's row with `select id from owner where id = ? for update` and then compares and writes. Two commits of the same upload, two re-splits, or a commit and a change of k therefore run one after the other, and each sees what the other wrote. This was chosen in DIP-39 after check 2 below.
 5. Due events are processed under mutual exclusion: at any moment only one caller (the periodic job or `/dev/clock/advance`) processes events, in the order the contract gives, for example under one PostgreSQL advisory lock. `FOR UPDATE SKIP LOCKED` is not used for this, because it would let the job and `advance` share out the events between them and the order would change from run to run.
 
 ## Reasons
@@ -56,13 +56,14 @@ The size of capsule content alone does not decide between JPA and JDBC: with Spr
 
 ## To check before Accepted
 
-At the start of DIP-39, before the code of capsules and activation, on Testcontainers. Owner registration and login (DIP-38) use none of the three:
+Three checks on Testcontainers. Owner registration and login (DIP-38) use none of them. Checks 1 and 2 were made in DIP-39 on 15.12.2026; check 3 moves to DIP-43, which adds the due events.
 
-1. Writing and reading 50 MB of `bytea` through `JdbcClient`: memory used per request, and whether the PostgreSQL JDBC driver can return `bytea` as a stream. If it reads the whole value, this record says that every concurrent download holds the whole ciphertext in memory.
-2. Committing shares: of two concurrent commits with the same `uploadId` exactly one succeeds; of two concurrent re-splits of the current key exactly one succeeds.
-3. Due events: the periodic job and `/dev/clock/advance` never process events at the same time, and the order is the same from run to run.
+1. **Writing and reading 50 MB of `bytea` through `JdbcClient`: memory used per request, and whether the PostgreSQL JDBC driver can return `bytea` as a stream.** Result: the driver writes from a stream without a copy (`setBinaryStream` with the length: 0 MiB allocated for 50,000,029 bytes), but reads the whole value into memory even through `getBinaryStream` (143 MiB allocated). So `DatabaseFileStorage` reads the content in slices of 1 MiB with `substring`, each in its own short query, and the column is stored outside the row without compression (`STORAGE EXTERNAL`), so a slice fetches only its own chunks. The upload is counted into a temporary file and then written from a stream. A test uploads and downloads 50,000,029 bytes, and the server threads allocate less than 16 MiB for the upload. The measurements are in the [DIP-39 report](../verification/dip39/capsules.md#measurements-for-adr-0005-check-1).
+2. **Committing shares: of two concurrent commits with the same `uploadId` exactly one succeeds; of two concurrent re-splits of the current key exactly one succeeds.** Result: with the owner lock of point 4, of two commits of the same upload one gets 204 and the other 409 `STALE_UPLOAD`. Two re-splits of the current key both get 204: they run one after the other, and each replaces the whole share set, so the stored set is one of the two and never a mix. Refusing the second re-split would protect nothing, because both are valid splits of the same key for the same holders. The test is `CapsulesTests.concurrentCommitsNeverMixTwoShareSets`.
+3. Due events: the periodic job and `/dev/clock/advance` never process events at the same time, and the order is the same from run to run. To check in DIP-43.
 
 ## Consequences
 
 - Section 5.1 (rationale) and the summary table 5.5 name `JdbcClient` instead of Spring Data JPA; the component diagram (section 7.3) shows PostgreSQL with `JdbcClient` and Flyway.
 - `V1__owner_and_session.sql`, `V2__pending_registration.sql` and their tests (`DatabaseMigrationTests`) already follow this record, and so does the `auth` module (DIP-38).
+- `V3__capsules_persons_shares.sql` and the modules `capsules`, `trust`, `shares` and `activation` (DIP-39) follow it too. The owner lock is `kz.dlp.shared.data.OwnerLock`.
