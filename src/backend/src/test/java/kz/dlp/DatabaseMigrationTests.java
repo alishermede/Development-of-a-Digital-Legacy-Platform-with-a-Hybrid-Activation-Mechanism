@@ -45,7 +45,7 @@ class DatabaseMigrationTests {
                 .allSatisfy(migration -> assertThat(migration.getState().isFailed()).isFalse())
                 .extracting(MigrationInfo::getVersion)
                 .extracting(version -> version.getVersion())
-                .contains("1");
+                .contains("1", "2");
     }
 
     @Test
@@ -54,7 +54,10 @@ class DatabaseMigrationTests {
         insertOwner(UUID.randomUUID(), email, Map.of());
 
         assertThatThrownBy(() -> insertOwner(UUID.randomUUID(), email, Map.of()))
-                .isInstanceOf(DuplicateKeyException.class);
+                .isInstanceOf(DuplicateKeyException.class)
+                .as("the error, which may reach the log, has no value of the row (NFR-SEC-07)")
+                .hasMessageContaining("owner_email_key")
+                .hasMessageNotContaining(email);
     }
 
     @Test
@@ -97,6 +100,33 @@ class DatabaseMigrationTests {
         assertThatThrownBy(() -> insertOwner(UUID.randomUUID(), uniqueEmail(), override))
                 .isInstanceOf(DataIntegrityViolationException.class)
                 .hasMessageContaining(column);
+    }
+
+    @ParameterizedTest
+    @MethodSource("valuesOutsideTheContract")
+    void pendingRegistrationRejectsTheSameValues(String column, Object value) {
+        Map<String, Object> override = new HashMap<>();
+        override.put(column, value);
+
+        assertThatThrownBy(() -> insertRegistration(uniqueEmail(), randomHash(), override))
+                .isInstanceOf(DataIntegrityViolationException.class)
+                .hasMessageContaining(column);
+    }
+
+    @Test
+    void pendingRegistrationKeepsOneLinkPerAddressAndOnlyItsHash() {
+        String email = uniqueEmail();
+        byte[] token = randomHash();
+        insertRegistration(email, token, Map.of());
+
+        assertThatThrownBy(() -> insertRegistration(email, randomHash(), Map.of()))
+                .isInstanceOf(DuplicateKeyException.class);
+        assertThatThrownBy(() -> insertRegistration(uniqueEmail(), token, Map.of()))
+                .isInstanceOf(DuplicateKeyException.class);
+        assertThatThrownBy(() -> insertRegistration(uniqueEmail(), new byte[31], Map.of()))
+                .isInstanceOf(DataIntegrityViolationException.class).hasMessageContaining("token_hash");
+        assertThatThrownBy(() -> insertRegistration(uniqueEmail(), randomHash(), Map.of("expires_at", CREATED)))
+                .isInstanceOf(DataIntegrityViolationException.class).hasMessageContaining("expiry");
     }
 
     @Test
@@ -144,6 +174,28 @@ class DatabaseMigrationTests {
         values.put("created_at", CREATED);
         values.putAll(overrides);
         insert("owner", values);
+    }
+
+    private void insertRegistration(String email, byte[] tokenHash, Map<String, Object> overrides) {
+        Map<String, Object> values = new LinkedHashMap<>();
+        values.put("owner_id", UUID.randomUUID());
+        values.put("email", email);
+        values.put("kdf_algorithm", "argon2id13");
+        values.put("kdf_ops_limit", 3);
+        values.put("kdf_mem_limit_bytes", 67_108_864L);
+        values.put("kdf_salt", new byte[16]);
+        values.put("auth_key_hash", "slow-hash");
+        values.put("recovery_auth_key_hash", "slow-hash");
+        values.put("public_key", new byte[32]);
+        values.put("encrypted_account_key", new byte[61]);
+        values.put("encrypted_account_key_by_recovery_key", new byte[61]);
+        values.put("encrypted_private_key", new byte[93]);
+        values.put("language", "ru");
+        values.put("token_hash", tokenHash);
+        values.put("created_at", CREATED);
+        values.put("expires_at", CREATED.plusHours(24));
+        values.putAll(overrides);
+        insert("pending_registration", values);
     }
 
     private void insertSession(UUID owner, byte[] tokenHash, OffsetDateTime expiresAt) {

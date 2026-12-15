@@ -1,6 +1,8 @@
 package kz.dlp.shared.security;
 
 import jakarta.servlet.DispatcherType;
+import java.util.List;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.Ordered;
@@ -8,25 +10,50 @@ import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpMethod;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.access.intercept.AuthorizationFilter;
+import org.springframework.web.servlet.HandlerExceptionResolver;
 
 /**
- * Deny by default: a path is open only if it is listed here. Today that is the health check; each later step opens
- * the paths it implements, with the security scheme the contract gives them.
+ * Deny by default: a path is open only if it is listed here, with the security scheme the contract gives it. Each
+ * task opens the paths it implements.
  *
- * <p>Any other request, including a path that does not exist, gets 401 {@code UNAUTHENTICATED}, so the answer does
- * not show which paths exist. The error dispatch is allowed because it only writes the status and code of an error
- * that has already happened ({@code ProblemErrorController}); a direct request to the error path is denied.
+ * <ul>
+ *   <li>Open to anyone: the health check, and the auth operations without a session (contract: {@code security:
+ *       []}). The auth module checks their {@code Origin} and rate limits. Logout is open too: it ends the session
+ *       if there is one and clears the cookies in any case, so an expired session can still log out.</li>
+ *   <li>Owner session ({@code ownerSession}): the owner's own operations. The session and its CSRF token are
+ *       checked by a {@link RequestAuthenticator} of the auth module.</li>
+ *   <li>Anything else, including a path that does not exist, is refused: 401 {@code UNAUTHENTICATED} without a
+ *       session, 403 {@code FORBIDDEN} with one, so the answer does not show which paths exist.</li>
+ * </ul>
+ *
+ * The error dispatch is allowed because it only writes the status and code of an error that has already happened
+ * ({@code ProblemErrorController}); a direct request to the error path is denied.
  */
 @Configuration(proxyBeanMethods = false)
 class SecurityConfiguration {
 
     @Bean
     @Order(Ordered.LOWEST_PRECEDENCE)
-    SecurityFilterChain apiFilterChain(HttpSecurity http, ApiSecurity api) throws Exception {
+    SecurityFilterChain apiFilterChain(HttpSecurity http, ApiSecurity api, List<RequestAuthenticator> authenticators,
+            @Qualifier("handlerExceptionResolver") HandlerExceptionResolver resolver) throws Exception {
         return api.defaults(http)
+                .addFilterBefore(new AuthenticatorFilter(authenticators, resolver), AuthorizationFilter.class)
                 .authorizeHttpRequests(requests -> requests
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/health").permitAll()
+                        .requestMatchers(HttpMethod.POST,
+                                "/api/v1/auth/prelogin",
+                                "/api/v1/auth/register",
+                                "/api/v1/auth/confirm-email",
+                                "/api/v1/auth/confirm-email/resend",
+                                "/api/v1/auth/login",
+                                "/api/v1/auth/recovery/start",
+                                "/api/v1/auth/recovery/complete",
+                                "/api/v1/auth/logout").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/v1/auth/session").hasRole(OwnerAuthentication.ROLE)
+                        .requestMatchers(HttpMethod.PUT, "/api/v1/auth/password").hasRole(OwnerAuthentication.ROLE)
+                        .requestMatchers(HttpMethod.DELETE, "/api/v1/account").hasRole(OwnerAuthentication.ROLE)
                         .anyRequest().denyAll())
                 .build();
     }

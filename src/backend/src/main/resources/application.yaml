@@ -1,12 +1,38 @@
 spring:
   application:
     name: dl-backend
+  datasource:
+    hikari:
+      data-source-properties:
+        # Errors of the database name the constraint but not the values of the row (NFR-SEC-07): otherwise an
+        # unexpected error would write an email address or a key hash into the log.
+        logServerErrorDetail: false
   flyway:
     # A migration with a wrong file name is an error instead of being skipped without a word.
     validate-migration-naming: true
+  # Emails go to Mailpit on this machine (compose.yaml sets the host); nothing leaves it.
+  mail:
+    host: ${DL_SMTP_HOST:localhost}
+    port: ${DL_SMTP_PORT:1025}
+
+server:
+  # The client address for rate limits (NFR-SEC-05): the right-most address in X-Forwarded-For that is not private.
+  # Private peers are the web server of the stand and the tunnels on this machine; a value the client wrote itself
+  # stays on the left of the address its tunnel adds, so it is never used.
+  forward-headers-strategy: native
 
 dl:
   version: "@project.version@"
+  web:
+    # Origins of the web application, separated by commas: session-less auth requests must come from one of them,
+    # and the first is the address of links in emails. The stand sets its public HTTPS address first.
+    origins: ${DL_WEB_ORIGINS:http://127.0.0.1:8088}
+  auth:
+    # From DL_SERVER_SECRET in .env, at least 32 characters: the key of the answers for unknown addresses
+    # (prelogin, recovery). Changing it changes those answers. Never put a value in this file.
+    server-secret: ${DL_SERVER_SECRET:}
+  mail:
+    from: "MURA <no-reply@mura.local>"
   # Read only with the Spring profile "demo" (ADR 0003, contract "Demo mode").
   demo:
     # Business clock speed: 8640 makes 1 day pass in 10 seconds.
