@@ -13,6 +13,8 @@ set -euo pipefail
 # jq from the PATH, or from its official image when it is not installed (Docker is needed anyway).
 command -v jq > /dev/null 2>&1 || jq() { docker run --rm -i ghcr.io/jqlang/jq:1.8.2 "$@"; }
 compose=(docker compose -p digital-legacy-smoke -f compose.yaml -f compose.demo.yaml -f compose.stand.yaml)
+# No bot: the smoke backend must not take the updates of the stand's bot, and the Mini App answers 401.
+export TELEGRAM_BOT_TOKEN=
 if [[ -z "${DL_DEMO_TOKEN:-}" && -f .env ]]; then
   DL_DEMO_TOKEN=$(sed -n 's/^DL_DEMO_TOKEN=//p' .env | tr -d '\r')
 fi
@@ -111,6 +113,9 @@ bot=${DL_TELEGRAM_BOT_USERNAME:-$(sed -n 's/^DL_TELEGRAM_BOT_USERNAME=//p' .env 
 session=$(sed -n 's/^set-cookie: DL_SESSION=\([^;]*\);.*/\1/Ip' <<< "$cookies")
 csrf=$(sed -n 's/^set-cookie: DL_CSRF=\([^;]*\);.*/\1/Ip' <<< "$cookies")
 owner_curl() { curl -s -H "Cookie: DL_SESSION=$session; DL_CSRF=$csrf" -H "X-DL-CSRF: $csrf" "$@"; }
+# Invited persons see the owner's name (DIP-41); without it there is no invitation.
+[[ $(owner_curl -o /dev/null -w '%{http_code}' -X PATCH -H 'Content-Type: application/json' -d '{"name":"Smoke"}' \
+  $web/api/v1/account) == 200 ]] || fail "the owner's name is not set"
 invitation=$(owner_curl -H 'Content-Type: application/json' \
   -d '{"roles":["RECIPIENT"],"name":"Smoke","phone":"+77010000000"}' $web/api/v1/persons)
 [[ $(jq -r .botLink <<< "$invitation") == "https://t.me/$bot?start=inv_"* ]] \
@@ -120,10 +125,11 @@ created=$(owner_curl -o /dev/null -w '%{http_code}' -H 'Content-Type: applicatio
   -d "{\"id\":\"$capsule\",\"encryptedTitle\":\"$(random64 45)\",\"ownerWrappedKey\":\"$(random64 61)\",\"recipientIds\":[$(jq .personId <<< "$invitation")]}" \
   $web/api/v1/capsules)
 [[ $created == 201 ]] || fail "creating a capsule is $created"
+[[ $(status $web/api/v1/mini/me) == 401 ]] || fail "the Mini App is open without initData"
 upload=$(openssl rand 5000000 | owner_curl -X PUT -H 'Content-Type: application/octet-stream' -H 'X-DL-Key-Version: 1' \
   --data-binary @- "$web/api/v1/capsules/$capsule/content")
 [[ $(jq -r .sizeBytes <<< "$upload") == 5000000 ]] || fail "5 MB of content do not pass the web server: $upload"
 
 node tests/docker/csp-check.mjs "$web" || fail "the pages do not work under their Content-Security-Policy"
 
-echo "OK: backend $version, owner login, persons, capsules and the web server in Docker"
+echo "OK: backend $version, owner login, persons, capsules, the closed Mini App and the web server in Docker"
