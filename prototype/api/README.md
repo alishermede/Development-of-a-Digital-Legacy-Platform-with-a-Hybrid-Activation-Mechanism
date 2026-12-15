@@ -1,8 +1,8 @@
-# API contract (v0.5.0)
+# API contract (v0.6.0)
 
-Specification: [`openapi.yaml`](openapi.yaml) (OpenAPI 3.0.3, 43 paths, 54 operations, each with an `operationId`; validated with `openapi-spec-validator` and Redocly CLI; TypeScript types generated with `openapi-typescript` without errors). Open it in [Swagger Editor](https://editor.swagger.io) to browse the endpoints, schemas and examples.
+Specification: [`openapi.yaml`](openapi.yaml) (OpenAPI 3.0.3, 43 paths, 55 operations, each with an `operationId`; validated with `openapi-spec-validator` and Redocly CLI; TypeScript types generated with `openapi-typescript` without errors). Open it in [Swagger Editor](https://editor.swagger.io) to browse the endpoints, schemas and examples.
 
-Version 0.5.0 (capsule and person rules of 15.12.2026, on top of v0.4.0 for owner authentication and v0.3.1 after Aibyn's review of 10.12.2026) replaces the pre-defense draft (DIP-20) and is the **working contract** between the backend (DIP-31) and both clients (owner web application, Telegram Mini App). Any change to the API starts with a pull request that edits `openapi.yaml`; the backend and the generated TypeScript client follow it.
+Version 0.6.0 (invitation rules of 15.12.2026, on top of v0.5.0 for capsules and persons, v0.4.0 for owner authentication and v0.3.1 after Aibyn's review of 10.12.2026) replaces the pre-defense draft (DIP-20) and is the **working contract** between the backend (DIP-31) and both clients (owner web application, Telegram Mini App). Any change to the API starts with a pull request that edits `openapi.yaml`; the backend and the generated TypeScript client follow it.
 
 The server receives only ciphertext, sealed shares, public keys, signatures and the authentication key (NFR-SEC-01). Byte formats (ciphertext, share packages, safety codes, signatures) are defined in [`src/crypto-core/README.md`](../../src/crypto-core/README.md).
 
@@ -36,7 +36,7 @@ The server receives only ciphertext, sealed shares, public keys, signatures and 
 
 | Group | Endpoints | Requirements |
 |---|---|---|
-| Auth | `POST /auth/prelogin`, `/auth/register`, `/auth/confirm-email`, `/auth/confirm-email/resend`, `/auth/login`, `/auth/logout`; `GET /auth/session`; `PUT /auth/password`; `POST /auth/recovery/start`, `/auth/recovery/complete`; `DELETE /account` | FR-OWN-01, FR-OWN-11, FR-CRY-02, 03, 09, 12, 14, NFR-SEC-06, 11, 12, 13 |
+| Auth | `POST /auth/prelogin`, `/auth/register`, `/auth/confirm-email`, `/auth/confirm-email/resend`, `/auth/login`, `/auth/logout`; `GET /auth/session`; `PUT /auth/password`; `POST /auth/recovery/start`, `/auth/recovery/complete`; `PATCH/DELETE /account` | FR-OWN-01, FR-OWN-11, FR-INV-04, FR-CRY-02, 03, 09, 12, 14, NFR-SEC-06, 11, 12, 13 |
 | Capsules | `GET/POST /capsules`; `GET/PATCH/DELETE /capsules/{id}`; `GET/PUT /capsules/{id}/content`; `PUT /capsules/{id}/shares` | FR-OWN-02…05, FR-ACT-15, FR-CRY-04, 05, 08, 13, 17, 18, NFR-CAP-01 |
 | Persons | `GET/POST /persons`; `PATCH/DELETE /persons/{id}`; `POST /persons/{id}/resend`, `/persons/{id}/verify-key` | FR-OWN-06, FR-OWN-13, FR-INV-02, 03, 06, 07, FR-CRY-11, 17 |
 | Activation | `GET/PUT /activation/settings`; `GET /activation`; `POST /activation/arm`, `/activation/check-in`, `/activation/cancel`; `GET /activation/history` | FR-ACT-01…06, 10, 13, 14, FR-OWN-07…10, FR-NOT-09, 13, 14, FR-CRY-18 |
@@ -45,6 +45,19 @@ The server receives only ciphertext, sealed shares, public keys, signatures and 
 | Telegram | `POST /telegram/webhook` | FR-INV-04, FR-INV-05 |
 | System | `GET /health` | — |
 | Dev (demo profile only) | `GET/PUT /dev/clock`, `POST /dev/clock/advance` | — |
+
+## Changes in v0.6.0 (invitations, 15.12.2026)
+
+Decided before the code of DIP-41. One operation is added (`PATCH /account`); the generated TypeScript types get `OwnerName`, `AccountUpdate` and `OwnerSession.name`.
+
+| # | Problem | Decision |
+|---|---|---|
+| 1 | The welcome message and the Mini App must say who invited the person (FR-INV-04), but the owner had no name | `OwnerSession.name`, set with `PATCH /account`. Letters, spaces, dots, hyphens and apostrophes, 1 to 60 characters, no digits or links, because the name goes into messages to strangers. Without a name, `createPerson` and `resendInvitation` answer `409` `NAME_REQUIRED` |
+| 2 | How the token gets from the bot into the Mini App was not written down | The bot opens the Mini App with an inline button at `<web origin>/mini?invitation=<token>`; the Mini App removes the token from the address bar. Never a reply keyboard button: Telegram gives that Mini App empty `initData` |
+| 3 | Which contact counts | `contact.user_id` equals the sender, and the digits equal the invited number (with or without `+`). The invitation is then bound to that Telegram user; others get `410` |
+| 4 | The owner could see a key before the person accepted, if the same Telegram user had a key for another owner | `keyStatus` `NONE` and no key until acceptance |
+| 5 | Answers of the Mini App invitation operations were incomplete | `401` everywhere; accept: `403` `PHONE_NOT_VERIFIED`, `409` `KEY_MISMATCH` (also for a key reported lost), `422`; decline needs no contact |
+| 6 | `MiniMe.keyStatus` had no meaning for the person | `VERIFIED` when every owner who accepted the person compared the code, otherwise `UNVERIFIED`; `NONE` and `LOST` as before |
 
 ## Changes in v0.5.0 (capsules and persons, 15.12.2026)
 

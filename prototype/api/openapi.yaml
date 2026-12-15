@@ -1,10 +1,10 @@
 openapi: 3.0.3
 info:
   title: Digital Legacy Platform API
-  version: 0.5.0
+  version: 0.6.0
   description: |
     Contract between the owner web application, the Telegram Mini App and the backend (DIP-35).
-    Version 0.5.0 is the working contract for implementation: the backend (DIP-31) and both clients
+    Version 0.6.0 is the working contract for implementation: the backend (DIP-31) and both clients
     (DIP-33, DIP-45) are built against it, and changes go through a pull request that edits this file first.
 
     **What the server receives.** Only ciphertext, sealed shares, public keys, signatures and the
@@ -62,6 +62,24 @@ info:
     - Check-in links and invitations: single-use tokens of 256 bits in the path (FR-ACT-16, FR-INV-06).
       The server stores only SHA-256 of each token.
     - Telegram bot: long polling in development; webhook with the secret token header in deployment.
+
+    **Invitations.** How a person accepts (FR-INV-02 to FR-INV-08):
+    1. The SMS, or the owner's own Telegram message (FR-INV-03), carries `botLink`:
+       `https://t.me/<bot>?start=inv_<token>`, where the token is 43 Base64url characters (Telegram allows 64).
+    2. After Start the bot checks the token and sends the welcome message (FR-INV-04): who invited the person
+       (the owner's `name`), the roles, what will be asked of them, that they cannot see the owner's data, that taking
+       part is voluntary, and the consent notice (FR-INV-08). It asks for the phone number with a button that
+       shares the person's own contact.
+    3. A contact counts only when `contact.user_id` equals the sender and its digits equal the invited number
+       (Telegram may send the number with or without `+`). A forwarded contact of someone else does not count. The
+       invitation is then bound to this Telegram user; any other Telegram user gets `410` for it.
+    4. The bot answers with an inline button that opens the Mini App at `<web origin>/mini?invitation=<token>`.
+       The Mini App takes the token, removes it from the address bar, and calls `GET /mini/invitations/{token}`,
+       then `accept` or `decline`. The bot never opens the Mini App from a reply keyboard button: Telegram gives
+       such a Mini App empty `initData`.
+    5. After acceptance the owner compares the safety code of the person's key (`verify-key`). Until the person
+       accepts, the owner sees no key and `keyStatus` `NONE`, even if the same Telegram user already has a key
+       for another owner.
 
     **Two clocks.** The server uses two `java.time.Clock` instances.
     - The *business clock* drives only the activation process: check-in schedule and stages, answer windows,
@@ -347,6 +365,28 @@ paths:
         '429': { $ref: '#/components/responses/RateLimited' }
 
   /account:
+    patch:
+      operationId: updateAccount
+      tags: [auth]
+      summary: Set the owner's name, which invited persons see (FR-INV-04)
+      description: |
+        The name is shown in the bot's welcome message and in the Mini App, so the person knows who invited them.
+        An owner without a name cannot send invitations (`409` `NAME_REQUIRED` from `createPerson` and
+        `resendInvitation`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AccountUpdate' }
+            example: { name: "Alexei" }
+      responses:
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OwnerSession' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '422': { $ref: '#/components/responses/Invalid' }
     delete:
       operationId: deleteAccount
       tags: [auth]
@@ -568,7 +608,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/InvitationCreated' }
-        '409': { description: "The phone is already in the list (PERSON_EXISTS), a limit is reached (LIMIT_REACHED), ACTIVATION_IN_PROGRESS or RELEASED", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '409': { description: "The phone is already in the list (PERSON_EXISTS), a limit is reached (LIMIT_REACHED), the owner has no name yet (NAME_REQUIRED), ACTIVATION_IN_PROGRESS or RELEASED", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
         '422': { $ref: '#/components/responses/Invalid' }
         '429': { $ref: '#/components/responses/RateLimited' }
 
@@ -614,7 +654,7 @@ paths:
       responses:
         '201': { description: Sent, content: { application/json: { schema: { $ref: '#/components/schemas/InvitationCreated' } } } }
         '404': { $ref: '#/components/responses/NotFound' }
-        '409': { description: "Already accepted (INVITATION_ACCEPTED), or declined, or expired with the name and phone already deleted (INVITATION_CLOSED, FR-INV-08): add the person again", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '409': { description: "Already accepted (INVITATION_ACCEPTED), or declined, or expired with the name and phone already deleted (INVITATION_CLOSED, FR-INV-08): add the person again. NAME_REQUIRED as in createPerson", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
         '429': { $ref: '#/components/responses/RateLimited' }
 
   /persons/{personId}/verify-key:
@@ -779,6 +819,7 @@ paths:
       operationId: miniGetMe
       tags: [mini-app]
       summary: Roles of the current Telegram user for each owner (FR-TRU-01)
+      description: Lists the owners whose invitations this Telegram user accepted. Before any acceptance the list is empty.
       security:
         - telegramInitData: []
       responses:
@@ -796,6 +837,9 @@ paths:
       operationId: miniGetInvitation
       tags: [mini-app]
       summary: Invitation details for the welcome screen (FR-INV-04, FR-INV-08)
+      description: |
+        Reading changes nothing. `410` when the token is unknown, replaced by a resend, expired, accepted or declined,
+        and when the invitation is bound to another Telegram user.
       security:
         - telegramInitData: []
       responses:
@@ -805,6 +849,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/InvitationDetails' }
               example: { ownerName: "Alexei", roles: [TRUSTED_PERSON], phoneVerified: false, expiresAt: "2026-12-24T10:00:00+05:00" }
+        '401': { $ref: '#/components/responses/Unauthorized' }
         '410': { $ref: '#/components/responses/Gone' }
 
   /mini/invitations/{token}/accept:
@@ -819,6 +864,8 @@ paths:
         number matches the invited number (FR-INV-05); a forwarded contact of someone else does not count. The link is
         then bound to that Telegram user. One Telegram user has one key for all owners: if a key is already registered,
         `publicKey` must equal it, otherwise `409` (code `KEY_MISMATCH`; use `PUT /mini/key` after reporting loss).
+        A key reported lost also gives `KEY_MISMATCH`. Acceptance uses up the token; the owner then sees the key as
+        `UNVERIFIED` until they compare its safety code.
       security:
         - telegramInitData: []
       requestBody:
@@ -828,9 +875,11 @@ paths:
             schema: { $ref: '#/components/schemas/InvitationAccept' }
       responses:
         '200': { description: Accepted, content: { application/json: { schema: { $ref: '#/components/schemas/MiniMe' } } } }
-        '403': { description: "Phone number not shared, not the sender's own contact, or does not match", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
-        '409': { description: A different key is already registered for this Telegram user, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: "The bot has not received this user's own contact with the invited number (PHONE_NOT_VERIFIED)", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '409': { description: "A different key is already registered for this Telegram user, or the key was reported lost (KEY_MISMATCH)", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
         '410': { $ref: '#/components/responses/Gone' }
+        '422': { $ref: '#/components/responses/Invalid' }
 
   /mini/invitations/{token}/decline:
     parameters:
@@ -839,10 +888,14 @@ paths:
       operationId: miniDeclineInvitation
       tags: [mini-app]
       summary: Decline the invitation; name and phone are deleted (FR-INV-08)
+      description: |
+        Needs no shared contact, so a person who does not want to share the number can still decline. The owner sees
+        `DECLINED` and no name or phone.
       security:
         - telegramInitData: []
       responses:
         '204': { description: Declined }
+        '401': { $ref: '#/components/responses/Unauthorized' }
         '410': { $ref: '#/components/responses/Gone' }
 
   /mini/owners/{ownerId}/decline-role:
@@ -1260,6 +1313,7 @@ components:
         encryptedPrivateKey: { type: string, format: byte }
         language: { type: string, enum: [kk, ru] }
         totpEnabled: { type: boolean }
+        name: { $ref: '#/components/schemas/OwnerName' }
     Capsule:
       type: object
       required: [id, encryptedTitle, keyVersion, releaseDelayDays, recipientIds, sharesReady, uploadPending]
@@ -1325,7 +1379,7 @@ components:
     KeyStatus:
       type: string
       enum: [NONE, UNVERIFIED, VERIFIED, LOST]
-      description: "Any key change resets to UNVERIFIED (FR-CRY-17); LOST after the person reported the key lost"
+      description: "NONE until the person accepts with a key; any key change resets to UNVERIFIED (FR-CRY-17); LOST after the person reported the key lost"
     Person:
       type: object
       required: [id, roles, invitation, keyStatus]
@@ -1364,13 +1418,27 @@ components:
         botLink: { type: string, example: "https://t.me/dl_test_bot?start=inv_q8Zr…", description: "Contains the single-use token; shown once" }
         smsSent: { type: boolean, description: "The SMS gateway accepted the message; not proof of delivery" }
         expiresAt: { type: string, format: date-time, description: "Real clock; 14 days (FR-INV-06)" }
+    OwnerName:
+      type: string
+      minLength: 1
+      maxLength: 60
+      description: |
+        Letters of any alphabet, spaces, dots, hyphens and apostrophes; starts with a letter and ends with a letter or a
+        dot. No digits and no links, because the name goes into messages to invited persons. The server checks this
+        (`422` otherwise); the rule is not a `pattern` here, because Unicode letter classes are not portable between
+        the validators. Absent until the owner sets it.
+    AccountUpdate:
+      type: object
+      required: [name]
+      properties:
+        name: { $ref: '#/components/schemas/OwnerName' }
     InvitationDetails:
       type: object
       required: [ownerName, roles, phoneVerified, expiresAt]
       properties:
         ownerName: { type: string }
         roles: { type: array, items: { $ref: '#/components/schemas/Role' } }
-        phoneVerified: { type: boolean, description: "The sender's own contact matched the invited number" }
+        phoneVerified: { type: boolean, description: "The bot received this user's own contact with the invited number; needed for accept" }
         expiresAt: { type: string, format: date-time }
     InvitationAccept:
       type: object
@@ -1441,6 +1509,9 @@ components:
         nextCheckInAt: { type: string, format: date-time }
     MiniMe:
       type: object
+      description: |
+        `keyStatus` is `NONE` before a key is registered, `LOST` after a loss report, `VERIFIED` when every owner who
+        accepted this person compared the safety code, otherwise `UNVERIFIED`.
       required: [keyStatus, roles]
       properties:
         language: { type: string, enum: [kk, ru] }
