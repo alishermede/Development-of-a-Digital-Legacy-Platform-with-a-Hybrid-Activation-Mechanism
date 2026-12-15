@@ -49,7 +49,9 @@ Seen through the quick tunnel with a test echo server:
 - `Origin` arrives unchanged;
 - `X-Forwarded-For` and `Cf-Connecting-Ip` carry the client's address.
 
-The web server passes `Host` and `Origin` on unchanged, so the backend can compare `Origin` with its own address. It replaces `X-Forwarded-For` with the address of its direct peer (the tunnel container, or the Docker gateway for Funnel), because no proxy is trusted. If rate limits by client address are needed, DIP-38 decides which proxy to trust (`trusted_proxies` in Caddy).
+The web server passes `Host` and `Origin` on unchanged, so the backend can compare `Origin` with its own address. At first it replaced `X-Forwarded-For` with the address of its direct peer (the tunnel container, or the Docker gateway for Funnel), because no proxy was trusted.
+
+DIP-38 needs the client's address for its rate limits. The web server now trusts private addresses (`trusted_proxies static private_ranges`) and keeps their `X-Forwarded-For`. The backend takes the right-most address that is not private. The scripts restart the backend with the public address in `DL_WEB_ORIGINS`, because login accepts only the `Origin` of the web application ([DIP-38 report](../dip38/owner-auth.md)).
 
 ## Not checked yet
 

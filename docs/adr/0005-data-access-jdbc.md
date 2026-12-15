@@ -30,7 +30,7 @@ Facts of the project that matter here:
 1. Data access uses `JdbcClient` (Spring Framework, from `spring-boot-starter-jdbc`) with explicit SQL. No JPA and no Spring Data repositories.
 2. The schema changes only through Flyway migrations in `src/main/resources/db/migration`.
 3. Capsule content is not read together with the capsule. It is read and written only through the `FileStorage` interface (section 5.2), so a list of capsules never loads content.
-4. Compare-and-write is a conditional `UPDATE` with a check of the number of changed rows. The re-split of the current key needs its own protection (a row lock or a revision number of the share set); it is chosen in DIP-38 after check 2 below.
+4. Compare-and-write is a conditional `UPDATE` with a check of the number of changed rows. The re-split of the current key needs its own protection (a row lock or a revision number of the share set); it is chosen in DIP-39 after check 2 below.
 5. Due events are processed under mutual exclusion: at any moment only one caller (the periodic job or `/dev/clock/advance`) processes events, in the order the contract gives, for example under one PostgreSQL advisory lock. `FOR UPDATE SKIP LOCKED` is not used for this, because it would let the job and `advance` share out the events between them and the order would change from run to run.
 
 ## Reasons
@@ -56,7 +56,7 @@ The size of capsule content alone does not decide between JPA and JDBC: with Spr
 
 ## To check before Accepted
 
-At the start of DIP-38, before the code of capsules and activation, on Testcontainers:
+At the start of DIP-39, before the code of capsules and activation, on Testcontainers. Owner registration and login (DIP-38) use none of the three:
 
 1. Writing and reading 50 MB of `bytea` through `JdbcClient`: memory used per request, and whether the PostgreSQL JDBC driver can return `bytea` as a stream. If it reads the whole value, this record says that every concurrent download holds the whole ciphertext in memory.
 2. Committing shares: of two concurrent commits with the same `uploadId` exactly one succeeds; of two concurrent re-splits of the current key exactly one succeeds.
@@ -65,4 +65,4 @@ At the start of DIP-38, before the code of capsules and activation, on Testconta
 ## Consequences
 
 - Section 5.1 (rationale) and the summary table 5.5 name `JdbcClient` instead of Spring Data JPA; the component diagram (section 7.3) shows PostgreSQL with `JdbcClient` and Flyway.
-- `V1__owner_and_session.sql` and its tests (`DatabaseMigrationTests`) already follow this record.
+- `V1__owner_and_session.sql`, `V2__pending_registration.sql` and their tests (`DatabaseMigrationTests`) already follow this record, and so does the `auth` module (DIP-38).

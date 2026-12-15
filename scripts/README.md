@@ -21,6 +21,7 @@ Requests to `/api/v1/dev/**` through the web server get 404 in every spelling: u
 1. **Docker.** Docker Desktop on Windows or macOS; on Linux, Docker Engine 28.3.3 or later (see the [backend README](../src/backend/README.md#run-with-docker)). Git Bash comes with Git for Windows; it is only needed for the `.sh` scripts.
 2. **`.env`.** Copy the example in the repository root (`cp config/.env.example .env`, or `Copy-Item config\.env.example .env` in PowerShell) and set:
    - `DL_DB_PASSWORD`: any password for the local database.
+   - `DL_SERVER_SECRET`: at least 32 random characters (`openssl rand -hex 32`). The backend does not start without it.
    - `DL_DEMO_TOKEN`: at least 32 random characters, needed only with the demo clock.
    - `TELEGRAM_BOT_TOKEN`: the token of **your own** test bot from BotFather (DIP-46). Without it the stand runs, but the bot's menu button is not changed.
 
@@ -56,8 +57,9 @@ scripts/dev-stand.sh down
 `up` does the following:
 1. Builds the backend and the web server from your working copy and starts them in Docker.
 2. Opens the chosen tunnel and closes the other one, so there is one way in at a time.
-3. Checks from the internet side that `/api/v1/health` answers and `/api/v1/dev/clock` is 404.
-4. Sets the menu button **MURA** of your bot to `<address>/mini`.
+3. Restarts the backend with the public address: login and registration accept requests only from the address of the web application, and confirmation emails link to it.
+4. Checks from the internet side that `/api/v1/health` answers and `/api/v1/dev/clock` is 404.
+5. Sets the menu button **MURA** of your bot to `<address>/mini`.
 5. Prints the addresses.
 
 Run `up` again after you change the frontend or the backend, because the stand serves what was built at `up`. For quick frontend work, `npm run dev` in `src/frontend` is faster: Vite passes `/api` to `127.0.0.1:8080`.

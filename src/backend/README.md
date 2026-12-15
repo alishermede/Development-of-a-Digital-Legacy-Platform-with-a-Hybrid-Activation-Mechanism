@@ -18,14 +18,14 @@ The build generates the Spring interfaces and models from [`prototype/api/openap
 
 The Java extension of VS Code compiles into the same `target/classes`. If a test fails with `NoClassDefFoundError` or a class looks out of date, run `./mvnw clean verify`.
 
-What the 105 tests check: [`docs/verification/dip36/backend-skeleton.md`](../../docs/verification/dip36/backend-skeleton.md), and for the crypto formats and the hash of the authentication key [`docs/verification/dip37/hashing.md`](../../docs/verification/dip37/hashing.md). The compatibility check of TelegramBots is a separate project: [`tests/telegram-compat`](../../tests/telegram-compat/).
+What the 144 tests check: [`docs/verification/dip36/backend-skeleton.md`](../../docs/verification/dip36/backend-skeleton.md); for the crypto formats and the hash of the authentication key [`docs/verification/dip37/hashing.md`](../../docs/verification/dip37/hashing.md); for registration, login and sessions [`docs/verification/dip38/owner-auth.md`](../../docs/verification/dip38/owner-auth.md). The compatibility check of TelegramBots is a separate project: [`tests/telegram-compat`](../../tests/telegram-compat/).
 
 ## Run with Docker
 
 [`compose.yaml`](../../compose.yaml) in the repository root starts PostgreSQL 18, Mailpit and the backend, built by [`Dockerfile`](Dockerfile) in two stages (JDK for the build, JRE to run, as a user without root rights). It needs Docker with Compose, not a local JDK.
 
 ```sh
-cp config/.env.example .env      # then set DL_DB_PASSWORD (and DL_DEMO_TOKEN for the demo)
+cp config/.env.example .env      # then set DL_DB_PASSWORD, DL_SERVER_SECRET (and DL_DEMO_TOKEN for the demo)
 docker compose up --build                                       # http://127.0.0.1:8080/api/v1/health
 docker compose -f compose.yaml -f compose.demo.yaml up --build  # demo profile, /dev/clock on 8081
 docker compose down              # add --volumes to delete the database
@@ -35,7 +35,7 @@ docker compose down              # add --volumes to delete the database
 |---|---|
 | `127.0.0.1:8080` | Backend. The tunnel does not point here but at the web server of the stand, port 8088, which passes `/api/v1` on ([`scripts/README.md`](../../scripts/README.md)) |
 | `127.0.0.1:8081` | `/api/v1/dev/**`, only with `compose.demo.yaml` |
-| `127.0.0.1:8025` | Mailpit web interface: every email the backend sends stays here |
+| `127.0.0.1:8025` | Mailpit web interface: every email the backend sends stays here, including the registration links |
 
 - Every port is published on `127.0.0.1` only, so another machine on the network cannot reach it; `tests/docker/check-ports.sh` checks this in CI. PostgreSQL is not published at all: use `docker compose exec postgres psql -U dl dl`.
 - On Linux use Docker Engine 28.3.3 or later. Before 28.0, ports published on `127.0.0.1` could be reached from other hosts on the same network segment, and 28.2.0–28.3.2 could open published ports to the network after a firewalld reload (CVE-2025-54388).
@@ -60,7 +60,7 @@ Each direct sub-package of `kz.dlp` is a Spring Modulith module; the names follo
 | `kz.dlp.telegram` | Telegram Bot Adapter |
 | `kz.dlp.audit` | Audit Log |
 
-Inside `shared`, other modules may use only the packages `kz.dlp.shared.clock`, `kz.dlp.shared.crypto` and `kz.dlp.shared.error` (named interfaces). Security and the demo clock are internal to `shared`.
+Inside `shared`, other modules may use only the packages `kz.dlp.shared.clock`, `kz.dlp.shared.crypto`, `kz.dlp.shared.error` and `kz.dlp.shared.security` (named interfaces). The demo clock is internal to `shared`.
 
 ## How to work
 
@@ -69,7 +69,7 @@ Inside `shared`, other modules may use only the packages `kz.dlp.shared.clock`, 
 1. The operation must already be in [`openapi.yaml`](../../prototype/api/openapi.yaml). An API change starts with a pull request to the contract, then the code follows.
 2. `./mvnw compile` generates the interface of the operation's tag, for example `kz.dlp.contract.api.AuthApi`.
 3. A package-private `@RestController` in the module that owns the component implements that interface. It must implement every operation of the tag, or the build fails; it adds no paths of its own.
-4. Open the path in `SecurityConfiguration` (`kz.dlp.shared.security`) with the security scheme the contract gives it. A path that is not listed there gets 401.
+4. Open the path in `SecurityConfiguration` (`kz.dlp.shared.security`) with the security scheme the contract gives it. A path that is not listed there gets 401. For `ownerSession` use `hasRole(OwnerAuthentication.ROLE)`, and read the owner with `CurrentOwner.id()`; the session, its 30 minutes and its CSRF token are checked before the controller is called.
 5. Add at least one test that checks a real response against the contract: over HTTP with `TestHttp.assertMatchesContract` (see `DemoAccessTests`) or with MockMvc and `openApi().isValid(TestHttp.contract())` (see `ContractValidationTests`).
 
 ### Time
@@ -88,8 +88,18 @@ Every error is `application/problem+json` with a `code` (contract, "Conventions"
 - Data access with `JdbcClient` and explicit SQL, no JPA (ADR 0005, proposed). Every query on owner data has `owner_id = ?` in its `WHERE` (NFR-SEC-10).
 - The schema changes only through Flyway migrations in `src/main/resources/db/migration`, named `V<n>__<what>.sql`. A migration that is in `main` is never edited; a change is a new migration. Each table arrives with the code that uses it.
 - Tokens are stored only as SHA-256 hashes. Times are `timestamptz` written by the application from one of the two clocks; columns have no `now()` defaults.
-- Email (V1): stored as typed without spaces at the ends; the part before `@` keeps its case, the domain is lower case, only printable ASCII. An `owner` row exists only for a confirmed email; pending registrations get their own table in DIP-38.
+- Email (V1): stored as typed without spaces at the ends; the part before `@` keeps its case, the domain is lower case, only printable ASCII. An `owner` row exists only for a confirmed email; a registration waits in `pending_registration` (V2) for 24 hours.
+- Errors of the database name the constraint but not the values of the row (driver option `logServerErrorDetail=false`), so an unexpected error writes no personal data into the log.
 - The tests that need a database import `TestcontainersConfiguration`: one PostgreSQL 18 container for the whole test run.
+
+### Owner login (DIP-38)
+
+- Settings, from `.env` through `compose.yaml`:
+  - `DL_SERVER_SECRET`: at least 32 random characters; the application does not start without it. It is the key of the answers for addresses without an account (`prelogin`, `recovery/start`), so it is kept as long as the database is.
+  - `DL_WEB_ORIGINS`: the origins of the web application, separated by commas, default `http://127.0.0.1:8088`. Requests without a session accept only these `Origin` values, and emails link to the first one. The stand scripts set the public address first.
+  - `DL_SMTP_HOST`, `DL_SMTP_PORT`: Mailpit in Compose.
+- The registration link is `<first origin>/#confirm-email=<token>`. On a local stand, open it from Mailpit at `http://127.0.0.1:8025`.
+- Rate limits are counted in memory per client address and per account (`AuthLimits`); a restart resets them. The client address is the right-most address in `X-Forwarded-For` that is not private (`server.forward-headers-strategy: native`).
 
 ### Demo profile
 
