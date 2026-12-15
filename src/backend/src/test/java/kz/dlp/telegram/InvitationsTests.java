@@ -11,7 +11,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ThreadLocalRandom;
 import kz.dlp.ClockedTestConfiguration;
 import kz.dlp.OwnerClient;
@@ -27,11 +26,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.web.server.LocalServerPort;
-import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
-import org.springframework.context.annotation.Primary;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.telegram.telegrambots.meta.api.methods.send.SendMessage;
 import org.telegram.telegrambots.meta.api.objects.Update;
@@ -51,29 +47,8 @@ import tools.jackson.databind.node.MissingNode;
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = "dl.web.origins=https://stand.example.kz")
-@Import({TestcontainersConfiguration.class, ClockedTestConfiguration.class, InvitationsTests.Recording.class})
+@Import({TestcontainersConfiguration.class, ClockedTestConfiguration.class, TelegramTestConfiguration.class})
 class InvitationsTests {
-
-    @TestConfiguration(proxyBeanMethods = false)
-    static class Recording {
-
-        @Bean
-        @Primary
-        RecordingGateway recordingGateway() {
-            return new RecordingGateway();
-        }
-    }
-
-    /** The bot's messages, in order. */
-    static class RecordingGateway implements TelegramGateway {
-
-        final List<SendMessage> sent = new CopyOnWriteArrayList<>();
-
-        @Override
-        public void send(SendMessage message) {
-            sent.add(message);
-        }
-    }
 
     private static final JsonMapper JSON = JsonMapper.builder().build();
 
@@ -90,7 +65,7 @@ class InvitationsTests {
     BotUpdates bot;
 
     @Autowired
-    RecordingGateway telegram;
+    TelegramTestConfiguration.RecordingGateway telegram;
 
     OwnerClient owner;
     long person;

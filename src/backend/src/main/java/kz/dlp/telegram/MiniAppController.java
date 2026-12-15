@@ -22,23 +22,26 @@ import kz.dlp.contract.model.Role;
 import kz.dlp.shared.security.CurrentTelegramUser;
 import kz.dlp.shared.security.TelegramAuthentication;
 import kz.dlp.trust.Invitations;
+import kz.dlp.trust.PersonKeys;
 import org.jspecify.annotations.Nullable;
 import org.springframework.core.io.Resource;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * The Mini App operations of the contract. Only the invitations exist so far (DIP-41); key checks, key loss and
- * confirmations come with DIP-42, capsules for recipients with DIP-43. Until then the security configuration denies
- * their paths, so the other methods are never called.
+ * The Mini App operations of the contract: invitations (DIP-41), the person's key and roles (DIP-42). Confirmations
+ * and capsules for recipients come with the activation (DIP-43); until then the security configuration denies their
+ * paths, so those methods are never called.
  */
 @RestController
 class MiniAppController implements MiniAppApi {
 
     private final Invitations invitations;
+    private final PersonKeys keys;
 
-    MiniAppController(Invitations invitations) {
+    MiniAppController(Invitations invitations, PersonKeys keys) {
         this.invitations = invitations;
+        this.keys = keys;
     }
 
     @Override
@@ -70,7 +73,8 @@ class MiniAppController implements MiniAppApi {
 
     @Override
     public ResponseEntity<Void> miniDeclineRole(UUID ownerId) {
-        throw notYet();
+        keys.declineRole(CurrentTelegramUser.get().getPrincipal(), ownerId);
+        return ResponseEntity.noContent().build();
     }
 
     @Override
@@ -90,7 +94,9 @@ class MiniAppController implements MiniAppApi {
 
     @Override
     public ResponseEntity<KeyCheckChallenge> miniGetKeyCheckChallenge() {
-        throw notYet();
+        PersonKeys.Challenge challenge = keys.challenge(CurrentTelegramUser.get().getPrincipal());
+        return ResponseEntity.ok(new KeyCheckChallenge(challenge.value(),
+                OffsetDateTime.ofInstant(challenge.expiresAt(), ZoneOffset.UTC)));
     }
 
     @Override
@@ -100,12 +106,14 @@ class MiniAppController implements MiniAppApi {
 
     @Override
     public ResponseEntity<MiniMe> miniReplaceKey(PublicKeyRequest publicKeyRequest) {
-        throw notYet();
+        return ResponseEntity.ok(miniMe(keys.replace(CurrentTelegramUser.get().getPrincipal(),
+                publicKeyRequest.getPublicKey())));
     }
 
     @Override
     public ResponseEntity<Void> miniReportKeyLost() {
-        throw notYet();
+        keys.reportLost(CurrentTelegramUser.get().getPrincipal());
+        return ResponseEntity.noContent().build();
     }
 
     @Override
@@ -115,7 +123,9 @@ class MiniAppController implements MiniAppApi {
 
     @Override
     public ResponseEntity<Void> miniSubmitKeyCheck(KeyCheckResponse keyCheckResponse) {
-        throw notYet();
+        keys.check(CurrentTelegramUser.get().getPrincipal(), keyCheckResponse.getChallenge(),
+                keyCheckResponse.getSignature());
+        return ResponseEntity.noContent().build();
     }
 
     @Override
@@ -156,6 +166,6 @@ class MiniAppController implements MiniAppApi {
     }
 
     private static UnsupportedOperationException notYet() {
-        return new UnsupportedOperationException("Comes with DIP-42 and DIP-43");
+        return new UnsupportedOperationException("Comes with DIP-43");
     }
 }
