@@ -54,11 +54,11 @@ Decided before the code of DIP-39. Paths and operations stay the same; the gener
 |---|---|---|
 | 1 | Most `409` answers had no code, so a client could not tell them apart | Each `409` names its codes: `CAPSULE_EXISTS`, `STALE_VERSION`, `UPLOAD_PENDING`, `SHARES_MISMATCH`, `PERSON_EXISTS`, `RECIPIENT_IN_USE`, `INVITATION_ACCEPTED`, `INVITATION_CLOSED`, `KEY_CHANGED`, `LIMIT_REACHED`; the process states give `ACTIVATION_IN_PROGRESS` and `RELEASED` |
 | 2 | "Shares match the trusted persons" did not say which ones | Shares go exactly to the trusted persons whose keys are VERIFIED, with the owner's k; persons who have not accepted get no share. This follows FR-INV-07: at least k trusted persons are enough to arm |
-| 3 | No limits: storage of a free stand and SMS cost | 20 capsules and 20 persons per owner, 5 trusted persons (FR-ACT-04), 20 invitations in 24 hours |
+| 3 | No limits: storage of a free stand and SMS cost | 20 capsules and 20 persons per owner, 5 trusted persons (FR-ACT-04), 20 invitations in 24 hours; sizes of titles, wrapped keys, shares and content in Conventions |
 | 4 | A recipient could be removed while a capsule lists them, leaving a capsule without recipients | `RECIPIENT_IN_USE`: the owner changes the capsule's recipients first |
 | 5 | One person could be added twice | One entry per person and owner; the same phone gives `PERSON_EXISTS`; both roles fit in one entry |
 | 6 | The contract required a name that FR-INV-08 deletes after a decline or expiry | `Person.name` is optional; resend after a decline or after the deletion gives `INVITATION_CLOSED` |
-| 7 | Some answers were not declared (`404` of content, shares, resend and verify-key; `413` without a body) | Declared, so the backend tests can check them against the contract |
+| 7 | Some answers were not declared (`404` of content, shares, resend and verify-key; `422` of uploads; `413` without a body) | Declared, so the backend tests can check them against the contract |
 | 8 | `totalSilenceDays` and the default k were not exact | `checkInIntervalDays + 3` (FR-ACT-03); before the first save the default k is 1 with one trusted person, otherwise 2 (FR-ACT-04) |
 
 ## Changes in v0.4.0 (owner authentication, 14.12.2026)

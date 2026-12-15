@@ -32,6 +32,9 @@ info:
       answers the check-in or cancels), and `409` `RELEASED` after the release.
     - Limits per owner: at most 20 capsules and 20 persons, at most 5 of them trusted persons (FR-ACT-04).
       An operation that would go beyond them answers `409` `LIMIT_REACHED`.
+    - Sizes of encrypted capsule values: `encryptedTitle` 29 to 4,096 bytes, `ownerWrappedKey` 29 to 1,024 bytes,
+      `sealedShare` 1 to 1,024 bytes, content 29 to 50,000,029 bytes. A smaller or larger value gets `422`; content
+      above the limit gets `413`.
     - Rate-limited endpoints (NFR-SEC-05) return `429` with `Retry-After`.
     - The server never logs request bodies of the endpoints in this file (NFR-SEC-07).
 
@@ -470,6 +473,7 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { description: "X-DL-Key-Version is not current + 1 (STALE_VERSION), ACTIVATION_IN_PROGRESS or RELEASED", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
         '413': { description: "Ciphertext larger than 50,000,029 bytes (TOO_LARGE)", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '422': { $ref: '#/components/responses/Invalid' }
     get:
       operationId: downloadCapsuleContent
       tags: [capsules]
@@ -639,7 +643,7 @@ paths:
       operationId: getActivationSettings
       tags: [activation]
       summary: Owner-level activation settings (FR-OWN-07, FR-ACT-14)
-      description: Before the first save the defaults are returned; the default k is 1 while the owner has one trusted person, otherwise 2 (FR-ACT-04).
+      description: Before the first save the defaults are returned, with the channel TELEGRAM; the default k is 1 while the owner has one trusted person, otherwise 2 (FR-ACT-04).
       responses:
         '200': { description: Settings, content: { application/json: { schema: { $ref: '#/components/schemas/ActivationSettings' } } } }
     put:
