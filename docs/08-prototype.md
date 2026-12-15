@@ -191,11 +191,16 @@ Capsules, persons and shares (DIP-39) implement the `capsules` and `persons` ope
 - **Capsules.** The browser creates a capsule with its own ID, encrypted title and wrapped key. Encrypted content of up to 50,000,029 bytes is uploaded as pending and becomes current only when the shares are committed with it, in one transaction with the title and the wrapped key. The server streams the content and never holds it in memory as a whole.
 - **Shares.** A commit gives one sealed share to each trusted person whose key is VERIFIED, with the owner's k. A capsule shows `sharesReady` only while this still holds: a new k, a changed key or a new verified trusted person makes it false until the owner splits the key again.
 
-Acceptance of invitations in the Mini App comes with DIP-41 and DIP-42; until then the tests stand in for it.
+Invitations (DIP-41) connect the owner's list with the bot and the Mini App:
 
-The build runs 178 tests. What they check is listed in four reports:
+- **The owner's name.** The owner sets a name with `PATCH /account`; invited persons see it, and without it there is no invitation. Letters only, no digits or links, because it goes into messages to people who do not know the service.
+- **The bot.** The backend polls the stand's test bot. After Start with the invitation link the bot sends the welcome message with the consent notice and asks for the phone number with a button. It counts only the sender's own contact with the invited number; then the invitation is bound to that Telegram user, and an inline button opens the Mini App with the invitation.
+- **The Mini App.** Its requests carry Telegram's signed `initData`, which the backend checks and accepts for 1 hour. The person accepts with the public key generated on the phone, or declines; a decline deletes the name and phone. The owner sees the key only after acceptance and then compares its safety code.
+
+The build runs 196 tests. What they check is listed in five reports:
 - [`docs/verification/dip36/backend-skeleton.md`](verification/dip36/backend-skeleton.md);
 - [`docs/verification/dip37/hashing.md`](verification/dip37/hashing.md): the crypto formats shared with the browser and the slow hash of the authentication key;
+- [`docs/verification/dip41/invitations.md`](verification/dip41/invitations.md): the bot, `initData` and acceptance in the Mini App;
 - [`docs/verification/dip39/capsules.md`](verification/dip39/capsules.md): capsules, persons, shares and settings;
 - [`docs/verification/dip38/owner-auth.md`](verification/dip38/owner-auth.md): registration, login and sessions. `docker compose up --build` in the repository root starts the backend with PostgreSQL and Mailpit, every port on `127.0.0.1` only ([backend README](../src/backend/README.md#run-with-docker)).
 

@@ -24,7 +24,7 @@ Requests to `/api/v1/dev/**` through the web server get 404 in every spelling: u
    - `DL_SERVER_SECRET`: at least 32 random characters (`openssl rand -hex 32`). The backend does not start without it.
    - `DL_TELEGRAM_BOT_USERNAME`: the username of **your own** test bot, without `@`. Invitation links open it; the backend does not start without it.
    - `DL_DEMO_TOKEN`: at least 32 random characters, needed only with the demo clock.
-   - `TELEGRAM_BOT_TOKEN`: the token of **your own** test bot from BotFather (DIP-46). Without it the stand runs, but the bot's menu button is not changed.
+   - `TELEGRAM_BOT_TOKEN`: the token of **your own** test bot from BotFather (DIP-46), the bot of `DL_TELEGRAM_BOT_USERNAME`. The backend polls it for invitations (DIP-41) and the script sets its menu button. Without it the stand runs, but invitations cannot be accepted. Only one process may poll a bot, so two stands never share a bot.
 
    Never commit `.env`. Tokens are passed in person, never through the repository.
 3. **Tailscale**, for the permanent address:

@@ -121,21 +121,22 @@ The server components are packages of one Spring Boot application, [`src/backend
 
 | Package | Component | State on 15.12.2026 |
 |---|---|---|
-| `contract` | REST API: interfaces and models generated from [`openapi.yaml`](../prototype/api/openapi.yaml) in every build (ADR 0002) | 9 interfaces; implemented: `SystemApi`, `DevApi`, `AuthApi`, `CapsulesApi`, `PersonsApi`; of `ActivationApi` only the settings |
+| `contract` | REST API: interfaces and models generated from [`openapi.yaml`](../prototype/api/openapi.yaml) in every build (ADR 0002) | 9 interfaces; implemented: `SystemApi`, `DevApi`, `AuthApi`, `CapsulesApi`, `PersonsApi`; of `ActivationApi` only the settings; of `MiniAppApi` the invitations |
 | `shared` | Shared kernel: the two clocks, error format, security, health check, demo clock, the owner lock | Implemented |
-| `auth` | Identity & Auth | Registration with email confirmation, login, sessions with a CSRF token, password change, recovery, account deletion (DIP-38); tables `owner`, `owner_session`, `pending_registration` |
+| `auth` | Identity & Auth | Registration with email confirmation, login, sessions with a CSRF token, password change, recovery, account deletion (DIP-38); the owner's name for invited persons (DIP-41); tables `owner`, `owner_session`, `pending_registration` |
 | `notifications` | Notification Service | Email through SMTP after the transaction commits (Mailpit on the development machine) |
 | `capsules` | Capsule Service | Capsules, recipients and content behind `FileStorage` (table `capsule_content`): uploads streamed through a temporary file, downloads in 1 MiB slices, the commit of content, title, wrapped key and shares in one transaction (DIP-39) |
-| `trust` | Trust Network Service | Trusted persons and recipients, invitation links to the stand's bot, key status and verification (DIP-39); acceptance in the Mini App comes with DIP-41 and DIP-42 |
+| `trust` | Trust Network Service | Trusted persons and recipients, invitation links to the stand's bot, key status and verification (DIP-39); binding an invitation to the Telegram user who shared their own contact, acceptance with a key and decline (DIP-41) |
 | `shares` | Share Vault | Sealed shares of the current key version, with the key each was sealed to (DIP-39); release comes with DIP-43 |
 | `activation` | Activation Engine | Owner-level settings and k (DIP-39); the state machine comes with DIP-43 |
-| `telegram`, `audit` | Components of the same names in the table above | Empty modules |
+| `telegram` | Telegram Bot Adapter | Long polling with TelegramBots 10.4.0 (ADR 0004), the invitation dialog of the bot, the check of the Mini App's `initData`, the Mini App invitation operations (DIP-41); the webhook comes with deployment |
+| `audit` | Audit Log | Empty module |
 
 Rules that every module follows:
 
 - **Contract first** (ADR 0002). A controller implements an interface generated from the contract and adds no paths of its own; a controller that misses an operation does not compile.
 - **Two clocks** (ADR 0003). Activation timing uses `BusinessClock`, which the demo profile runs faster (1 day = 10 seconds). Sessions, tokens, `initData` and signatures use `SecurityClock`, which is never accelerated. A test fails the build if any other class reads the system clock.
-- **Deny by default.** Spring Security opens only `GET /api/v1/health`, the auth operations without a session and, with an owner session, the owner's auth, capsule, person and settings operations. Every other request, including a path that does not exist, gets 401 `UNAUTHENTICATED`, so the answer does not show which paths exist. Each later task opens its own paths with the security scheme the contract gives them.
+- **Deny by default.** Spring Security opens only `GET /api/v1/health`, the auth operations without a session, with an owner session the owner's auth, capsule, person and settings operations, and with valid `initData` the Mini App invitation operations. Every other request, including a path that does not exist, gets 401 `UNAUTHENTICATED`, so the answer does not show which paths exist. Each later task opens its own paths with the security scheme the contract gives them.
 - **One error format.** Every error is `application/problem+json` (RFC 9457) with a `code` from the contract. A malformed request gets 422 `INVALID`, never 400. Messages name the wrong fields but never contain submitted values (NFR-SEC-07).
 - **Data** (ADR 0005, proposed). PostgreSQL through `JdbcClient` with explicit SQL; the schema changes only through Flyway migrations. Tokens are stored only as SHA-256 hashes, and times are written by the application from its clocks, not by the database. Every change of an owner's persons, capsules, shares and settings first locks the owner's row, so limits and the share rules are checked and written without races.
 - **Demo clock** (ADR 0003). Only in the `demo` profile: `/api/v1/dev/clock` listens on a second port that is reachable only from this machine and needs the demo token. The tunnels point only to the web server of the development stand (DIP-40), which passes `/api/v1` to the main port and answers `/api/v1/dev/**` with 404 itself.
