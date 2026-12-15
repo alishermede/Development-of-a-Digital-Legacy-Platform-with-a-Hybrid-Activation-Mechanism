@@ -39,6 +39,7 @@ class OwnerSessionAuthenticator implements RequestAuthenticator {
             "/api/v1/auth/confirm-email/resend", "/api/v1/auth/login", "/api/v1/auth/recovery/start",
             "/api/v1/auth/recovery/complete");
     private static final Set<String> SAFE_METHODS = Set.of("GET", "HEAD", "OPTIONS");
+    private static final String MINI_APP = "/api/v1/mini/";
 
     private final SessionRepository sessions;
     private final WebOrigins origins;
@@ -52,7 +53,13 @@ class OwnerSessionAuthenticator implements RequestAuthenticator {
 
     @Override
     public @Nullable Authentication authenticate(HttpServletRequest request) {
-        if (WITHOUT_SESSION.contains(path(request))) {
+        String path = path(request);
+        // The Mini App proves a Telegram user, never an owner: a session cookie that the same browser happens to
+        // send there is ignored, so it cannot turn a Mini App request into a CSRF refusal.
+        if (path.startsWith(MINI_APP)) {
+            return null;
+        }
+        if (WITHOUT_SESSION.contains(path)) {
             if ("POST".equals(request.getMethod())) {
                 origins.requireAllowed(request);
             }

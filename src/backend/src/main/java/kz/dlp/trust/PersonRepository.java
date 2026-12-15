@@ -13,11 +13,18 @@ import org.jspecify.annotations.Nullable;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
-/** The tables {@code person}, {@code contact} (read only here) and {@code invitation_send}. */
+/**
+ * The tables {@code person}, {@code contact} and {@code invitation_send}. The owner's name is read from {@code owner}
+ * of the auth module, which trust does not otherwise use.
+ */
 @Repository
 class PersonRepository {
 
-    /** One person of an owner, with the current key of their contact. */
+    /**
+     * One person of an owner, with the current key of their contact. The key is known to the owner only after the
+     * person accepted: before that the same Telegram user may have a key for another owner, which this owner must
+     * not see (contract, "Invitations").
+     */
     record PersonRow(UUID id, UUID ownerId, @Nullable String name, @Nullable String phone, boolean trustedPerson,
             boolean recipient, String invitation, Instant invitationExpiresAt, byte @Nullable [] currentKey,
             boolean keyLost, byte @Nullable [] verifiedKey) {
@@ -41,7 +48,9 @@ class PersonRepository {
 
     private static final String SELECT = """
             select p.id, p.owner_id, p.name, p.phone, p.trusted_person, p.recipient, p.invitation,
-                   p.invitation_expires_at, c.public_key, coalesce(c.key_lost, false) as key_lost,
+                   p.invitation_expires_at,
+                   case when p.invitation = 'ACCEPTED' then c.public_key end as public_key,
+                   coalesce(c.key_lost, false) as key_lost,
                    p.verified_public_key
               from person p left join contact c on c.id = p.contact_id
             """;
@@ -117,6 +126,110 @@ class PersonRepository {
 
     void recordInvitation(UUID ownerId, Instant now) {
         jdbc.sql("insert into invitation_send (owner_id, sent_at) values (?, ?)").params(ownerId, utc(now)).update();
+    }
+
+    /** The owner's name for invited persons, or null before the owner sets it (FR-INV-04). */
+    @Nullable String ownerName(UUID ownerId) {
+        return jdbc.sql("select name from owner where id = ?").param(ownerId).query(String.class).optional()
+                .orElse(null);
+    }
+
+    /** An invitation found by the token of its link, with the Telegram user it is bound to, if any. */
+    record InvitationRow(UUID personId, UUID ownerId, @Nullable String ownerName, boolean trustedPerson,
+            boolean recipient, @Nullable String phone, String invitation, Instant expiresAt,
+            @Nullable Long boundTelegramUserId) {
+
+        /** Usable by this Telegram user: sent, not expired, and bound to nobody or to them. */
+        boolean usableBy(long telegramUserId, Instant now) {
+            return "SENT".equals(invitation) && expiresAt.isAfter(now)
+                    && (boundTelegramUserId == null || boundTelegramUserId == telegramUserId);
+        }
+    }
+
+    Optional<InvitationRow> findInvitation(byte[] tokenHash) {
+        return jdbc.sql("""
+                select p.id, p.owner_id, o.name as owner_name, p.trusted_person, p.recipient, p.phone, p.invitation,
+                       p.invitation_expires_at, c.telegram_user_id
+                  from person p join owner o on o.id = p.owner_id left join contact c on c.id = p.contact_id
+                 where p.invitation_token_hash = ?""")
+                .param(tokenHash)
+                .query((rs, row) -> new InvitationRow(rs.getObject("id", UUID.class),
+                        rs.getObject("owner_id", UUID.class), rs.getString("owner_name"),
+                        rs.getBoolean("trusted_person"), rs.getBoolean("recipient"), rs.getString("phone"),
+                        rs.getString("invitation"),
+                        rs.getObject("invitation_expires_at", OffsetDateTime.class).toInstant(),
+                        rs.getObject("telegram_user_id", Long.class)))
+                .optional();
+    }
+
+    /** The contact of a Telegram user. */
+    record ContactRow(UUID id, byte @Nullable [] publicKey, boolean keyLost, @Nullable String language) {
+    }
+
+    Optional<ContactRow> findContact(long telegramUserId) {
+        return jdbc.sql("select id, public_key, key_lost, language from contact where telegram_user_id = ?")
+                .param(telegramUserId)
+                .query((rs, row) -> new ContactRow(rs.getObject("id", UUID.class), rs.getBytes("public_key"),
+                        rs.getBoolean("key_lost"), rs.getString("language")))
+                .optional();
+    }
+
+    /** The contact of a Telegram user, created on first use. */
+    ContactRow contact(long telegramUserId, Instant now) {
+        jdbc.sql("""
+                insert into contact (id, telegram_user_id, created_at) values (?, ?, ?)
+                on conflict (telegram_user_id) do nothing""")
+                .params(UUID.randomUUID(), telegramUserId, utc(now)).update();
+        return findContact(telegramUserId).orElseThrow();
+    }
+
+    /** Whether another person of the owner is already bound to this contact. */
+    boolean contactTakenByAnother(UUID ownerId, UUID contactId, UUID personId) {
+        return jdbc.sql("select exists (select 1 from person where owner_id = ? and contact_id = ? and id <> ?)")
+                .params(ownerId, contactId, personId).query(Boolean.class).single();
+    }
+
+    void bindContact(UUID personId, UUID contactId) {
+        jdbc.sql("update person set contact_id = ? where id = ?").params(contactId, personId).update();
+    }
+
+    /** Registers the contact's key if it has none yet; the language changes only when one is given. */
+    void registerKey(UUID contactId, byte[] publicKey, @Nullable String language) {
+        jdbc.sql("""
+                update contact set public_key = coalesce(public_key, ?), language = coalesce(?, language)
+                 where id = ?""").params(publicKey, language, contactId).update();
+    }
+
+    /** Acceptance uses up the token. */
+    void accept(UUID personId) {
+        jdbc.sql("update person set invitation = 'ACCEPTED', invitation_token_hash = null where id = ?")
+                .param(personId).update();
+    }
+
+    /** A decline deletes the name and phone the owner typed (FR-INV-08) and unbinds the Telegram user. */
+    void decline(UUID personId) {
+        jdbc.sql("""
+                update person set invitation = 'DECLINED', name = null, phone = null, invitation_token_hash = null,
+                                  contact_id = null, verified_public_key = null
+                 where id = ?""").param(personId).update();
+    }
+
+    /** One owner whose invitation a Telegram user accepted. */
+    record AcceptedRow(UUID ownerId, @Nullable String ownerName, boolean trustedPerson, boolean recipient,
+            byte @Nullable [] verifiedKey) {
+    }
+
+    List<AcceptedRow> acceptedBy(UUID contactId) {
+        return jdbc.sql("""
+                select p.owner_id, o.name as owner_name, p.trusted_person, p.recipient, p.verified_public_key
+                  from person p join owner o on o.id = p.owner_id
+                 where p.contact_id = ? and p.invitation = 'ACCEPTED'
+                 order by p.created_at, p.id""")
+                .param(contactId)
+                .query((rs, row) -> new AcceptedRow(rs.getObject("owner_id", UUID.class), rs.getString("owner_name"),
+                        rs.getBoolean("trusted_person"), rs.getBoolean("recipient"),
+                        rs.getBytes("verified_public_key")))
+                .list();
     }
 
     private static PersonRow row(ResultSet rs, int row) throws SQLException {

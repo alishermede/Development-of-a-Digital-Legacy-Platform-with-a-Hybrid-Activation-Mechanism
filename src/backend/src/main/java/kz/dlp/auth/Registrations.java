@@ -56,7 +56,7 @@ class Registrations {
         // Counted only for a valid request: only those send an email.
         limiter.acquire(AuthLimits.MAIL_ACCOUNT, email);
         Owner registration = new Owner(ownerId, email, kdf, hasher.hash(authKey), hasher.hash(recoveryAuthKey),
-                publicKey, encryptedAccountKey, encryptedByRecoveryKey, encryptedPrivateKey, language, timeZone);
+                publicKey, encryptedAccountKey, encryptedByRecoveryKey, encryptedPrivateKey, language, timeZone, null);
         transaction.executeWithoutResult(status -> {
             Instant now = clock.now();
             owners.deleteExpiredRegistrations(now);

@@ -1,0 +1,161 @@
+package kz.dlp.telegram;
+
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+import kz.dlp.contract.api.MiniAppApi;
+import kz.dlp.contract.model.Confirmation;
+import kz.dlp.contract.model.ConfirmationTask;
+import kz.dlp.contract.model.InvitationAccept;
+import kz.dlp.contract.model.InvitationDetails;
+import kz.dlp.contract.model.KeyCheckChallenge;
+import kz.dlp.contract.model.KeyCheckResponse;
+import kz.dlp.contract.model.KeyStatus;
+import kz.dlp.contract.model.MiniMe;
+import kz.dlp.contract.model.MiniMeRolesInner;
+import kz.dlp.contract.model.PublicKeyRequest;
+import kz.dlp.contract.model.RecipientCapsule;
+import kz.dlp.contract.model.RecipientCapsuleKeys;
+import kz.dlp.contract.model.Role;
+import kz.dlp.shared.security.CurrentTelegramUser;
+import kz.dlp.shared.security.TelegramAuthentication;
+import kz.dlp.trust.Invitations;
+import org.jspecify.annotations.Nullable;
+import org.springframework.core.io.Resource;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.RestController;
+
+/**
+ * The Mini App operations of the contract. Only the invitations exist so far (DIP-41); key checks, key loss and
+ * confirmations come with DIP-42, capsules for recipients with DIP-43. Until then the security configuration denies
+ * their paths, so the other methods are never called.
+ */
+@RestController
+class MiniAppController implements MiniAppApi {
+
+    private final Invitations invitations;
+
+    MiniAppController(Invitations invitations) {
+        this.invitations = invitations;
+    }
+
+    @Override
+    public ResponseEntity<MiniMe> miniGetMe() {
+        return ResponseEntity.ok(miniMe(invitations.profile(CurrentTelegramUser.get().getPrincipal())));
+    }
+
+    @Override
+    public ResponseEntity<InvitationDetails> miniGetInvitation(String token) {
+        Invitations.Details details = invitations.details(token, CurrentTelegramUser.get().getPrincipal());
+        return ResponseEntity.ok(new InvitationDetails(details.ownerName(),
+                roles(details.trustedPerson(), details.recipient()), details.phoneVerified(),
+                OffsetDateTime.ofInstant(details.expiresAt(), ZoneOffset.UTC)));
+    }
+
+    @Override
+    public ResponseEntity<MiniMe> miniAcceptInvitation(String token, InvitationAccept body) {
+        TelegramAuthentication user = CurrentTelegramUser.get();
+        String language = body.getLanguage() != null ? body.getLanguage().getValue() : language(user.languageCode());
+        return ResponseEntity.ok(miniMe(invitations.accept(token, user.getPrincipal(),
+                Boolean.TRUE.equals(body.getConsent()), body.getPublicKey(), language)));
+    }
+
+    @Override
+    public ResponseEntity<Void> miniDeclineInvitation(String token) {
+        invitations.decline(token, CurrentTelegramUser.get().getPrincipal());
+        return ResponseEntity.noContent().build();
+    }
+
+    @Override
+    public ResponseEntity<Void> miniDeclineRole(UUID ownerId) {
+        throw notYet();
+    }
+
+    @Override
+    public ResponseEntity<Resource> miniDownloadCapsuleContent(UUID capsuleId) {
+        throw notYet();
+    }
+
+    @Override
+    public ResponseEntity<RecipientCapsuleKeys> miniGetCapsuleKeys(UUID capsuleId) {
+        throw notYet();
+    }
+
+    @Override
+    public ResponseEntity<ConfirmationTask> miniGetConfirmationTask(UUID ownerId) {
+        throw notYet();
+    }
+
+    @Override
+    public ResponseEntity<KeyCheckChallenge> miniGetKeyCheckChallenge() {
+        throw notYet();
+    }
+
+    @Override
+    public ResponseEntity<List<RecipientCapsule>> miniListCapsules() {
+        throw notYet();
+    }
+
+    @Override
+    public ResponseEntity<MiniMe> miniReplaceKey(PublicKeyRequest publicKeyRequest) {
+        throw notYet();
+    }
+
+    @Override
+    public ResponseEntity<Void> miniReportKeyLost() {
+        throw notYet();
+    }
+
+    @Override
+    public ResponseEntity<Void> miniSubmitConfirmation(UUID ownerId, Confirmation confirmation) {
+        throw notYet();
+    }
+
+    @Override
+    public ResponseEntity<Void> miniSubmitKeyCheck(KeyCheckResponse keyCheckResponse) {
+        throw notYet();
+    }
+
+    @Override
+    public ResponseEntity<Void> miniWithdrawConfirmation(UUID ownerId, UUID activationId) {
+        throw notYet();
+    }
+
+    private static MiniMe miniMe(Invitations.Profile profile) {
+        List<MiniMeRolesInner> roles = profile.roles().stream()
+                .map(role -> new MiniMeRolesInner(role.ownerId(), role.ownerName(),
+                        roles(role.trustedPerson(), role.recipient()), MiniMeRolesInner.StatusEnum.ACCEPTED))
+                .toList();
+        MiniMe me = new MiniMe(KeyStatus.fromValue(profile.keyStatus()), new ArrayList<>(roles));
+        if (profile.language() != null) {
+            me.setLanguage(MiniMe.LanguageEnum.fromValue(profile.language()));
+        }
+        me.setPublicKey(profile.publicKey());
+        return me;
+    }
+
+    private static List<Role> roles(boolean trustedPerson, boolean recipient) {
+        List<Role> roles = new ArrayList<>();
+        if (trustedPerson) {
+            roles.add(Role.TRUSTED_PERSON);
+        }
+        if (recipient) {
+            roles.add(Role.RECIPIENT);
+        }
+        return roles;
+    }
+
+    /** The Telegram app's language when the Mini App sent none: Kazakh for kk, otherwise Russian. */
+    static @Nullable String language(@Nullable String telegramLanguage) {
+        if (telegramLanguage == null) {
+            return null;
+        }
+        return telegramLanguage.startsWith("kk") ? "kk" : "ru";
+    }
+
+    private static UnsupportedOperationException notYet() {
+        return new UnsupportedOperationException("Comes with DIP-42 and DIP-43");
+    }
+}

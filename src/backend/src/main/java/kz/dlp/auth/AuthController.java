@@ -5,6 +5,7 @@ import kz.dlp.contract.api.AuthApi;
 import kz.dlp.contract.model.EmailRequest;
 import kz.dlp.contract.model.KdfParams;
 import kz.dlp.contract.model.LoginRequest;
+import kz.dlp.contract.model.AccountUpdate;
 import kz.dlp.contract.model.OwnerSession;
 import kz.dlp.contract.model.PasswordChange;
 import kz.dlp.contract.model.ReauthRequest;
@@ -28,12 +29,15 @@ class AuthController implements AuthApi {
     private final Registrations registrations;
     private final Logins logins;
     private final Credentials credentials;
+    private final OwnerNames names;
     private final HttpServletRequest request;
 
-    AuthController(Registrations registrations, Logins logins, Credentials credentials, HttpServletRequest request) {
+    AuthController(Registrations registrations, Logins logins, Credentials credentials, OwnerNames names,
+            HttpServletRequest request) {
         this.registrations = registrations;
         this.logins = logins;
         this.credentials = credentials;
+        this.names = names;
         this.request = request;
     }
 
@@ -86,6 +90,11 @@ class AuthController implements AuthApi {
     public ResponseEntity<Void> changePassword(PasswordChange passwordChange) {
         String csrf = credentials.changePassword(CurrentOwner.id(), sessionHash(), passwordChange);
         return ResponseEntity.noContent().header(HttpHeaders.SET_COOKIE, SessionCookies.csrf(csrf)).build();
+    }
+
+    @Override
+    public ResponseEntity<OwnerSession> updateAccount(AccountUpdate accountUpdate) {
+        return ResponseEntity.ok(names.rename(CurrentOwner.id(), accountUpdate.getName()).toSession());
     }
 
     @Override
