@@ -96,7 +96,14 @@ The run passed.
 - **Email texts** in Russian and Kazakh are written by the developer. A native speaker should read the Kazakh text.
 - **TOTP** is not available. `totp` in the requests is ignored, and the contract says so.
 
+## Through Tailscale Funnel
+
+The stand was started with Funnel on 15.12.2026 ([DIP-40 report](../dip40/stand.md)) and checked through `https://<machine>.<tailnet>.ts.net`:
+- `prelogin` with the public `Origin` and with `http://127.0.0.1:8088` gets 200, with another origin 403;
+- a registration gets 201, and its email links to the public address.
+
+The proxy of Tailscale replaces `X-Forwarded-For` with the client's address, so the rate limits count the real client.
+
 ## Not checked yet
 
-- **Funnel and the client address.** The rate limits per client through Tailscale Funnel depend on whether Funnel passes the client's address. Tailscale is installed but not signed in on this machine.
 - **The web application.** Registration and login from the cabinet of PR #46 are not checked. The cabinet must read `#confirm-email=` from the address, send it to `POST /auth/confirm-email` and remove it from the address bar.

@@ -53,13 +53,17 @@ The web server passes `Host` and `Origin` on unchanged, so the backend can compa
 
 DIP-38 needs the client's address for its rate limits. The web server now trusts private addresses (`trusted_proxies static private_ranges`) and keeps their `X-Forwarded-For`. The backend takes the right-most address that is not private. The scripts restart the backend with the public address in `DL_WEB_ORIGINS`, because login accepts only the `Origin` of the web application ([DIP-38 report](../dip38/owner-auth.md)).
 
+## Tailscale Funnel, checked on 15.12.2026
+
+Client 1.106.4 on Windows, run with `scripts/dev-stand.sh up` (the default tunnel):
+- The first run printed the link that turns Funnel on for the tailnet and waited until it was approved in the browser. Then it restarted the backend with the public address.
+- From the internet side, the script found `/api/v1/health` at 200 and `/api/v1/dev/clock` at 404.
+- On the public name, ports 8080 and 8025 do not answer: Funnel serves only port 443, and port 443 points at the web server.
+- `scripts/dev-stand.sh down` turned Funnel off (`tailscale funnel status`: no serve config), and the public address stopped answering.
+- **Client address.** The proxy of Tailscale replaces `X-Forwarded-For` with the client's address, so a value the client sent never arrives. This was checked through `tailscale serve`, which uses the same proxy, with a header echo server. For a user of the tailnet it also adds headers with that user's Tailscale login and name. The backend does not log request headers.
+- **From the laptop itself** the name resolves to the laptop's tailnet address, so these requests went through the tailnet, not through the public entry of Funnel. A phone outside the tailnet is the check of the public path.
+
 ## Not checked yet
 
-- **Tailscale Funnel.** The Tailscale client is not installed on this machine. The commands follow the Tailscale documentation and the source of the client v1.106.5:
-  - `funnel --bg --https=443 8088` proxies to `http://127.0.0.1:8088`;
-  - `funnel --https=443 off` removes only that entry;
-  - the address comes from `Self.DNSName` in `tailscale status --json`.
-
-  The first run on each laptop is the check.
 - **The menu button with a real bot.** The bots of DIP-46 do not exist yet.
 - **On phones.** Android, iOS and Telegram Web (the frame) are checked when the bots exist; that is the "done" condition of DIP-40.
