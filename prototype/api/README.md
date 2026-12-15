@@ -1,8 +1,8 @@
-# API contract (v0.4.0)
+# API contract (v0.5.0)
 
 Specification: [`openapi.yaml`](openapi.yaml) (OpenAPI 3.0.3, 43 paths, 54 operations, each with an `operationId`; validated with `openapi-spec-validator` and Redocly CLI; TypeScript types generated with `openapi-typescript` without errors). Open it in [Swagger Editor](https://editor.swagger.io) to browse the endpoints, schemas and examples.
 
-Version 0.4.0 (owner authentication rules of 14.12.2026, on top of v0.3.1 after Aibyn's review of 10.12.2026) replaces the pre-defense draft (DIP-20) and is the **working contract** between the backend (DIP-31) and both clients (owner web application, Telegram Mini App). Any change to the API starts with a pull request that edits `openapi.yaml`; the backend and the generated TypeScript client follow it.
+Version 0.5.0 (capsule and person rules of 15.12.2026, on top of v0.4.0 for owner authentication and v0.3.1 after Aibyn's review of 10.12.2026) replaces the pre-defense draft (DIP-20) and is the **working contract** between the backend (DIP-31) and both clients (owner web application, Telegram Mini App). Any change to the API starts with a pull request that edits `openapi.yaml`; the backend and the generated TypeScript client follow it.
 
 The server receives only ciphertext, sealed shares, public keys, signatures and the authentication key (NFR-SEC-01). Byte formats (ciphertext, share packages, safety codes, signatures) are defined in [`src/crypto-core/README.md`](../../src/crypto-core/README.md).
 
@@ -17,7 +17,8 @@ The server receives only ciphertext, sealed shares, public keys, signatures and 
 | Time | ISO 8601 with offset; stored in UTC |
 | Email | Schema `Email`: ASCII, exactly one `@`, at most 254 characters. The server removes spaces around the address and lower-cases the domain; the part before `@` keeps its case, so `Owner@` and `owner@` are two accounts |
 | Two clocks | Business clock (accelerated in the demo): check-ins, answer windows, waiting period, release delay. Real clock (never accelerated): `auth_date`, sessions, CSRF, invitations, challenges, `issuedAt`, uploads, rate limits |
-| Errors | `application/problem+json` (RFC 9457) with a `code` field. Codes any operation can return: `UNAUTHENTICATED` (401), `FORBIDDEN` (403), `NOT_FOUND` (404, also for another owner's object), `METHOD_NOT_ALLOWED` (405), `NOT_ACCEPTABLE` (406), `TOO_LARGE` (413), `UNSUPPORTED_MEDIA_TYPE` (415), `INVALID` (422, never 400), `RATE_LIMITED` (429), `INTERNAL` (500). Codes of one operation are named in its description; `detail` never contains submitted values |
+| Errors | `application/problem+json` (RFC 9457) with a `code` field. Codes any operation can return: `UNAUTHENTICATED` (401), `FORBIDDEN` (403), `NOT_FOUND` (404, also for another owner's object), `METHOD_NOT_ALLOWED` (405), `NOT_ACCEPTABLE` (406), `TOO_LARGE` (413), `UNSUPPORTED_MEDIA_TYPE` (415), `INVALID` (422, never 400), `RATE_LIMITED` (429), `INTERNAL` (500). Conflicts with the activation process: `ACTIVATION_IN_PROGRESS` and `RELEASED` (409). Codes of one operation are named in its description; `detail` never contains submitted values |
+| Limits | Per owner: 20 capsules, 20 persons, 5 of them trusted persons; beyond them `409 LIMIT_REACHED`. At most 20 invitations (new or resent) per owner in 24 hours |
 | Rate limits | `429` with `Retry-After` on registration, login, recovery, check-in and confirmation endpoints (NFR-SEC-05) |
 | Logging | Request bodies of these endpoints are never logged (NFR-SEC-07) |
 
@@ -44,6 +45,21 @@ The server receives only ciphertext, sealed shares, public keys, signatures and 
 | Telegram | `POST /telegram/webhook` | FR-INV-04, FR-INV-05 |
 | System | `GET /health` | — |
 | Dev (demo profile only) | `GET/PUT /dev/clock`, `POST /dev/clock/advance` | — |
+
+## Changes in v0.5.0 (capsules and persons, 15.12.2026)
+
+Decided before the code of DIP-39. Paths and operations stay the same; the generated TypeScript types change a little (`Person.name` optional, the unused `Conflict` response removed), so the frontend regenerates `api.generated.d.ts`.
+
+| # | Problem | Decision |
+|---|---|---|
+| 1 | Most `409` answers had no code, so a client could not tell them apart | Each `409` names its codes: `CAPSULE_EXISTS`, `STALE_VERSION`, `UPLOAD_PENDING`, `SHARES_MISMATCH`, `PERSON_EXISTS`, `RECIPIENT_IN_USE`, `INVITATION_ACCEPTED`, `INVITATION_CLOSED`, `KEY_CHANGED`, `LIMIT_REACHED`; the process states give `ACTIVATION_IN_PROGRESS` and `RELEASED` |
+| 2 | "Shares match the trusted persons" did not say which ones | Shares go exactly to the trusted persons whose keys are VERIFIED, with the owner's k; persons who have not accepted get no share. This follows FR-INV-07: at least k trusted persons are enough to arm |
+| 3 | No limits: storage of a free stand and SMS cost | 20 capsules and 20 persons per owner, 5 trusted persons (FR-ACT-04), 20 invitations in 24 hours |
+| 4 | A recipient could be removed while a capsule lists them, leaving a capsule without recipients | `RECIPIENT_IN_USE`: the owner changes the capsule's recipients first |
+| 5 | One person could be added twice | One entry per person and owner; the same phone gives `PERSON_EXISTS`; both roles fit in one entry |
+| 6 | The contract required a name that FR-INV-08 deletes after a decline or expiry | `Person.name` is optional; resend after a decline or after the deletion gives `INVITATION_CLOSED` |
+| 7 | Some answers were not declared (`404` of content, shares, resend and verify-key; `413` without a body) | Declared, so the backend tests can check them against the contract |
+| 8 | `totalSilenceDays` and the default k were not exact | `checkInIntervalDays + 3` (FR-ACT-03); before the first save the default k is 1 with one trusted person, otherwise 2 (FR-ACT-04) |
 
 ## Changes in v0.4.0 (owner authentication, 14.12.2026)
 

@@ -1,10 +1,10 @@
 openapi: 3.0.3
 info:
   title: Digital Legacy Platform API
-  version: 0.4.0
+  version: 0.5.0
   description: |
     Contract between the owner web application, the Telegram Mini App and the backend (DIP-35).
-    Version 0.4.0 is the working contract for implementation: the backend (DIP-31) and both clients
+    Version 0.5.0 is the working contract for implementation: the backend (DIP-31) and both clients
     (DIP-33, DIP-45) are built against it, and changes go through a pull request that edits this file first.
 
     **What the server receives.** Only ciphertext, sealed shares, public keys, signatures and the
@@ -27,6 +27,11 @@ info:
       replaced), `INVALID` (422: malformed JSON, wrong type, explicit `null`, missing or out-of-range value),
       `RATE_LIMITED` (429), `INTERNAL` (500, no details). Codes of one operation, such
       as `STALE_VERSION`, are named in its description. `detail` is for people and never contains submitted values.
+    - Conflicts with the activation process: operations that change capsules, persons or settings answer `409`
+      `ACTIVATION_IN_PROGRESS` in CHECK_IN_PENDING, AWAITING_CONFIRMATION and WAITING_PERIOD (the owner first
+      answers the check-in or cancels), and `409` `RELEASED` after the release.
+    - Limits per owner: at most 20 capsules and 20 persons, at most 5 of them trusted persons (FR-ACT-04).
+      An operation that would go beyond them answers `409` `LIMIT_REACHED`.
     - Rate-limited endpoints (NFR-SEC-05) return `429` with `Retry-After`.
     - The server never logs request bodies of the endpoints in this file (NFR-SEC-07).
 
@@ -373,6 +378,9 @@ paths:
         The browser generates the capsule ID and the key of version 1, encrypts the title with AAD bound to this ID
         (FR-CRY-13) and sends the capsule key encrypted with the account key. The capsule has `keyVersion` 0 until
         content and shares of version 1 are committed.
+
+        Every ID in `recipientIds` must be one of the owner's persons with the role RECIPIENT, otherwise `422`.
+        The recipient does not need to have accepted yet; `arm` checks that later.
       requestBody:
         required: true
         content:
@@ -386,7 +394,7 @@ paths:
               recipientIds: ["0b7e5f3a-2c1d-4e8f-9a6b-5c4d3e2f1a0b"]
       responses:
         '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/Capsule' } } } }
-        '409': { $ref: '#/components/responses/Conflict' }
+        '409': { description: "A capsule with this ID exists (CAPSULE_EXISTS), 20 capsules already (LIMIT_REACHED), ACTIVATION_IN_PROGRESS or RELEASED", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
         '422': { $ref: '#/components/responses/Invalid' }
 
   /capsules/{capsuleId}:
@@ -406,8 +414,8 @@ paths:
       description: |
         A new `encryptedTitle` must be encrypted with the current capsule key and sent together with `keyVersion`
         equal to the current version; while an upload is pending the title changes only through `PUT /shares`.
-        Changing recipients invalidates readiness (see `ActivationState.readinessIssues`) and is refused in
-        CHECK_IN_PENDING, AWAITING_CONFIRMATION and WAITING_PERIOD.
+        Changing recipients invalidates readiness (see `ActivationState.readinessIssues`). Recipients follow the
+        rule of `createCapsule`.
       requestBody:
         required: true
         content:
@@ -416,7 +424,8 @@ paths:
       responses:
         '200': { description: Updated, content: { application/json: { schema: { $ref: '#/components/schemas/Capsule' } } } }
         '404': { $ref: '#/components/responses/NotFound' }
-        '409': { description: "Released, process not in NOT_ARMED or ACTIVE, keyVersion not current, or upload pending", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '409': { description: "keyVersion is not current (STALE_VERSION), a new title while an upload is pending (UPLOAD_PENDING), ACTIVATION_IN_PROGRESS or RELEASED", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '422': { $ref: '#/components/responses/Invalid' }
     delete:
       operationId: deleteCapsule
       tags: [capsules]
@@ -442,6 +451,9 @@ paths:
         `uploadId`. A new upload for the same `keyVersion` replaces the pending one and makes its `uploadId` invalid,
         so a client can never commit another client's upload. A pending upload that is not committed within
         24 hours of the real clock is deleted.
+
+        The server checks the capsule, the header and the process before it reads the body, and stores the body
+        without holding it in memory.
       parameters:
         - { name: X-DL-Key-Version, in: header, required: true, schema: { type: integer, minimum: 1 }, description: "Must be the current key version + 1" }
       requestBody:
@@ -455,12 +467,14 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/PendingUpload' }
-        '409': { description: keyVersion is not current + 1, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
-        '413': { description: "Ciphertext larger than 50,000,029 bytes" }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: "X-DL-Key-Version is not current + 1 (STALE_VERSION), ACTIVATION_IN_PROGRESS or RELEASED", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '413': { description: "Ciphertext larger than 50,000,029 bytes (TOO_LARGE)", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
     get:
       operationId: downloadCapsuleContent
       tags: [capsules]
       summary: Download the current encrypted content for editing
+      description: "`404` also while `keyVersion` is 0: nothing is committed yet."
       responses:
         '200':
           description: Ciphertext
@@ -487,8 +501,12 @@ paths:
           trusted person or changing k. Not allowed while `rekeyRequired` is set.
 
         Validation: 1 ≤ k ≤ n ≤ 5; `shares` has exactly n items with distinct `trustedPersonId`; `scheme` is `copy`
-        exactly when k = 1; k equals the owner's activation setting; every trusted person has an accepted key with
-        status VERIFIED (FR-CRY-17). Repeating a commit that already succeeded returns `409` with code `STALE_VERSION`.
+        exactly when k = 1 (otherwise `422`). The shares go exactly to the owner's trusted persons whose keys are
+        VERIFIED, and k equals the owner's activation setting; otherwise `409` `SHARES_MISMATCH`: the client reloads
+        persons and settings and splits again. A share for a trusted person whose key is not VERIFIED gives
+        `KEY_NOT_VERIFIED` (FR-CRY-17). Trusted persons who have not accepted yet get no share. The server records
+        the key each share was sealed to. Repeating a commit that already succeeded returns `409` with code
+        `STALE_VERSION`.
       requestBody:
         required: true
         content:
@@ -508,7 +526,8 @@ paths:
                 - { trustedPersonId: "1a2b3c4d-0000-4000-8000-000000000003", sealedShare: "Lm2rS8AA" }
       responses:
         '204': { description: Stored }
-        '409': { description: "Key not verified (KEY_NOT_VERIFIED), unknown or replaced upload (STALE_UPLOAD), version mismatch (STALE_VERSION), or rekey required (REKEY_REQUIRED)", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: "Key not verified (KEY_NOT_VERIFIED), shares do not match the trusted persons or k (SHARES_MISMATCH), unknown or replaced upload (STALE_UPLOAD), version mismatch (STALE_VERSION), rekey required (REKEY_REQUIRED), ACTIVATION_IN_PROGRESS or RELEASED", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
         '422': { $ref: '#/components/responses/Invalid' }
 
   /persons:
@@ -529,6 +548,10 @@ paths:
       operationId: createPerson
       tags: [persons]
       summary: Add a person and send the invitation (FR-INV-02, FR-INV-03, FR-OWN-06, FR-OWN-13)
+      description: |
+        One person has one entry per owner: a person with both roles is one entry with two roles, and a phone that
+        is already in the owner's list gives `409` `PERSON_EXISTS`. At most 20 invitations, new or resent, per owner
+        in 24 hours of the real clock (SMS cost, NFR-SEC-05).
       requestBody:
         required: true
         content:
@@ -541,7 +564,9 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/InvitationCreated' }
+        '409': { description: "The phone is already in the list (PERSON_EXISTS), a limit is reached (LIMIT_REACHED), ACTIVATION_IN_PROGRESS or RELEASED", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
         '422': { $ref: '#/components/responses/Invalid' }
+        '429': { $ref: '#/components/responses/RateLimited' }
 
   /persons/{personId}:
     parameters:
@@ -552,7 +577,8 @@ paths:
       summary: Rename a person or change roles (FR-OWN-06)
       description: |
         A role change invalidates readiness: affected capsules lose `sharesReady` and the process goes back to NOT_ARMED
-        until the owner re-splits and arms again. Refused in CHECK_IN_PENDING, AWAITING_CONFIRMATION and WAITING_PERIOD.
+        until the owner re-splits and arms again. The role RECIPIENT cannot be removed while a capsule lists the person
+        (`RECIPIENT_IN_USE`): the owner first changes the recipients of that capsule.
       requestBody:
         required: true
         content:
@@ -561,16 +587,17 @@ paths:
       responses:
         '200': { description: Updated, content: { application/json: { schema: { $ref: '#/components/schemas/Person' } } } }
         '404': { $ref: '#/components/responses/NotFound' }
-        '409': { description: Process is not in NOT_ARMED or ACTIVE, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '409': { description: "RECIPIENT_IN_USE, a sixth trusted person (LIMIT_REACHED), ACTIVATION_IN_PROGRESS or RELEASED", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '422': { $ref: '#/components/responses/Invalid' }
     delete:
       operationId: deletePerson
       tags: [persons]
       summary: Remove a person; the owner client must re-split affected capsule keys (FR-CRY-08)
-      description: Same readiness rules as a role change.
+      description: Same readiness rules as a role change. Shares sealed to the person are deleted at once.
       responses:
         '204': { description: Removed }
         '404': { $ref: '#/components/responses/NotFound' }
-        '409': { description: Process is not in NOT_ARMED or ACTIVE, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '409': { description: "A capsule lists the person as a recipient (RECIPIENT_IN_USE), ACTIVATION_IN_PROGRESS or RELEASED", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
 
   /persons/{personId}/resend:
     parameters:
@@ -579,9 +606,12 @@ paths:
       operationId: resendInvitation
       tags: [persons]
       summary: Resend the invitation with a new single-use link; the old link stops working (FR-INV-06)
+      description: Counts toward the invitation limit of `createPerson`.
       responses:
         '201': { description: Sent, content: { application/json: { schema: { $ref: '#/components/schemas/InvitationCreated' } } } }
-        '409': { description: Invitation already accepted, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: "Already accepted (INVITATION_ACCEPTED), or declined, or expired with the name and phone already deleted (INVITATION_CLOSED, FR-INV-08): add the person again", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '429': { $ref: '#/components/responses/RateLimited' }
 
   /persons/{personId}/verify-key:
     parameters:
@@ -600,20 +630,25 @@ paths:
             schema: { $ref: '#/components/schemas/PublicKeyRequest' }
       responses:
         '204': { description: Marked as verified }
-        '409': { description: The key changed since the code was shown, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: "The key is not the person's current key: it changed or was reported lost since the code was shown (KEY_CHANGED)", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '422': { $ref: '#/components/responses/Invalid' }
 
   /activation/settings:
     get:
       operationId: getActivationSettings
       tags: [activation]
       summary: Owner-level activation settings (FR-OWN-07, FR-ACT-14)
+      description: Before the first save the defaults are returned; the default k is 1 while the owner has one trusted person, otherwise 2 (FR-ACT-04).
       responses:
         '200': { description: Settings, content: { application/json: { schema: { $ref: '#/components/schemas/ActivationSettings' } } } }
     put:
       operationId: updateActivationSettings
       tags: [activation]
       summary: Update activation settings (FR-ACT-01, FR-ACT-02, FR-ACT-04, FR-ACT-05, FR-NOT-09)
-      description: A change of k invalidates readiness like a role change and is refused in CHECK_IN_PENDING, AWAITING_CONFIRMATION and WAITING_PERIOD.
+      description: |
+        A change of k invalidates readiness like a role change. k may be larger than the current number of trusted
+        persons; `arm` then reports NOT_ENOUGH_TRUSTED_PERSONS.
       requestBody:
         required: true
         content:
@@ -627,7 +662,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ActivationSettingsResult' }
               example: { totalSilenceDays: 33, rekeyRequired: false }
-        '409': { description: Process is not in NOT_ARMED or ACTIVE, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '409': { description: "ACTIVATION_IN_PROGRESS or RELEASED", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
         '422': { $ref: '#/components/responses/Invalid' }
 
   /activation:
@@ -680,7 +715,7 @@ paths:
       responses:
         '200': { description: ACTIVE, content: { application/json: { schema: { $ref: '#/components/schemas/ActivationState' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
-        '409': { description: Already RELEASED, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '409': { description: Already released (RELEASED), content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
 
   /activation/history:
     get:
@@ -1099,9 +1134,6 @@ components:
     NotFound:
       description: Not found or not owned by the caller (NFR-SEC-10)
       content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } }
-    Conflict:
-      description: Conflicts with the current state
-      content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } }
     Invalid:
       description: Value out of range or malformed
       content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } }
@@ -1235,7 +1267,7 @@ components:
         sizeBytes: { type: integer, description: "Ciphertext size of the current version" }
         releaseDelayDays: { type: integer, minimum: 0, maximum: 365 }
         recipientIds: { type: array, items: { type: string, format: uuid } }
-        sharesReady: { type: boolean, description: "Shares of the current key version match the current k, trusted persons and verified keys" }
+        sharesReady: { type: boolean, description: "Shares of the current key version exist, use the current k and go exactly to the trusted persons whose keys are VERIFIED, each to the key it was verified with" }
         uploadPending: { type: boolean }
         updatedAt: { type: string, format: date-time }
     CapsuleCreate:
@@ -1246,14 +1278,14 @@ components:
         encryptedTitle: { type: string, format: byte, description: "Encrypted with the key of version 1" }
         ownerWrappedKey: { type: string, format: byte, description: "Capsule key encrypted with the account key (FR-CRY-08)" }
         releaseDelayDays: { type: integer, minimum: 0, maximum: 365, default: 0 }
-        recipientIds: { type: array, items: { type: string, format: uuid }, minItems: 1 }
+        recipientIds: { type: array, items: { type: string, format: uuid }, minItems: 1, maxItems: 20, uniqueItems: true }
     CapsuleUpdate:
       type: object
       properties:
         encryptedTitle: { type: string, format: byte }
         keyVersion: { type: integer, minimum: 1, description: "Required with encryptedTitle; must be the current version" }
         releaseDelayDays: { type: integer, minimum: 0, maximum: 365 }
-        recipientIds: { type: array, items: { type: string, format: uuid }, minItems: 1 }
+        recipientIds: { type: array, items: { type: string, format: uuid }, minItems: 1, maxItems: 20, uniqueItems: true }
     PendingUpload:
       type: object
       required: [uploadId, keyVersion, sizeBytes, expiresAt]
@@ -1292,11 +1324,11 @@ components:
       description: "Any key change resets to UNVERIFIED (FR-CRY-17); LOST after the person reported the key lost"
     Person:
       type: object
-      required: [id, roles, name, invitation, keyStatus]
+      required: [id, roles, invitation, keyStatus]
       properties:
         id: { type: string, format: uuid, description: "Link between this owner and the person; not a Telegram ID" }
         roles: { type: array, items: { $ref: '#/components/schemas/Role' } }
-        name: { type: string }
+        name: { type: string, description: "Absent, like phoneMasked, once the name and phone were deleted after a decline or expiry (FR-INV-08)" }
         phoneMasked: { type: string, example: "+7 701 *** ** 00" }
         invitation: { type: string, enum: [SENT, ACCEPTED, DECLINED, EXPIRED] }
         publicKey: { type: string, format: byte, description: "Current Ed25519 public key, when one is registered" }
@@ -1307,14 +1339,14 @@ components:
       type: object
       required: [roles, name, phone]
       properties:
-        roles: { type: array, items: { $ref: '#/components/schemas/Role' }, minItems: 1 }
-        name: { type: string, maxLength: 80 }
+        roles: { type: array, items: { $ref: '#/components/schemas/Role' }, minItems: 1, maxItems: 2, uniqueItems: true }
+        name: { type: string, minLength: 1, maxLength: 80, description: "Spaces around the name are removed" }
         phone: { type: string, pattern: '^\+7[0-9]{10}$' }
     PersonUpdate:
       type: object
       properties:
-        name: { type: string, maxLength: 80 }
-        roles: { type: array, items: { $ref: '#/components/schemas/Role' }, minItems: 1 }
+        name: { type: string, minLength: 1, maxLength: 80 }
+        roles: { type: array, items: { $ref: '#/components/schemas/Role' }, minItems: 1, maxItems: 2, uniqueItems: true }
     PublicKeyRequest:
       type: object
       required: [publicKey]
@@ -1357,7 +1389,7 @@ components:
       type: object
       required: [totalSilenceDays, rekeyRequired]
       properties:
-        totalSilenceDays: { type: number, description: "Business days from the last answer until trusted persons are asked, including all reminder stages and the final answer window (FR-ACT-03)" }
+        totalSilenceDays: { type: number, description: "Business days from the last answer until the process starts: checkInIntervalDays + 3 (FR-ACT-03); the final one-hour answer window comes on top" }
         rekeyRequired: { type: boolean }
     ReadinessIssue:
       type: object
