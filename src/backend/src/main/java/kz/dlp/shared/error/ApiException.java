@@ -35,6 +35,11 @@ public class ApiException extends ErrorResponseException {
         return new ApiException(HttpStatus.FORBIDDEN, code, null);
     }
 
+    /** 409 with a code of the operation, such as {@code STALE_VERSION}. */
+    public static ApiException conflict(String code, @Nullable String detail) {
+        return new ApiException(HttpStatus.CONFLICT, code, detail);
+    }
+
     /** 429 with {@code Retry-After} in whole seconds, at least 1 (NFR-SEC-05). */
     public static ApiException rateLimited(Duration retryAfter) {
         ApiException ex = new ApiException(HttpStatus.TOO_MANY_REQUESTS, ProblemCodes.RATE_LIMITED, null);
