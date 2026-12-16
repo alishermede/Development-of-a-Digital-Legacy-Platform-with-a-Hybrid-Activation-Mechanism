@@ -375,6 +375,14 @@ export class MiniClient {
   }
 }
 export function miniMessage(error: unknown): string {
+  if (error instanceof Error) {
+    if (error.message === "STORAGE_UNAVAILABLE")
+      return "Хранилище ключей недоступно. Закройте Mini App и откройте его снова через бота. Новый ключ не создавайте.";
+    if (error.message === "STORAGE_TIMEOUT")
+      return "Хранилище ключей не ответило вовремя. Приглашение могло остаться непринятым. Откройте приложение заново и обновите состояние.";
+    if (error.name === "TimeoutError" || error.name === "AbortError")
+      return "Ответ сервера не получен вовремя. Обновите экран, чтобы узнать результат. Запрос записи не повторяется автоматически.";
+  }
   if (error instanceof ApiError) {
     if (error.status === 401)
       return "Вход устарел. Закройте приложение и откройте его из бота.";
