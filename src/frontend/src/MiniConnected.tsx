@@ -1,4 +1,6 @@
-import React, { useEffect, useState } from "react";
+import { tr } from "./i18n";
+import { useTranslation } from "react-i18next";
+import React, { useEffect, useState, useRef } from "react";
 import {
   MiniApi,
   MiniClient,
@@ -29,6 +31,7 @@ export function MiniConnected({
   initData: string;
   storage: SdkStorage;
 }) {
+  const { i18n } = useTranslation();
   const [api] = useState(() => new MiniApi(initData));
   const [client] = useState(
     () => new MiniClient(api, new MiniKeyStore(storage)),
@@ -46,6 +49,10 @@ export function MiniConnected({
     bundle: CapsuleBundle;
     invalidShares: number;
   }>();
+  const openedPanel = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (opened) openedPanel.current?.focus();
+  }, [opened]);
   const [ownerToConfirm, setOwnerToConfirm] = useState<string>();
   const [keyHelp, setKeyHelp] = useState(false);
   const [token, setToken] = useState(() => {
@@ -121,50 +128,58 @@ export function MiniConnected({
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
   return (
-    <section className="mini-connected" aria-busy={busy}>
+    <section className="mini-connected">
       <div className="mini-actions">
-        <h1>Для близких</h1>
+        <h1>{tr("Для близких")}</h1>
         <button
-          aria-label="Обновить"
+          aria-label={tr("Обновить")}
+          aria-busy={busy}
           disabled={busy || expired}
           onClick={() => run(load)}
         >
-          <RefreshCw size={20} />
+          <RefreshCw size={20} aria-hidden="true" />
         </button>
       </div>
       {message && (
         <div className="mini-message" role="status">
           <Info size={18} aria-hidden="true" />
-          <p>{message}</p>
+          <p>{tr(message)}</p>
         </div>
       )}
       {expired ? (
-        <p>Откройте приложение заново через бота.</p>
+        <p>{tr("Откройте приложение заново через бота.")}</p>
       ) : (
         <>
-          {busy && !me && <p role="status">Подключаемся…</p>}
+          {busy && !me && <p role="status">{tr("Подключаемся…")}</p>}
           {!busy && !me && (
-            <button onClick={() => run(load)}>Повторить подключение</button>
+            <button onClick={() => run(load)}>
+              {tr("Повторить подключение")}
+            </button>
           )}
           {me && (
             <>
               {token && invitation && (
                 <section className="mini-card">
                   <span className="mini-icon">
-                    <Mail size={22} />
+                    <Mail size={22} aria-hidden="true" />
                   </span>
-                  <h2>Приглашение от {invitation.ownerName}</h2>
+                  <h2>
+                    {tr("Приглашение от")} {invitation.ownerName}
+                  </h2>
                   <p>
                     {invitation.roles
                       .map((r) =>
-                        r === "RECIPIENT" ? "Получатель" : "Доверенное лицо",
+                        r === "RECIPIENT"
+                          ? tr("Получатель")
+                          : tr("Доверенное лицо"),
                       )
                       .join(", ")}
                   </p>
                   {!invitation.phoneVerified && (
                     <p>
-                      Вернитесь в бот и отправьте свой контакт кнопкой в
-                      сообщении.
+                      {tr(
+                        "Вернитесь в бот и отправьте свой контакт кнопкой в сообщении.",
+                      )}
                     </p>
                   )}
                   <label className="mini-consent">
@@ -174,13 +189,19 @@ export function MiniConnected({
                       disabled={busy}
                       onChange={(e) => setConsent(e.target.checked)}
                     />
-                    Согласен участвовать и передать владельцу мой публичный ключ
+                    {tr(
+                      "Согласен участвовать и передать владельцу мой публичный ключ",
+                    )}
                   </label>
                   <button
                     disabled={busy || !consent || !invitation.phoneVerified}
                     onClick={() =>
                       run(async () => {
-                        const value = await client.accept(token, consent, "ru");
+                        const value = await client.accept(
+                          token,
+                          consent,
+                          i18n.language === "kk" ? "kk" : "ru",
+                        );
                         setCode(value);
                         setToken("");
                         setInvitation(undefined);
@@ -189,7 +210,7 @@ export function MiniConnected({
                     }
                   >
                     <Check size={18} aria-hidden="true" />
-                    Принять приглашение
+                    {tr("Принять приглашение")}
                   </button>
                   <button
                     className="mini-secondary"
@@ -204,21 +225,21 @@ export function MiniConnected({
                     }
                   >
                     <X size={18} aria-hidden="true" />
-                    Отклонить
+                    {tr("Отклонить")}
                   </button>
                 </section>
               )}
               <section className="mini-card">
                 <span className="mini-icon">
-                  <ShieldCheck size={22} />
+                  <ShieldCheck size={22} aria-hidden="true" />
                 </span>
-                <h2>Ключ устройства</h2>
+                <h2>{tr("Ключ устройства")}</h2>
                 <p>
                   {me.keyStatus === "LOST"
-                    ? "Ключ отмечен как потерянный"
+                    ? tr("Ключ отмечен как потерянный")
                     : me.keyStatus === "NONE"
-                      ? "Ключ ещё не зарегистрирован"
-                      : "Ключ зарегистрирован"}
+                      ? tr("Ключ ещё не зарегистрирован")
+                      : tr("Ключ зарегистрирован")}
                 </p>
                 <button
                   disabled={
@@ -232,14 +253,19 @@ export function MiniConnected({
                   }
                 >
                   <ShieldCheck size={18} aria-hidden="true" />
-                  Проверить ключ
+                  {tr("Проверить ключ")}
                 </button>
                 {code && (
                   <>
-                    <p>Код безопасности</p>
-                    <output className="mini-safety">{code}</output>
+                    <p>{tr("Код безопасности")}</p>
+                    <output
+                      className="mini-safety"
+                      aria-label={tr("Код безопасности")}
+                    >
+                      {code}
+                    </output>
                     <p className="mini-hint">
-                      Сверьте с владельцем лично или по телефону.
+                      {tr("Сверьте с владельцем лично или по телефону.")}
                     </p>
                   </>
                 )}
@@ -252,12 +278,13 @@ export function MiniConnected({
                     onClick={() => setKeyHelp(!keyHelp)}
                   >
                     <CircleHelp size={18} aria-hidden="true" />
-                    <span>Если ключ потеряется</span>
+                    <span>{tr("Если ключ потеряется")}</span>
                   </button>
                   {keyHelp && (
                     <p id="mini-key-help-text">
-                      Доступ к старым долям может быть утрачен. Замена ключа
-                      требует повторной сверки с владельцем.
+                      {tr(
+                        "Доступ к старым долям может быть утрачен. Замена ключа требует повторной сверки с владельцем.",
+                      )}
                     </p>
                   )}
                 </div>
@@ -270,19 +297,20 @@ export function MiniConnected({
                     {role.status === "CONFIRMATION_REQUESTED" ? (
                       <>
                         <p>
-                          Владелец не ответил на проверки. Подтвердите событие,
-                          только если знаете, что оно произошло.
+                          {tr(
+                            "Владелец не ответил на проверки. Подтвердите событие, только если знаете, что оно произошло.",
+                          )}
                         </p>
                         <button
                           disabled={busy}
                           onClick={() => setOwnerToConfirm(role.ownerId)}
                         >
-                          Подтвердить событие
+                          {tr("Подтвердить событие")}
                         </button>
                       </>
                     ) : role.status === "CONFIRMED" ? (
                       <>
-                        <p>Ваше подтверждение записано.</p>
+                        <p>{tr("Ваше подтверждение записано.")}</p>
                         <button
                           disabled={busy}
                           onClick={() =>
@@ -292,17 +320,18 @@ export function MiniConnected({
                             }, "Подтверждение отозвано.")
                           }
                         >
-                          Отозвать подтверждение
+                          {tr("Отозвать подтверждение")}
                         </button>
                       </>
                     ) : (
-                      <p>Сейчас подтверждение не требуется.</p>
+                      <p>{tr("Сейчас подтверждение не требуется.")}</p>
                     )}
                     {ownerToConfirm === role.ownerId && (
                       <div className="mini-confirm">
                         <p>
-                          Ваши доли будут зашифрованы для получателей и
-                          отправлены с подписью вашего ключа.
+                          {tr(
+                            "Ваши доли будут зашифрованы для получателей и отправлены с подписью вашего ключа.",
+                          )}
                         </p>
                         <button
                           disabled={busy}
@@ -314,14 +343,14 @@ export function MiniConnected({
                             }, "Подтверждение записано.")
                           }
                         >
-                          Я подтверждаю событие
+                          {tr("Я подтверждаю событие")}
                         </button>
                         <button
                           className="mini-secondary"
                           disabled={busy}
                           onClick={() => setOwnerToConfirm(undefined)}
                         >
-                          Назад
+                          {tr("Назад")}
                         </button>
                       </div>
                     )}
@@ -330,9 +359,9 @@ export function MiniConnected({
               <section className="mini-card">
                 <div className="mini-section-heading">
                   <span className="mini-icon">
-                    <FolderLock size={22} />
+                    <FolderLock size={22} aria-hidden="true" />
                   </span>
-                  <h2>Капсулы</h2>
+                  <h2>{tr("Капсулы")}</h2>
                   <span className="mini-count">{capsules.length}</span>
                 </div>
                 {!capsules.length && (
@@ -340,15 +369,17 @@ export function MiniConnected({
                     <div className="mini-empty-art">
                       <CapsuleArtwork category="Личное сообщение" />
                     </div>
-                    <h3>Пока нет капсул</h3>
-                    <p>Они появятся здесь после передачи.</p>
+                    <h3>{tr("Пока нет капсул")}</h3>
+                    <p>{tr("Они появятся здесь после передачи.")}</p>
                   </div>
                 )}
                 {capsules.map((c) => (
                   <div key={c.id}>
-                    <h3>От {c.ownerName}</h3>
+                    <h3>
+                      {tr("От")} {c.ownerName}
+                    </h3>
                     {c.status === "SCHEDULED" ? (
-                      <p>Период ожидания ещё не завершён.</p>
+                      <p>{tr("Период ожидания ещё не завершён.")}</p>
                     ) : (
                       <button
                         disabled={busy}
@@ -363,14 +394,19 @@ export function MiniConnected({
                           })
                         }
                       >
-                        Открыть капсулу
+                        {tr("Открыть капсулу")}
                       </button>
                     )}
                   </div>
                 ))}
               </section>
               {opened && (
-                <section className="mini-card" aria-label="Открытая капсула">
+                <section
+                  className="mini-card"
+                  aria-label={tr("Открытая капсула")}
+                  tabIndex={-1}
+                  ref={openedPanel}
+                >
                   <h2>{opened.title}</h2>
                   <p className="mini-plaintext">{opened.bundle.text}</p>
                   {opened.bundle.files.map((f, i) => (
@@ -381,7 +417,7 @@ export function MiniConnected({
                   ))}
                   {opened.invalidShares > 0 && (
                     <p>
-                      При восстановлении обнаружены неподходящие доли:{" "}
+                      {tr("При восстановлении обнаружены неподходящие доли:")}{" "}
                       {opened.invalidShares}.
                     </p>
                   )}
@@ -389,7 +425,7 @@ export function MiniConnected({
                     className="mini-secondary"
                     onClick={() => setOpened(undefined)}
                   >
-                    Закрыть капсулу
+                    {tr("Закрыть капсулу")}
                   </button>
                 </section>
               )}

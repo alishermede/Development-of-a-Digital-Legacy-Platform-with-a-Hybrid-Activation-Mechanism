@@ -30,9 +30,17 @@ Browser check: synthetic invitation accepted after consent; the key possession s
 1. Alisher connects webhook/message delivery, verifies initData and implements the `/mini/*` endpoints. Coordinate the launch link: this client recognizes `start_param=inv_<token>`; the token is still validated by the backend.
 2. Run invitation and contact checks on Android and iPhone through the actual bot. Record app version, API version and build commit.
 3. Add explicit key-loss reporting and replacement UI, then verify re-comparison and re-splitting with the owner. This checkpoint blocks lost keys and does not implement their replacement.
-4. Complete Kazakh copy for the connected screens and native-speaker review. Current connected screens are Russian.
+4. Have a native speaker review the Kazakh copy. Connected screens, consent language and service errors now follow the language picker.
 5. Test the full activation, withdrawal, cancellation/rotation and recipient flow against the real server. Device performance measurements from DIP-29 are separate from these functional checks.
 6. Agree handling of recipients whose key is lost during activation. The contract still identifies this as open DIP-42 work.
 
 Use one active Mini App instance while creating the first key. SecureStorage has no compare-and-swap operation here; concurrent first-key creation across windows is not proven safe. Server key mismatch rejection prevents silent substitution but does not provide recovery from a conflicting first registration.
 
+
+## Language and accessibility checkpoint
+
+Connected Mini App screens and service error messages now have Kazakh translations. The selected language is also sent when accepting consent. A source-based translation coverage test checks the Mini App screens and service messages without Russian fallback; 51 frontend tests pass. TypeScript and the production build pass.
+
+Keyboard focus outlines cover buttons, links, native inputs and selects. Consent has a labelled checkbox and a larger click area. Decorative action icons are hidden from assistive technology. The safety code has an accessible name. Opening a capsule moves focus to its content. The status message is outside the busy refresh control so busy state does not suppress announcements for the whole screen.
+
+Browser check: switched to Kazakh, verified document lang=kk, translated headings and an existing error, opened the key-loss help with aria-expanded=true, and used Tab from the language picker. The local fixture had an already-used invitation, which correctly displayed the translated error. Native-speaker review, VoiceOver/TalkBack, contrast audit and complete keyboard testing across real activation/release screens remain pending. This is not a claim of WCAG conformance.

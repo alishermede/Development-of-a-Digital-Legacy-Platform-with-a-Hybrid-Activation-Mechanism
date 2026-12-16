@@ -394,7 +394,22 @@
 }
 .mini-shell .mini-key-help .mini-help-toggle:hover,
 .mini-shell .mini-key-help .mini-help-toggle:focus {
-  transform:none;
-  box-shadow:none;
-  background:transparent;
+  transform: none;
+  box-shadow: none;
+  background: transparent;
+}
+
+/* Include native form controls in the keyboard focus treatment. */
+.mini-shell input:focus-visible,
+.mini-shell select:focus-visible,
+.mini-card[tabindex="-1"]:focus-visible {
+  outline: 2px solid #214d40;
+  outline-offset: 4px;
+}
+.mini-consent input {
+  min-width: 20px;
+  min-height: 20px;
+}
+.mini-consent {
+  min-height: 44px;
 }

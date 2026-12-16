@@ -113,10 +113,11 @@ function Mini() {
       </header>
       {import.meta.env.MODE === "mock" && (
         <details className="mini-demo">
-          <summary>Тестовый режим</summary>
+          <summary>{tr("Тестовый режим")}</summary>
           <p>
-            Telegram и SecureStorage заменены тестовым сервером и памятью
-            страницы. Не вводите личные данные.
+            {tr(
+              "Telegram и SecureStorage заменены тестовым сервером и памятью страницы. Не вводите личные данные.",
+            )}
           </p>
         </details>
       )}
@@ -185,7 +186,7 @@ function Mini() {
       )}
       <footer>
         {app?.initData && liveStorage
-          ? "Ключ хранится в SecureStorage этого устройства."
+          ? tr("Ключ хранится в SecureStorage этого устройства.")
           : tr("Прототип. Реальные данные и ключи не используются")}
         <br />
         <a className="mini-owner-link" href="./">
