@@ -18,7 +18,10 @@ import { createRoot } from "react-dom/client";
 import { Leaf, ShieldCheck, Smartphone, LockKeyhole } from "lucide-react";
 import { probe, supported } from "./telegram";
 import "./styles.css";
+import "@fontsource-variable/golos-text";
+import "./visual.css";
 import "./mini.css";
+import { BrandMark } from "./components/BrandMark";
 import { MiniConnected } from "./MiniConnected";
 import type { SdkStorage } from "./telegram-sdk";
 let liveStorage: SdkStorage | undefined;
@@ -103,17 +106,19 @@ function Mini() {
   return (
     <main className="mini-shell">
       <header className="mini-brand">
+        <a className="mini-home" href="./" aria-label="MURA">
+          <BrandMark />
+        </a>
         <LanguagePicker />
-        <Leaf />
-        <strong>MURA</strong>
-        <span>{tr("Для близких")}</span>
       </header>
       {import.meta.env.MODE === "mock" && (
-        <p role="note">
-          Локальная проверка интерфейса. Вместо Telegram и SecureStorage
-          используются тестовый сервер и память страницы. Не вводите личные
-          данные.
-        </p>
+        <details className="mini-demo">
+          <summary>Тестовый режим</summary>
+          <p>
+            Telegram и SecureStorage заменены тестовым сервером и памятью
+            страницы. Не вводите личные данные.
+          </p>
+        </details>
       )}
       {(app?.initData || import.meta.env.MODE === "mock") && liveStorage ? (
         <MiniConnected
@@ -183,7 +188,9 @@ function Mini() {
           ? "Ключ хранится в SecureStorage этого устройства."
           : tr("Прототип. Реальные данные и ключи не используются")}
         <br />
-        <a href="/">{tr("Кабинет владельца")}</a>
+        <a className="mini-owner-link" href="./">
+          <span>{tr("Кабинет владельца")}</span>
+        </a>
       </footer>
     </main>
   );

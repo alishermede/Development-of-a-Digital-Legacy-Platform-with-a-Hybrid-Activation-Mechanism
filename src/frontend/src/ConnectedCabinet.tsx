@@ -11,6 +11,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { Dialog } from "./components/Dialog";
+import { BrandMark } from "./components/BrandMark";
 import { CapsuleArtwork } from "./components/CapsuleArtwork";
 import {
   CabinetApi,
@@ -128,7 +129,7 @@ export function ConnectedCabinet({
     <div className="shell connected-shell">
       <aside className="sidebar">
         <a className="brand" href="./">
-          MURA
+          <BrandMark />
         </a>
         <nav aria-label="Разделы кабинета">
           {[

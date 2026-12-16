@@ -10,6 +10,7 @@ import {
 import "./connected.css";
 import "@fontsource-variable/golos-text";
 import { ConnectedCabinet } from "./ConnectedCabinet";
+import { BrandMark } from "./components/BrandMark";
 const api = new OwnerApi();
 function App() {
   const [register, setRegister] = useState(false);
@@ -93,7 +94,9 @@ function App() {
     <div className="account-gate">
       <main>
         <header>
-          <a href="./">MURA</a>
+          <a href="./">
+            <BrandMark />
+          </a>
           <span>Аккаунт</span>
         </header>
         {import.meta.env.MODE === "mock" && (

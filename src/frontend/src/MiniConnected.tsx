@@ -10,7 +10,19 @@ import {
 } from "./mini-api";
 import type { SdkStorage } from "./telegram-sdk";
 import { wipe, type CapsuleBundle } from "../../crypto-core/src/index";
-import { ShieldCheck, RefreshCw, Mail, FolderLock } from "lucide-react";
+import {
+  ShieldCheck,
+  RefreshCw,
+  Mail,
+  FolderLock,
+  Info,
+  CircleHelp,
+  Check,
+  X,
+  Download,
+  ArrowUpRight,
+} from "lucide-react";
+import { CapsuleArtwork } from "./components/CapsuleArtwork";
 export function MiniConnected({
   initData,
   storage,
@@ -36,6 +48,7 @@ export function MiniConnected({
     invalidShares: number;
   }>();
   const [ownerToConfirm, setOwnerToConfirm] = useState<string>();
+  const [keyHelp, setKeyHelp] = useState(false);
   const [token, setToken] = useState(() => {
     const value = new URLSearchParams(initData).get("start_param") ?? "";
     return /^inv_[A-Za-z0-9_-]{1,256}$/.test(value) ? value.slice(4) : "";
@@ -104,7 +117,12 @@ export function MiniConnected({
           <RefreshCw size={20} />
         </button>
       </div>
-      {message && <p role="status">{message}</p>}
+      {message && (
+        <div className="mini-message" role="status">
+          <Info size={18} aria-hidden="true" />
+          <p>{message}</p>
+        </div>
+      )}
       {expired ? (
         <p>Откройте приложение заново через бота.</p>
       ) : (
@@ -117,7 +135,9 @@ export function MiniConnected({
             <>
               {token && invitation && (
                 <section className="mini-card">
-                  <Mail />
+                  <span className="mini-icon">
+                    <Mail size={22} />
+                  </span>
                   <h2>Приглашение от {invitation.ownerName}</h2>
                   <p>
                     {invitation.roles
@@ -153,6 +173,7 @@ export function MiniConnected({
                       }, "Приглашение принято. Сверьте код с владельцем лично или по телефону.")
                     }
                   >
+                    <Check size={18} aria-hidden="true" />
                     Принять приглашение
                   </button>
                   <button
@@ -167,19 +188,22 @@ export function MiniConnected({
                       }, "Приглашение отклонено.")
                     }
                   >
+                    <X size={18} aria-hidden="true" />
                     Отклонить
                   </button>
                 </section>
               )}
               <section className="mini-card">
-                <ShieldCheck />
+                <span className="mini-icon">
+                  <ShieldCheck size={22} />
+                </span>
                 <h2>Ключ устройства</h2>
                 <p>
                   {me.keyStatus === "LOST"
                     ? "Ключ отмечен как потерянный"
                     : me.keyStatus === "NONE"
                       ? "Ключ ещё не зарегистрирован"
-                      : "Ключ зарегистрирован. Его наличие проверяется на этом устройстве."}
+                      : "Ключ зарегистрирован"}
                 </p>
                 <button
                   disabled={
@@ -192,19 +216,36 @@ export function MiniConnected({
                     }, "Ключ подтверждён сервером.")
                   }
                 >
+                  <ShieldCheck size={18} aria-hidden="true" />
                   Проверить ключ
                 </button>
                 {code && (
                   <>
                     <p>Код безопасности</p>
                     <output className="mini-safety">{code}</output>
-                    <p>Передайте код владельцу лично или по телефону.</p>
+                    <p className="mini-hint">
+                      Сверьте с владельцем лично или по телефону.
+                    </p>
                   </>
                 )}
-                <p>
-                  При потере ключа доступ к старым долям может быть утрачен.
-                  Замена требует повторной сверки с владельцем.
-                </p>
+                <div className="mini-key-help">
+                  <button
+                    className="mini-help-toggle"
+                    type="button"
+                    aria-expanded={keyHelp}
+                    aria-controls="mini-key-help-text"
+                    onClick={() => setKeyHelp(!keyHelp)}
+                  >
+                    <CircleHelp size={18} aria-hidden="true" />
+                    <span>Если ключ потеряется</span>
+                  </button>
+                  {keyHelp && (
+                    <p id="mini-key-help-text">
+                      Доступ к старым долям может быть утрачен. Замена ключа
+                      требует повторной сверки с владельцем.
+                    </p>
+                  )}
+                </div>
               </section>
               {me.roles
                 .filter((r) => r.roles.includes("TRUSTED_PERSON"))
@@ -272,9 +313,22 @@ export function MiniConnected({
                   </section>
                 ))}
               <section className="mini-card">
-                <FolderLock />
-                <h2>Переданные капсулы</h2>
-                {!capsules.length && <p>Доступных капсул пока нет.</p>}
+                <div className="mini-section-heading">
+                  <span className="mini-icon">
+                    <FolderLock size={22} />
+                  </span>
+                  <h2>Капсулы</h2>
+                  <span className="mini-count">{capsules.length}</span>
+                </div>
+                {!capsules.length && (
+                  <div className="mini-empty">
+                    <div className="mini-empty-art">
+                      <CapsuleArtwork category="Личное сообщение" />
+                    </div>
+                    <h3>Пока нет капсул</h3>
+                    <p>Они появятся здесь после передачи.</p>
+                  </div>
+                )}
                 {capsules.map((c) => (
                   <div key={c.id}>
                     <h3>От {c.ownerName}</h3>
@@ -290,6 +344,7 @@ export function MiniConnected({
                         }
                       >
                         Открыть капсулу
+                        <ArrowUpRight size={18} aria-hidden="true" />
                       </button>
                     )}
                   </div>
@@ -301,6 +356,7 @@ export function MiniConnected({
                   <p className="mini-plaintext">{opened.bundle.text}</p>
                   {opened.bundle.files.map((f, i) => (
                     <button key={i} onClick={() => download(f)}>
+                      <Download size={18} aria-hidden="true" />
                       {f.name}
                     </button>
                   ))}
