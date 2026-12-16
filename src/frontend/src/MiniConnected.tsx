@@ -20,7 +20,6 @@ import {
   Check,
   X,
   Download,
-  ArrowUpRight,
 } from "lucide-react";
 import { CapsuleArtwork } from "./components/CapsuleArtwork";
 export function MiniConnected({
@@ -70,6 +69,22 @@ export function MiniConnected({
     },
     [opened],
   );
+  useEffect(() => {
+    function hideSensitiveContent() {
+      setOpened(undefined);
+      setCode("");
+      setOwnerToConfirm(undefined);
+    }
+    function onVisibilityChange() {
+      if (document.visibilityState === "hidden") hideSensitiveContent();
+    }
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    window.addEventListener("pagehide", hideSensitiveContent);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      window.removeEventListener("pagehide", hideSensitiveContent);
+    };
+  }, []);
   async function load(inviteToken = token) {
     const current = await api.me();
     setMe(current);
@@ -339,12 +354,16 @@ export function MiniConnected({
                         disabled={busy}
                         onClick={() =>
                           run(async () => {
-                            setOpened(await client.open(c.id));
+                            const value = await client.open(c.id);
+                            if (document.visibilityState === "hidden") {
+                              value.bundle.files.forEach((f) => wipe(f.data));
+                              return;
+                            }
+                            setOpened(value);
                           })
                         }
                       >
                         Открыть капсулу
-                        <ArrowUpRight size={18} aria-hidden="true" />
                       </button>
                     )}
                   </div>
