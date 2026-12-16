@@ -1,0 +1,38 @@
+# Mini App API client checkpoint
+
+Date: 16 December 2026. Task: DIP-47. Frontend owner: Aibyn Samat. Backend owner: Alisher Medebaev.
+
+The Mini App now calls the v0.3.1 contract in `prototype/api/openapi.yaml`. Its API snapshot matches main blob `4b59425fcc1d10e6b6d041e7133bcbf2d80c8f9d`. Calls use the same HTTPS origin and send raw launch data only in `X-Telegram-Init-Data`. The backend validates that credential and authorizes each operation. The client does not use launch parameters as proof of identity.
+
+## Client flows
+
+- Invitation details, consent, accept and decline. Accept requires the bot-confirmed own contact. An Ed25519 identity is stored and read back before its public key is submitted.
+- One SecureStorage record, `mura_identity_v1`, contains the public key and 64-byte secret key, encoded as Base64. There is no localStorage or sessionStorage fallback. Existing records survive failed requests. Missing, corrupt, lost and mismatched keys stop the action instead of generating a replacement.
+- Key possession check signs the 32-byte challenge through `crypto-core`. The safety code is computed locally.
+- Confirmation reloads the current task, opens the trustee's sealed share, seals it to each recipient and signs format v2. The signature binds owner, trustee link, activation episode, capsule, key version, recipient, share and phone real time. Blocked recipients stop confirmation. The client supports withdrawing a confirmation through the contract.
+- Recipient list, key reconstruction and authenticated title/content decryption. Content must carry the same key version as metadata. Unopenable shares are skipped; sufficient valid shares must still reconstruct an authenticated key. File contents can be downloaded.
+- Expired launch data locks subsequent API requests. Failed writes are not automatically retried.
+
+Temporary byte arrays are wiped after use. JavaScript strings, downloaded files and copies already exposed to a recipient cannot be reliably erased by this page. SecureStorage is a platform facility; these checks do not establish its hardware protection.
+
+## Local verification
+
+`npm run dev:mock -- --port 5177 --strictPort`, then open `http://127.0.0.1:5177/mini.html`.
+
+This mode uses a synthetic invitation, a fixture server and an in-memory storage adapter. No Telegram login, real contact or notification is involved. The banner identifies the fixture. Reloading loses the fixture's local private key. The fixture is available only through the existing Vite mock development plugin and loopback server. Production builds exclude the synthetic launch and storage adapter.
+
+Seventeen service tests exercise persistence, corrupt/unavailable storage, consent, own-contact gating, retry after an ambiguous response, missing/mismatched/lost keys, challenge signatures, confirmation signatures, recipient reconstruction, a broken share, ciphertext tampering, content version mismatch and expired authorization. All 50 frontend tests pass. TypeScript and the production build pass. Existing dependency directive and crypto chunk size warnings remain.
+
+Browser check: synthetic invitation accepted after consent; the key possession signature was accepted by the fixture; 390px layout inspected. Confirmation/release crypto paths were tested with service fixtures, not a real backend or physical Telegram clients.
+
+## Remaining work
+
+1. Alisher connects webhook/message delivery, verifies initData and implements the `/mini/*` endpoints. Coordinate the launch link: this client recognizes `start_param=inv_<token>`; the token is still validated by the backend.
+2. Run invitation and contact checks on Android and iPhone through the actual bot. Record app version, API version and build commit.
+3. Add explicit key-loss reporting and replacement UI, then verify re-comparison and re-splitting with the owner. This checkpoint blocks lost keys and does not implement their replacement.
+4. Complete Kazakh copy for the connected screens and native-speaker review. Current connected screens are Russian.
+5. Test the full activation, withdrawal, cancellation/rotation and recipient flow against the real server. Device performance measurements from DIP-29 are separate from these functional checks.
+6. Agree handling of recipients whose key is lost during activation. The contract still identifies this as open DIP-42 work.
+
+Use one active Mini App instance while creating the first key. SecureStorage has no compare-and-swap operation here; concurrent first-key creation across windows is not proven safe. Server key mismatch rejection prevents silent substitution but does not provide recovery from a conflicting first registration.
+

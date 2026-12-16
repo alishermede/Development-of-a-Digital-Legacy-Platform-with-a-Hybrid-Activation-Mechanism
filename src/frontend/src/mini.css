@@ -5,6 +5,58 @@
   font-size: 16px;
   line-height: 1.6;
 }
+.mini-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+.mini-actions button {
+  border: 1px solid var(--line);
+  background: white;
+  color: var(--green);
+  border-radius: 8px;
+  padding: 12px;
+}
+.mini-connected {
+  margin-top: 28px;
+}
+.mini-card .mini-secondary {
+  background: transparent;
+  color: var(--green);
+  border: 1px solid var(--line);
+  margin-top: 10px;
+}
+.mini-consent {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  margin: 20px 0;
+  font-size: 14px;
+}
+.mini-consent input {
+  margin-top: 7px;
+  flex-shrink: 0;
+}
+.mini-safety {
+  display: block;
+  font-size: 24px;
+  letter-spacing: 2px;
+  overflow-wrap: anywhere;
+}
+.mini-confirm {
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  margin-top: 16px;
+}
+.mini-plaintext {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.mini-connected button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
 .mini-brand {
   display: flex;
   align-items: center;
