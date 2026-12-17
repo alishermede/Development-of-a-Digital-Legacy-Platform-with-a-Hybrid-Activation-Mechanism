@@ -29,6 +29,8 @@ For confirmation requests, send the initial Telegram attempt at t=0, start SMS f
 | Telegram | Successful Bot API response with a matching chat/message ID | A request merely sent, invalid chat, blocked bot or timeout | Telegram API acceptance confirms dispatch to a chat, not reading on the device. |
 | Email | SMTP/provider accepted-for-delivery response and message ID | Connection attempt, rejection, known bounce | Acceptance is not inbox placement or reading; a later failure invalidates the current notification evidence. |
 
+In the prototype, SMS go through the SMS emulator, a second Telegram bot (DIP-42). Its "accepted" is a Telegram acknowledgement, not a delivery report, and it fails together with Telegram, so it does not test SMS as an independent channel.
+
 The internal field is `transportConfirmed`, not `humanRead`. The OR of current permitted channel confirmations is used for the notification guard. A reply is a separate authenticated event; link previews never count (FR-ACT-16). Unknown/pending status never counts as success. These are explicit design assumptions (ASM); transport acknowledgements cannot guarantee human awareness or exclude every false release.
 
 Record `eventId`, process/step version, pseudonymous recipient ID, channel, attempt number, due/actual times, provider message ID, status and sanitized failure category. Keep full phone numbers, tokens, credentials and capsule data out of logs. Callbacks are authenticated and matched to the current event/version; duplicates and stale callbacks are idempotent and cannot advance the state twice.
