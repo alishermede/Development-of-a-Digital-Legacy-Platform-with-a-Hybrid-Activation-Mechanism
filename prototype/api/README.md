@@ -63,6 +63,7 @@ Decided before the code of DIP-43. Three paths and five operations are added for
 | 9 | Recipient capsules | Listed only after the owner's release and only with shares for this recipient; SCHEDULED without a title. `403` `NOT_AVAILABLE` before the date, `404` for another recipient's capsule |
 | 10 | The history had no list of event types | `STATE_CHANGED`, `CHECK_IN_SENT`, `NOTICE_SENT` (with `result`), `CHECK_IN_ANSWERED`, `CONFIRMED`, `WITHDRAWN`, `CANCELLED`, `CAPSULE_AVAILABLE` (with `capsuleId`) |
 | 11 | The SMS check-in link was not defined | `<web origin>/checkin#<token>`: the token stays in the fragment, so it reaches no server log when the page opens |
+| 12 | `Confirmation.issuedAt` had `format: date-time`, so generated servers parse it and lose the exact string that was signed | A string with an RFC 3339 pattern; the server checks the signature over the string as sent |
 
 ## Changes in v0.7.0 (the person's key, 15.12.2026)
 
