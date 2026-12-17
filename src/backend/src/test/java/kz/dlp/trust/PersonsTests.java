@@ -62,7 +62,7 @@ class PersonsTests {
         JsonNode created = owner.expect(201, "POST", "/api/v1/persons",
                 "{\"roles\":[\"TRUSTED_PERSON\"],\"name\":\"  Aigerim  \",\"phone\":\"+77010000000\"}");
         String token = token(created);
-        assertThat(created.path("smsSent").asBoolean()).as("the SMS emulator comes with DIP-41").isFalse();
+        assertThat(created.path("smsSent").asBoolean()).as("this number never subscribed to the SMS emulator").isFalse();
         assertThat(Instant.parse(created.path("expiresAt").asString()))
                 .isEqualTo(clock.now().plus(Duration.ofDays(14)));
         UUID personId = UUID.fromString(created.path("personId").asString());

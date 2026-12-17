@@ -46,6 +46,14 @@ dl:
     bot-token: ${DL_TELEGRAM_BOT_TOKEN:}
     # Long polling in development (ADR 0004). Only one process may poll a bot, so tests switch it off.
     long-polling: ${DL_TELEGRAM_LONG_POLLING:true}
+  # The SMS emulator (stage plan, 3.2): a second test bot that delivers "SMS" as Telegram messages.
+  sms:
+    emulator:
+      # From SMS_EMULATOR_BOT_TOKEN in .env: the stand's second test bot, never the main one. Without it no SMS is
+      # sent and smsSent is false. Never put a value in this file.
+      bot-token: ${DL_SMS_EMULATOR_BOT_TOKEN:}
+      # Share of messages the emulator drops on purpose, from 0 to 1, for the tests of FR-NOT-13.
+      drop-rate: ${DL_SMS_EMULATOR_DROP_RATE:0}
   # Read only with the Spring profile "demo" (ADR 0003, contract "Demo mode").
   demo:
     # Business clock speed: 8640 makes 1 day pass in 10 seconds.

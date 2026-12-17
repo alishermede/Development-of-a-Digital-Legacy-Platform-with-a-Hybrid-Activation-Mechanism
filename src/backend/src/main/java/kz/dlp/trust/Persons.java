@@ -16,9 +16,9 @@ import org.springframework.transaction.annotation.Transactional;
 
 /**
  * An owner's trusted persons and recipients (FR-OWN-06) and their invitations (FR-INV-02, FR-INV-06). Invitation
- * times use the real clock. Sending the SMS comes with the SMS emulator (DIP-42); until then {@code smsSent} is
- * false and the owner shares the bot link from their own Telegram (FR-INV-03). An owner without a name cannot invite:
- * the person must know who invites them (FR-INV-04).
+ * times use the real clock. An invitation carries what its SMS needs; {@link InvitationSms} sends it after the
+ * transaction, so the person exists before the link can be opened. The owner can also share the bot link from their
+ * own Telegram (FR-INV-03). An owner without a name cannot invite: the person must know who invites them (FR-INV-04).
  */
 @Service
 class Persons {
@@ -29,8 +29,12 @@ class Persons {
     static final Duration INVITATION_WINDOW = Duration.ofHours(24);
     static final Duration INVITATION_LIFETIME = Duration.ofDays(14);
 
-    /** An invitation as the owner gets it: the link with the token is shown once. */
-    record Invitation(UUID personId, String botLink, Instant expiresAt) {
+    /**
+     * An invitation as the owner gets it, the link with the token shown once, and what its SMS needs: the number,
+     * the roles, and the owner's name and language.
+     */
+    record Invitation(UUID personId, String botLink, Instant expiresAt, String phone, boolean trustedPerson,
+            boolean recipient, String ownerName, String ownerLanguage) {
     }
 
     private final PersonRepository persons;
@@ -59,7 +63,7 @@ class Persons {
             throw ApiException.invalid("Invalid value: roles.");
         }
         ownerLock.lock(ownerId);
-        requireName(ownerId);
+        String ownerName = requireName(ownerId);
         if (persons.phoneTaken(ownerId, phone)) {
             throw ApiException.conflict(TrustCodes.PERSON_EXISTS, null);
         }
@@ -74,7 +78,8 @@ class Persons {
         UUID id = UUID.randomUUID();
         Instant expiresAt = now.plus(INVITATION_LIFETIME);
         persons.insert(id, ownerId, cleanName, phone, trustedPerson, recipient, token.hash(), expiresAt, now);
-        return new Invitation(id, links.link(token.value()), expiresAt);
+        return new Invitation(id, links.link(token.value()), expiresAt, phone, trustedPerson, recipient, ownerName,
+                persons.ownerLanguage(ownerId));
     }
 
     /** New name and roles; {@code null} keeps the current value. */
@@ -124,13 +129,14 @@ class Persons {
         if ("DECLINED".equals(person.invitation()) || person.phone() == null) {
             throw ApiException.conflict(TrustCodes.INVITATION_CLOSED, null);
         }
-        requireName(ownerId);
+        String ownerName = requireName(ownerId);
         Instant now = clock.now();
         countInvitation(ownerId, now);
         Tokens.Issued token = Tokens.issue();
         Instant expiresAt = now.plus(INVITATION_LIFETIME);
         persons.replaceInvitation(personId, token.hash(), expiresAt);
-        return new Invitation(personId, links.link(token.value()), expiresAt);
+        return new Invitation(personId, links.link(token.value()), expiresAt, person.phone(), person.trustedPerson(),
+                person.recipient(), ownerName, persons.ownerLanguage(ownerId));
     }
 
     /** Marks the key whose safety code the owner compared, if it is still the person's current key (FR-CRY-11). */
@@ -148,10 +154,12 @@ class Persons {
         persons.markVerified(personId, publicKey);
     }
 
-    private void requireName(UUID ownerId) {
-        if (persons.ownerName(ownerId) == null) {
+    private String requireName(UUID ownerId) {
+        String name = persons.ownerName(ownerId);
+        if (name == null) {
             throw ApiException.conflict(TrustCodes.NAME_REQUIRED, null);
         }
+        return name;
     }
 
     private long trustedCount(UUID ownerId) {
