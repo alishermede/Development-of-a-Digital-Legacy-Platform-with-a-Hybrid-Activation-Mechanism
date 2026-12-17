@@ -1489,7 +1489,7 @@ components:
         totpEnabled: { type: boolean }
         name: { $ref: '#/components/schemas/OwnerName' }
         telegramLinked: { type: boolean, description: "The owner's Telegram account is bound for check-ins and notices" }
-        phoneMasked: { type: string, example: "+7 ••• ••• 45 67", description: "The verified SMS number, masked; absent without one" }
+        phoneMasked: { type: string, example: "+7 701 *** ** 67", description: "The verified SMS number, masked as the persons' numbers; absent without one" }
     Capsule:
       type: object
       required: [id, encryptedTitle, keyVersion, releaseDelayDays, recipientIds, sharesReady, uploadPending]
