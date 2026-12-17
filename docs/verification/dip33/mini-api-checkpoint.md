@@ -44,3 +44,20 @@ Connected Mini App screens and service error messages now have Kazakh translatio
 Keyboard focus outlines cover buttons, links, native inputs and selects. Consent has a labelled checkbox and a larger click area. Decorative action icons are hidden from assistive technology. The safety code has an accessible name. Opening a capsule moves focus to its content. The status message is outside the busy refresh control so busy state does not suppress announcements for the whole screen.
 
 Browser check: switched to Kazakh, verified document lang=kk, translated headings and an existing error, opened the key-loss help with aria-expanded=true, and used Tab from the language picker. The local fixture had an already-used invitation, which correctly displayed the translated error. Native-speaker review, VoiceOver/TalkBack, contrast audit and complete keyboard testing across real activation/release screens remain pending. This is not a claim of WCAG conformance.
+
+## 17 December: local client readiness
+
+The following client-only checks were completed without a real backend:
+
+- Diagnostic SecureStorage errors are included in Kazakh translation coverage, not only connected screens and API errors.
+- A stable live region announces results. The key-help control always points to an existing element, hidden when collapsed. Consent, key help and language selection have suitable pointer targets.
+- A skip link moves keyboard focus to mini-content. After accepting an invitation, focus moves to the key check. Confirmation supports focus entry and Escape/back; closing an opened capsule returns focus to its opener.
+- A 410 invitation error no longer prevents loading existing recipient capsules. The obsolete token is removed from the current client state; an explicit refresh can continue without requesting it again. Other errors retain their normal handling.
+- Pending key-code/decryption results are invalidated when the page hides, expires or unmounts. This also covers hide then return before a request completes. Discarded file buffers are wiped. JavaScript strings and screenshots are not guaranteed erased.
+- Long titles, file names and safety codes can wrap. The muted count text uses a darker existing green. The palette is retained.
+
+Browser fixture evidence: accepted an invitation in Kazakh; key-check button received focus; verified skip-link focus, aria-controls target and expanded help; measured document scroll width 305px at a 320px viewport; reopened an already-used invitation and then refreshed without repeating that error. The fixture's storage is in memory and resets on reload. This is not a Telegram device check.
+
+SecureStorage callback-timeout tests now cover cleanup attempts and cleanup timeout reporting. Full client verification totals 58 tests. Run TypeScript, tests and production build before publishing.
+
+Remaining external checks: native-speaker review, TalkBack/VoiceOver and real invitation/contact, confirmation, withdrawal, cancellation/rotation and recipient flows with Alisher's backend. Key-loss replacement UI depends on an agreed recovery contract; it is not implemented here. Backend ownership is unchanged.

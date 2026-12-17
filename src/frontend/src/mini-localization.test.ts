@@ -4,10 +4,15 @@ import i18n from "./i18n";
 
 it("provides Kazakh copy for Mini App screens and service errors", () => {
   const sources = import.meta.glob<string>(
-    ["./MiniConnected.tsx", "./mini.tsx", "./mini-api.ts"],
+    ["./MiniConnected.tsx", "./mini.tsx", "./mini-api.ts", "./telegram.ts"],
     { query: "?raw", import: "default", eager: true },
   );
-  for (const file of ["MiniConnected.tsx", "mini.tsx", "mini-api.ts"]) {
+  for (const file of [
+    "MiniConnected.tsx",
+    "mini.tsx",
+    "mini-api.ts",
+    "telegram.ts",
+  ]) {
     const source = ts.createSourceFile(
       file,
       sources["./" + file],

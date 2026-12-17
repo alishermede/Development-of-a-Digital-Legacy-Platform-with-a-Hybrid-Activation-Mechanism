@@ -413,3 +413,45 @@
 .mini-consent {
   min-height: 44px;
 }
+
+.mini-skip {
+  position: fixed;
+  top: 8px;
+  left: 8px;
+  z-index: 100;
+  padding: 12px 16px;
+  color: #fff;
+  background: #214d40;
+  border-radius: 8px;
+  transform: translateY(-160%);
+}
+.mini-skip:focus {
+  transform: none;
+}
+.mini-shell h1,
+.mini-shell h2,
+.mini-shell h3,
+.mini-shell button {
+  overflow-wrap: anywhere;
+}
+.mini-shell button {
+  max-width: 100%;
+}
+.mini-safety {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.mini-shell .mini-help-toggle,
+.mini-demo summary,
+.mini-brand select {
+  min-height: 44px;
+}
+.mini-count {
+  color: #52665c;
+  flex-shrink: 0;
+}
+.mini-confirm:focus-visible,
+#mini-content:focus-visible {
+  outline: 2px solid #214d40;
+  outline-offset: 4px;
+}

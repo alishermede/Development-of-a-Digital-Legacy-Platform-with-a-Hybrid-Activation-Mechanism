@@ -10,6 +10,7 @@ import {
   type Invitation,
   type ReceivedCapsule,
 } from "./mini-api";
+import { ApiError } from "./owner-api";
 import type { SdkStorage } from "./telegram-sdk";
 import { wipe, type CapsuleBundle } from "../../crypto-core/src/index";
 import {
@@ -49,11 +50,25 @@ export function MiniConnected({
     bundle: CapsuleBundle;
     invalidShares: number;
   }>();
+  const visibilityEpoch = useRef(0);
+  const actionOrigin = useRef<HTMLButtonElement | null>(null);
+  const focusKeyAfterLoad = useRef(false);
+  useEffect(() => {
+    if (!busy && focusKeyAfterLoad.current) {
+      focusKeyAfterLoad.current = false;
+      keyButton.current?.focus();
+    }
+  }, [busy]);
+  const keyButton = useRef<HTMLButtonElement>(null);
+  const confirmationPanel = useRef<HTMLDivElement>(null);
   const openedPanel = useRef<HTMLElement>(null);
   useEffect(() => {
     if (opened) openedPanel.current?.focus();
   }, [opened]);
   const [ownerToConfirm, setOwnerToConfirm] = useState<string>();
+  useEffect(() => {
+    if (ownerToConfirm) confirmationPanel.current?.focus();
+  }, [ownerToConfirm]);
   const [keyHelp, setKeyHelp] = useState(false);
   const [token, setToken] = useState(() => {
     const value = new URLSearchParams(initData).get("start_param") ?? "";
@@ -61,6 +76,7 @@ export function MiniConnected({
   });
   useEffect(() => {
     api.onExpired = () => {
+      visibilityEpoch.current++;
       setExpired(true);
       setMe(undefined);
       setOpened(undefined);
@@ -78,6 +94,7 @@ export function MiniConnected({
   );
   useEffect(() => {
     function hideSensitiveContent() {
+      visibilityEpoch.current++;
       setOpened(undefined);
       setCode("");
       setOwnerToConfirm(undefined);
@@ -88,6 +105,7 @@ export function MiniConnected({
     document.addEventListener("visibilitychange", onVisibilityChange);
     window.addEventListener("pagehide", hideSensitiveContent);
     return () => {
+      visibilityEpoch.current++;
       document.removeEventListener("visibilitychange", onVisibilityChange);
       window.removeEventListener("pagehide", hideSensitiveContent);
     };
@@ -95,12 +113,24 @@ export function MiniConnected({
   async function load(inviteToken = token) {
     const current = await api.me();
     setMe(current);
-    if (inviteToken) setInvitation(await api.invitation(inviteToken));
+    let invitationError: unknown;
+    if (inviteToken) {
+      try {
+        setInvitation(await api.invitation(inviteToken));
+      } catch (error) {
+        if (!(error instanceof ApiError) || error.status !== 410) throw error;
+        setToken("");
+        setInvitation(undefined);
+        setConsent(false);
+        invitationError = error;
+      }
+    }
     setCapsules(
       current.roles.some((r) => r.roles.includes("RECIPIENT"))
         ? await api.capsules()
         : [],
     );
+    if (invitationError) throw invitationError;
   }
   async function run(action: () => Promise<void>, success?: string) {
     setBusy(true);
@@ -140,12 +170,18 @@ export function MiniConnected({
           <RefreshCw size={20} aria-hidden="true" />
         </button>
       </div>
-      {message && (
-        <div className="mini-message" role="status">
-          <Info size={18} aria-hidden="true" />
-          <p>{tr(message)}</p>
-        </div>
-      )}
+      <div
+        className={message ? "mini-message" : "sr-only"}
+        role="status"
+        aria-atomic="true"
+      >
+        {message && (
+          <>
+            <Info size={18} aria-hidden="true" />
+            <p>{tr(message)}</p>
+          </>
+        )}
+      </div>
       {expired ? (
         <p>{tr("Откройте приложение заново через бота.")}</p>
       ) : (
@@ -197,15 +233,21 @@ export function MiniConnected({
                     disabled={busy || !consent || !invitation.phoneVerified}
                     onClick={() =>
                       run(async () => {
+                        const epoch = visibilityEpoch.current;
                         const value = await client.accept(
                           token,
                           consent,
                           i18n.language === "kk" ? "kk" : "ru",
                         );
-                        setCode(value);
+                        if (
+                          epoch === visibilityEpoch.current &&
+                          document.visibilityState !== "hidden"
+                        )
+                          setCode(value);
                         setToken("");
                         setInvitation(undefined);
                         await load("");
+                        focusKeyAfterLoad.current = true;
                       }, "Приглашение принято. Сверьте код с владельцем лично или по телефону.")
                     }
                   >
@@ -242,13 +284,20 @@ export function MiniConnected({
                       : tr("Ключ зарегистрирован")}
                 </p>
                 <button
+                  ref={keyButton}
                   disabled={
                     busy || me.keyStatus === "NONE" || me.keyStatus === "LOST"
                   }
                   onClick={() =>
                     run(async () => {
+                      const epoch = visibilityEpoch.current;
                       await client.checkKey();
-                      setCode(await client.code());
+                      const value = await client.code();
+                      if (
+                        epoch === visibilityEpoch.current &&
+                        document.visibilityState !== "hidden"
+                      )
+                        setCode(value);
                     }, "Ключ подтверждён сервером.")
                   }
                 >
@@ -280,13 +329,11 @@ export function MiniConnected({
                     <CircleHelp size={18} aria-hidden="true" />
                     <span>{tr("Если ключ потеряется")}</span>
                   </button>
-                  {keyHelp && (
-                    <p id="mini-key-help-text">
-                      {tr(
-                        "Доступ к старым долям может быть утрачен. Замена ключа требует повторной сверки с владельцем.",
-                      )}
-                    </p>
-                  )}
+                  <p id="mini-key-help-text" hidden={!keyHelp}>
+                    {tr(
+                      "Доступ к старым долям может быть утрачен. Замена ключа требует повторной сверки с владельцем.",
+                    )}
+                  </p>
                 </div>
               </section>
               {me.roles
@@ -303,7 +350,10 @@ export function MiniConnected({
                         </p>
                         <button
                           disabled={busy}
-                          onClick={() => setOwnerToConfirm(role.ownerId)}
+                          onClick={(event) => {
+                            actionOrigin.current = event.currentTarget;
+                            setOwnerToConfirm(role.ownerId);
+                          }}
                         >
                           {tr("Подтвердить событие")}
                         </button>
@@ -327,7 +377,19 @@ export function MiniConnected({
                       <p>{tr("Сейчас подтверждение не требуется.")}</p>
                     )}
                     {ownerToConfirm === role.ownerId && (
-                      <div className="mini-confirm">
+                      <div
+                        className="mini-confirm"
+                        ref={confirmationPanel}
+                        tabIndex={-1}
+                        role="group"
+                        aria-label={tr("Подтвердить событие")}
+                        onKeyDown={(event) => {
+                          if (event.key === "Escape" && !busy) {
+                            setOwnerToConfirm(undefined);
+                            actionOrigin.current?.focus();
+                          }
+                        }}
+                      >
                         <p>
                           {tr(
                             "Ваши доли будут зашифрованы для получателей и отправлены с подписью вашего ключа.",
@@ -348,7 +410,10 @@ export function MiniConnected({
                         <button
                           className="mini-secondary"
                           disabled={busy}
-                          onClick={() => setOwnerToConfirm(undefined)}
+                          onClick={() => {
+                            setOwnerToConfirm(undefined);
+                            actionOrigin.current?.focus();
+                          }}
                         >
                           {tr("Назад")}
                         </button>
@@ -383,16 +448,21 @@ export function MiniConnected({
                     ) : (
                       <button
                         disabled={busy}
-                        onClick={() =>
-                          run(async () => {
+                        onClick={(event) => {
+                          actionOrigin.current = event.currentTarget;
+                          const epoch = visibilityEpoch.current;
+                          void run(async () => {
                             const value = await client.open(c.id);
-                            if (document.visibilityState === "hidden") {
+                            if (
+                              document.visibilityState === "hidden" ||
+                              epoch !== visibilityEpoch.current
+                            ) {
                               value.bundle.files.forEach((f) => wipe(f.data));
                               return;
                             }
                             setOpened(value);
-                          })
-                        }
+                          });
+                        }}
                       >
                         {tr("Открыть капсулу")}
                       </button>
@@ -423,7 +493,10 @@ export function MiniConnected({
                   )}
                   <button
                     className="mini-secondary"
-                    onClick={() => setOpened(undefined)}
+                    onClick={() => {
+                      setOpened(undefined);
+                      actionOrigin.current?.focus();
+                    }}
                   >
                     {tr("Закрыть капсулу")}
                   </button>

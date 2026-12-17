@@ -15,7 +15,7 @@ import { useTranslation } from "react-i18next";
 import { LanguagePicker } from "./components/LanguagePicker";
 import React, { useState } from "react";
 import { createRoot } from "react-dom/client";
-import { Leaf, ShieldCheck, Smartphone, LockKeyhole } from "lucide-react";
+import { ShieldCheck, Smartphone, LockKeyhole } from "lucide-react";
 import { probe, supported } from "./telegram";
 import "./styles.css";
 import "@fontsource-variable/golos-text";
@@ -98,13 +98,16 @@ function Mini() {
         "Запись, чтение и удаление прошли. Это проверка API на устройстве, а не аудит защиты ключей.",
       );
     } catch (e) {
-      setStatus(e instanceof Error ? e.message : tr("Проверка не завершена."));
+      setStatus(e instanceof Error ? e.message : "Проверка не завершена.");
     } finally {
       setBusy(false);
     }
   }
   return (
     <main className="mini-shell">
+      <a className="mini-skip" href="#mini-content">
+        {tr("Перейти к содержимому")}
+      </a>
       <header className="mini-brand">
         <a className="mini-home" href="./" aria-label="MURA">
           <BrandMark />
@@ -121,69 +124,71 @@ function Mini() {
           </p>
         </details>
       )}
-      {(app?.initData || import.meta.env.MODE === "mock") && liveStorage ? (
-        <MiniConnected
-          initData={
-            import.meta.env.MODE === "mock"
-              ? "fixture&start_param=inv_token"
-              : app!.initData
-          }
-          storage={liveStorage}
-        />
-      ) : (
-        <>
-          <section className="mini-hero">
-            <span>Telegram Mini App</span>
-            <h1>{tr("Капсулы для близких")}</h1>
-            <p>
-              {tr(
-                "Приглашения, подтверждения события и капсулы, которые вам передали.",
-              )}
-            </p>
-            <ShieldCheck size={48} strokeWidth={1.2} />
-          </section>
-          <section className="mini-card">
-            <LockKeyhole />
-            <h2>{tr("Подключение аккаунта")}</h2>
-            <p>
-              {sdkReady && app?.initData
-                ? tr(
-                    "Вход из Telegram обнаружен. Серверная проверка аккаунта ещё не подключена.",
-                  )
-                : tr(
-                    "Откройте приложение через бота Telegram. В браузере доступен предварительный просмотр.",
-                  )}
-            </p>
-            <p>
-              {tr(
-                "Приглашения, подтверждения события и получение капсул появятся после подключения сервера.",
-              )}
-            </p>
-          </section>
-          <section className="mini-card">
-            <Smartphone />
-            <h2>{tr("Хранилище на телефоне")}</h2>
-            <p>
-              {supported(app)
-                ? tr("Можно проверить работу с безвредным тестовым маркером.")
-                : tr(
-                    "Для проверки нужен Telegram для Android или iOS с поддержкой SecureStorage.",
-                  )}
-            </p>
-            <Button
-              size="l"
-              stretched
-              disabled={!sdkReady || !supported(app) || busy}
-              onClick={check}
-            >
-              {busy ? tr("Проверяем…") : tr("Проверить хранилище")}
-            </Button>
-            <p role="status" aria-live="polite">
-              {tr(status)}
-            </p>
-          </section>
-        </>
-      )}
+      <div id="mini-content" tabIndex={-1}>
+        {(app?.initData || import.meta.env.MODE === "mock") && liveStorage ? (
+          <MiniConnected
+            initData={
+              import.meta.env.MODE === "mock"
+                ? "fixture&start_param=inv_token"
+                : app!.initData
+            }
+            storage={liveStorage}
+          />
+        ) : (
+          <>
+            <section className="mini-hero">
+              <span>Telegram Mini App</span>
+              <h1>{tr("Капсулы для близких")}</h1>
+              <p>
+                {tr(
+                  "Приглашения, подтверждения события и капсулы, которые вам передали.",
+                )}
+              </p>
+              <ShieldCheck size={48} strokeWidth={1.2} />
+            </section>
+            <section className="mini-card">
+              <LockKeyhole />
+              <h2>{tr("Подключение аккаунта")}</h2>
+              <p>
+                {sdkReady && app?.initData
+                  ? tr(
+                      "Вход из Telegram обнаружен. Серверная проверка аккаунта ещё не подключена.",
+                    )
+                  : tr(
+                      "Откройте приложение через бота Telegram. В браузере доступен предварительный просмотр.",
+                    )}
+              </p>
+              <p>
+                {tr(
+                  "Приглашения, подтверждения события и получение капсул появятся после подключения сервера.",
+                )}
+              </p>
+            </section>
+            <section className="mini-card">
+              <Smartphone />
+              <h2>{tr("Хранилище на телефоне")}</h2>
+              <p>
+                {supported(app)
+                  ? tr("Можно проверить работу с безвредным тестовым маркером.")
+                  : tr(
+                      "Для проверки нужен Telegram для Android или iOS с поддержкой SecureStorage.",
+                    )}
+              </p>
+              <Button
+                size="l"
+                stretched
+                disabled={!sdkReady || !supported(app) || busy}
+                onClick={check}
+              >
+                {busy ? tr("Проверяем…") : tr("Проверить хранилище")}
+              </Button>
+              <p role="status" aria-live="polite">
+                {tr(status)}
+              </p>
+            </section>
+          </>
+        )}
+      </div>
       <footer>
         {app?.initData && liveStorage
           ? tr("Ключ хранится в SecureStorage этого устройства.")
