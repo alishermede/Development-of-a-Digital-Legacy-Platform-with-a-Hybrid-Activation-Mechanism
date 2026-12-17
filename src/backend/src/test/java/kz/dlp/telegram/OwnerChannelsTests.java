@@ -1,0 +1,233 @@
+package kz.dlp.telegram;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.net.http.HttpResponse;
+import java.time.Duration;
+import java.time.OffsetDateTime;
+import java.util.List;
+import java.util.concurrent.ThreadLocalRandom;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import kz.dlp.ClockedTestConfiguration;
+import kz.dlp.OwnerClient;
+import kz.dlp.TestHttp;
+import kz.dlp.TestOwners;
+import kz.dlp.TestcontainersConfiguration;
+import kz.dlp.shared.clock.MutableSecurityClock;
+import kz.dlp.shared.error.ProblemCodes;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.context.annotation.Import;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.telegram.telegrambots.meta.api.methods.send.SendMessage;
+import org.telegram.telegrambots.meta.api.objects.Update;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+/**
+ * The owner's channels (contract, "The owner's channels"): the Telegram account bound with a single-use bot link, and
+ * the SMS number verified with a code. Both bots' messages are recorded instead of sent.
+ */
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+        properties = "dl.web.origins=https://stand.example.kz")
+@Import({TestcontainersConfiguration.class, ClockedTestConfiguration.class, TelegramTestConfiguration.class})
+class OwnerChannelsTests {
+
+    private static final JsonMapper JSON = JsonMapper.builder().build();
+    private static final Pattern CODE = Pattern.compile("([0-9]{6})");
+
+    @LocalServerPort
+    int port;
+
+    @Autowired
+    MutableSecurityClock clock;
+
+    @Autowired
+    JdbcClient jdbc;
+
+    @Autowired
+    BotUpdates bot;
+
+    @Autowired
+    SmsEmulator emulator;
+
+    @Autowired
+    TelegramTestConfiguration.RecordingGateway telegram;
+
+    @Autowired
+    TelegramTestConfiguration.RecordingSmsTransport sms;
+
+    OwnerClient owner;
+    long telegramUser;
+    String phone;
+
+    @BeforeEach
+    void anOwner() {
+        owner = new OwnerClient(port, TestOwners.create(jdbc, clock.now(), "Алексей"));
+        telegramUser = ThreadLocalRandom.current().nextLong(1, Long.MAX_VALUE);
+        phone = "+7707" + ThreadLocalRandom.current().nextInt(1_000_000, 10_000_000);
+        telegram.sent.clear();
+        sms.sent.clear();
+    }
+
+    // Telegram
+
+    @Test
+    void aSingleUseLinkBindsTheOwnersTelegram() {
+        JsonNode session = owner.expect(200, "GET", "/api/v1/auth/session", null);
+        assertThat(session.path("telegramLinked").asBoolean()).isFalse();
+        assertThat(session.has("phoneMasked")).isFalse();
+
+        JsonNode link = owner.expect(201, "POST", "/api/v1/account/telegram-link", null);
+        assertThat(link.path("botLink").asString()).matches("https://t\\.me/[A-Za-z0-9_]+\\?start=own_[A-Za-z0-9_-]{43}");
+        assertThat(OffsetDateTime.parse(link.path("expiresAt").asString()).toInstant())
+                .isEqualTo(clock.now().plus(Duration.ofMinutes(15)));
+        String token = token(link);
+
+        start(telegramUser, token);
+        assertThat(onlyBotMessage()).startsWith("Готово: этот Telegram привязан");
+        assertThat(owner.expect(200, "GET", "/api/v1/auth/session", null).path("telegramLinked").asBoolean())
+                .isTrue();
+
+        start(telegramUser, token);
+        assertThat(onlyBotMessage()).as("single use").startsWith("Ссылка для привязки недействительна");
+
+        owner.expect(204, "DELETE", "/api/v1/account/telegram-link", null);
+        assertThat(owner.expect(200, "GET", "/api/v1/auth/session", null).path("telegramLinked").asBoolean())
+                .isFalse();
+        owner.expect(204, "DELETE", "/api/v1/account/telegram-link", null);
+    }
+
+    @Test
+    void aLinkExpiresAfterFifteenMinutesAndANewOneReplacesIt() {
+        String first = token(owner.expect(201, "POST", "/api/v1/account/telegram-link", null));
+        String second = token(owner.expect(201, "POST", "/api/v1/account/telegram-link", null));
+        start(telegramUser, first);
+        assertThat(onlyBotMessage()).startsWith("Ссылка для привязки недействительна");
+        clock.tick(Duration.ofMinutes(15));
+        start(telegramUser, second);
+        assertThat(onlyBotMessage()).startsWith("Ссылка для привязки недействительна");
+    }
+
+    @Test
+    void aTelegramAccountBelongsToOneOwner() {
+        start(telegramUser, token(owner.expect(201, "POST", "/api/v1/account/telegram-link", null)));
+        telegram.sent.clear();
+        OwnerClient other = new OwnerClient(port, TestOwners.create(jdbc, clock.now(), "Дана"));
+        start(telegramUser, token(other.expect(201, "POST", "/api/v1/account/telegram-link", null)));
+        assertThat(onlyBotMessage()).startsWith("Этот Telegram уже привязан к другому аккаунту");
+        assertThat(other.expect(200, "GET", "/api/v1/auth/session", null).path("telegramLinked").asBoolean())
+                .isFalse();
+    }
+
+    // SMS number
+
+    @Test
+    void theCodeFromTheSmsVerifiesTheNumber() {
+        subscribe(phone);
+        JsonNode sent = owner.expect(202, "PUT", "/api/v1/account/phone", "{\"phone\":\"" + phone + "\"}");
+        assertThat(sent.path("smsSent").asBoolean()).isTrue();
+        assertThat(OffsetDateTime.parse(sent.path("expiresAt").asString()).toInstant())
+                .isEqualTo(clock.now().plus(Duration.ofMinutes(10)));
+        String code = codeFromSms();
+
+        owner.problem(422, "WRONG_CODE", "POST", "/api/v1/account/phone/verify", code(wrong(code)));
+        JsonNode session = owner.expect(200, "POST", "/api/v1/account/phone/verify", code(code));
+        assertThat(session.path("phoneMasked").asString())
+                .isEqualTo("+7 707 *** ** " + phone.substring(10));
+        owner.problem(410, ProblemCodes.GONE, "POST", "/api/v1/account/phone/verify", code(code));
+
+        owner.expect(204, "DELETE", "/api/v1/account/phone", null);
+        assertThat(owner.expect(200, "GET", "/api/v1/auth/session", null).has("phoneMasked")).isFalse();
+    }
+
+    @Test
+    void aCodeHasFiveAttemptsAndTenMinutes() {
+        subscribe(phone);
+        owner.expect(202, "PUT", "/api/v1/account/phone", "{\"phone\":\"" + phone + "\"}");
+        String code = codeFromSms();
+        for (int attempt = 1; attempt <= 5; attempt++) {
+            owner.problem(422, "WRONG_CODE", "POST", "/api/v1/account/phone/verify", code(wrong(code)));
+        }
+        owner.problem(410, ProblemCodes.GONE, "POST", "/api/v1/account/phone/verify", code(code));
+
+        owner.expect(202, "PUT", "/api/v1/account/phone", "{\"phone\":\"" + phone + "\"}");
+        String fresh = codeFromSms();
+        clock.tick(Duration.ofMinutes(10));
+        owner.problem(410, ProblemCodes.GONE, "POST", "/api/v1/account/phone/verify", code(fresh));
+        assertThat(owner.expect(200, "GET", "/api/v1/auth/session", null).has("phoneMasked")).isFalse();
+    }
+
+    @Test
+    void codesAndLinksAreLimitedBecauseEachCostsAMessage() {
+        for (int request = 1; request <= 5; request++) {
+            owner.expect(202, "PUT", "/api/v1/account/phone", "{\"phone\":\"" + phone + "\"}");
+            owner.expect(201, "POST", "/api/v1/account/telegram-link", null);
+        }
+        HttpResponse<String> codes = owner.send("PUT", "/api/v1/account/phone", "{\"phone\":\"" + phone + "\"}");
+        TestHttp.problem(codes, 429, ProblemCodes.RATE_LIMITED);
+        assertThat(codes.headers().firstValue("Retry-After")).hasValue(Long.toString(Duration.ofHours(24).toSeconds()));
+        owner.problem(429, ProblemCodes.RATE_LIMITED, "POST", "/api/v1/account/telegram-link", null);
+        owner.problem(422, ProblemCodes.INVALID, "PUT", "/api/v1/account/phone", "{\"phone\":\"87011234567\"}");
+    }
+
+    @Test
+    void aNumberThatNeverSubscribedGetsNoCode() {
+        JsonNode sent = owner.expect(202, "PUT", "/api/v1/account/phone", "{\"phone\":\"" + phone + "\"}");
+        assertThat(sent.path("smsSent").asBoolean()).isFalse();
+        assertThat(sms.sent).isEmpty();
+    }
+
+    // Helpers
+
+    private static String token(JsonNode link) {
+        String value = link.path("botLink").asString();
+        return value.substring(value.indexOf("start=own_") + "start=own_".length());
+    }
+
+    private void start(long user, String token) {
+        bot.handle(update(user, "\"text\":\"/start own_" + token + "\""));
+    }
+
+    private void subscribe(String number) {
+        emulator.handle(update(telegramUser, "\"contact\":{\"phone_number\":\"" + number
+                + "\",\"first_name\":\"A\",\"user_id\":" + telegramUser + "}"));
+        sms.sent.clear();
+    }
+
+    private String codeFromSms() {
+        List<SendMessage> sent = List.copyOf(sms.sent);
+        assertThat(sent).hasSize(1);
+        sms.sent.clear();
+        assertThat(sent.getFirst().getText()).startsWith("SMS\n\nMURA: код подтверждения номера ");
+        Matcher matcher = CODE.matcher(sent.getFirst().getText());
+        assertThat(matcher.find()).isTrue();
+        return matcher.group(1);
+    }
+
+    private static String wrong(String code) {
+        return code.equals("000000") ? "111111" : "000000";
+    }
+
+    private static String code(String value) {
+        return "{\"code\":\"" + value + "\"}";
+    }
+
+    private String onlyBotMessage() {
+        List<SendMessage> sent = List.copyOf(telegram.sent);
+        assertThat(sent).hasSize(1);
+        telegram.sent.clear();
+        return sent.getFirst().getText();
+    }
+
+    private Update update(long user, String content) {
+        return JSON.readValue("""
+                {"update_id":1,"message":{"message_id":1,"date":%d,"chat":{"id":%d,"type":"private"},
+                 "from":{"id":%d,"is_bot":false,"first_name":"A","language_code":"ru"},%s}}"""
+                .formatted(clock.now().getEpochSecond(), user, user, content), Update.class);
+    }
+}

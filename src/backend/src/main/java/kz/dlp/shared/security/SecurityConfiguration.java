@@ -71,6 +71,13 @@ class SecurityConfiguration {
                         .hasRole(OwnerAuthentication.ROLE)
                         .requestMatchers(HttpMethod.DELETE, "/api/v1/capsules/*", "/api/v1/persons/*")
                         .hasRole(OwnerAuthentication.ROLE)
+                        // The owner's channels for check-ins (DIP-43).
+                        .requestMatchers(HttpMethod.POST, "/api/v1/account/telegram-link", "/api/v1/account/phone/verify")
+                        .hasRole(OwnerAuthentication.ROLE)
+                        .requestMatchers(HttpMethod.DELETE, "/api/v1/account/telegram-link", "/api/v1/account/phone")
+                        .hasRole(OwnerAuthentication.ROLE)
+                        .requestMatchers(HttpMethod.PUT, "/api/v1/account/phone")
+                        .hasRole(OwnerAuthentication.ROLE)
                         // Invitations in the Mini App (DIP-41).
                         .requestMatchers(HttpMethod.GET, "/api/v1/mini/me", "/api/v1/mini/invitations/*")
                         .hasRole(TelegramAuthentication.ROLE)

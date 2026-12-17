@@ -18,7 +18,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class ActivationSettingsService {
 
     static final ActivationSettingsStore.Settings DEFAULTS =
-            new ActivationSettingsStore.Settings(30, "10:00", "Asia/Almaty", false, true, 2, 7);
+            new ActivationSettingsStore.Settings(30, "10:00", "Asia/Almaty", false, true, TrustNetwork.DEFAULT_K, 7);
 
     private final ActivationSettingsStore store;
     private final TrustNetwork trust;
@@ -33,16 +33,11 @@ public class ActivationSettingsService {
         this.clock = clock;
     }
 
-    /** The owner's k: saved, or the default of FR-ACT-04 (1 while the owner has one trusted person, otherwise 2). */
-    public int k(UUID ownerId) {
-        return settings(ownerId).k();
-    }
-
     ActivationSettingsStore.Settings settings(UUID ownerId) {
         return store.find(ownerId).orElseGet(() -> {
-            int k = trust.trustedPersonCount(ownerId) == 1 ? 1 : DEFAULTS.k();
             return new ActivationSettingsStore.Settings(DEFAULTS.checkInIntervalDays(), DEFAULTS.checkInTime(),
-                    DEFAULTS.timeZone(), DEFAULTS.sms(), DEFAULTS.telegram(), k, DEFAULTS.waitingPeriodDays());
+                    DEFAULTS.timeZone(), DEFAULTS.sms(), DEFAULTS.telegram(), trust.k(ownerId),
+                    DEFAULTS.waitingPeriodDays());
         });
     }
 

@@ -15,7 +15,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import kz.dlp.activation.ActivationSettingsService;
 import kz.dlp.shared.clock.SecurityClock;
 import kz.dlp.shared.data.OwnerLock;
 import kz.dlp.shared.error.ApiException;
@@ -65,19 +64,16 @@ class Capsules {
     private final FileStorage contents;
     private final ShareVault shares;
     private final TrustNetwork trust;
-    private final ActivationSettingsService activation;
     private final OwnerLock ownerLock;
     private final SecurityClock clock;
     private final TransactionTemplate transaction;
 
     Capsules(CapsuleRepository capsules, FileStorage contents, ShareVault shares, TrustNetwork trust,
-            ActivationSettingsService activation, OwnerLock ownerLock, SecurityClock clock,
-            TransactionTemplate transaction) {
+            OwnerLock ownerLock, SecurityClock clock, TransactionTemplate transaction) {
         this.capsules = capsules;
         this.contents = contents;
         this.shares = shares;
         this.trust = trust;
-        this.activation = activation;
         this.ownerLock = ownerLock;
         this.clock = clock;
         this.transaction = transaction;
@@ -265,7 +261,7 @@ class Capsules {
 
     // k is the owner's setting; every holder is a trusted person with a VERIFIED key, and every such person holds one.
     private void requireShares(UUID ownerId, int k, Set<UUID> holders) {
-        if (k != activation.k(ownerId)) {
+        if (k != trust.k(ownerId)) {
             throw ApiException.conflict(CapsuleCodes.SHARES_MISMATCH, null);
         }
         Set<UUID> trusted = trust.trustedPersons(ownerId);
@@ -287,7 +283,7 @@ class Capsules {
         if (rows.isEmpty()) {
             return List.of();
         }
-        int k = activation.k(ownerId);
+        int k = trust.k(ownerId);
         Map<UUID, byte[]> verified = trust.verifiedTrustedPersons(ownerId);
         Map<UUID, ShareVault.ShareSetState> sets = shares.find(rows.stream().map(CapsuleRepository.CapsuleRow::id)
                 .toList());
