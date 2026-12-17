@@ -7,7 +7,7 @@ Checked on 15.12.2026. Environment:
 
 The code implements "The person's key" of contract v0.7.0:
 - `trust` module ([`src/backend/src/main/java/kz/dlp/trust`](../../../src/backend/src/main/java/kz/dlp/trust/)): key checks, a lost key and its replacement, giving up a role (`PersonKeys`), the challenges (`KeyCheckChallenges`) and the emails to owners (`PersonNotices`);
-- `telegram` module: 5 more operations of `MiniAppApi` (`GET` and `POST /mini/key-check`, `POST /mini/key/lost`, `PUT /mini/key`, `POST /mini/owners/{ownerId}/decline-role`);
+- `telegram` module: 5 more operations of `MiniAppApi` (`GET` and `POST /mini/key-check`, `POST /mini/key/lost`, `PUT /mini/key`, `POST /mini/owners/{ownerId}/decline-role`), and `GET /mini/capsules`, which answers an empty list until the activation (DIP-43) can release a capsule;
 - migration `V5__person_key.sql`: the time of the last key check and of the last failure notice, the lost keys, and the key changes of the last 24 hours.
 
 One Telegram user has one key for every owner who accepted them (CON-02). So a loss report or a new key changes the key status for all of them at once.
@@ -26,6 +26,7 @@ The tests are in [`PersonKeyTests`](../../../src/backend/src/test/java/kz/dlp/te
 | Four loss reports at the same moment: all get 204, one change is recorded, each owner gets one email | Contract | `twoLossReportsAtOnceNotifyOnce` |
 | Giving up a role ends it with one owner only: `DECLINED`, the name and phone are deleted, that owner gets an email; the roles with other owners stay | FR-TRU-06, FR-INV-08 | `decliningARoleEndsItWithOneOwnerOnly` |
 | An owner reads the notices in their language | FR-NOT-01 | `anOwnerReadsNoticesInTheirLanguage` |
+| A recipient's capsule list is empty before any release, instead of 403: the Mini App loads it after every acceptance | FR-TRU-08 | `aRecipientHasNoCapsulesBeforeAnyRelease` (in `InvitationsTests`) |
 
 ### Do the tests catch mistakes?
 

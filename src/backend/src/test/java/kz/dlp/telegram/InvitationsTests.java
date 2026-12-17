@@ -181,6 +181,15 @@ class InvitationsTests {
     }
 
     @Test
+    void aRecipientHasNoCapsulesBeforeAnyRelease() {
+        String token = invite("RECIPIENT");
+        bind(person, token);
+        mini(person, "POST", "/api/v1/mini/invitations/" + token + "/accept", accept(TestOwners.bytes(32)), 200,
+                null);
+        assertThat(mini(person, "GET", "/api/v1/mini/capsules", null, 200, null)).isEmpty();
+    }
+
+    @Test
     void aBoundInvitationIsGoneForAnyOtherTelegramUser() {
         String token = invite("RECIPIENT");
         bind(person, token);

@@ -78,7 +78,7 @@ class SecurityConfiguration {
                                 "/api/v1/mini/invitations/*/decline")
                         .hasRole(TelegramAuthentication.ROLE)
                         // The person's key and roles in the Mini App (DIP-42).
-                        .requestMatchers(HttpMethod.GET, "/api/v1/mini/key-check")
+                        .requestMatchers(HttpMethod.GET, "/api/v1/mini/key-check", "/api/v1/mini/capsules")
                         .hasRole(TelegramAuthentication.ROLE)
                         .requestMatchers(HttpMethod.POST, "/api/v1/mini/key-check", "/api/v1/mini/key/lost",
                                 "/api/v1/mini/owners/*/decline-role")

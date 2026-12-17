@@ -31,7 +31,8 @@ import org.springframework.web.bind.annotation.RestController;
 /**
  * The Mini App operations of the contract: invitations (DIP-41), the person's key and roles (DIP-42). Confirmations
  * and capsules for recipients come with the activation (DIP-43); until then the security configuration denies their
- * paths, so those methods are never called.
+ * paths, so those methods are never called. The list of a recipient's capsules is already open and empty, because no
+ * capsule is released before the activation exists.
  */
 @RestController
 class MiniAppController implements MiniAppApi {
@@ -101,7 +102,9 @@ class MiniAppController implements MiniAppApi {
 
     @Override
     public ResponseEntity<List<RecipientCapsule>> miniListCapsules() {
-        throw notYet();
+        // No capsule is released before the activation exists (DIP-43); the Mini App loads this list for every
+        // recipient, so it answers instead of 403.
+        return ResponseEntity.ok(List.of());
     }
 
     @Override
