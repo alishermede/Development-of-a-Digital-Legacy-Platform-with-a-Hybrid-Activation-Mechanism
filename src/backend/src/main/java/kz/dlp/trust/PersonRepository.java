@@ -138,6 +138,29 @@ class PersonRepository {
                 .optional().orElse(null);
     }
 
+    /** An accepted person with their Telegram account, for messages of the activation. */
+    record AcceptedContact(PersonRow person, long telegramUserId, @Nullable String language) {
+    }
+
+    private static final String ACCEPTED_CONTACTS = SELECT.replace("from person p left join contact c",
+            ", c.telegram_user_id, c.language from person p join contact c")
+            + " where p.invitation = 'ACCEPTED'";
+
+    List<AcceptedContact> acceptedContacts(UUID ownerId) {
+        return jdbc.sql(ACCEPTED_CONTACTS + " and p.owner_id = ? order by p.created_at, p.id").param(ownerId)
+                .query((rs, row) -> new AcceptedContact(row(rs, row), rs.getLong("telegram_user_id"),
+                        rs.getString("language")))
+                .list();
+    }
+
+    List<AcceptedContact> acceptedContactsOf(long telegramUserId) {
+        return jdbc.sql(ACCEPTED_CONTACTS + " and c.telegram_user_id = ? order by p.created_at, p.id")
+                .param(telegramUserId)
+                .query((rs, row) -> new AcceptedContact(row(rs, row), rs.getLong("telegram_user_id"),
+                        rs.getString("language")))
+                .list();
+    }
+
     /** The owner's language, for the invitation SMS: the invited person's language is not known yet. */
     String ownerLanguage(UUID ownerId) {
         return jdbc.sql("select language from owner where id = ?").param(ownerId).query(String.class).single();

@@ -49,6 +49,25 @@ public class ShareVault {
     }
 
     /** The share sets of these capsules; a capsule without shares is missing from the map. */
+    /** The share a trusted person holds for a capsule: its key version and the share sealed to their key. */
+    public record Held(int keyVersion, byte[] sealedShare) {
+    }
+
+    /** The shares this person holds, by capsule ID. */
+    public Map<UUID, Held> heldBy(UUID personId) {
+        Map<UUID, Held> held = new HashMap<>();
+        jdbc.sql("""
+                select s.capsule_id, ss.key_version, s.sealed_share
+                  from sealed_share s join share_set ss on ss.capsule_id = s.capsule_id
+                 where s.person_id = ?""")
+                .param(personId)
+                .query((ResultSet rs) -> {
+                    held.put(rs.getObject("capsule_id", UUID.class),
+                            new Held(rs.getInt("key_version"), rs.getBytes("sealed_share")));
+                });
+        return held;
+    }
+
     public Map<UUID, ShareSetState> find(Collection<UUID> capsuleIds) {
         Map<UUID, ShareSetState> sets = new HashMap<>();
         if (capsuleIds.isEmpty()) {

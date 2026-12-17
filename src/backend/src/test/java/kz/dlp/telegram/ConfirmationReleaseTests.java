@@ -1,0 +1,447 @@
+package kz.dlp.telegram;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.atlassian.oai.validator.model.Request;
+import java.io.IOException;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.security.SecureRandom;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalTime;
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.ThreadLocalRandom;
+import kz.dlp.ClockedTestConfiguration;
+import kz.dlp.OwnerClient;
+import kz.dlp.TestHttp;
+import kz.dlp.TestInitData;
+import kz.dlp.TestOwners;
+import kz.dlp.TestcontainersConfiguration;
+import kz.dlp.auth.AuthKeyHasher;
+import kz.dlp.shared.clock.DueEventProcessor;
+import kz.dlp.shared.clock.MutableSecurityClock;
+import kz.dlp.shared.crypto.Confirmation;
+import org.bouncycastle.crypto.params.Ed25519PrivateKeyParameters;
+import org.bouncycastle.crypto.signers.Ed25519Signer;
+import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.context.annotation.Import;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.telegram.telegrambots.meta.api.methods.send.SendMessage;
+import org.telegram.telegrambots.meta.api.objects.replykeyboard.InlineKeyboardMarkup;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+/**
+ * The second half of the process (contract, "Activation"): trusted persons are asked, confirm with signed re-sealed
+ * shares (format {@code dl/v2/confirmation}), the waiting period runs with its notices, the capsules are released and
+ * a recipient opens them in the Mini App. Trusted persons and recipients have real Ed25519 keys.
+ */
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+        properties = "dl.web.origins=https://stand.example.kz")
+@Import({TestcontainersConfiguration.class, ClockedTestConfiguration.class, TelegramTestConfiguration.class})
+class ConfirmationReleaseTests {
+
+    private static final JsonMapper JSON = JsonMapper.builder().build();
+    private static final HttpClient HTTP = HttpClient.newHttpClient();
+    private static final SecureRandom RANDOM = new SecureRandom();
+    private static final ZoneId ALMATY = ZoneId.of("Asia/Almaty");
+    private static final String CONTENT = "c".repeat(100);
+
+    @LocalServerPort
+    int port;
+
+    @Autowired
+    MutableSecurityClock clock;
+
+    @Autowired
+    JdbcClient jdbc;
+
+    @Autowired
+    DueEventProcessor dueEvents;
+
+    @Autowired
+    AuthKeyHasher hasher;
+
+    @Autowired
+    TelegramTestConfiguration.RecordingGateway telegram;
+
+    @Autowired
+    TelegramTestConfiguration.RecordingEmailSender emails;
+
+    OwnerClient owner;
+    byte[] authKey;
+    List<Holder> trusted;
+    Holder recipient;
+    UUID capsule;
+
+    /** A person with a Telegram account and a real key. */
+    record Holder(UUID personId, long telegramUserId, Ed25519PrivateKeyParameters key) {
+    }
+
+    @BeforeEach
+    void anOwner() {
+        jdbc.sql("update activation_process set due_event = null, due_at = null").update();
+        jdbc.sql("update released_capsule set notified = true").update();
+        owner = new OwnerClient(port, TestOwners.create(jdbc, clock.now(), "Алексей"));
+        authKey = TestOwners.bytes(32);
+        jdbc.sql("update owner set auth_key_hash = ? where id = ?").params(hasher.hash(authKey), id()).update();
+        telegram.accepting = true;
+        emails.accepting = true;
+    }
+
+    // Confirmations (FR-ACT-08, FR-CRY-16)
+
+    @Test
+    void trustedPersonsAreAskedAndTheKthConfirmationStartsTheWaitingPeriod() {
+        ready(2, 0);
+        armAndEscalate();
+        for (Holder holder : trusted) {
+            SendMessage asked = lastTo(holder.telegramUserId());
+            assertThat(asked.getText()).startsWith("MURA: Алексей не отвечает на проверки «Я в порядке»");
+            assertThat(((InlineKeyboardMarkup) asked.getReplyMarkup()).getKeyboard().getFirst().getFirst()
+                    .getWebApp().getUrl()).isEqualTo("https://stand.example.kz/mini");
+        }
+        Holder first = trusted.get(0);
+        assertThat(status(first)).isEqualTo("CONFIRMATION_REQUESTED");
+        JsonNode task = mini(first, "GET", "/api/v1/mini/confirmations/" + id(), null, 200, null);
+        assertThat(task.path("trustedPersonId").asString()).isEqualTo(first.personId().toString());
+        assertThat(task.path("capsules").get(0).path("recipients").get(0).path("recipientId").asString())
+                .isEqualTo(recipient.personId().toString());
+        assertThat(task.path("blockedRecipients")).isEmpty();
+
+        confirm(first, task, clock.now().toString(), 202, null);
+        confirm(first, task, clock.now().toString(), 202, null);
+        JsonNode state = owner.expect(200, "GET", "/api/v1/activation", null);
+        assertThat(state.path("state").asString()).as("k - 1 and a repeated confirmation").isEqualTo("AWAITING_CONFIRMATION");
+        assertThat(state.path("confirmations").asInt()).isEqualTo(1);
+        assertThat(status(first)).isEqualTo("CONFIRMED");
+
+        mini(first, "DELETE", "/api/v1/mini/confirmations/" + id() + "?activationId=" + task.path("activationId")
+                .asString(), null, 204, null);
+        assertThat(owner.expect(200, "GET", "/api/v1/activation", null).path("confirmations").asInt()).isZero();
+        confirm(first, task, clock.now().toString(), 202, null);
+        Holder second = trusted.get(1);
+        confirm(second, mini(second, "GET", "/api/v1/mini/confirmations/" + id(), null, 200, null),
+                clock.now().toString(), 202, null);
+
+        state = owner.expect(200, "GET", "/api/v1/activation", null);
+        assertThat(state.path("state").asString()).isEqualTo("WAITING_PERIOD");
+        assertThat(state.path("confirmations").asInt()).isEqualTo(2);
+        assertThat(instant(state, "waitingPeriodEndsAt")).isEqualTo(clock.now().plus(Duration.ofDays(7)));
+        assertThat(emails.to(email()).getLast().subject()).isEqualTo("MURA: начался период ожидания");
+        assertThat(lastTo(ownerTelegram()).getText()).startsWith("MURA: начался период ожидания");
+        mini(first, "DELETE", "/api/v1/mini/confirmations/" + id() + "?activationId=" + task.path("activationId")
+                .asString(), null, 409, "WAITING_PERIOD");
+    }
+
+    @Test
+    void aConfirmationCountsOnlySignedRecentAndExact() {
+        ready(1, 0);
+        Holder holder = trusted.get(0);
+        mini(holder, "GET", "/api/v1/mini/confirmations/" + id(), null, 409, "NOT_AWAITING_CONFIRMATION");
+        armAndEscalate();
+        JsonNode task = mini(holder, "GET", "/api/v1/mini/confirmations/" + id(), null, 200, null);
+
+        String body = confirmation(holder, task, clock.now().toString(), new Ed25519PrivateKeyParameters(RANDOM), true);
+        mini(holder, "POST", "/api/v1/mini/confirmations/" + id(), body, 422, "SIGNATURE_INVALID");
+        confirm(holder, task, clock.now().minus(Duration.ofMinutes(11)).toString(), 422, "ISSUED_AT_OUT_OF_RANGE");
+        mini(holder, "POST", "/api/v1/mini/confirmations/" + id(),
+                confirmation(holder, task, clock.now().toString(), holder.key(), false), 422, "ITEMS_MISMATCH");
+        String stale = body.replace(task.path("activationId").asString(), UUID.randomUUID().toString());
+        mini(holder, "POST", "/api/v1/mini/confirmations/" + id(), stale, 409, "STALE_ACTIVATION");
+        mini(recipient, "GET", "/api/v1/mini/confirmations/" + id(), null, 404, "NOT_FOUND");
+        assertThat(owner.expect(200, "GET", "/api/v1/activation", null).path("confirmations").asInt()).isZero();
+
+        confirm(holder, task, clock.now().minus(Duration.ofMinutes(9)).toString(), 202, null);
+        assertThat(owner.expect(200, "GET", "/api/v1/activation", null).path("state").asString())
+                .isEqualTo("WAITING_PERIOD");
+    }
+
+    // The waiting period and the release (FR-ACT-09, FR-ACT-11, FR-ACT-15, FR-NOT-06)
+
+    @Test
+    void theReleaseGivesTheRecipientTheSharesAndTheContentAfterTheDelay() {
+        ready(1, 30);
+        armAndEscalate();
+        Holder holder = trusted.get(0);
+        JsonNode task = mini(holder, "GET", "/api/v1/mini/confirmations/" + id(), null, 200, null);
+        String sealed = confirm(holder, task, clock.now().toString(), 202, null);
+        Instant end = instant(owner.expect(200, "GET", "/api/v1/activation", null), "waitingPeriodEndsAt");
+        assertThat(mini(recipient, "GET", "/api/v1/mini/capsules", null, 200, null)).isEmpty();
+
+        moveTo(end);
+        assertThat(owner.expect(200, "GET", "/api/v1/activation", null).path("state").asString()).isEqualTo("RELEASED");
+        JsonNode listed = mini(recipient, "GET", "/api/v1/mini/capsules", null, 200, null).get(0);
+        assertThat(listed.path("status").asString()).isEqualTo("SCHEDULED");
+        assertThat(listed.has("encryptedTitle")).isFalse();
+        assertThat(instant(listed, "availableFrom")).isEqualTo(end.plus(Duration.ofDays(30)));
+        mini(recipient, "GET", "/api/v1/mini/capsules/" + capsule, null, 403, "NOT_AVAILABLE");
+        owner.problem(409, "RELEASED", "POST", "/api/v1/activation/check-in", null);
+
+        telegram.sent.clear();
+        moveTo(end.plus(Duration.ofDays(30)));
+        assertThat(lastTo(recipient.telegramUserId()).getText())
+                .isEqualTo("MURA: вам доступна капсула. Её оставил человек по имени Алексей. Откройте приложение, "
+                        + "чтобы её увидеть.");
+        assertThat(mini(recipient, "GET", "/api/v1/mini/capsules", null, 200, null).get(0).path("status").asString())
+                .isEqualTo("AVAILABLE");
+        assertThat(status(recipient)).isEqualTo("CAPSULES_AVAILABLE");
+        JsonNode keys = mini(recipient, "GET", "/api/v1/mini/capsules/" + capsule, null, 200, null);
+        assertThat(keys.path("sealedShares").get(0).asString()).isEqualTo(sealed);
+        HttpResponse<String> content = send(recipient, "GET", "/api/v1/mini/capsules/" + capsule + "/content", null);
+        assertThat(content.statusCode()).isEqualTo(200);
+        assertThat(content.body()).isEqualTo(CONTENT);
+        assertThat(content.headers().firstValue("X-DL-Key-Version")).hasValue("1");
+        mini(trusted.get(0), "GET", "/api/v1/mini/capsules/" + capsule, null, 404, "NOT_FOUND");
+    }
+
+    @Test
+    void withoutAConfirmedNoticeTheWaitingPeriodPausesAndStartsAgain() {
+        ready(1, 0);
+        armAndEscalate();
+        Holder holder = trusted.get(0);
+        telegram.accepting = false;
+        emails.accepting = false;
+        confirm(holder, mini(holder, "GET", "/api/v1/mini/confirmations/" + id(), null, 200, null),
+                clock.now().toString(), 202, null);
+        JsonNode state = owner.expect(200, "GET", "/api/v1/activation", null);
+        assertThat(state.path("state").asString()).isEqualTo("WAITING_PERIOD");
+        assertThat(state.path("deliveryFault").asBoolean()).isTrue();
+
+        moveTo(clock.now().plus(Duration.ofDays(30)));
+        assertThat(owner.expect(200, "GET", "/api/v1/activation", null).path("state").asString())
+                .as("thirty days without a confirmed notice never release").isEqualTo("WAITING_PERIOD");
+
+        telegram.accepting = true;
+        moveTo(clock.now().plus(Duration.ofHours(1)));
+        state = owner.expect(200, "GET", "/api/v1/activation", null);
+        assertThat(state.path("deliveryFault").asBoolean()).isFalse();
+        assertThat(instant(state, "waitingPeriodEndsAt")).as("the full waiting period again")
+                .isEqualTo(clock.now().plus(Duration.ofDays(7)));
+    }
+
+    // Cancellation (FR-ACT-10, FR-CRY-18)
+
+    @Test
+    void aCancellationDeletesTheConfirmationsTellsTrustedPersonsAndNeedsNewKeys() {
+        ready(1, 0);
+        armAndEscalate();
+        Holder holder = trusted.get(0);
+        confirm(holder, mini(holder, "GET", "/api/v1/mini/confirmations/" + id(), null, 200, null),
+                clock.now().toString(), 202, null);
+        telegram.sent.clear();
+
+        owner.expect(200, "POST", "/api/v1/activation/cancel", "{\"authKey\":\"" + b64(authKey) + "\"}");
+        assertThat(jdbc.sql("select count(*) from confirmation_share where owner_id = ?").param(id())
+                .query(Integer.class).single()).isZero();
+        assertThat(lastTo(holder.telegramUserId()).getText())
+                .isEqualTo("MURA: Алексей отменяет процесс, подтверждение больше не нужно.");
+        JsonNode state = owner.expect(200, "GET", "/api/v1/activation", null);
+        assertThat(state.path("state").asString()).isEqualTo("ACTIVE");
+        assertThat(state.path("rekeyRequired").asBoolean()).isTrue();
+
+        Instant scheduled = clock.now().atZone(ALMATY).toLocalDate().plusDays(1).atTime(LocalTime.of(10, 0))
+                .atZone(ALMATY).toInstant();
+        moveTo(scheduled.plus(Duration.ofDays(3)).plus(Duration.ofHours(1)));
+        assertThat(owner.expect(200, "GET", "/api/v1/activation", null).path("state").asString())
+                .as("no new activation with the old capsule keys").isEqualTo("CHECK_IN_PENDING");
+
+        owner.expect(200, "POST", "/api/v1/activation/check-in", null);
+        commit(2);
+        state = owner.expect(200, "GET", "/api/v1/activation", null);
+        assertThat(state.path("rekeyRequired").asBoolean()).as("every capsule has a new key version").isFalse();
+    }
+
+    // Helpers
+
+    /** k trusted persons and a recipient with real VERIFIED keys, one capsule with this release delay. */
+    private void ready(int trustedPersons, int releaseDelayDays) {
+        jdbc.sql("insert into owner_telegram (owner_id, telegram_user_id, linked_at) values (?, ?, now())")
+                .params(id(), ThreadLocalRandom.current().nextLong(1, Long.MAX_VALUE)).update();
+        trusted = new ArrayList<>();
+        for (int i = 0; i < trustedPersons; i++) {
+            trusted.add(person("TRUSTED_PERSON"));
+        }
+        recipient = person("RECIPIENT");
+        owner.expect(200, "PUT", "/api/v1/activation/settings", "{\"checkInIntervalDays\":1,\"checkInTime\":\"10:00\","
+                + "\"timeZone\":\"Asia/Almaty\",\"channels\":[\"TELEGRAM\"],\"k\":" + trustedPersons
+                + ",\"waitingPeriodDays\":7}");
+        capsule = UUID.randomUUID();
+        owner.expect(201, "POST", "/api/v1/capsules", "{\"id\":\"" + capsule + "\",\"encryptedTitle\":\""
+                + b64(TestOwners.bytes(45)) + "\",\"ownerWrappedKey\":\"" + b64(TestOwners.bytes(61))
+                + "\",\"releaseDelayDays\":" + releaseDelayDays + ",\"recipientIds\":[\"" + recipient.personId()
+                + "\"]}");
+        commit(1);
+    }
+
+    /** Uploads the content of this key version and commits shares to every trusted person. */
+    private void commit(int keyVersion) {
+        String path = "/api/v1/capsules/" + capsule + "/content";
+        HttpRequest request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
+                .headers(owner.owner().headers("Content-Type", "application/octet-stream", "X-DL-Key-Version",
+                        Integer.toString(keyVersion)))
+                .PUT(HttpRequest.BodyPublishers.ofString(CONTENT)).build();
+        String uploadId;
+        try {
+            HttpResponse<String> response = HTTP.send(request, HttpResponse.BodyHandlers.ofString());
+            assertThat(response.statusCode()).as(response.body()).isEqualTo(201);
+            uploadId = TestHttp.json(response).path("uploadId").asString();
+        } catch (IOException | InterruptedException e) {
+            throw new IllegalStateException(e);
+        }
+        StringBuilder shares = new StringBuilder();
+        for (Holder holder : trusted) {
+            shares.append(shares.isEmpty() ? "" : ",").append("{\"trustedPersonId\":\"").append(holder.personId())
+                    .append("\",\"sealedShare\":\"").append(b64(TestOwners.bytes(85))).append("\"}");
+        }
+        int k = trusted.size();
+        owner.expect(204, "PUT", "/api/v1/capsules/" + capsule + "/shares", "{\"keyVersion\":" + keyVersion
+                + ",\"uploadId\":\"" + uploadId + "\",\"k\":" + k + ",\"n\":" + k + ",\"scheme\":\""
+                + (k == 1 ? "copy" : "shamir") + "\",\"encryptedTitle\":\"" + b64(TestOwners.bytes(45))
+                + "\",\"ownerWrappedKey\":\"" + b64(TestOwners.bytes(61)) + "\",\"shares\":[" + shares + "]}");
+    }
+
+    private Holder person(String role) {
+        UUID personId = UUID.fromString(owner.expect(201, "POST", "/api/v1/persons", "{\"roles\":[\"" + role
+                + "\"],\"name\":\"Айгерим\",\"phone\":\"+7703" + ThreadLocalRandom.current().nextInt(1_000_000,
+                10_000_000) + "\"}").path("personId").asString());
+        Ed25519PrivateKeyParameters key = new Ed25519PrivateKeyParameters(RANDOM);
+        byte[] publicKey = key.generatePublicKey().getEncoded();
+        long telegramUserId = ThreadLocalRandom.current().nextLong(1, Long.MAX_VALUE);
+        UUID contactId = UUID.randomUUID();
+        jdbc.sql("insert into contact (id, telegram_user_id, public_key, language, created_at) values (?, ?, ?, 'ru', now())")
+                .params(contactId, telegramUserId, publicKey).update();
+        jdbc.sql("update person set contact_id = ?, invitation = 'ACCEPTED', invitation_token_hash = null where id = ?")
+                .params(contactId, personId).update();
+        owner.expect(204, "POST", "/api/v1/persons/" + personId + "/verify-key",
+                "{\"publicKey\":\"" + b64(publicKey) + "\"}");
+        return new Holder(personId, telegramUserId, key);
+    }
+
+    private void armAndEscalate() {
+        owner.expect(200, "POST", "/api/v1/activation/arm", null);
+        Instant scheduled = clock.now().atZone(ALMATY).toLocalDate().plusDays(1).atTime(LocalTime.of(10, 0))
+                .atZone(ALMATY).toInstant();
+        moveTo(scheduled);
+        moveTo(scheduled.plus(Duration.ofDays(2)));
+        moveTo(scheduled.plus(Duration.ofDays(3)));
+        moveTo(scheduled.plus(Duration.ofDays(3)).plus(Duration.ofHours(1)));
+        assertThat(owner.expect(200, "GET", "/api/v1/activation", null).path("state").asString())
+                .isEqualTo("AWAITING_CONFIRMATION");
+    }
+
+    /** Signs the task's pairs with re-sealed shares; the Base64 of the share sealed to the recipient. */
+    private String confirm(Holder holder, JsonNode task, String issuedAt, int status, @Nullable String code) {
+        String body = confirmation(holder, task, issuedAt, holder.key(), true);
+        mini(holder, "POST", "/api/v1/mini/confirmations/" + id(), body, status, code);
+        return JSON.readTree(body).path("items").get(0).path("sealedShare").asString();
+    }
+
+    private String confirmation(Holder holder, JsonNode task, String issuedAt, Ed25519PrivateKeyParameters key,
+            boolean allItems) {
+        List<Confirmation.Item> items = new ArrayList<>();
+        StringBuilder json = new StringBuilder();
+        for (JsonNode capsuleTask : task.path("capsules")) {
+            for (JsonNode recipientTask : capsuleTask.path("recipients")) {
+                byte[] sealed = TestOwners.bytes(80);
+                items.add(new Confirmation.Item(capsuleTask.path("capsuleId").asString(),
+                        capsuleTask.path("keyVersion").asInt(), recipientTask.path("recipientId").asString(), sealed));
+            }
+        }
+        if (!allItems) {
+            Confirmation.Item first = items.removeFirst();
+            items.add(new Confirmation.Item(first.capsuleId(), first.keyVersion(), UUID.randomUUID().toString(),
+                    first.sealedShare()));
+        }
+        for (Confirmation.Item item : items) {
+            json.append(json.isEmpty() ? "" : ",").append("{\"capsuleId\":\"").append(item.capsuleId())
+                    .append("\",\"keyVersion\":").append(item.keyVersion()).append(",\"recipientId\":\"")
+                    .append(item.recipientId()).append("\",\"sealedShare\":\"").append(b64(item.sealedShare()))
+                    .append("\"}");
+        }
+        String activationId = task.path("activationId").asString();
+        byte[] message = new Confirmation(id().toString(), holder.personId().toString(), activationId, issuedAt,
+                items).canonicalBytes();
+        Ed25519Signer signer = new Ed25519Signer();
+        signer.init(true, key);
+        signer.update(message, 0, message.length);
+        return "{\"activationId\":\"" + activationId + "\",\"issuedAt\":\"" + issuedAt + "\",\"items\":[" + json
+                + "],\"signature\":\"" + b64(signer.generateSignature()) + "\"}";
+    }
+
+    private String status(Holder holder) {
+        JsonNode roles = mini(holder, "GET", "/api/v1/mini/me", null, 200, null).path("roles");
+        for (JsonNode role : roles) {
+            if (role.path("ownerId").asString().equals(id().toString())) {
+                return role.path("status").asString();
+            }
+        }
+        throw new AssertionError("no role with this owner");
+    }
+
+    private SendMessage lastTo(long telegramUserId) {
+        List<SendMessage> to = telegram.sent.stream()
+                .filter(message -> message.getChatId().equals(Long.toString(telegramUserId))).toList();
+        assertThat(to).isNotEmpty();
+        return to.getLast();
+    }
+
+    private long ownerTelegram() {
+        return jdbc.sql("select telegram_user_id from owner_telegram where owner_id = ?").param(id())
+                .query(Long.class).single();
+    }
+
+    private void moveTo(Instant time) {
+        if (time.isAfter(clock.now())) {
+            clock.tick(Duration.between(clock.now(), time));
+        }
+        dueEvents.processDue();
+        owner = new OwnerClient(port, TestOwners.login(jdbc, id(), clock.now()));
+    }
+
+    private HttpResponse<String> send(Holder holder, String method, String path, @Nullable String json) {
+        return TestHttp.send(method, "http://127.0.0.1:" + port + path, json, InitDataAuthenticator.HEADER,
+                TestInitData.of(holder.telegramUserId(), clock.now()));
+    }
+
+    private JsonNode mini(Holder holder, String method, String path, @Nullable String json, int status,
+            @Nullable String code) {
+        HttpResponse<String> response = send(holder, method, path, json);
+        String contractPath = path.contains("?") ? path.substring(0, path.indexOf('?')) : path;
+        TestHttp.assertMatchesContract(Request.Method.valueOf(method), contractPath, response);
+        if (code != null) {
+            return TestHttp.problem(response, status, code);
+        }
+        assertThat(response.statusCode()).as(response.body()).isEqualTo(status);
+        return response.body().isEmpty() ? JSON.createObjectNode() : TestHttp.json(response);
+    }
+
+    private static Instant instant(JsonNode node, String field) {
+        return OffsetDateTime.parse(node.path(field).asString()).toInstant();
+    }
+
+    private String email() {
+        return "owner-" + id() + "@example.kz";
+    }
+
+    private UUID id() {
+        return owner.owner().id();
+    }
+
+    private static String b64(byte[] bytes) {
+        return Base64.getEncoder().encodeToString(bytes);
+    }
+}

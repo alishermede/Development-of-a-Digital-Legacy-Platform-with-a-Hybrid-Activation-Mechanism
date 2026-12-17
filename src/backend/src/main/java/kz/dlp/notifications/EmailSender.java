@@ -8,4 +8,10 @@ package kz.dlp.notifications;
 public interface EmailSender {
 
     void sendAfterCommit(EmailMessage message);
+
+    /**
+     * Hands the email to the mail server now, in the calling thread; whether the server accepted it. For notices whose
+     * transport must be confirmed before the state moves on (FR-NOT-14).
+     */
+    boolean sendNow(EmailMessage message);
 }
