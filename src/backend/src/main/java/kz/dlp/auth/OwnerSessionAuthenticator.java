@@ -40,6 +40,7 @@ class OwnerSessionAuthenticator implements RequestAuthenticator {
             "/api/v1/auth/recovery/complete");
     private static final Set<String> SAFE_METHODS = Set.of("GET", "HEAD", "OPTIONS");
     private static final String MINI_APP = "/api/v1/mini/";
+    private static final String CHECK_IN_PAGE = "/api/v1/checkins/";
 
     private final SessionRepository sessions;
     private final WebOrigins origins;
@@ -59,7 +60,9 @@ class OwnerSessionAuthenticator implements RequestAuthenticator {
         if (path.startsWith(MINI_APP)) {
             return null;
         }
-        if (WITHOUT_SESSION.contains(path)) {
+        // The check-in page of the SMS link works without login (FR-ACT-16), also in a browser that has the
+        // owner's session; like the auth operations without a session it needs the Origin of the web application.
+        if (WITHOUT_SESSION.contains(path) || path.startsWith(CHECK_IN_PAGE)) {
             if ("POST".equals(request.getMethod())) {
                 origins.requireAllowed(request);
             }

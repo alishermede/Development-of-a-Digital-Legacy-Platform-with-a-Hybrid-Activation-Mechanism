@@ -71,6 +71,15 @@ class SecurityConfiguration {
                         .hasRole(OwnerAuthentication.ROLE)
                         .requestMatchers(HttpMethod.DELETE, "/api/v1/capsules/*", "/api/v1/persons/*")
                         .hasRole(OwnerAuthentication.ROLE)
+                        // The activation process (DIP-43).
+                        .requestMatchers(HttpMethod.GET, "/api/v1/activation", "/api/v1/activation/history")
+                        .hasRole(OwnerAuthentication.ROLE)
+                        .requestMatchers(HttpMethod.POST, "/api/v1/activation/arm", "/api/v1/activation/check-in",
+                                "/api/v1/activation/cancel")
+                        .hasRole(OwnerAuthentication.ROLE)
+                        // The check-in page of the SMS link opens without login (FR-ACT-16).
+                        .requestMatchers(HttpMethod.GET, "/api/v1/checkins/*").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/v1/checkins/*/answer").permitAll()
                         // The owner's channels for check-ins (DIP-43).
                         .requestMatchers(HttpMethod.POST, "/api/v1/account/telegram-link", "/api/v1/account/phone/verify")
                         .hasRole(OwnerAuthentication.ROLE)

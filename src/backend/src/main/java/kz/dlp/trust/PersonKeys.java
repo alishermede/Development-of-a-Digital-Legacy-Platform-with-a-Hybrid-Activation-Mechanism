@@ -8,6 +8,7 @@ import kz.dlp.shared.clock.SecurityClock;
 import kz.dlp.shared.crypto.Signatures;
 import kz.dlp.shared.data.OwnerLock;
 import kz.dlp.shared.error.ApiException;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -37,9 +38,11 @@ public class PersonKeys {
     private final Invitations invitations;
     private final OwnerLock ownerLock;
     private final SecurityClock clock;
+    private final ApplicationEventPublisher events;
 
     PersonKeys(PersonRepository persons, KeyCheckChallenges challenges, PersonNotices notices,
-            Invitations invitations, OwnerLock ownerLock, SecurityClock clock) {
+            Invitations invitations, OwnerLock ownerLock, SecurityClock clock, ApplicationEventPublisher events) {
+        this.events = events;
         this.persons = persons;
         this.challenges = challenges;
         this.notices = notices;
@@ -91,6 +94,7 @@ public class PersonKeys {
         persons.recordKeyChange(contact.id(), now);
         challenges.forget(telegramUserId);
         links.forEach(notices::keyLost);
+        links.forEach(link -> events.publishEvent(new TrustChanged(link.ownerId())));
     }
 
     /**
@@ -118,6 +122,7 @@ public class PersonKeys {
         persons.replaceKey(contact.id(), publicKey, now);
         persons.recordKeyChange(contact.id(), now);
         links.forEach(notices::newKey);
+        links.forEach(link -> events.publishEvent(new TrustChanged(link.ownerId())));
         return invitations.profile(telegramUserId);
     }
 
@@ -132,6 +137,7 @@ public class PersonKeys {
         PersonRepository.Link link = persons.link(contact.id(), ownerId).orElseThrow(ApiException::notFound);
         persons.decline(link.personId());
         notices.roleDeclined(link);
+        events.publishEvent(new TrustChanged(ownerId));
     }
 
     private PersonRepository.ContactRow currentKey(long telegramUserId) {

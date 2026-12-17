@@ -4,15 +4,18 @@ import java.time.DateTimeException;
 import java.time.ZoneId;
 import java.util.UUID;
 import kz.dlp.shared.clock.SecurityClock;
+import kz.dlp.shared.data.ActivationPhase;
 import kz.dlp.shared.data.OwnerLock;
 import kz.dlp.shared.error.ApiException;
+import kz.dlp.trust.TrustChanged;
 import kz.dlp.trust.TrustNetwork;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Owner-level activation settings (FR-ACT-14): check-in interval, time and channels, k and the waiting period.
- * Until the activation process exists (DIP-43) every owner is in NOT_ARMED, so settings can always change.
+ * Settings change only outside CHECK_IN_PENDING, AWAITING_CONFIRMATION and WAITING_PERIOD, and never after the release.
  */
 @Service
 public class ActivationSettingsService {
@@ -23,10 +26,14 @@ public class ActivationSettingsService {
     private final ActivationSettingsStore store;
     private final TrustNetwork trust;
     private final OwnerLock ownerLock;
+    private final ActivationPhase phase;
+    private final ApplicationEventPublisher events;
     private final SecurityClock clock;
 
     ActivationSettingsService(ActivationSettingsStore store, TrustNetwork trust, OwnerLock ownerLock,
-            SecurityClock clock) {
+            ActivationPhase phase, SecurityClock clock, ApplicationEventPublisher events) {
+        this.phase = phase;
+        this.events = events;
         this.store = store;
         this.trust = trust;
         this.ownerLock = ownerLock;
@@ -50,7 +57,10 @@ public class ActivationSettingsService {
             throw ApiException.invalid("Invalid value: timeZone.");
         }
         ownerLock.lock(ownerId);
+        phase.requireChangesAllowed(ownerId);
         store.save(ownerId, settings, clock.now());
+        // A larger k may leave ACTIVE with too few trusted persons (section 7.5).
+        events.publishEvent(new TrustChanged(ownerId));
     }
 
     /** Business days of silence before the process starts (FR-ACT-03): the interval, then reminders after 2 and 1 days. */

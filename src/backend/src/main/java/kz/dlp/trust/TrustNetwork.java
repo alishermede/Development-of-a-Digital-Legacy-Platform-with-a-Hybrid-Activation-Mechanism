@@ -1,6 +1,7 @@
 package kz.dlp.trust;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -51,6 +52,17 @@ public class TrustNetwork {
             }
         }
         return verified;
+    }
+
+    /** One person as the readiness of the activation sees them. */
+    public record PersonStatus(UUID id, boolean trustedPerson, boolean recipient, boolean accepted, String keyStatus) {
+    }
+
+    public List<PersonStatus> persons(UUID ownerId) {
+        return persons.findByOwner(ownerId).stream()
+                .map(person -> new PersonStatus(person.id(), person.trustedPerson(), person.recipient(),
+                        "ACCEPTED".equals(person.invitation()), person.keyStatus()))
+                .toList();
     }
 
     /** Whether every ID is a person of the owner with the role RECIPIENT. */

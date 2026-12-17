@@ -16,6 +16,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import kz.dlp.shared.clock.SecurityClock;
+import kz.dlp.shared.data.ActivationPhase;
 import kz.dlp.shared.data.OwnerLock;
 import kz.dlp.shared.error.ApiException;
 import kz.dlp.shared.error.ProblemCodes;
@@ -65,11 +66,13 @@ class Capsules {
     private final ShareVault shares;
     private final TrustNetwork trust;
     private final OwnerLock ownerLock;
+    private final ActivationPhase phase;
     private final SecurityClock clock;
     private final TransactionTemplate transaction;
 
     Capsules(CapsuleRepository capsules, FileStorage contents, ShareVault shares, TrustNetwork trust,
-            OwnerLock ownerLock, SecurityClock clock, TransactionTemplate transaction) {
+            OwnerLock ownerLock, ActivationPhase phase, SecurityClock clock, TransactionTemplate transaction) {
+        this.phase = phase;
         this.capsules = capsules;
         this.contents = contents;
         this.shares = shares;
@@ -95,6 +98,7 @@ class Capsules {
         requireSize("encryptedTitle", encryptedTitle, MIN_CIPHERTEXT_BYTES, MAX_TITLE_BYTES);
         requireSize("ownerWrappedKey", ownerWrappedKey, MIN_CIPHERTEXT_BYTES, MAX_WRAPPED_KEY_BYTES);
         ownerLock.lock(ownerId);
+        phase.requireChangesAllowed(ownerId);
         if (capsules.exists(capsuleId)) {
             throw ApiException.conflict(CapsuleCodes.CAPSULE_EXISTS, null);
         }
@@ -119,6 +123,7 @@ class Capsules {
             requireSize("encryptedTitle", encryptedTitle, MIN_CIPHERTEXT_BYTES, MAX_TITLE_BYTES);
         }
         ownerLock.lock(ownerId);
+        phase.requireChangesAllowed(ownerId);
         CapsuleRepository.CapsuleRow capsule = find(ownerId, capsuleId);
         if (encryptedTitle != null) {
             if (keyVersion != capsule.keyVersion()) {
@@ -140,6 +145,7 @@ class Capsules {
     @Transactional
     void delete(UUID ownerId, UUID capsuleId) {
         ownerLock.lock(ownerId);
+        phase.requireChangesAllowed(ownerId);
         if (!capsules.delete(ownerId, capsuleId)) {
             throw ApiException.notFound();
         }
@@ -183,6 +189,7 @@ class Capsules {
 
     private FileStorage.ContentRow store(UUID ownerId, UUID capsuleId, int keyVersion, Path file, int size) {
         ownerLock.lock(ownerId);
+        phase.requireChangesAllowed(ownerId);
         Instant now = clock.now();
         // The version may have moved while the body was arriving.
         if (keyVersion != find(ownerId, capsuleId).keyVersion() + 1) {
@@ -228,6 +235,7 @@ class Capsules {
             throw ApiException.invalid("Invalid value: k, n, scheme, shares.");
         }
         ownerLock.lock(ownerId);
+        phase.requireChangesAllowed(ownerId);
         Instant now = clock.now();
         CapsuleRepository.CapsuleRow capsule = find(ownerId, capsuleId);
         if (uploadId != null) {
