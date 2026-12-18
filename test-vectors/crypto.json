@@ -1,0 +1,147 @@
+{
+  "about": "Shared vectors of the crypto core (TypeScript) and the backend (Java), DIP-37. Bytes are lower-case hex. Written by src/crypto-core/test/shared-vectors.test.ts with WRITE_VECTORS=1; do not edit by hand.",
+  "ed25519": {
+    "seed": "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60",
+    "publicKey": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"
+  },
+  "confirmationV2": {
+    "format": "\"dl/v2/confirmation\" 0x00 | str(ownerId) | str(trustedPersonId) | str(activationId) | str(issuedAt) | u32(item count) | per item: str(capsuleId) u32(keyVersion) str(recipientId) bytes(sealedShare); str and bytes are a u32 big-endian length and the data, strings in UTF-8",
+    "cases": [
+      {
+        "name": "short identifiers, checked in Python",
+        "ownerId": "owner-1",
+        "trustedPersonId": "person-1",
+        "activationId": "activation-1",
+        "issuedAt": "2026-12-10T10:00:00Z",
+        "items": [
+          {
+            "capsuleId": "capsule-1",
+            "keyVersion": 1,
+            "recipientId": "recipient-1",
+            "sealedShare": "010203"
+          },
+          {
+            "capsuleId": "capsule-2",
+            "keyVersion": 3,
+            "recipientId": "recipient-1",
+            "sealedShare": "0405"
+          }
+        ],
+        "encoded": "646c2f76322f636f6e6669726d6174696f6e00000000076f776e65722d3100000008706572736f6e2d310000000c61637469766174696f6e2d3100000014323032362d31322d31305431303a30303a30305a000000020000000963617073756c652d31000000010000000b726563697069656e742d31000000030102030000000963617073756c652d32000000030000000b726563697069656e742d31000000020405",
+        "signature": "b4e0a4cea30660dce60d8248c7e78c899de838eac7d4f61ac405dd79769ef532f3b90516ed1b43a3c2cf334d2bb7dd6c03b939ef96c45f05e66e363ca31d8207"
+      },
+      {
+        "name": "UUIDs as the API sends them, two recipients of one capsule",
+        "ownerId": "3d6f0a51-7c2e-4b8a-9f13-5e7d2c4b1a90",
+        "trustedPersonId": "1a2b3c4d-0000-4000-8000-000000000001",
+        "activationId": "9c8b7a65-4321-4fed-8cba-0987654321ab",
+        "issuedAt": "2026-12-14T09:30:00.123Z",
+        "items": [
+          {
+            "capsuleId": "6f1c2a7e-8b0d-4c55-9e2f-1d3a4b5c6d7e",
+            "keyVersion": 2,
+            "recipientId": "0b7e5f3a-2c1d-4e8f-9a6b-5c4d3e2f1a0b",
+            "sealedShare": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f50515253"
+          },
+          {
+            "capsuleId": "6f1c2a7e-8b0d-4c55-9e2f-1d3a4b5c6d7e",
+            "keyVersion": 2,
+            "recipientId": "7d6c5b4a-3928-4716-a5b4-c3d2e1f0a9b8",
+            "sealedShare": "6465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7"
+          }
+        ],
+        "encoded": "646c2f76322f636f6e6669726d6174696f6e000000002433643666306135312d376332652d346238612d396631332d3565376432633462316139300000002431613262336334642d303030302d343030302d383030302d3030303030303030303030310000002439633862376136352d343332312d346665642d386362612d30393837363534333231616200000018323032362d31322d31345430393a33303a30302e3132335a000000020000002436663163326137652d386230642d346335352d396532662d316433613462356336643765000000020000002430623765356633612d326331642d346538662d396136622d35633464336532663161306200000054000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152530000002436663163326137652d386230642d346335352d396532662d316433613462356336643765000000020000002437643663356234612d333932382d343731362d613562342d633364326531663061396238000000546465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7",
+        "signature": "1737ce8d75bddd7649a7f487d3f5670e82456a19ad095a51db66a427966edd85bf5d2163b581f78db83b3a6f6b54406e7c0e81c29580ac89721e240abc309b0c"
+      }
+    ]
+  },
+  "keyCheck": {
+    "format": "\"dl/v1/key-check\" 0x00 | challenge (at least 16 bytes)",
+    "cases": [
+      {
+        "challenge": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+        "signature": "f17c9082ef3a88a0ecb0f91a8d79faba587952a23f48b54f07b17c8880ee9204cfffbd859a77fce7e9da50dc44f80a727f1d79ac058b84f3429be30810779d0f"
+      },
+      {
+        "challenge": "c8c9cacbcccdcecfd0d1d2d3d4d5d6d7",
+        "signature": "bc68a0aa69b817f82268815c7d44c8e3287ac4a3682ccb0122fe68dbee3bbb9967c2cabed4057b76c79f7c1d833a3947bc9af76cd60bd9c0dd67de76d558200d"
+      }
+    ]
+  },
+  "safetyCode": {
+    "format": "BLAKE2b-256 of \"dl/v1/safety-code\" | public key; first 8 bytes as a big-endian unsigned integer modulo 10^12, 12 digits with leading zeros. The browser shows groups of four; the API (Person.safetyCode) sends the digits",
+    "cases": [
+      {
+        "publicKey": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+        "display": "8619 8493 6978",
+        "digits": "861984936978"
+      },
+      {
+        "publicKey": "03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8",
+        "display": "0964 9256 5850",
+        "digits": "096492565850"
+      }
+    ]
+  },
+  "argon2id": {
+    "format": "Argon2id v1.3, 32-byte output",
+    "cases": [
+      {
+        "password": "password",
+        "salt": "736f6d6573616c74736f6d6573616c74",
+        "opsLimit": 2,
+        "memLimitBytes": 67108864,
+        "parallelism": 1,
+        "output": "fc33b78139231d34b71626bd6245c1d72efa190ad605c3d8166a72adcedfa2c2"
+      },
+      {
+        "password": "password",
+        "salt": "736f6d6573616c74736f6d6573616c74",
+        "opsLimit": 3,
+        "memLimitBytes": 19922944,
+        "parallelism": 1,
+        "output": "ad076cfc1bba7680e5017d6afb1e614f8c4dfeb060d4fc7cd59d270be0084755"
+      }
+    ]
+  },
+  "ownerAuthenticationKey": {
+    "format": "HKDF-SHA-256(Argon2id(UTF-8(NFKC(password)), salt), salt = empty, info = \"dl/v1/owner-authentication-key\"), 32 bytes",
+    "cases": [
+      {
+        "password": "paﬁssword-Ⅻ",
+        "salt": "0708090a0b0c0d0e0f10111213141516",
+        "opsLimit": 2,
+        "memLimitBytes": 19922944,
+        "authenticationKey": "643618aa87cfae47329511a11ab80ce591dee09e96abd899f11e301d8ba68dd5"
+      }
+    ]
+  },
+  "recoveryAuthenticationKey": {
+    "format": "HKDF-SHA-256(recovery key, salt = empty, info = \"dl/v1/recovery-authentication-key\"), 32 bytes",
+    "cases": [
+      {
+        "recoveryKey": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+        "recoveryAuthKey": "7c5a980249a110031be66993f77ad173d2c5eec9344401ee503c37180c9d8420"
+      },
+      {
+        "recoveryKey": "808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f",
+        "recoveryAuthKey": "f7ecfb0ff855619c75d3cefd52d2c375a36aacf012eb655dede46d73a791d70e"
+      }
+    ]
+  },
+  "tokenHash": {
+    "format": "SHA-256 of the 32 random bytes of a token (the server stores this, never the token)",
+    "cases": [
+      {
+        "token": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+        "base64url": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+        "sha256": "630dcd2966c4336691125448bbb25b4ff412a49c732db2c8abc1b8581bd710dd"
+      },
+      {
+        "token": "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+        "base64url": "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8",
+        "sha256": "72dbb7336c76780023f83da4c355f2eeea85733b13d3477697917790c1229084"
+      }
+    ]
+  }
+}

@@ -24,6 +24,8 @@
         <openapi-request-validator.version>3.0.0</openapi-request-validator.version>
         <spring-modulith.version>2.2.0</spring-modulith.version>
         <archunit.version>1.5.1</archunit.version>
+        <!-- Ed25519, BLAKE2b and Argon2id on the server (DIP-37); Spring Boot does not manage its version. -->
+        <bouncycastle.version>1.87</bouncycastle.version>
     </properties>
 
     <dependencyManagement>
@@ -54,6 +56,11 @@
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-security</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.bouncycastle</groupId>
+            <artifactId>bcprov-jdk18on</artifactId>
+            <version>${bouncycastle.version}</version>
         </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>
