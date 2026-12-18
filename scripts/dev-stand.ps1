@@ -154,6 +154,11 @@ function Start-Stand {
     }
     $bot = ''
     if ($Tunnel -ne 'none') {
+        # Login and registration accept only the Origin of the web application, and emails link to its first
+        # address (DIP-38), so the backend restarts with the public address; the local one stays allowed.
+        Write-Host 'Restarting the backend with the public address'
+        $env:DL_WEB_ORIGINS = "$url,http://127.0.0.1:$Port"
+        try { Invoke-Compose up --detach --wait --wait-timeout 300 backend } finally { Remove-Item Env:DL_WEB_ORIGINS }
         Test-Public $url
         $bot = Set-MenuButton $url
     }

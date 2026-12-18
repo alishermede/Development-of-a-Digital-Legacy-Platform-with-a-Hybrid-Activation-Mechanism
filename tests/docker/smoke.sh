@@ -4,10 +4,10 @@
 # token, and no files of the web application. Web server on 8088, the address a tunnel points at: the pages with
 # their security headers, /api/v1 passed to the backend, /dev/clock never passed in any spelling. Then headless
 # Chrome opens the pages and fails on a CSP violation or a script error (csp-check.mjs).
-# Run from the repository root with a .env that has DL_DB_PASSWORD and DL_DEMO_TOKEN, or with both exported,
-# after `npm ci --prefix tests/docker`; needs Chrome. It is a separate Compose project, so the database of your
-# own stand is never used or deleted; stop that stand first, because the ports are the same. At the end it
-# deletes its own containers and data.
+# Run from the repository root with a .env that has DL_DB_PASSWORD, DL_SERVER_SECRET and DL_DEMO_TOKEN, or with
+# them exported, after `npm ci --prefix tests/docker`; needs Chrome. It is a separate Compose project, so the
+# database of your own stand is never used or deleted; stop that stand first, because the ports are the same. At the
+# end it deletes its own containers and data.
 set -euo pipefail
 # jq from the PATH, or from its official image when it is not installed (Docker is needed anyway).
 command -v jq > /dev/null 2>&1 || jq() { docker run --rm -i ghcr.io/jqlang/jq:1.8.2 "$@"; }
@@ -65,6 +65,41 @@ done
 [[ $(header Content-Security-Policy $web/mini) == *"frame-ancestors https://web.telegram.org"* ]] \
   || fail "the Mini App may not be framed by Telegram Web"
 
+# Owner login through the web server (DIP-38): the confirmation link of a registration arrives in Mailpit, the link
+# creates the account, and login sets the session cookies. Requests without a session need the web origin.
+random64() { openssl rand "$1" | base64 | tr -d '\n'; }
+hex=$(openssl rand -hex 16)
+owner_id="${hex:0:8}-${hex:8:4}-4${hex:13:3}-$(printf '%x' $(( (16#${hex:16:1} & 3) | 8 )))${hex:17:3}-${hex:20:12}"
+email="smoke-$(openssl rand -hex 4)@example.kz"
+auth_key=$(random64 32)
+registration=$(jq -n -c --arg id "$owner_id" --arg email "$email" --arg auth "$auth_key" --arg recovery "$(random64 32)" \
+  --arg public "$(random64 32)" --arg salt "$(random64 16)" --arg wrapped "$(random64 61)" --arg private "$(random64 93)" \
+  '{ownerId: $id, email: $email, kdf: {algorithm: "argon2id13", opsLimit: 3, memLimitBytes: 67108864, salt: $salt},
+    authKey: $auth, recoveryAuthKey: $recovery, publicKey: $public, encryptedAccountKey: $wrapped,
+    encryptedAccountKeyByRecoveryKey: $wrapped, encryptedPrivateKey: $private, language: "kk"}')
+post() { curl -s -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' "$@"; }
+[[ $(post -d "$registration" $web/api/v1/auth/register) == 403 ]] || fail "register without Origin is not 403"
+[[ $(post -H "Origin: $web" -d "$registration" $web/api/v1/auth/register) == 201 ]] || fail "register is not 201"
+message=""
+for _ in $(seq 20); do
+  message=$(curl -s "http://127.0.0.1:8025/api/v1/search?query=to:$email" | jq -r '.messages[0].ID // empty')
+  [[ -n $message ]] && break
+  sleep 0.5
+done
+[[ -n $message ]] || fail "no confirmation email in Mailpit"
+mail=$(curl -s "http://127.0.0.1:8025/api/v1/message/$message")
+[[ $(jq -r .Subject <<< "$mail") == *"растаңыз"* ]] || fail "the subject of the email is not the Kazakh text"
+token=$(jq -r .Text <<< "$mail" | grep -oE "$web/#confirm-email=[A-Za-z0-9_-]{43}" | sed 's/.*=//')
+[[ -n $token ]] || fail "the email has no confirmation link to $web"
+[[ $(post -H "Origin: $web" -d "{\"token\":\"$token\"}" $web/api/v1/auth/confirm-email) == 204 ]] \
+  || fail "the link does not create the account"
+cookies=$(curl -s -o /dev/null -D - -H 'Content-Type: application/json' -H "Origin: $web" \
+  -d "{\"email\":\"$email\",\"authKey\":\"$auth_key\"}" $web/api/v1/auth/login | tr -d '\r')
+grep -q '^HTTP/[0-9.]* 200' <<< "$cookies" || fail "login is not 200"
+grep -qi '^set-cookie: DL_SESSION=.*; Path=/api/v1; Secure; HttpOnly; SameSite=Strict$' <<< "$cookies" \
+  || fail "login sets no session cookie"
+grep -qi '^set-cookie: DL_CSRF=.*; Path=/; Secure; SameSite=Strict$' <<< "$cookies" || fail "login sets no CSRF cookie"
+
 node tests/docker/csp-check.mjs "$web" || fail "the pages do not work under their Content-Security-Policy"
 
-echo "OK: backend $version and the web server in Docker"
+echo "OK: backend $version, owner login and the web server in Docker"

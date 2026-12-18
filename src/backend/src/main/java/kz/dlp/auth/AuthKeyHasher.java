@@ -1,6 +1,8 @@
 package kz.dlp.auth;
 
 import java.util.Base64;
+import java.util.concurrent.Semaphore;
+import java.util.function.Supplier;
 import org.jspecify.annotations.Nullable;
 import org.springframework.security.crypto.argon2.Argon2PasswordEncoder;
 import org.springframework.stereotype.Component;
@@ -24,9 +26,14 @@ public class AuthKeyHasher {
     // Checked instead when there is no account, so that an unknown address takes as long as a wrong key.
     private final String unknownAccountHash = argon2.encode(input(new byte[KEY_BYTES]));
 
+    // Each hash holds 19 MiB of the heap while it runs. Rate limits bound the hashes per client and per account, not
+    // in total, so at most one hash per processor runs at a time and the other requests wait for a slot.
+    private final Semaphore slots = new Semaphore(Math.max(2, Runtime.getRuntime().availableProcessors()), true);
+
     /** The PHC string to store for a key. */
     public String hash(byte[] key) {
-        return argon2.encode(input(key));
+        String input = input(key);
+        return bounded(() -> argon2.encode(input));
     }
 
     /**
@@ -35,16 +42,26 @@ public class AuthKeyHasher {
      * missing.
      */
     public boolean matches(byte[] key, @Nullable String storedHash) {
+        String input = input(key);
         if (storedHash == null) {
-            argon2.matches(input(key), unknownAccountHash);
+            bounded(() -> argon2.matches(input, unknownAccountHash));
             return false;
         }
-        return argon2.matches(input(key), storedHash);
+        return bounded(() -> argon2.matches(input, storedHash));
     }
 
     /** Whether the hash was made with weaker parameters than the current ones. */
     public boolean needsRehash(String storedHash) {
         return argon2.upgradeEncoding(storedHash);
+    }
+
+    private <T> T bounded(Supplier<T> work) {
+        slots.acquireUninterruptibly();
+        try {
+            return work.get();
+        } finally {
+            slots.release();
+        }
     }
 
     // The encoder hashes text; standard Base64 of the 32 bytes has one form per key.
