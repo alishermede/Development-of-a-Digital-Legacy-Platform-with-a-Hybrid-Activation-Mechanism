@@ -1,8 +1,8 @@
-# API contract (v0.3.1)
+# API contract (v0.4.0)
 
-Specification: [`openapi.yaml`](openapi.yaml) (OpenAPI 3.0.3, 42 paths, 53 operations, each with an `operationId`; validated with `openapi-spec-validator` and Redocly CLI; TypeScript types generated with `openapi-typescript` without errors). Open it in [Swagger Editor](https://editor.swagger.io) to browse the endpoints, schemas and examples.
+Specification: [`openapi.yaml`](openapi.yaml) (OpenAPI 3.0.3, 43 paths, 54 operations, each with an `operationId`; validated with `openapi-spec-validator` and Redocly CLI; TypeScript types generated with `openapi-typescript` without errors). Open it in [Swagger Editor](https://editor.swagger.io) to browse the endpoints, schemas and examples.
 
-Version 0.3.1 (after Aibyn's review of 10.12.2026) replaces the pre-defense draft (DIP-20) and is the **working contract** between the backend (DIP-31) and both clients (owner web application, Telegram Mini App). Any change to the API starts with a pull request that edits `openapi.yaml`; the backend and the generated TypeScript client follow it.
+Version 0.4.0 (owner authentication rules of 14.12.2026, on top of v0.3.1 after Aibyn's review of 10.12.2026) replaces the pre-defense draft (DIP-20) and is the **working contract** between the backend (DIP-31) and both clients (owner web application, Telegram Mini App). Any change to the API starts with a pull request that edits `openapi.yaml`; the backend and the generated TypeScript client follow it.
 
 The server receives only ciphertext, sealed shares, public keys, signatures and the authentication key (NFR-SEC-01). Byte formats (ciphertext, share packages, safety codes, signatures) are defined in [`src/crypto-core/README.md`](../../src/crypto-core/README.md).
 
@@ -15,16 +15,17 @@ The server receives only ciphertext, sealed shares, public keys, signatures and 
 | Identifiers | UUID; owner and capsule IDs are generated in the browser because encrypted values are bound to them (FR-CRY-13). `personId` is the owner–person link, never a Telegram user ID |
 | Examples | Base64 values are short placeholders; test fixtures come from the crypto core vectors |
 | Time | ISO 8601 with offset; stored in UTC |
+| Email | Schema `Email`: ASCII, exactly one `@`, at most 254 characters. The server removes spaces around the address and lower-cases the domain; the part before `@` keeps its case, so `Owner@` and `owner@` are two accounts |
 | Two clocks | Business clock (accelerated in the demo): check-ins, answer windows, waiting period, release delay. Real clock (never accelerated): `auth_date`, sessions, CSRF, invitations, challenges, `issuedAt`, uploads, rate limits |
 | Errors | `application/problem+json` (RFC 9457) with a `code` field. Codes any operation can return: `UNAUTHENTICATED` (401), `FORBIDDEN` (403), `NOT_FOUND` (404, also for another owner's object), `METHOD_NOT_ALLOWED` (405), `NOT_ACCEPTABLE` (406), `TOO_LARGE` (413), `UNSUPPORTED_MEDIA_TYPE` (415), `INVALID` (422, never 400), `RATE_LIMITED` (429), `INTERNAL` (500). Codes of one operation are named in its description; `detail` never contains submitted values |
-| Rate limits | `429` with `Retry-After` on login, recovery, check-in and confirmation endpoints (NFR-SEC-05) |
+| Rate limits | `429` with `Retry-After` on registration, login, recovery, check-in and confirmation endpoints (NFR-SEC-05) |
 | Logging | Request bodies of these endpoints are never logged (NFR-SEC-07) |
 
 ## Authentication
 
 | Client | Scheme | Requirements |
 |---|---|---|
-| Owner web application | `DL_SESSION` cookie (HttpOnly, Secure, SameSite=Strict) after login with the authentication key. CSRF: random `DL_CSRF` cookie bound to the session (server keeps its hash), sent back in `X-DL-CSRF` on every state-changing request; endpoints without a session check `Origin` | FR-CRY-12, FR-OWN-01 |
+| Owner web application | `DL_SESSION` cookie (HttpOnly, Secure, SameSite=Strict) after login with the authentication key. CSRF: random `DL_CSRF` cookie bound to the session (server keeps its hash), sent back in `X-DL-CSRF` on every state-changing request; endpoints without a session check `Origin`. A session ends after 30 minutes without requests and at most 12 hours after login | FR-CRY-12, FR-OWN-01, NFR-SEC-12 |
 | Telegram Mini App | Raw `initData` in `X-Telegram-Init-Data`; signature, freshness (`auth_date` ≤ 1 hour) checked on the server; `initDataUnsafe` never used | FR-INV-01, NFR-SEC-09 |
 | SMS check-in page, invitations | Single-use 256-bit token in the path; the server stores only its SHA-256 | FR-ACT-16, FR-INV-06 |
 | Telegram bot | Long polling in development; webhook with the secret header in deployment | CON-01 |
@@ -34,7 +35,7 @@ The server receives only ciphertext, sealed shares, public keys, signatures and 
 
 | Group | Endpoints | Requirements |
 |---|---|---|
-| Auth | `POST /auth/prelogin`, `/auth/register`, `/auth/confirm-email`, `/auth/login`, `/auth/logout`; `GET /auth/session`; `PUT /auth/password`; `POST /auth/recovery/start`, `/auth/recovery/complete`; `DELETE /account` | FR-OWN-01, FR-OWN-11, FR-CRY-02, 03, 09, 12, 14, NFR-SEC-06 |
+| Auth | `POST /auth/prelogin`, `/auth/register`, `/auth/confirm-email`, `/auth/confirm-email/resend`, `/auth/login`, `/auth/logout`; `GET /auth/session`; `PUT /auth/password`; `POST /auth/recovery/start`, `/auth/recovery/complete`; `DELETE /account` | FR-OWN-01, FR-OWN-11, FR-CRY-02, 03, 09, 12, 14, NFR-SEC-06, 11, 12, 13 |
 | Capsules | `GET/POST /capsules`; `GET/PATCH/DELETE /capsules/{id}`; `GET/PUT /capsules/{id}/content`; `PUT /capsules/{id}/shares` | FR-OWN-02…05, FR-ACT-15, FR-CRY-04, 05, 08, 13, 17, 18, NFR-CAP-01 |
 | Persons | `GET/POST /persons`; `PATCH/DELETE /persons/{id}`; `POST /persons/{id}/resend`, `/persons/{id}/verify-key` | FR-OWN-06, FR-OWN-13, FR-INV-02, 03, 06, 07, FR-CRY-11, 17 |
 | Activation | `GET/PUT /activation/settings`; `GET /activation`; `POST /activation/arm`, `/activation/check-in`, `/activation/cancel`; `GET /activation/history` | FR-ACT-01…06, 10, 13, 14, FR-OWN-07…10, FR-NOT-09, 13, 14, FR-CRY-18 |
@@ -43,6 +44,24 @@ The server receives only ciphertext, sealed shares, public keys, signatures and 
 | Telegram | `POST /telegram/webhook` | FR-INV-04, FR-INV-05 |
 | System | `GET /health` | — |
 | Dev (demo profile only) | `GET/PUT /dev/clock`, `POST /dev/clock/advance` | — |
+
+## Changes in v0.4.0 (owner authentication, 14.12.2026)
+
+Decided before the code of DIP-38. The generated TypeScript types change: the frontend regenerates `api.generated.d.ts`.
+
+| # | Problem | Decision |
+|---|---|---|
+| 1 | `409 EMAIL_TAKEN` told anyone whether an address has an account | `register` always answers `201`. It creates a pending registration for 24 hours; `confirm-email` creates the account. If the address has an account, the owner gets an email that someone tried to register (NFR-SEC-13) |
+| 2 | A lost or expired confirmation email | `POST /auth/confirm-email/resend`: a new link, the old one stops working, always `204` |
+| 3 | An unconfirmed account could log in or answer `403` | Unconfirmed registrations are not accounts: login answers the same `401` as for a wrong key or unknown address |
+| 4 | Email rules not written down | Schema `Email` and the rule in Conventions |
+| 5 | Session lifetime not written down | 30 minutes without requests, at most 12 hours (NFR-SEC-12) |
+| 6 | TOTP (NFR-SEC-06) without a way to enable it | Postponed until after the demonstration; login's `403` stays for later |
+| 7 | A late withdrawal could hit a confirmation of a new activation | `DELETE /mini/confirmations/{ownerId}` needs `activationId`; another episode gives `409 STALE_ACTIVATION` |
+| 8 | `Health.version` not described | Short commit ID of the build, or the project version outside git |
+| 9 | `410` had no code, and the confirmation link no format | Generic code `GONE`; the link is `<origin>/#confirm-email=<token>`, the token stays out of server logs. A session-less auth request without the right `Origin` gets `403 FORBIDDEN` |
+
+Known limitation: `recovery/start` returns the real `ownerId` of an existing address. Someone who registers with that `ownerId` and an address they control learns from `confirm-email` (`410` instead of `204`) that the first address has an account. This costs one email per try and is rate-limited; the timing limits of `recovery/start` stay as well.
 
 ## Changes in v0.3.1 (review of 10.12.2026)
 
@@ -73,7 +92,7 @@ The server receives only ciphertext, sealed shares, public keys, signatures and 
 
 ## Example flow: from setup to release
 
-1. **Owner registers.** The browser derives the encryption and authentication keys from the master password (Argon2id + HKDF), generates `ownerId`, creates the account key, the Ed25519 key pair and the recovery key, wraps them with `ownerId` in the associated data, and sends only `authKey`, `recoveryAuthKey`, the public key and the encrypted keys (`POST /auth/register`).
+1. **Owner registers.** The browser derives the encryption and authentication keys from the master password (Argon2id + HKDF), generates `ownerId`, creates the account key, the Ed25519 key pair and the recovery key, wraps them with `ownerId` in the associated data, and sends only `authKey`, `recoveryAuthKey`, the public key and the encrypted keys (`POST /auth/register`). The account exists after the owner opens the link from the email (`POST /auth/confirm-email`).
 2. **Owner adds a trusted person** (`POST /persons`) and gets a single-use bot link. The person opens the bot, shares the phone number, gives consent; the Mini App creates an Ed25519 key pair in SecureStorage and sends only the public key (`POST /mini/invitations/{token}/accept`).
 3. **Owner compares safety codes** by phone and marks the key as verified (`POST /persons/{id}/verify-key`).
 4. **Owner creates a capsule** (`POST /capsules`), uploads the encrypted content container (`PUT /capsules/{id}/content`, key version 1, returns `uploadId`), splits the capsule key and seals each share to a verified key, and commits content, title and shares together (`PUT /capsules/{id}/shares` with the `uploadId`), then arms the process (`POST /activation/arm`).

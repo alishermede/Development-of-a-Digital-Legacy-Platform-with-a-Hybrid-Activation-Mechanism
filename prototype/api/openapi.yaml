@@ -1,10 +1,10 @@
 openapi: 3.0.3
 info:
   title: Digital Legacy Platform API
-  version: 0.3.1
+  version: 0.4.0
   description: |
     Contract between the owner web application, the Telegram Mini App and the backend (DIP-35).
-    Version 0.3.1 is the working contract for implementation: the backend (DIP-31) and both clients
+    Version 0.4.0 is the working contract for implementation: the backend (DIP-31) and both clients
     (DIP-33, DIP-45) are built against it, and changes go through a pull request that edits this file first.
 
     **What the server receives.** Only ciphertext, sealed shares, public keys, signatures and the
@@ -16,11 +16,16 @@ info:
     - Base64 values in examples are short placeholders, not real keys or ciphertexts. Test fixtures come from the
       crypto core vectors (`src/crypto-core/test/vectors.test.ts`), not from this file.
     - Identifiers are UUIDs. Times are ISO 8601 with offset; the server stores UTC.
+    - Email addresses (`Email`): Latin letters, digits and ASCII symbols with exactly one `@`, at most 254
+      characters. The server removes spaces around the address and lower-cases the domain; the part before `@`
+      is kept as typed, so `Owner@example.kz` and `owner@example.kz` are two accounts. A login, prelogin or
+      recovery with another case before `@` does not find the account (known limitation).
     - Errors use `application/problem+json` (RFC 9457) with a machine-readable `code`. Codes that any operation can
       return: `UNAUTHENTICATED` (401: no or invalid credentials), `FORBIDDEN` (403), `NOT_FOUND` (404: does not exist
       or is not the caller's, NFR-SEC-10), `METHOD_NOT_ALLOWED` (405), `NOT_ACCEPTABLE` (406),
-      `UNSUPPORTED_MEDIA_TYPE` (415), `TOO_LARGE` (413), `INVALID` (422: malformed JSON, wrong type, explicit `null`,
-      missing or out-of-range value), `RATE_LIMITED` (429), `INTERNAL` (500, no details). Codes of one operation, such
+      `UNSUPPORTED_MEDIA_TYPE` (415), `TOO_LARGE` (413), `GONE` (410: a token or link that is used, expired or
+      replaced), `INVALID` (422: malformed JSON, wrong type, explicit `null`, missing or out-of-range value),
+      `RATE_LIMITED` (429), `INTERNAL` (500, no details). Codes of one operation, such
       as `STALE_VERSION`, are named in its description. `detail` is for people and never contains submitted values.
     - Rate-limited endpoints (NFR-SEC-05) return `429` with `Retry-After`.
     - The server never logs request bodies of the endpoints in this file (NFR-SEC-07).
@@ -32,13 +37,17 @@ info:
 
     **Authentication.**
     - `ownerSession`: HttpOnly, Secure, SameSite=Strict cookie `DL_SESSION`, issued by `POST /auth/login`.
+      A session ends after 30 minutes without a request with it and at most 12 hours after login, by the real
+      clock; then every request gets `401` `UNAUTHENTICATED` and the browser asks to log in again. Logout,
+      a password change and recovery end sessions at once.
     - CSRF: login also sets the cookie `DL_CSRF` (32 random bytes, Base64url, Secure, SameSite=Strict, not HttpOnly).
       The server keeps the SHA-256 of this value in the session, so the token is bound to one session and changes
       with every login and password change. Every POST, PUT, PATCH and DELETE with `ownerSession` must send the
       header `X-DL-CSRF` with the cookie value; otherwise `403` with code `CSRF`. Endpoints without a session
-      (`/auth/prelogin`, `/auth/register`, `/auth/login`, `/auth/confirm-email`, `/auth/recovery/*`) instead
-      require an `Origin` header equal to the application origin. The generated client adds the header in one
-      middleware.
+      (`/auth/prelogin`, `/auth/register`, `/auth/login`, `/auth/confirm-email`, `/auth/confirm-email/resend`,
+      `/auth/recovery/*`) instead
+      require an `Origin` header equal to the application origin; without it they answer `403` `FORBIDDEN`. Browsers
+      send the header with every POST, so the client adds nothing.
     - `telegramInitData`: the raw `initData` string of the Mini App in the header `X-Telegram-Init-Data`.
       The server checks the HMAC-SHA-256 signature with constant-time comparison, rejects `auth_date` older
       than 1 hour by the real clock and never uses `initDataUnsafe` (NFR-SEC-09).
@@ -99,7 +108,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Health' }
-              example: { status: UP, version: "0.3.1", clock: { demo: false } }
+              example: { status: UP, version: "0beb36d", clock: { demo: false } }
 
   /auth/prelogin:
     post:
@@ -136,9 +145,22 @@ paths:
         The browser generates `ownerId` (UUID v4), the salt, the account key, the Ed25519 key pair and the recovery
         key, derives the encryption and authentication keys from the master password, and wraps the keys with
         `ownerId` in the associated data (FR-CRY-13). Only the values below are sent. `ownerId` never changes.
-        The server checks that `ownerId` and the email are unused, stores a slow hash of `authKey` and of
-        `recoveryAuthKey` (FR-CRY-12) and sends an email confirmation link. On `409` the browser generates a new
-        `ownerId` and wraps the keys again.
+        The browser accepts only a master password of at least 12 characters (NFR-SEC-11); the server cannot check
+        this, because it receives only derived keys.
+
+        The request creates a *pending registration*, not an account (FR-OWN-01). The server stores the values,
+        with slow hashes of `authKey` and `recoveryAuthKey` (FR-CRY-12), for 24 hours of the real clock and sends
+        a confirmation link to the address; `POST /auth/confirm-email` creates the account. A new registration
+        with the same address replaces the pending one, and the old link stops working. The link is
+        `<application origin>/#confirm-email=<token>`: the token is in the fragment, so it never reaches a server
+        log or a `Referer`. The web application reads it, sends it to `POST /auth/confirm-email` and removes it
+        from the address bar.
+
+        The answer is always `201` without a body, so it does not show whether the address has an account
+        (NFR-SEC-13). If it has one, nothing is stored and the owner gets an email that someone tried to register
+        with the address. An `ownerId` that an account already uses is treated as a new registration, but its
+        link cannot be confirmed (see `confirm-email`). Emails are sent after the answer, so their delivery does
+        not change the response time.
       security: []
       requestBody:
         required: true
@@ -158,8 +180,7 @@ paths:
               language: ru
               timeZone: Asia/Almaty
       responses:
-        '201': { description: Account created; confirmation email sent }
-        '409': { description: "Email or ownerId already used (code EMAIL_TAKEN or OWNER_ID_TAKEN)", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '201': { description: "Accepted; the same answer whether or not the address has an account" }
         '422': { $ref: '#/components/responses/Invalid' }
         '429': { $ref: '#/components/responses/RateLimited' }
 
@@ -167,7 +188,12 @@ paths:
     post:
       operationId: confirmEmail
       tags: [auth]
-      summary: Confirm the email with the token from the confirmation link (FR-OWN-01)
+      summary: Create the account from the pending registration of the confirmation link (FR-OWN-01)
+      description: |
+        Creates the owner from the pending registration in one transaction and deletes the registration. The
+        token is single-use. `410` when it is used, older than 24 hours, replaced by a newer registration or resend,
+        or when the address or `ownerId` got an account in the meantime; then the person registers again.
+        Confirming does not log in.
       security: []
       requestBody:
         required: true
@@ -175,14 +201,39 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/TokenRequest' }
       responses:
-        '204': { description: Email confirmed }
+        '204': { description: Account created }
         '410': { $ref: '#/components/responses/Gone' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /auth/confirm-email/resend:
+    post:
+      operationId: resendConfirmationEmail
+      tags: [auth]
+      summary: Send the confirmation link of a pending registration again (FR-OWN-01)
+      description: |
+        Sends a new link and makes the previous one invalid; the 24 hours still count from the registration.
+        The answer is always `204`, whether or not the address has a pending registration or an account
+        (NFR-SEC-13). Rate-limited per address and per IP (NFR-SEC-05).
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EmailRequest' }
+            example: { email: owner@example.kz }
+      responses:
+        '204': { description: "Accepted; the same answer in every case" }
+        '422': { $ref: '#/components/responses/Invalid' }
+        '429': { $ref: '#/components/responses/RateLimited' }
 
   /auth/login:
     post:
       operationId: login
       tags: [auth]
       summary: Log in with the authentication key; the master password is never sent (FR-CRY-12, NFR-SEC-06)
+      description: |
+        A wrong key, an unknown address and an unconfirmed registration all get the same `401` (NFR-SEC-13).
+        TOTP (NFR-SEC-06) is not available yet: no operation enables it, so `403` does not occur until it is added.
       security: []
       requestBody:
         required: true
@@ -199,7 +250,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/OwnerSession' }
         '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { description: Email not confirmed or TOTP required, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '403': { description: "TOTP is enabled and `totp` is missing (code TOTP_REQUIRED)", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
         '429': { $ref: '#/components/responses/RateLimited' }
 
   /auth/logout:
@@ -218,7 +269,7 @@ paths:
       description: |
         Returns the same data as login, including the KDF parameters. After a reload the browser asks for the master
         password again and unlocks the keys locally; decrypted keys are kept only in memory, never in localStorage
-        or sessionStorage.
+        or sessionStorage. Like every request with the session, it resets the 30 minutes of inactivity.
       responses:
         '200':
           description: Session is valid
@@ -880,11 +931,16 @@ paths:
       operationId: miniWithdrawConfirmation
       tags: [mini-app]
       summary: Withdraw the confirmation before the waiting period (FR-ACT-12, FR-TRU-05)
+      description: |
+        `activationId` names the activation episode of the confirmation, as in `ConfirmationTask`. A withdrawal
+        meant for an earlier episode never touches a confirmation of the current one.
       security:
         - telegramInitData: []
+      parameters:
+        - { name: activationId, in: query, required: true, schema: { type: string, format: uuid } }
       responses:
         '204': { description: Withdrawn }
-        '409': { description: Waiting period already started, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '409': { description: "Waiting period already started (code WAITING_PERIOD), or activationId is not the current episode (code STALE_ACTIVATION); nothing changes", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
 
   /mini/capsules:
     get:
@@ -1074,17 +1130,23 @@ components:
       required: [status, version, clock]
       properties:
         status: { type: string, enum: [UP] }
-        version: { type: string }
+        version: { type: string, description: "Short ID of the git commit the backend was built from, or the project version for a build outside git (a source archive)" }
         clock:
           type: object
           required: [demo]
           properties:
             demo: { type: boolean }
+    Email:
+      type: string
+      maxLength: 254
+      pattern: '^ *[!-?A-~]+@[!-?A-~]+ *$'
+      description: "ASCII without spaces inside, exactly one @; spaces around are removed by the server (see Conventions)"
+      example: owner@example.kz
     EmailRequest:
       type: object
       required: [email]
       properties:
-        email: { type: string, format: email }
+        email: { $ref: '#/components/schemas/Email' }
     TokenRequest:
       type: object
       required: [token]
@@ -1110,7 +1172,7 @@ components:
       required: [ownerId, email, kdf, authKey, recoveryAuthKey, publicKey, encryptedAccountKey, encryptedAccountKeyByRecoveryKey, encryptedPrivateKey]
       properties:
         ownerId: { type: string, format: uuid, description: "UUID v4 generated in the browser before wrapping; bound as AAD and never changed" }
-        email: { type: string, format: email }
+        email: { $ref: '#/components/schemas/Email' }
         kdf: { $ref: '#/components/schemas/KdfParams' }
         authKey: { type: string, format: byte, description: "HKDF 'dl/v1/owner-authentication-key'; server stores a slow hash" }
         recoveryAuthKey: { type: string, format: byte, description: "HKDF 'dl/v1/recovery-authentication-key' from the recovery key; server stores a slow hash" }
@@ -1124,7 +1186,7 @@ components:
       type: object
       required: [email, authKey]
       properties:
-        email: { type: string, format: email }
+        email: { $ref: '#/components/schemas/Email' }
         authKey: { type: string, format: byte }
         totp: { type: string, pattern: '^[0-9]{6}$', description: "Required when 2FA is enabled" }
     PasswordChange:
@@ -1145,7 +1207,7 @@ components:
       type: object
       required: [email, recoveryAuthKey, kdf, authKey, encryptedAccountKey]
       properties:
-        email: { type: string, format: email }
+        email: { $ref: '#/components/schemas/Email' }
         recoveryAuthKey: { type: string, format: byte }
         kdf: { $ref: '#/components/schemas/KdfParams' }
         authKey: { type: string, format: byte }
@@ -1155,7 +1217,7 @@ components:
       required: [ownerId, email, kdf, publicKey, encryptedAccountKey, encryptedPrivateKey, language, totpEnabled]
       properties:
         ownerId: { type: string, format: uuid }
-        email: { type: string, format: email }
+        email: { $ref: '#/components/schemas/Email' }
         kdf: { $ref: '#/components/schemas/KdfParams' }
         publicKey: { type: string, format: byte }
         encryptedAccountKey: { type: string, format: byte }
