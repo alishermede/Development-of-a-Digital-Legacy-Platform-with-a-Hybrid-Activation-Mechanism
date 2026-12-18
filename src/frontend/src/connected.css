@@ -1,4 +1,4 @@
-:root { font-family: 'Segoe UI', Arial, sans-serif; color: #233c32; background: #f6f7f3; font-synthesis: none; }
+:root { font-family: 'Golos Text Variable', Arial, sans-serif; color: #233c32; background: #f6f7f3; font-synthesis: none; }
 * { box-sizing: border-box; } body { margin: 0; }
 main { max-width: 620px; margin: auto; padding: 32px 24px; }
 header { display: flex; justify-content: space-between; align-items: center; padding-bottom: 28px; border-bottom: 1px solid #dce2d9; }
