@@ -269,7 +269,7 @@ it("refuses an empty task even when blocked recipients are listed", async () => 
           capsules: [],
           blockedRecipients: [{ capsuleId, recipientId }],
         });
-  await expect(client.confirm(ownerId)).rejects.toThrow("RECIPIENTS_BLOCKED");
+  await expect(client.confirm(ownerId)).rejects.toThrow("EMPTY_TASK");
   expect(calls.some((c) => c.method === "POST")).toBe(false);
   wipe(key.secretKey);
 });
