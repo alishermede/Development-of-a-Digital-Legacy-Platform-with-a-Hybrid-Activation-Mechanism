@@ -28,4 +28,4 @@ Components are split into Dialog, Settings, PolicyFields and Wizard; static demo
 
 ## Evidence limits and next integration
 
-The demo cabinet has no backend login, encrypted upload, invitation dispatch, timers or actual release. The separate account page uses real key wrapping but has not passed live backend integration. No Android/iPhone end-to-end pass is claimed. The cancellation phrase is a UI confirmation, not authentication. The backend remains the authority for account state, authorization, n/k, invitation acceptance and delivery guards. See docs/verification/dip33/mini-app.md and docs/verification/december-25-checkpoint.md.
+The demo cabinet has no backend login, encrypted upload, invitation dispatch, timers or actual release. The separate account page uses real key wrapping but has not passed live backend integration. No Android/iPhone end-to-end pass is claimed. The cancellation phrase is a UI confirmation, not authentication. The backend remains the authority for account state, authorization, n/k, invitation acceptance and delivery guards. See docs/verification/dip33/mini-app.md and docs/verification/december-24-checkpoint.md.
