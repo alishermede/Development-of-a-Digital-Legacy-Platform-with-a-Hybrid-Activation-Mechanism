@@ -1,6 +1,6 @@
-# Demonstration checkpoint: 25 December 2026
+# Demonstration checkpoint: 24 December 2026
 
-The 10 December meeting requested a working backend and frontend demonstration, tests across phones, cryptographic checks, Monte Carlo delay analysis, and Telegram/link flows. The next checkpoint is 25 December, as confirmed by Aibyn on 11 December.
+The 10 December meeting requested a working backend and frontend demonstration, tests across phones, cryptographic checks, Monte Carlo delay analysis, and Telegram/link flows. The next checkpoint is 24 December, with rehearsal on 23 December, according to the updated team schedule received on 18 December.
 
 | Demonstration | Work / evidence available | Remaining acceptance evidence |
 |---|---|---|
