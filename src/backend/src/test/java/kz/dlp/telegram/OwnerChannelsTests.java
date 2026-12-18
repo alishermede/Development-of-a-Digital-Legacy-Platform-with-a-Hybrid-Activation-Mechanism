@@ -89,7 +89,7 @@ class OwnerChannelsTests {
         String token = token(link);
 
         start(telegramUser, token);
-        assertThat(onlyBotMessage()).startsWith("Готово: этот Telegram привязан");
+        assertThat(onlyBotMessage()).startsWith("Готово: этот Telegram-аккаунт привязан");
         assertThat(owner.expect(200, "GET", "/api/v1/auth/session", null).path("telegramLinked").asBoolean())
                 .isTrue();
 
@@ -119,7 +119,7 @@ class OwnerChannelsTests {
         telegram.sent.clear();
         OwnerClient other = new OwnerClient(port, TestOwners.create(jdbc, clock.now(), "Дана"));
         start(telegramUser, token(other.expect(201, "POST", "/api/v1/account/telegram-link", null)));
-        assertThat(onlyBotMessage()).startsWith("Этот Telegram уже привязан к другому аккаунту");
+        assertThat(onlyBotMessage()).startsWith("Этот Telegram-аккаунт уже привязан к другому аккаунту");
         assertThat(other.expect(200, "GET", "/api/v1/auth/session", null).path("telegramLinked").asBoolean())
                 .isFalse();
     }

@@ -111,7 +111,7 @@ class ConfirmationReleaseTests {
         armAndEscalate();
         for (Holder holder : trusted) {
             SendMessage asked = lastTo(holder.telegramUserId());
-            assertThat(asked.getText()).startsWith("MURA: Алексей не отвечает на проверки «Я в порядке»");
+            assertThat(asked.getText()).startsWith("MURA: Алексей не отвечает на проверки связи.");
             assertThat(((InlineKeyboardMarkup) asked.getReplyMarkup()).getKeyboard().getFirst().getFirst()
                     .getWebApp().getUrl()).isEqualTo("https://stand.example.kz/mini");
         }
