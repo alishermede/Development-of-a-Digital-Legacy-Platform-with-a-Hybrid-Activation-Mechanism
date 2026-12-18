@@ -1,0 +1,292 @@
+package kz.dlp.activation;
+
+import java.time.Duration;
+import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import kz.dlp.capsules.CapsuleCatalog;
+import kz.dlp.notifications.SmsGateway;
+import kz.dlp.notifications.TelegramMessenger;
+import kz.dlp.shared.clock.BusinessClock;
+import kz.dlp.shared.clock.SecurityClock;
+import kz.dlp.shared.crypto.Confirmation;
+import kz.dlp.shared.crypto.Signatures;
+import kz.dlp.shared.data.OwnerLock;
+import kz.dlp.shared.error.ApiException;
+import kz.dlp.shared.security.RateLimiter;
+import kz.dlp.shared.security.WebOrigins;
+import kz.dlp.shares.ShareVault;
+import kz.dlp.trust.TrustNetwork;
+import org.jspecify.annotations.Nullable;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/**
+ * The trusted persons' side of AWAITING_CONFIRMATION (contract, "Activation" and {@code Confirmation}; FR-ACT-08,
+ * FR-ACT-12, FR-CRY-06, FR-CRY-16, FR-NOT-04). A confirmation counts only if it is signed with the person's current key
+ * in the format {@code dl/v2/confirmation}, its {@code issuedAt} is within 10 minutes of the real clock, and its items
+ * are exactly the pairs of the current task. The k-th distinct confirmation starts the waiting period.
+ */
+@Service
+public class Confirmations {
+
+    /** FR-CRY-16: how far {@code issuedAt} may be from the real clock. */
+    static final Duration ISSUED_AT_TOLERANCE = Duration.ofMinutes(10);
+    static final RateLimiter.Limit SUBMISSIONS = new RateLimiter.Limit("confirmations", 20, Duration.ofHours(1));
+
+    static final String NOT_AWAITING_CONFIRMATION = "NOT_AWAITING_CONFIRMATION";
+    static final String STALE_ACTIVATION = "STALE_ACTIVATION";
+    static final String KEY_LOST = "KEY_LOST";
+    static final String WAITING_PERIOD = "WAITING_PERIOD";
+    static final String SIGNATURE_INVALID = "SIGNATURE_INVALID";
+    static final String ITEMS_MISMATCH = "ITEMS_MISMATCH";
+    static final String ISSUED_AT_OUT_OF_RANGE = "ISSUED_AT_OUT_OF_RANGE";
+
+    /** {@code ConfirmationTask}. */
+    public record Task(UUID ownerId, UUID activationId, UUID trustedPersonId, List<TaskCapsule> capsules,
+            List<Blocked> blocked) {
+    }
+
+    public record TaskCapsule(UUID capsuleId, int keyVersion, byte[] sealedShare, List<TaskRecipient> recipients) {
+    }
+
+    public record TaskRecipient(UUID recipientId, byte[] publicKey) {
+    }
+
+    public record Blocked(UUID capsuleId, UUID recipientId) {
+    }
+
+    /** One item of a submitted {@code Confirmation}, in the order sent. */
+    public record Item(UUID capsuleId, int keyVersion, UUID recipientId, byte[] sealedShare) {
+    }
+
+    private final ActivationStore store;
+    private final ReleaseStore releases;
+    private final Release release;
+    private final ActivationSettingsService settings;
+    private final TrustNetwork trust;
+    private final ShareVault shares;
+    private final CapsuleCatalog capsules;
+    private final TelegramMessenger telegram;
+    private final SmsGateway sms;
+    private final WebOrigins origins;
+    private final OwnerLock ownerLock;
+    private final RateLimiter limiter;
+    private final BusinessClock business;
+    private final SecurityClock security;
+
+    Confirmations(ActivationStore store, ReleaseStore releases, Release release, ActivationSettingsService settings,
+            TrustNetwork trust, ShareVault shares, CapsuleCatalog capsules, TelegramMessenger telegram,
+            SmsGateway sms, WebOrigins origins, OwnerLock ownerLock, RateLimiter limiter, BusinessClock business,
+            SecurityClock security) {
+        this.store = store;
+        this.releases = releases;
+        this.release = release;
+        this.settings = settings;
+        this.trust = trust;
+        this.shares = shares;
+        this.capsules = capsules;
+        this.telegram = telegram;
+        this.sms = sms;
+        this.origins = origins;
+        this.ownerLock = ownerLock;
+        this.limiter = limiter;
+        this.business = business;
+        this.security = security;
+    }
+
+    /** The process reached AWAITING_CONFIRMATION: every trusted person who accepted is asked (FR-NOT-04). */
+    void ask(UUID ownerId) {
+        Instant now = business.now();
+        String ownerName = store.owner(ownerId).name();
+        for (TrustNetwork.Contact contact : trust.contacts(ownerId)) {
+            if (contact.trustedPerson()) {
+                ReleaseTexts texts = ReleaseTexts.of(String.valueOf(contact.language()));
+                tell(ownerId, contact, texts.askTrusted.formatted(ownerName == null ? "" : ownerName), texts, now);
+            }
+        }
+    }
+
+    /** A cancellation: the confirmations of the episode are deleted and the trusted persons told (FR-ACT-10). */
+    void cancelled(UUID ownerId, UUID activationId) {
+        releases.deleteConfirmations(ownerId, activationId);
+        releases.saveRekeyBaseline(ownerId);
+        Instant now = business.now();
+        String ownerName = store.owner(ownerId).name();
+        for (TrustNetwork.Contact contact : trust.contacts(ownerId)) {
+            if (contact.trustedPerson()) {
+                ReleaseTexts texts = ReleaseTexts.of(String.valueOf(contact.language()));
+                tell(ownerId, contact, texts.cancelled.formatted(ownerName == null ? "" : ownerName), texts, now);
+            }
+        }
+    }
+
+    /** {@code GET /mini/confirmations/{ownerId}}. */
+    @Transactional(readOnly = true)
+    public Task task(UUID ownerId, long telegramUserId) {
+        TrustNetwork.Contact me = trustedContact(ownerId, telegramUserId);
+        ActivationStore.Process process = store.find(ownerId);
+        requireAwaiting(process, me);
+        return task(process, me);
+    }
+
+    /** {@code POST /mini/confirmations/{ownerId}}. */
+    @Transactional
+    public void submit(UUID ownerId, long telegramUserId, String activationId, String issuedAt, List<Item> items,
+            byte[] signature) {
+        limiter.acquire(SUBMISSIONS, Long.toString(telegramUserId));
+        ownerLock.lock(ownerId);
+        TrustNetwork.Contact me = trustedContact(ownerId, telegramUserId);
+        ActivationStore.Process process = store.find(ownerId);
+        requireAwaiting(process, me);
+        if (!process.activationId().toString().equals(activationId)) {
+            throw ApiException.conflict(STALE_ACTIVATION, null);
+        }
+        requireExactItems(task(process, me), items);
+        requireRecent(issuedAt);
+        Confirmation signed = new Confirmation(ownerId.toString(), me.personId().toString(), activationId, issuedAt,
+                items.stream().map(item -> new Confirmation.Item(item.capsuleId().toString(), item.keyVersion(),
+                        item.recipientId().toString(), item.sealedShare())).toList());
+        if (me.currentKey() == null || !Signatures.verifyConfirmation(me.currentKey(), signed, signature)) {
+            throw new ApiException(HttpStatus.UNPROCESSABLE_CONTENT, SIGNATURE_INVALID, null);
+        }
+        Instant now = business.now();
+        releases.confirm(ownerId, process.activationId(), me.personId(), issuedAt, signature,
+                items.stream().map(item -> new ReleaseStore.Item(item.capsuleId(), item.keyVersion(),
+                        item.recipientId(), item.sealedShare())).toList(),
+                now);
+        store.auditAbout(ownerId, now, "CONFIRMED", null, null, me.personId(), null);
+        if (releases.count(ownerId, process.activationId()) >= settings.settings(ownerId).k()) {
+            release.startWaiting(process);
+        }
+    }
+
+    /** {@code DELETE /mini/confirmations/{ownerId}?activationId=}: only before the waiting period (FR-ACT-12). */
+    @Transactional
+    public void withdraw(UUID ownerId, long telegramUserId, UUID activationId) {
+        ownerLock.lock(ownerId);
+        TrustNetwork.Contact me = trustedContact(ownerId, telegramUserId);
+        ActivationStore.Process process = store.find(ownerId);
+        if (!process.activationId().equals(activationId)) {
+            throw ApiException.conflict(STALE_ACTIVATION, null);
+        }
+        if ("WAITING_PERIOD".equals(process.state())) {
+            throw ApiException.conflict(WAITING_PERIOD, null);
+        }
+        if (releases.withdraw(ownerId, activationId, me.personId())) {
+            store.auditAbout(ownerId, business.now(), "WITHDRAWN", null, null, me.personId(), null);
+        }
+    }
+
+    /** The number of distinct confirmations of the current episode, for the dashboard. */
+    int count(ActivationStore.Process process) {
+        return releases.count(process.ownerId(), process.activationId());
+    }
+
+    private Task task(ActivationStore.Process process, TrustNetwork.Contact me) {
+        UUID ownerId = process.ownerId();
+        Map<UUID, ShareVault.Held> held = shares.heldBy(me.personId());
+        Map<UUID, TrustNetwork.Contact> recipients = new HashMap<>();
+        for (TrustNetwork.Contact contact : trust.contacts(ownerId)) {
+            if (contact.recipient()) {
+                recipients.put(contact.personId(), contact);
+            }
+        }
+        List<TaskCapsule> tasks = new ArrayList<>();
+        List<Blocked> blocked = new ArrayList<>();
+        List<CapsuleCatalog.Committed> committed = new ArrayList<>(capsules.committedOf(ownerId));
+        committed.sort(Comparator.comparing(CapsuleCatalog.Committed::id));
+        for (CapsuleCatalog.Committed capsule : committed) {
+            ShareVault.Held share = held.get(capsule.id());
+            if (share == null || share.keyVersion() != capsule.keyVersion()) {
+                continue;
+            }
+            List<TaskRecipient> listed = new ArrayList<>();
+            for (UUID recipientId : capsule.recipientIds().stream().sorted().toList()) {
+                TrustNetwork.Contact recipient = recipients.get(recipientId);
+                if (recipient != null && "VERIFIED".equals(recipient.keyStatus()) && recipient.currentKey() != null) {
+                    listed.add(new TaskRecipient(recipientId, recipient.currentKey()));
+                } else {
+                    blocked.add(new Blocked(capsule.id(), recipientId));
+                }
+            }
+            if (!listed.isEmpty()) {
+                tasks.add(new TaskCapsule(capsule.id(), capsule.keyVersion(), share.sealedShare(), listed));
+            }
+        }
+        if (tasks.isEmpty()) {
+            // Nothing this person could re-seal: no share of a current version for a recipient with a VERIFIED key.
+            throw ApiException.notFound();
+        }
+        return new Task(ownerId, process.activationId(), me.personId(), tasks, blocked);
+    }
+
+    private TrustNetwork.Contact trustedContact(UUID ownerId, long telegramUserId) {
+        return trust.contacts(ownerId).stream()
+                .filter(contact -> contact.telegramUserId() == telegramUserId && contact.trustedPerson())
+                .findFirst().orElseThrow(ApiException::notFound);
+    }
+
+    private static void requireAwaiting(ActivationStore.Process process, TrustNetwork.Contact me) {
+        if (!"AWAITING_CONFIRMATION".equals(process.state())) {
+            throw ApiException.conflict(NOT_AWAITING_CONFIRMATION, null);
+        }
+        if ("LOST".equals(me.keyStatus())) {
+            throw ApiException.conflict(KEY_LOST, null);
+        }
+    }
+
+    // Exactly the pairs of the task, once each, with the current key version of each capsule.
+    private static void requireExactItems(Task task, List<Item> items) {
+        Map<String, Integer> expected = new HashMap<>();
+        for (TaskCapsule capsule : task.capsules()) {
+            for (TaskRecipient recipient : capsule.recipients()) {
+                expected.put(capsule.capsuleId() + "/" + recipient.recipientId(), capsule.keyVersion());
+            }
+        }
+        Set<String> seen = new HashSet<>();
+        for (Item item : items) {
+            String pair = item.capsuleId() + "/" + item.recipientId();
+            Integer version = expected.get(pair);
+            if (version == null || version != item.keyVersion() || !seen.add(pair)) {
+                throw new ApiException(HttpStatus.UNPROCESSABLE_CONTENT, ITEMS_MISMATCH, null);
+            }
+        }
+        if (seen.size() != expected.size()) {
+            throw new ApiException(HttpStatus.UNPROCESSABLE_CONTENT, ITEMS_MISMATCH, null);
+        }
+    }
+
+    private void requireRecent(String issuedAt) {
+        Instant issued;
+        try {
+            issued = OffsetDateTime.parse(issuedAt).toInstant();
+        } catch (DateTimeParseException e) {
+            throw new ApiException(HttpStatus.UNPROCESSABLE_CONTENT, ISSUED_AT_OUT_OF_RANGE, null);
+        }
+        if (Duration.between(issued, security.now()).abs().compareTo(ISSUED_AT_TOLERANCE) > 0) {
+            throw new ApiException(HttpStatus.UNPROCESSABLE_CONTENT, ISSUED_AT_OUT_OF_RANGE, null);
+        }
+    }
+
+    // Telegram first; an SMS with the bot link when Telegram does not take the message (FR-NOT-04).
+    private void tell(UUID ownerId, TrustNetwork.Contact contact, String text, ReleaseTexts texts, Instant now) {
+        boolean accepted = telegram.sendWithAppButton(contact.telegramUserId(), text, texts.openButton,
+                origins.primary() + "/mini");
+        store.auditAbout(ownerId, now, "NOTICE_SENT", "TELEGRAM", Release.result(accepted), contact.personId(), null);
+        @Nullable String phone = contact.phone();
+        if (!accepted && phone != null) {
+            boolean sent = sms.send(phone, text + texts.smsBot.formatted(release.botLink()));
+            store.auditAbout(ownerId, now, "NOTICE_SENT", "SMS", Release.result(sent), contact.personId(), null);
+        }
+    }
+}

@@ -1,4 +1,4 @@
-# DIP-43: verification of the activation engine, part 1
+# DIP-43: verification of the activation engine
 
 Checked on 17.12.2026. Environment:
 - Windows 10, JDK 25 building for Java 21, Spring Boot 4.2.0, Quartz from the Spring Boot BOM;
@@ -12,7 +12,10 @@ Part 1 covers the owner's side of the process, by contract v0.8.0 ("The owner's 
 - the history (`GET /activation/history`) and the check-in page of the SMS link (`/checkins/{token}`);
 - `409 ACTIVATION_IN_PROGRESS` for changes of capsules, persons, settings and channels during the process.
 
-Confirmations of trusted persons, the waiting period, the release and the recipients' capsules are part 2.
+Part 2 (17.12.2026) covers the trusted persons' and recipients' side:
+- the request to trusted persons, their signed confirmations and withdrawals (`Confirmations`);
+- the waiting period with its notices, the release and the recipients' capsules (`Release`);
+- migration `V8__confirmations_release.sql`.
 
 ## How it works
 
@@ -21,6 +24,11 @@ Confirmations of trusted persons, the waiting period, the release and the recipi
 3. The Telegram check-in has an "I'm OK" button that counts only for the owner's linked account. The SMS check-in has the link `<web origin>/checkin#<token>`; the page shows the check-in and answers only with its button. Each step has a new token.
 4. A step counts as sent only when a chosen channel confirmed transport. Otherwise the process keeps its state, shows `deliveryFault`, and tries the same step again at the next check-in time; the answer window starts at the confirmed send (FR-NOT-13).
 5. ACTIVE needs at least k trusted persons with VERIFIED keys. When that stops, the process returns to NOT_ARMED and the owner gets an email and a Telegram message.
+
+6. When the final check-in goes unanswered, every trusted person gets a Telegram message with a button to the Mini App, or an SMS with the bot link when Telegram does not take it. A confirmation counts only when it is signed with the person's current key (`dl/v2/confirmation`), its `issuedAt` is within 10 minutes of the real clock, and its items are exactly the pairs of the task; a second one of the same person replaces the first.
+7. The k-th distinct confirmation starts the waiting period. The owner is told at its start and every 24 hours by email, Telegram and SMS; when no channel confirms a notice, the countdown pauses, and the next confirmed notice starts the full waiting period again (FR-NOT-14).
+8. At its end the process is RELEASED. Each capsule becomes AVAILABLE after its release delay, and its recipients get a Telegram message. A recipient sees the capsule, gets the shares the trusted persons sealed to their key, and downloads the ciphertext.
+9. A cancellation deletes the confirmations, tells the trusted persons, and blocks a new activation until every capsule has a new key version.
 
 ## Rules and their tests
 
@@ -42,6 +50,13 @@ The tests are in [`OwnerChannelsTests`](../../../src/backend/src/test/java/kz/dl
 | During CHECK_IN_PENDING changes get `ACTIVATION_IN_PROGRESS`; a larger k than the verified trusted persons returns ACTIVE to NOT_ARMED, and the owner gets an email and a Telegram message | Contract, section 7.5 | `changesWaitUntilTheOwnerAnswersAndTooFewTrustedPersonsStopTheProcess` |
 | Two processors at once send every check-in once (ADR 0005, check 3) | ADR 0006 | `twoProcessorsAtOnceSendEveryCheckInOnce` |
 | The periodic Quartz job processes a due event by itself | ADR 0006 | `theJobProcessesAnEventWhoseTimeHasCome` |
+| Every trusted person is asked with a Mini App button; the task lists the capsules with the person's share and the recipients' VERIFIED keys; k − 1 confirmations or a repeated one do not start the waiting period; a withdrawal counts down; the k-th starts it, and the owner gets the start notice by email and Telegram; no withdrawal during the waiting period | FR-ACT-08, FR-ACT-09, FR-ACT-12, FR-NOT-04, FR-TRU-05 | `trustedPersonsAreAskedAndTheKthConfirmationStartsTheWaitingPeriod` (in `ConfirmationReleaseTests`) |
+| A confirmation counts only signed with the person's key (`SIGNATURE_INVALID`), with `issuedAt` within 10 minutes (`ISSUED_AT_OUT_OF_RANGE`), with exactly the task's pairs (`ITEMS_MISMATCH`), for the current episode (`STALE_ACTIVATION`), and only in AWAITING_CONFIRMATION; a recipient has no task | FR-CRY-16, FR-ACT-08 | `aConfirmationCountsOnlySignedRecentAndExact` |
+| The release lists a capsule under its delay as SCHEDULED without a title and refuses its keys (`NOT_AVAILABLE`); after the delay the recipient is told, sees it AVAILABLE, gets the share sealed to them and the ciphertext; a trusted person who is no recipient gets 404 | FR-ACT-11, FR-ACT-15, FR-NOT-06, FR-TRU-08, FR-TRU-09 | `theReleaseGivesTheRecipientTheSharesAndTheContentAfterTheDelay` |
+| Without a confirmed owner notice the waiting period pauses: thirty days never release; the next confirmed notice starts the full period again | FR-NOT-14 | `withoutAConfirmedNoticeTheWaitingPeriodPausesAndStartsAgain` |
+| A capsule is released only to the recipients who have k shares of their own: a recipient whose key was lost between two confirmations has one share, does not see the capsule and gets 404 for its keys (review of #63) | FR-ACT-11, contract v0.8.0 | `aRecipientWithoutKSharesOfTheirOwnGetsNothing` |
+| A recipient whose notice no channel accepted is tried again every hour, for at most 7 days, and is told once | FR-NOT-06, section 13.1 | `aRecipientsNoticeIsTriedAgainUntilAChannelTakesIt` |
+| A cancellation deletes the re-sealed shares and tells the trusted persons; with the old capsule keys the process cannot reach AWAITING_CONFIRMATION again; new key versions clear `rekeyRequired` | FR-ACT-10, FR-CRY-18 | `aCancellationDeletesTheConfirmationsTellsTrustedPersonsAndNeedsNewKeys` |
 
 ### Do the tests catch mistakes?
 
@@ -50,6 +65,10 @@ The tests are in [`OwnerChannelsTests`](../../../src/backend/src/test/java/kz/dl
 | A step that no channel sent counts as sent | `aCheckInWithoutConfirmedTransportIsNotMissed` |
 | Any Telegram account may press the check-in button | `theOwnersButtonOrTheDashboardAnswersAndSchedulesTheNextCheckIn` |
 | An upload checks the phase only after reading its body | `anUploadDuringACheckInIsRefusedBeforeItsBodyIsRead` |
+| A confirmation with an old `issuedAt` counts | `aConfirmationCountsOnlySignedRecentAndExact` |
+| A waiting-period notice that no channel confirmed lets the countdown run | `withoutAConfirmedNoticeTheWaitingPeriodPausesAndStartsAgain` |
+| One share is enough for a release to a recipient | `aRecipientWithoutKSharesOfTheirOwnGetsNothing` |
+| A recipient's notice that no channel accepted is not tried again | `aRecipientsNoticeIsTriedAgainUntilAChannelTakesIt` |
 
 ## Decisions made in the code
 
@@ -58,10 +77,15 @@ The tests are in [`OwnerChannelsTests`](../../../src/backend/src/test/java/kz/dl
 - **One token per step** serves the SMS link and the Telegram button. A step that could not be sent keeps the previous token.
 - **The owner is notified by email and Telegram** when the process stops; the email's result is not known before the commit, so the history shows the attempt without a result.
 - **Messages are sent inside the transaction of their step.** The bot and the SMS emulator give up after 5 seconds.
+- **`issuedAt` is a string in the contract.** With `format: date-time` the generated server parsed it and lost the exact string that the signature covers, so no confirmation could ever verify (found while writing part 2; contract v0.8.0).
+- **The waiting-period notice is sent by email now, not after the commit,** so its transport is known before the countdown decides.
+- **Blocked recipients** (no VERIFIED key at the confirmation) get nothing from this activation, as the contract says.
+- **A trusted person with nothing to re-seal** (no share of a current version for a recipient with a VERIFIED key) gets 404 for the task.
 
 ## Known limits
 
-- **Part 2 is missing:** trusted persons are not asked yet when the process reaches AWAITING_CONFIRMATION, and there is no waiting period, release or recipients' capsules. The state stays AWAITING_CONFIRMATION until a cancellation.
+- **FR-INV-08 expiry** (deleting the name and phone 14 days after an unanswered invitation) and the **180-day key check reminder** (FR-CRY-10) are not scheduled yet.
+- **FR-CRY-15** (asking more trusted persons after an invalid share) is not there; the Mini App reports invalid shares.
 - **Notification attempts** are lines of the history with the channel and the result; the full log of FR-NOT-12 (attempt numbers, provider IDs) is not there.
 - **The check-in page** is the frontend's part.
 - **Kazakh texts** need a native speaker's reading.

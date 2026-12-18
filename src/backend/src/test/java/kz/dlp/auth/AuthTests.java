@@ -92,6 +92,12 @@ class AuthTests {
             }
         }
 
+        @Override
+        public boolean sendNow(EmailMessage message) {
+            sent.add(message);
+            return true;
+        }
+
         List<EmailMessage> to(String email) {
             return sent.stream().filter(message -> message.to().equals(email)).toList();
         }

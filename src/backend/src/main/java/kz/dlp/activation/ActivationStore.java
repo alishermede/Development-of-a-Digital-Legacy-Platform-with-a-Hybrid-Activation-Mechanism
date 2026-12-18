@@ -22,44 +22,58 @@ class ActivationStore {
     /** One owner's process; business times. An owner without a row is NOT_ARMED. */
     record Process(UUID ownerId, String state, @Nullable String stage, UUID activationId,
             @Nullable Instant lastAnswerAt, byte @Nullable [] tokenHash, boolean deliveryFault, boolean rekeyRequired,
-            @Nullable String dueEvent, @Nullable Instant dueAt) {
+            @Nullable String dueEvent, @Nullable Instant dueAt, @Nullable Instant waitingEndsAt,
+            boolean waitingPaused) {
 
         static Process notArmed(UUID ownerId) {
-            return new Process(ownerId, "NOT_ARMED", null, UUID.randomUUID(), null, null, false, false, null, null);
+            return new Process(ownerId, "NOT_ARMED", null, UUID.randomUUID(), null, null, false, false, null, null,
+                    null, false);
+        }
+
+        Process waiting(@Nullable Instant endsAt, boolean paused) {
+            return new Process(ownerId, state, stage, activationId, lastAnswerAt, tokenHash, deliveryFault,
+                    rekeyRequired, dueEvent, dueAt, endsAt, paused);
+        }
+
+        Process withRekey(boolean required) {
+            return new Process(ownerId, state, stage, activationId, lastAnswerAt, tokenHash, deliveryFault, required,
+                    dueEvent, dueAt, waitingEndsAt, waitingPaused);
         }
 
         Process withState(String newState, @Nullable String newStage) {
             return new Process(ownerId, newState, newStage, activationId, lastAnswerAt, tokenHash, deliveryFault,
-                    rekeyRequired, dueEvent, dueAt);
+                    rekeyRequired, dueEvent, dueAt, waitingEndsAt, waitingPaused);
         }
 
         Process withDue(@Nullable String event, @Nullable Instant at) {
             return new Process(ownerId, state, stage, activationId, lastAnswerAt, tokenHash, deliveryFault,
-                    rekeyRequired, event, at);
+                    rekeyRequired, event, at, waitingEndsAt, waitingPaused);
         }
 
         Process withToken(byte @Nullable [] hash) {
             return new Process(ownerId, state, stage, activationId, lastAnswerAt, hash, deliveryFault, rekeyRequired,
-                    dueEvent, dueAt);
+                    dueEvent, dueAt, waitingEndsAt, waitingPaused);
         }
 
         Process withFault(boolean fault) {
             return new Process(ownerId, state, stage, activationId, lastAnswerAt, tokenHash, fault, rekeyRequired,
-                    dueEvent, dueAt);
+                    dueEvent, dueAt, waitingEndsAt, waitingPaused);
         }
 
         Process answered(Instant at) {
             return new Process(ownerId, "ACTIVE", null, activationId, at, null, false, rekeyRequired, dueEvent,
-                    dueAt);
+                    dueAt, null, false);
         }
 
         Process cancelled(Instant at) {
-            return new Process(ownerId, "ACTIVE", null, UUID.randomUUID(), at, null, false, true, dueEvent, dueAt);
+            return new Process(ownerId, "ACTIVE", null, UUID.randomUUID(), at, null, false, true, dueEvent, dueAt,
+                    null, false);
         }
     }
 
     /** An event whose business time has come. */
-    record Due(UUID ownerId, String event, Instant dueAt) {
+    /** An event whose business time has come; {@code capsuleId} only for CAPSULE_AVAILABLE. */
+    record Due(UUID ownerId, String event, Instant dueAt, @Nullable UUID capsuleId) {
     }
 
     /** One line of the history. */
@@ -73,7 +87,7 @@ class ActivationStore {
 
     private static final String COLUMNS = """
             owner_id, state, stage, activation_id, last_answer_at, check_in_token_hash, delivery_fault,
-            rekey_required, due_event, due_at""";
+            rekey_required, due_event, due_at, waiting_ends_at, waiting_paused""";
 
     private final JdbcClient jdbc;
 
@@ -92,28 +106,36 @@ class ActivationStore {
     }
 
     void save(Process process, Instant realNow) {
-        jdbc.sql("insert into activation_process (" + COLUMNS + ", updated_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+        jdbc.sql("insert into activation_process (" + COLUMNS + ", updated_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
                         + """
                         on conflict (owner_id) do update set state = excluded.state, stage = excluded.stage,
                             activation_id = excluded.activation_id, last_answer_at = excluded.last_answer_at,
                             check_in_token_hash = excluded.check_in_token_hash,
                             delivery_fault = excluded.delivery_fault, rekey_required = excluded.rekey_required,
                             due_event = excluded.due_event, due_at = excluded.due_at,
+                            waiting_ends_at = excluded.waiting_ends_at, waiting_paused = excluded.waiting_paused,
                             updated_at = excluded.updated_at""")
                 .params(process.ownerId(), process.state(), process.stage(), process.activationId(),
                         utc(process.lastAnswerAt()), process.tokenHash(), process.deliveryFault(),
-                        process.rekeyRequired(), process.dueEvent(), utc(process.dueAt()), utc(realNow))
+                        process.rekeyRequired(), process.dueEvent(), utc(process.dueAt()),
+                        utc(process.waitingEndsAt()), process.waitingPaused(), utc(realNow))
                 .update();
     }
 
     /** The first due event in the order of the contract: due time, then owner ID, then event type. */
     Optional<Due> nextDue(Instant businessNow) {
         return jdbc.sql("""
-                select owner_id, due_event, due_at from activation_process
-                 where due_at <= ? order by due_at, owner_id, due_event limit 1""")
-                .param(utc(businessNow))
-                .query((rs, row) -> new Due(rs.getObject("owner_id", UUID.class), rs.getString("due_event"),
-                        rs.getObject("due_at", OffsetDateTime.class).toInstant()))
+                select owner_id, event, due_at, capsule_id from (
+                    select owner_id, due_event as event, due_at, cast(null as uuid) as capsule_id
+                      from activation_process where due_at <= ?
+                    union all
+                    select owner_id, 'CAPSULE_AVAILABLE', coalesce(next_notice_at, available_at), capsule_id
+                      from released_capsule where not notified and coalesce(next_notice_at, available_at) <= ?) due
+                 order by due_at, owner_id, event, capsule_id limit 1""")
+                .params(utc(businessNow), utc(businessNow))
+                .query((rs, row) -> new Due(rs.getObject("owner_id", UUID.class), rs.getString("event"),
+                        rs.getObject("due_at", OffsetDateTime.class).toInstant(),
+                        rs.getObject("capsule_id", UUID.class)))
                 .optional();
     }
 
@@ -131,6 +153,15 @@ class ActivationStore {
                 insert into audit_event (owner_id, at, type, from_state, to_state, channel, result)
                 values (?, ?, ?, ?, ?, ?, ?)""")
                 .params(ownerId, utc(at), type, from, to, channel, result).update();
+    }
+
+    /** A history line about a channel, a person or a capsule, without a transition. */
+    void auditAbout(UUID ownerId, Instant at, String type, @Nullable String channel, @Nullable String result,
+            @Nullable UUID personId, @Nullable UUID capsuleId) {
+        jdbc.sql("""
+                insert into audit_event (owner_id, at, type, channel, result, person_id, capsule_id)
+                values (?, ?, ?, ?, ?, ?, ?)""")
+                .params(ownerId, utc(at), type, channel, result, personId, capsuleId).update();
     }
 
     List<Audit> history(UUID ownerId, @Nullable Instant before, int limit) {
@@ -156,7 +187,8 @@ class ActivationStore {
         return new Process(rs.getObject("owner_id", UUID.class), rs.getString("state"), rs.getString("stage"),
                 rs.getObject("activation_id", UUID.class), instant(rs, "last_answer_at"),
                 rs.getBytes("check_in_token_hash"), rs.getBoolean("delivery_fault"), rs.getBoolean("rekey_required"),
-                rs.getString("due_event"), instant(rs, "due_at"));
+                rs.getString("due_event"), instant(rs, "due_at"), instant(rs, "waiting_ends_at"),
+                rs.getBoolean("waiting_paused"));
     }
 
     private static @Nullable Instant instant(ResultSet rs, String column) throws SQLException {

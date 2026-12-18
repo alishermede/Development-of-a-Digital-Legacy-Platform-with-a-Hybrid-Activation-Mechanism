@@ -96,6 +96,14 @@ class SecurityConfiguration {
                         // The person's key and roles in the Mini App (DIP-42).
                         .requestMatchers(HttpMethod.GET, "/api/v1/mini/key-check", "/api/v1/mini/capsules")
                         .hasRole(TelegramAuthentication.ROLE)
+                        // Confirmations and the recipients' capsules (DIP-43).
+                        .requestMatchers(HttpMethod.GET, "/api/v1/mini/confirmations/*", "/api/v1/mini/capsules/*",
+                                "/api/v1/mini/capsules/*/content")
+                        .hasRole(TelegramAuthentication.ROLE)
+                        .requestMatchers(HttpMethod.POST, "/api/v1/mini/confirmations/*")
+                        .hasRole(TelegramAuthentication.ROLE)
+                        .requestMatchers(HttpMethod.DELETE, "/api/v1/mini/confirmations/*")
+                        .hasRole(TelegramAuthentication.ROLE)
                         .requestMatchers(HttpMethod.POST, "/api/v1/mini/key-check", "/api/v1/mini/key/lost",
                                 "/api/v1/mini/owners/*/decline-role")
                         .hasRole(TelegramAuthentication.ROLE)

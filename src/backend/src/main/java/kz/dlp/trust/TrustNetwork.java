@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import org.jspecify.annotations.Nullable;
 import java.util.stream.Collectors;
 import org.springframework.stereotype.Component;
 
@@ -63,6 +64,30 @@ public class TrustNetwork {
                 .map(person -> new PersonStatus(person.id(), person.trustedPerson(), person.recipient(),
                         "ACCEPTED".equals(person.invitation()), person.keyStatus()))
                 .toList();
+    }
+
+    /**
+     * A person who accepted, with their Telegram account and key, for the messages and the confirmations of the
+     * activation. {@code phone} is the number the owner typed, for an SMS when Telegram does not take a message.
+     */
+    public record Contact(UUID ownerId, UUID personId, boolean trustedPerson, boolean recipient, long telegramUserId,
+            @Nullable String phone, @Nullable String language, String keyStatus, byte @Nullable [] currentKey) {
+    }
+
+    /** The owner's persons who accepted. */
+    public List<Contact> contacts(UUID ownerId) {
+        return persons.acceptedContacts(ownerId).stream().map(TrustNetwork::contact).toList();
+    }
+
+    /** Every owner's person bound to this Telegram user who accepted: one per owner. */
+    public List<Contact> contactsOf(long telegramUserId) {
+        return persons.acceptedContactsOf(telegramUserId).stream().map(TrustNetwork::contact).toList();
+    }
+
+    private static Contact contact(PersonRepository.AcceptedContact row) {
+        PersonRepository.PersonRow person = row.person();
+        return new Contact(person.ownerId(), person.id(), person.trustedPerson(), person.recipient(),
+                row.telegramUserId(), person.phone(), row.language(), person.keyStatus(), person.currentKey());
     }
 
     /** Whether every ID is a person of the owner with the role RECIPIENT. */
