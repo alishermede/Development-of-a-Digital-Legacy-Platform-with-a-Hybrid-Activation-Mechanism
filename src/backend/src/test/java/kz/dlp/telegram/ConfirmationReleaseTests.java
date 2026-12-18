@@ -85,6 +85,7 @@ class ConfirmationReleaseTests {
     byte[] authKey;
     List<Holder> trusted;
     Holder recipient;
+    Holder secondRecipient;
     UUID capsule;
 
     /** A person with a Telegram account and a real key. */
@@ -233,6 +234,52 @@ class ConfirmationReleaseTests {
                 .isEqualTo(clock.now().plus(Duration.ofDays(7)));
     }
 
+    @Test
+    void aRecipientWithoutKSharesOfTheirOwnGetsNothing() {
+        ready(2, 0, true);
+        armAndEscalate();
+        Holder first = trusted.get(0);
+        confirm(first, mini(first, "GET", "/api/v1/mini/confirmations/" + id(), null, 200, null),
+                clock.now().toString(), 202, null);
+        jdbc.sql("update contact set key_lost = true where id = (select contact_id from person where id = ?)")
+                .param(secondRecipient.personId()).update();
+        Holder second = trusted.get(1);
+        JsonNode task = mini(second, "GET", "/api/v1/mini/confirmations/" + id(), null, 200, null);
+        assertThat(task.path("blockedRecipients").get(0).path("recipientId").asString())
+                .isEqualTo(secondRecipient.personId().toString());
+        confirm(second, task, clock.now().toString(), 202, null);
+        moveTo(instant(owner.expect(200, "GET", "/api/v1/activation", null), "waitingPeriodEndsAt"));
+        assertThat(owner.expect(200, "GET", "/api/v1/activation", null).path("state").asString()).isEqualTo("RELEASED");
+
+        JsonNode keys = mini(recipient, "GET", "/api/v1/mini/capsules/" + capsule, null, 200, null);
+        assertThat(keys.path("sealedShares")).hasSize(2);
+        assertThat(mini(secondRecipient, "GET", "/api/v1/mini/capsules", null, 200, null))
+                .as("one share is not enough to rebuild the key (review of #63)").isEmpty();
+        mini(secondRecipient, "GET", "/api/v1/mini/capsules/" + capsule, null, 404, "NOT_FOUND");
+    }
+
+    @Test
+    void aRecipientsNoticeIsTriedAgainUntilAChannelTakesIt() {
+        ready(1, 0);
+        armAndEscalate();
+        Holder holder = trusted.get(0);
+        confirm(holder, mini(holder, "GET", "/api/v1/mini/confirmations/" + id(), null, 200, null),
+                clock.now().toString(), 202, null);
+        Instant end = instant(owner.expect(200, "GET", "/api/v1/activation", null), "waitingPeriodEndsAt");
+        telegram.accepting = false;
+        moveTo(end);
+        assertThat(owner.expect(200, "GET", "/api/v1/activation", null).path("state").asString())
+                .as("the owner's email confirms the notices").isEqualTo("RELEASED");
+        telegram.accepting = true;
+        telegram.sent.clear();
+        moveTo(end.plus(Duration.ofHours(1)));
+        assertThat(lastTo(recipient.telegramUserId()).getText()).startsWith("MURA: вам доступна капсула.");
+        telegram.sent.clear();
+        moveTo(end.plus(Duration.ofHours(3)));
+        assertThat(telegram.sent.stream().filter(message -> message.getChatId()
+                .equals(Long.toString(recipient.telegramUserId())))).as("told once").isEmpty();
+    }
+
     // Cancellation (FR-ACT-10, FR-CRY-18)
 
     @Test
@@ -269,6 +316,11 @@ class ConfirmationReleaseTests {
 
     /** k trusted persons and a recipient with real VERIFIED keys, one capsule with this release delay. */
     private void ready(int trustedPersons, int releaseDelayDays) {
+        ready(trustedPersons, releaseDelayDays, false);
+    }
+
+    /** As above; with {@code twoRecipients} the capsule has a second recipient. */
+    private void ready(int trustedPersons, int releaseDelayDays, boolean twoRecipients) {
         jdbc.sql("insert into owner_telegram (owner_id, telegram_user_id, linked_at) values (?, ?, now())")
                 .params(id(), ThreadLocalRandom.current().nextLong(1, Long.MAX_VALUE)).update();
         trusted = new ArrayList<>();
@@ -276,6 +328,7 @@ class ConfirmationReleaseTests {
             trusted.add(person("TRUSTED_PERSON"));
         }
         recipient = person("RECIPIENT");
+        secondRecipient = twoRecipients ? person("RECIPIENT") : null;
         owner.expect(200, "PUT", "/api/v1/activation/settings", "{\"checkInIntervalDays\":1,\"checkInTime\":\"10:00\","
                 + "\"timeZone\":\"Asia/Almaty\",\"channels\":[\"TELEGRAM\"],\"k\":" + trustedPersons
                 + ",\"waitingPeriodDays\":7}");
@@ -283,7 +336,7 @@ class ConfirmationReleaseTests {
         owner.expect(201, "POST", "/api/v1/capsules", "{\"id\":\"" + capsule + "\",\"encryptedTitle\":\""
                 + b64(TestOwners.bytes(45)) + "\",\"ownerWrappedKey\":\"" + b64(TestOwners.bytes(61))
                 + "\",\"releaseDelayDays\":" + releaseDelayDays + ",\"recipientIds\":[\"" + recipient.personId()
-                + "\"]}");
+                + (secondRecipient == null ? "" : "\",\"" + secondRecipient.personId()) + "\"]}");
         commit(1);
     }
 

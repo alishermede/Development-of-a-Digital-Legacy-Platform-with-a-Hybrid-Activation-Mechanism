@@ -129,8 +129,8 @@ class ActivationStore {
                     select owner_id, due_event as event, due_at, cast(null as uuid) as capsule_id
                       from activation_process where due_at <= ?
                     union all
-                    select owner_id, 'CAPSULE_AVAILABLE', available_at, capsule_id
-                      from released_capsule where not notified and available_at <= ?) due
+                    select owner_id, 'CAPSULE_AVAILABLE', coalesce(next_notice_at, available_at), capsule_id
+                      from released_capsule where not notified and coalesce(next_notice_at, available_at) <= ?) due
                  order by due_at, owner_id, event, capsule_id limit 1""")
                 .params(utc(businessNow), utc(businessNow))
                 .query((rs, row) -> new Due(rs.getObject("owner_id", UUID.class), rs.getString("event"),

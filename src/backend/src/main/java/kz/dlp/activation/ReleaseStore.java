@@ -6,6 +6,7 @@ import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import org.jspecify.annotations.Nullable;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
@@ -20,8 +21,9 @@ class ReleaseStore {
     record Item(UUID capsuleId, int keyVersion, UUID recipientId, byte[] sealedShare) {
     }
 
-    /** A released capsule: when it is AVAILABLE and whether its recipients were told. */
-    record Released(UUID capsuleId, UUID ownerId, UUID activationId, Instant availableAt, boolean notified) {
+    /** A released capsule: when it is AVAILABLE, whether its recipients' notices are done, and the next attempt. */
+    record Released(UUID capsuleId, UUID ownerId, UUID activationId, Instant availableAt, boolean notified,
+            @Nullable Instant nextNoticeAt) {
     }
 
     private final JdbcClient jdbc;
@@ -82,21 +84,54 @@ class ReleaseStore {
                 .query((rs, row) -> rs.getBytes(1)).list();
     }
 
-    void release(UUID capsuleId, UUID ownerId, UUID activationId, Instant availableAt) {
+    /** Releases a capsule to the recipients who have at least k of its shares (review of #63). */
+    void release(UUID capsuleId, UUID ownerId, UUID activationId, Instant availableAt, List<UUID> recipients) {
         jdbc.sql("""
                 insert into released_capsule (capsule_id, owner_id, activation_id, available_at) values (?, ?, ?, ?)
                 on conflict (capsule_id) do nothing""")
                 .params(capsuleId, ownerId, activationId, utc(availableAt)).update();
+        for (UUID recipient : recipients) {
+            jdbc.sql("insert into released_recipient (capsule_id, person_id) values (?, ?) on conflict do nothing")
+                    .params(capsuleId, recipient).update();
+        }
+    }
+
+    /** Whether the capsule was released to this recipient. */
+    boolean releasedTo(UUID capsuleId, UUID personId) {
+        return jdbc.sql("select exists (select 1 from released_recipient where capsule_id = ? and person_id = ?)")
+                .params(capsuleId, personId).query(Boolean.class).single();
+    }
+
+    /** The recipients of a released capsule who were not told yet. */
+    List<UUID> notToldYet(UUID capsuleId) {
+        return jdbc.sql("""
+                select person_id from released_recipient where capsule_id = ? and notified_at is null
+                 order by person_id""")
+                .param(capsuleId).query(UUID.class).list();
+    }
+
+    void told(UUID capsuleId, UUID personId, Instant now) {
+        jdbc.sql("update released_recipient set notified_at = ? where capsule_id = ? and person_id = ?")
+                .params(utc(now), capsuleId, personId).update();
+    }
+
+    void nextNotice(UUID capsuleId, Instant at) {
+        jdbc.sql("update released_capsule set next_notice_at = ? where capsule_id = ?").params(utc(at), capsuleId)
+                .update();
     }
 
     Optional<Released> released(UUID capsuleId) {
         return jdbc.sql("""
-                select capsule_id, owner_id, activation_id, available_at, notified from released_capsule
-                 where capsule_id = ?""")
+                select capsule_id, owner_id, activation_id, available_at, notified, next_notice_at
+                  from released_capsule where capsule_id = ?""")
                 .param(capsuleId)
-                .query((rs, row) -> new Released(rs.getObject("capsule_id", UUID.class),
-                        rs.getObject("owner_id", UUID.class), rs.getObject("activation_id", UUID.class),
-                        rs.getObject("available_at", OffsetDateTime.class).toInstant(), rs.getBoolean("notified")))
+                .query((rs, row) -> {
+                    OffsetDateTime next = rs.getObject("next_notice_at", OffsetDateTime.class);
+                    return new Released(rs.getObject("capsule_id", UUID.class), rs.getObject("owner_id", UUID.class),
+                            rs.getObject("activation_id", UUID.class),
+                            rs.getObject("available_at", OffsetDateTime.class).toInstant(), rs.getBoolean("notified"),
+                            next == null ? null : next.toInstant());
+                })
                 .optional();
     }
 

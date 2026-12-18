@@ -44,6 +44,11 @@ public class Release {
     static final Duration NOTICE_INTERVAL = Duration.ofHours(24);
     /** A notice that no channel confirmed is tried again this soon. */
     static final Duration NOTICE_RETRY = Duration.ofHours(1);
+    /**
+     * Recipients' notices are tried for this long after the capsule became AVAILABLE; a recipient who was not reached
+     * still finds the capsule when they open the Mini App (section 13.1).
+     */
+    static final Duration RECIPIENT_NOTICE_LIMIT = Duration.ofDays(7);
 
     static final String NOT_AVAILABLE = "NOT_AVAILABLE";
 
@@ -150,11 +155,13 @@ public class Release {
         Instant now = business.now();
         int k = settings.settings(ownerId).k();
         for (CapsuleCatalog.Committed capsule : capsules.committedOf(ownerId)) {
-            boolean anyRecipient = capsule.recipientIds().stream().anyMatch(recipient -> releases.sharesFor(ownerId,
-                    process.activationId(), capsule.id(), capsule.keyVersion(), recipient).size() >= k);
-            if (anyRecipient) {
+            // Only recipients with k shares of their own can rebuild the key; the others get nothing (review of #63).
+            List<UUID> eligible = capsule.recipientIds().stream().filter(recipient -> releases.sharesFor(ownerId,
+                    process.activationId(), capsule.id(), capsule.keyVersion(), recipient).size() >= k).sorted()
+                    .toList();
+            if (!eligible.isEmpty()) {
                 releases.release(capsule.id(), ownerId, process.activationId(),
-                        now.plus(Duration.ofDays(capsule.releaseDelayDays())));
+                        now.plus(Duration.ofDays(capsule.releaseDelayDays())), eligible);
             }
         }
         store.save(process.withState("RELEASED", null).waiting(process.waitingEndsAt(), false).withDue(null, null),
@@ -162,34 +169,47 @@ public class Release {
         store.audit(ownerId, now, "STATE_CHANGED", "WAITING_PERIOD", "RELEASED", null, null);
     }
 
-    /** CAPSULE_AVAILABLE: the capsule's delay ended; its recipients are told once (FR-NOT-06). */
+    /**
+     * CAPSULE_AVAILABLE: the capsule's delay ended. Each recipient it was released to is told once (FR-NOT-06); a
+     * recipient whose notice no channel accepted is tried again every hour for 7 days.
+     */
     void available(UUID ownerId, UUID capsuleId) {
         ReleaseStore.Released released = releases.released(capsuleId).orElse(null);
         if (released == null || released.notified()) {
             return;
         }
-        releases.markNotified(capsuleId);
         Instant now = business.now();
-        store.auditAbout(ownerId, now, "CAPSULE_AVAILABLE", null, null, null, capsuleId);
-        CapsuleCatalog.Committed capsule = capsules.byId(capsuleId).orElse(null);
-        if (capsule == null) {
-            return;
+        if (released.nextNoticeAt() == null) {
+            store.auditAbout(ownerId, now, "CAPSULE_AVAILABLE", null, null, null, capsuleId);
         }
         String ownerName = ownerName(ownerId);
-        for (TrustNetwork.Contact recipient : trust.contacts(ownerId)) {
-            if (!capsule.recipientIds().contains(recipient.personId()) || releases.sharesFor(ownerId,
-                    released.activationId(), capsuleId, capsule.keyVersion(), recipient.personId()).isEmpty()) {
+        Map<UUID, TrustNetwork.Contact> contacts = trust.contacts(ownerId).stream()
+                .collect(Collectors.toMap(TrustNetwork.Contact::personId, contact -> contact));
+        for (UUID personId : releases.notToldYet(capsuleId)) {
+            TrustNetwork.Contact recipient = contacts.get(personId);
+            if (recipient == null) {
+                // The person gave up the role meanwhile: nobody to tell.
+                releases.told(capsuleId, personId, now);
                 continue;
             }
             ReleaseTexts texts = ReleaseTexts.of(String.valueOf(recipient.language()));
             String text = texts.capsuleAvailable.formatted(ownerName);
             boolean accepted = telegram.sendWithAppButton(recipient.telegramUserId(), text, texts.openButton,
                     origins.primary() + "/mini");
-            store.auditAbout(ownerId, now, "NOTICE_SENT", "TELEGRAM", result(accepted), recipient.personId(), capsuleId);
+            store.auditAbout(ownerId, now, "NOTICE_SENT", "TELEGRAM", result(accepted), personId, capsuleId);
             if (!accepted && recipient.phone() != null) {
-                boolean sent = sms.send(recipient.phone(), text + texts.smsBot.formatted(botLink()));
-                store.auditAbout(ownerId, now, "NOTICE_SENT", "SMS", result(sent), recipient.personId(), capsuleId);
+                accepted = sms.send(recipient.phone(), text + texts.smsBot.formatted(botLink()));
+                store.auditAbout(ownerId, now, "NOTICE_SENT", "SMS", result(accepted), personId, capsuleId);
             }
+            if (accepted) {
+                releases.told(capsuleId, personId, now);
+            }
+        }
+        if (releases.notToldYet(capsuleId).isEmpty()
+                || !now.isBefore(released.availableAt().plus(RECIPIENT_NOTICE_LIMIT))) {
+            releases.markNotified(capsuleId);
+        } else {
+            releases.nextNotice(capsuleId, now.plus(NOTICE_RETRY));
         }
     }
 
@@ -277,13 +297,13 @@ public class Release {
         return new Access(contact, capsule, released);
     }
 
-    // Released to this recipient: the capsule lists them, and confirmations sealed shares to them.
+    // Released to this recipient: they had k shares of their own when the capsule was released (review of #63).
     private Optional<ReleaseStore.Released> released(TrustNetwork.Contact contact, CapsuleCatalog.Committed capsule) {
         if (!capsule.recipientIds().contains(contact.personId())) {
             return Optional.empty();
         }
-        return releases.released(capsule.id()).filter(released -> !releases.sharesFor(contact.ownerId(),
-                released.activationId(), capsule.id(), capsule.keyVersion(), contact.personId()).isEmpty());
+        return releases.released(capsule.id())
+                .filter(released -> releases.releasedTo(capsule.id(), contact.personId()));
     }
 
     private Duration waitingPeriod(UUID ownerId) {
