@@ -7,6 +7,7 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.Optional;
 import java.util.UUID;
+import org.jspecify.annotations.Nullable;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
@@ -54,6 +55,16 @@ class OwnerRepository {
     }
 
     /** A new master password: new KDF parameters, a new hash of the authentication key and a new wrapped account key. */
+    /**
+     * Locks the owner's row until the transaction ends and returns the current hash of the authentication key, or
+     * null if the account is gone. Login and every change of the key take this lock, so a login checked with an old
+     * key can never create a session after a password change or recovery (review of #52).
+     */
+    @Nullable String lockAuthKeyHash(UUID id) {
+        return jdbc.sql("select auth_key_hash from owner where id = ? for update").param(id).query(String.class)
+                .optional().orElse(null);
+    }
+
     void changePassword(UUID id, Kdf kdf, String authKeyHash, byte[] encryptedAccountKey) {
         jdbc.sql("""
                 update owner set kdf_algorithm = ?, kdf_ops_limit = ?, kdf_mem_limit_bytes = ?, kdf_salt = ?,
