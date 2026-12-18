@@ -146,6 +146,20 @@ class OwnerChannelsTests {
     }
 
     @Test
+    void aCodeReplacedByANewerOneFailsAndTheNewerOneStillWorks() {
+        subscribe(phone);
+        owner.expect(202, "PUT", "/api/v1/account/phone", "{\"phone\":\"" + phone + "\"}");
+        String older = codeFromSms();
+        owner.expect(202, "PUT", "/api/v1/account/phone", "{\"phone\":\"" + phone + "\"}");
+        String newer = codeFromSms();
+        if (!older.equals(newer)) {
+            owner.problem(422, "WRONG_CODE", "POST", "/api/v1/account/phone/verify", code(older));
+        }
+        assertThat(owner.expect(200, "POST", "/api/v1/account/phone/verify", code(newer)).path("phoneMasked")
+                .asString()).as("the newer code still works (review of #62)").endsWith(phone.substring(10));
+    }
+
+    @Test
     void aCodeHasFiveAttemptsAndTenMinutes() {
         subscribe(phone);
         owner.expect(202, "PUT", "/api/v1/account/phone", "{\"phone\":\"" + phone + "\"}");

@@ -212,6 +212,18 @@ class PersonRepository {
                 .optional();
     }
 
+    /**
+     * The contact of a Telegram user, locked until the transaction ends: invitations of different owners share it,
+     * so the first key is registered by one acceptance at a time (review of #56). Take it after the owner lock.
+     */
+    Optional<ContactRow> lockContactOf(long telegramUserId) {
+        return jdbc.sql("select id, public_key, key_lost, language from contact where telegram_user_id = ? for update")
+                .param(telegramUserId)
+                .query((rs, row) -> new ContactRow(rs.getObject("id", UUID.class), rs.getBytes("public_key"),
+                        rs.getBoolean("key_lost"), rs.getString("language")))
+                .optional();
+    }
+
     /** The contact of a Telegram user, created on first use. */
     ContactRow contact(long telegramUserId, Instant now) {
         jdbc.sql("""

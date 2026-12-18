@@ -180,6 +180,5 @@ Known limitation: `recovery/start` returns the real `ownerId` of an existing add
 ## Not yet fixed
 
 - Many operations do not yet declare the generic 401 and 422 responses; they are added, with the codes of each operation, when the operation is implemented.
-- Pagination exists only for the history; other lists are small (at most 5 persons, a few capsules).
-- How a recipient whose key was lost during an activation gets the share later (`blockedRecipients` in the confirmation task) is decided in DIP-42.
+- Pagination exists only for the history; other lists are small (at most 20 persons and 20 capsules per owner).
 - `totalSilenceDays` depends on the reminder stages defined in DIP-27 (section 13).

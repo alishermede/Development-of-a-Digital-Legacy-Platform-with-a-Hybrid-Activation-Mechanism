@@ -115,7 +115,8 @@ public class Invitations {
         if (row.boundTelegramUserId() == null) {
             throw ApiException.forbidden(TrustCodes.PHONE_NOT_VERIFIED);
         }
-        PersonRepository.ContactRow contact = persons.findContact(telegramUserId).orElseThrow();
+        // Invitations of other owners share the contact: lock it, then compare with the key registered meanwhile.
+        PersonRepository.ContactRow contact = persons.lockContactOf(telegramUserId).orElseThrow();
         if (contact.keyLost()
                 || (contact.publicKey() != null && !MessageDigest.isEqual(contact.publicKey(), publicKey))) {
             throw ApiException.conflict(TrustCodes.KEY_MISMATCH, null);

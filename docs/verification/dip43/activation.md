@@ -39,6 +39,8 @@ The tests are in [`OwnerChannelsTests`](../../../src/backend/src/test/java/kz/dl
 | A single-use bot link of 15 minutes binds the owner's Telegram account; a used, replaced or expired link is refused; a Telegram account belongs to one owner; unbinding works | Contract | `aSingleUseLinkBindsTheOwnersTelegram`, `aLinkExpiresAfterFifteenMinutesAndANewOneReplacesIt`, `aTelegramAccountBelongsToOneOwner` |
 | A 6-digit SMS code verifies the number: a wrong code is 422 and counted, 5 attempts and 10 minutes, then 410; the session shows the masked number | FR-ACT-02, contract | `theCodeFromTheSmsVerifiesTheNumber`, `aCodeHasFiveAttemptsAndTenMinutes` |
 | Links and codes: 5 each in 24 hours, then 429; a number that never subscribed to the SMS emulator gets no code | Contract | `codesAndLinksAreLimitedBecauseEachCostsAMessage`, `aNumberThatNeverSubscribedGetsNoCode` |
+| A code replaced by a newer one fails and the newer one still works: counting the attempt, comparing and binding the number are one transaction under the owner lock that a new code request takes too (review of #62) | Contract | `aCodeReplacedByANewerOneFailsAndTheNewerOneStillWorks` |
+| An upload during the process is refused with `ACTIVATION_IN_PROGRESS` before its body is read (review of #54) | Contract | `CapsulesTests.anUploadDuringACheckInIsRefusedBeforeItsBodyIsRead` |
 | Arming needs a ready configuration (`NOT_READY` with the readiness issues, among them `CHANNEL_NOT_LINKED`); arming counts as an answer, the first check-in is due at 10:00 after the interval; arming again changes nothing | FR-INV-07, FR-ACT-01, FR-NOT-09 | `armingNeedsAReadyConfiguration` |
 | Silence: scheduled, repeated after 2 days, final after 1 more day, AWAITING_CONFIRMATION exactly one hour after the final one; an old step's button no longer works; the dashboard answer is refused with `CANCEL_REQUIRED` there | FR-ACT-03, FR-ACT-07 | `silenceEscalatesThroughThreeCheckInsToAwaitingConfirmation` |
 | The button of the owner's linked account answers, another account's press does not; the dashboard answers too; the next check-in is scheduled from the answer | FR-NOT-02 | `theOwnersButtonOrTheDashboardAnswersAndSchedulesTheNextCheckIn` |
@@ -60,6 +62,7 @@ The tests are in [`OwnerChannelsTests`](../../../src/backend/src/test/java/kz/dl
 |---|---|
 | A step that no channel sent counts as sent | `aCheckInWithoutConfirmedTransportIsNotMissed` |
 | Any Telegram account may press the check-in button | `theOwnersButtonOrTheDashboardAnswersAndSchedulesTheNextCheckIn` |
+| An upload checks the phase only after reading its body | `anUploadDuringACheckInIsRefusedBeforeItsBodyIsRead` |
 | A confirmation with an old `issuedAt` counts | `aConfirmationCountsOnlySignedRecentAndExact` |
 | A waiting-period notice that no channel confirmed lets the countdown run | `withoutAConfirmedNoticeTheWaitingPeriodPausesAndStartsAgain` |
 

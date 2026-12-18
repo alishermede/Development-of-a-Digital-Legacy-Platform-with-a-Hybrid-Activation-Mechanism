@@ -159,6 +159,9 @@ class Capsules {
     FileStorage.ContentRow upload(UUID ownerId, UUID capsuleId, int keyVersion, long declaredLength,
             InputStream body) {
         CapsuleRepository.CapsuleRow capsule = find(ownerId, capsuleId);
+        // Refused before the body is read, so a refused upload keeps no connection and no temporary file busy
+        // (review of #54); store() checks again under the owner lock.
+        phase.requireChangesAllowed(ownerId);
         if (keyVersion != capsule.keyVersion() + 1) {
             throw ApiException.conflict(CapsuleCodes.STALE_VERSION, null);
         }
