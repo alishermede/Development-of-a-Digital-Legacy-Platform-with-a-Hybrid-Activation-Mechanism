@@ -54,6 +54,8 @@ The tests are in [`OwnerChannelsTests`](../../../src/backend/src/test/java/kz/dl
 | A confirmation counts only signed with the person's key (`SIGNATURE_INVALID`), with `issuedAt` within 10 minutes (`ISSUED_AT_OUT_OF_RANGE`), with exactly the task's pairs (`ITEMS_MISMATCH`), for the current episode (`STALE_ACTIVATION`), and only in AWAITING_CONFIRMATION; a recipient has no task | FR-CRY-16, FR-ACT-08 | `aConfirmationCountsOnlySignedRecentAndExact` |
 | The release lists a capsule under its delay as SCHEDULED without a title and refuses its keys (`NOT_AVAILABLE`); after the delay the recipient is told, sees it AVAILABLE, gets the share sealed to them and the ciphertext; a trusted person who is no recipient gets 404 | FR-ACT-11, FR-ACT-15, FR-NOT-06, FR-TRU-08, FR-TRU-09 | `theReleaseGivesTheRecipientTheSharesAndTheContentAfterTheDelay` |
 | Without a confirmed owner notice the waiting period pauses: thirty days never release; the next confirmed notice starts the full period again | FR-NOT-14 | `withoutAConfirmedNoticeTheWaitingPeriodPausesAndStartsAgain` |
+| A capsule is released only to the recipients who have k shares of their own: a recipient whose key was lost between two confirmations has one share, does not see the capsule and gets 404 for its keys (review of #63) | FR-ACT-11, contract v0.8.0 | `aRecipientWithoutKSharesOfTheirOwnGetsNothing` |
+| A recipient whose notice no channel accepted is tried again every hour, for at most 7 days, and is told once | FR-NOT-06, section 13.1 | `aRecipientsNoticeIsTriedAgainUntilAChannelTakesIt` |
 | A cancellation deletes the re-sealed shares and tells the trusted persons; with the old capsule keys the process cannot reach AWAITING_CONFIRMATION again; new key versions clear `rekeyRequired` | FR-ACT-10, FR-CRY-18 | `aCancellationDeletesTheConfirmationsTellsTrustedPersonsAndNeedsNewKeys` |
 
 ### Do the tests catch mistakes?
@@ -65,6 +67,8 @@ The tests are in [`OwnerChannelsTests`](../../../src/backend/src/test/java/kz/dl
 | An upload checks the phase only after reading its body | `anUploadDuringACheckInIsRefusedBeforeItsBodyIsRead` |
 | A confirmation with an old `issuedAt` counts | `aConfirmationCountsOnlySignedRecentAndExact` |
 | A waiting-period notice that no channel confirmed lets the countdown run | `withoutAConfirmedNoticeTheWaitingPeriodPausesAndStartsAgain` |
+| One share is enough for a release to a recipient | `aRecipientWithoutKSharesOfTheirOwnGetsNothing` |
+| A recipient's notice that no channel accepted is not tried again | `aRecipientsNoticeIsTriedAgainUntilAChannelTakesIt` |
 
 ## Decisions made in the code
 
