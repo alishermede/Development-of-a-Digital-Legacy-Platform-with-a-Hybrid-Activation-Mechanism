@@ -149,21 +149,34 @@ public class OwnerChannels {
         return new CodeSent(sms.send(phone, text), expiresAt);
     }
 
+    private enum Check { VERIFIED, WRONG, GONE }
+
     /**
-     * {@code POST /account/phone/verify}. The attempt is counted in its own statement before the comparison, so a
-     * wrong code stays counted although the answer is 422, and parallel guesses cannot pass the limit.
+     * {@code POST /account/phone/verify}. Counting the attempt, comparing the code and binding the number are one
+     * transaction under the owner lock, which {@link #requestPhoneCode} takes too: a newer code can never come in
+     * between, so an older code is compared with the newer one and fails (review of #62). A wrong attempt commits
+     * its count; the 422 is thrown after the transaction.
      */
     public void verifyPhone(UUID ownerId, String code) {
-        Instant now = clock.now();
-        OwnerChannelStore.PhoneCode sent = store.countAttempt(ownerId, now, CODE_ATTEMPTS)
-                .orElseThrow(ApiException::gone);
-        if (!MessageDigest.isEqual(sent.codeHash(), codeHash(ownerId, code))) {
+        Check check = transaction.execute(status -> {
+            ownerLock.lock(ownerId);
+            Instant now = clock.now();
+            OwnerChannelStore.PhoneCode sent = store.countAttempt(ownerId, now, CODE_ATTEMPTS).orElse(null);
+            if (sent == null) {
+                return Check.GONE;
+            }
+            if (!MessageDigest.isEqual(sent.codeHash(), codeHash(ownerId, code))) {
+                return Check.WRONG;
+            }
+            store.verifyPhone(ownerId, sent.phone(), now);
+            return Check.VERIFIED;
+        });
+        if (check == Check.GONE) {
+            throw ApiException.gone();
+        }
+        if (check == Check.WRONG) {
             throw new ApiException(HttpStatus.UNPROCESSABLE_CONTENT, WRONG_CODE, null);
         }
-        transaction.executeWithoutResult(status -> {
-            ownerLock.lock(ownerId);
-            store.verifyPhone(ownerId, sent.phone(), now);
-        });
     }
 
     /** {@code DELETE /account/phone}. */
