@@ -58,7 +58,7 @@ export function ActivationActions({
     } catch (e) {
       setMessage(
         e instanceof ApiError && e.status === 401
-          ? "Пароль не подтверждён. Сессия проверена отдельно."
+          ? "Проверьте мастер-пароль и попробуйте снова."
           : cabinetMessage(e),
       );
     } finally {
