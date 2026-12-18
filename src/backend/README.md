@@ -18,7 +18,7 @@ The build generates the Spring interfaces and models from [`prototype/api/openap
 
 The Java extension of VS Code compiles into the same `target/classes`. If a test fails with `NoClassDefFoundError` or a class looks out of date, run `./mvnw clean verify`.
 
-What the 92 tests check: [`docs/verification/dip36/backend-skeleton.md`](../../docs/verification/dip36/backend-skeleton.md). The compatibility check of TelegramBots is a separate project: [`tests/telegram-compat`](../../tests/telegram-compat/).
+What the 105 tests check: [`docs/verification/dip36/backend-skeleton.md`](../../docs/verification/dip36/backend-skeleton.md), and for the crypto formats and the hash of the authentication key [`docs/verification/dip37/hashing.md`](../../docs/verification/dip37/hashing.md). The compatibility check of TelegramBots is a separate project: [`tests/telegram-compat`](../../tests/telegram-compat/).
 
 ## Run with Docker
 
@@ -50,7 +50,7 @@ Each direct sub-package of `kz.dlp` is a Spring Modulith module; the names follo
 | Package | Component (section 7.3) |
 |---|---|
 | `kz.dlp.contract` | Interfaces and models generated from the contract (open module, ADR 0002) |
-| `kz.dlp.shared` | Shared kernel: clocks, errors, security, `/api/v1/health` |
+| `kz.dlp.shared` | Shared kernel: clocks, errors, crypto formats, security, `/api/v1/health` |
 | `kz.dlp.auth` | Identity & Auth |
 | `kz.dlp.capsules` | Capsule Service |
 | `kz.dlp.trust` | Trust Network Service |
@@ -60,7 +60,7 @@ Each direct sub-package of `kz.dlp` is a Spring Modulith module; the names follo
 | `kz.dlp.telegram` | Telegram Bot Adapter |
 | `kz.dlp.audit` | Audit Log |
 
-Inside `shared`, other modules may use only the packages `kz.dlp.shared.clock` and `kz.dlp.shared.error` (named interfaces). Security and the demo clock are internal to `shared`.
+Inside `shared`, other modules may use only the packages `kz.dlp.shared.clock`, `kz.dlp.shared.crypto` and `kz.dlp.shared.error` (named interfaces). Security and the demo clock are internal to `shared`.
 
 ## How to work
 

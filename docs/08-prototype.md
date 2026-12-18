@@ -144,9 +144,9 @@ Recipient, Mini App. Requirements: FR-NOT-06, FR-TRU-08, FR-TRU-09, FR-CRY-07, F
 
 ## 8.2 API examples
 
-For external systems and for the Mini App the interaction is described by a REST API contract (version 0.3.1, the working contract for implementation; the pre-defense draft was version 0.1):
+For external systems and for the Mini App the interaction is described by a REST API contract (version 0.4.0, the working contract for implementation; the pre-defense draft was version 0.1):
 
-- Specification: [`prototype/api/openapi.yaml`](../prototype/api/openapi.yaml) — OpenAPI 3.0.3, 42 paths and 53 operations with security schemes, error format and examples (validated with `openapi-spec-validator` and Redocly CLI; can be opened in Swagger Editor).
+- Specification: [`prototype/api/openapi.yaml`](../prototype/api/openapi.yaml) — OpenAPI 3.0.3, 43 paths and 54 operations with security schemes, error format and examples (validated with `openapi-spec-validator` and Redocly CLI; can be opened in Swagger Editor).
 - Explanation and example flow: [`prototype/api/README.md`](../prototype/api/README.md).
 
 | Client | Authentication | Main endpoints | Requirements |
@@ -182,7 +182,7 @@ The database schema starts with the tables `owner` and `owner_session` (migratio
 - An owner row exists only for a confirmed email. Registration first creates a pending application (its table comes with DIP-38), and the account is created when the email is confirmed. The confirmation email can be sent again.
 - An email is stored as typed, without spaces at the ends. The part before `@` keeps its case, so `Owner@example.kz` and `owner@example.kz` are two accounts; the domain is stored in lower case. Only printable ASCII is accepted.
 
-The build runs 92 tests; what they check is listed in [`docs/verification/dip36/backend-skeleton.md`](verification/dip36/backend-skeleton.md). `docker compose up --build` in the repository root starts the backend with PostgreSQL and Mailpit, every port on `127.0.0.1` only ([backend README](../src/backend/README.md#run-with-docker)).
+The build runs 105 tests; what they check is listed in [`docs/verification/dip36/backend-skeleton.md`](verification/dip36/backend-skeleton.md) and, for the crypto formats shared with the browser and the slow hash of the authentication key, in [`docs/verification/dip37/hashing.md`](verification/dip37/hashing.md). `docker compose up --build` in the repository root starts the backend with PostgreSQL and Mailpit, every port on `127.0.0.1` only ([backend README](../src/backend/README.md#run-with-docker)).
 
 ## 8.4 Development stand
 
