@@ -130,6 +130,10 @@ function Set-MenuButton([string]$Url) {
         return ''
     }
     $bot = (Invoke-Telegram $token 'getMe' '{}').result.username
+    $links = Get-StandValue 'DL_TELEGRAM_BOT_USERNAME'
+    if ($links -ne $bot) {
+        Write-Host "Warning: invitation links open @$links (DL_TELEGRAM_BOT_USERNAME), but TELEGRAM_BOT_TOKEN is the token of @$bot."
+    }
     $body = @{ menu_button = @{ type = 'web_app'; text = $MenuText; web_app = @{ url = "$Url/mini" } } } |
         ConvertTo-Json -Depth 4 -Compress
     $null = Invoke-Telegram $token 'setChatMenuButton' $body

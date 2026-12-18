@@ -9,6 +9,7 @@ command -v jq > /dev/null 2>&1 || jq() { docker run --rm -i ghcr.io/jqlang/jq:1.
 export DL_DB_PASSWORD="${DL_DB_PASSWORD:-placeholder}"
 export DL_DEMO_TOKEN="${DL_DEMO_TOKEN:-placeholder-placeholder-placeholder}"
 export DL_SERVER_SECRET="${DL_SERVER_SECRET:-placeholder-placeholder-placeholder}"
+export DL_TELEGRAM_BOT_USERNAME="${DL_TELEGRAM_BOT_USERNAME:-placeholder_bot}"
 
 ports=$(docker compose -f compose.yaml -f compose.demo.yaml -f compose.stand.yaml --profile quick-tunnel \
   config --format json \

@@ -185,9 +185,18 @@ Owner registration and login (DIP-38) implement the `auth` operations of the con
 - **Sessions** (NFR-SEC-12). A session ends after 30 minutes without a request and 12 hours after login, by the real clock. Every change needs the CSRF token of the session, and requests without a session need the `Origin` of the web application.
 - **Rate limits** (NFR-SEC-05). 10 failed attempts a minute block an account or a client address.
 
-The build runs 145 tests. What they check is listed in three reports:
+Capsules, persons and shares (DIP-39) implement the `capsules` and `persons` operations and the activation settings:
+
+- **Persons.** The owner adds a trusted person or recipient by name and phone and gets a single-use link to the stand's bot, valid for 14 days. One phone is one person, who may have both roles. At most 20 persons, 5 of them trusted persons, and 20 invitations a day. The key status follows the person's key: VERIFIED only while it is the key whose safety code the owner compared.
+- **Capsules.** The browser creates a capsule with its own ID, encrypted title and wrapped key. Encrypted content of up to 50,000,029 bytes is uploaded as pending and becomes current only when the shares are committed with it, in one transaction with the title and the wrapped key. The server streams the content and never holds it in memory as a whole.
+- **Shares.** A commit gives one sealed share to each trusted person whose key is VERIFIED, with the owner's k. A capsule shows `sharesReady` only while this still holds: a new k, a changed key or a new verified trusted person makes it false until the owner splits the key again.
+
+Acceptance of invitations in the Mini App comes with DIP-41 and DIP-42; until then the tests stand in for it.
+
+The build runs 179 tests. What they check is listed in four reports:
 - [`docs/verification/dip36/backend-skeleton.md`](verification/dip36/backend-skeleton.md);
 - [`docs/verification/dip37/hashing.md`](verification/dip37/hashing.md): the crypto formats shared with the browser and the slow hash of the authentication key;
+- [`docs/verification/dip39/capsules.md`](verification/dip39/capsules.md): capsules, persons, shares and settings;
 - [`docs/verification/dip38/owner-auth.md`](verification/dip38/owner-auth.md): registration, login and sessions. `docker compose up --build` in the repository root starts the backend with PostgreSQL and Mailpit, every port on `127.0.0.1` only ([backend README](../src/backend/README.md#run-with-docker)).
 
 ## 8.4 Development stand

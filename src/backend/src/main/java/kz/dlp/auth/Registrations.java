@@ -5,6 +5,7 @@ import java.time.Instant;
 import java.util.UUID;
 import kz.dlp.contract.model.RegisterRequest;
 import kz.dlp.shared.clock.SecurityClock;
+import kz.dlp.shared.crypto.Tokens;
 import kz.dlp.shared.error.ApiException;
 import kz.dlp.shared.security.RateLimiter;
 import org.springframework.stereotype.Service;

@@ -33,6 +33,10 @@ dl:
     server-secret: ${DL_SERVER_SECRET:}
   mail:
     from: "MURA <no-reply@mura.local>"
+  telegram:
+    # From DL_TELEGRAM_BOT_USERNAME in .env, without @: the test bot of this stand, for invitation links. Every stand
+    # has its own bot, so there is no default and the backend does not start without it.
+    bot-username: ${DL_TELEGRAM_BOT_USERNAME:}
   # Read only with the Spring profile "demo" (ADR 0003, contract "Demo mode").
   demo:
     # Business clock speed: 8640 makes 1 day pass in 10 seconds.

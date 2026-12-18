@@ -37,6 +37,7 @@ services:
       SPRING_DATASOURCE_USERNAME: dl
       SPRING_DATASOURCE_PASSWORD: ${DL_DB_PASSWORD:?set DL_DB_PASSWORD in .env}
       DL_SERVER_SECRET: ${DL_SERVER_SECRET:?set DL_SERVER_SECRET in .env}
+      DL_TELEGRAM_BOT_USERNAME: ${DL_TELEGRAM_BOT_USERNAME:?set DL_TELEGRAM_BOT_USERNAME in .env to the username of the stand's test bot}
       # The address of the web application: login and registration accept only its Origin, emails link to it.
       DL_WEB_ORIGINS: ${DL_WEB_ORIGINS:-http://127.0.0.1:8088}
       DL_SMTP_HOST: mailpit

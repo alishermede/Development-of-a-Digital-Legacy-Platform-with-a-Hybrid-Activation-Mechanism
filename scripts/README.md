@@ -22,6 +22,7 @@ Requests to `/api/v1/dev/**` through the web server get 404 in every spelling: u
 2. **`.env`.** Copy the example in the repository root (`cp config/.env.example .env`, or `Copy-Item config\.env.example .env` in PowerShell) and set:
    - `DL_DB_PASSWORD`: any password for the local database.
    - `DL_SERVER_SECRET`: at least 32 random characters (`openssl rand -hex 32`). The backend does not start without it.
+   - `DL_TELEGRAM_BOT_USERNAME`: the username of **your own** test bot, without `@`. Invitation links open it; the backend does not start without it.
    - `DL_DEMO_TOKEN`: at least 32 random characters, needed only with the demo clock.
    - `TELEGRAM_BOT_TOKEN`: the token of **your own** test bot from BotFather (DIP-46). Without it the stand runs, but the bot's menu button is not changed.
 
