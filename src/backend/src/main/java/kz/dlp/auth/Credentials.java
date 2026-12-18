@@ -6,6 +6,7 @@ import kz.dlp.contract.model.RecoveryComplete;
 import kz.dlp.contract.model.RecoveryStartResponse;
 import kz.dlp.shared.crypto.Tokens;
 import kz.dlp.shared.error.ApiException;
+import kz.dlp.shared.security.OwnerKeyCheck;
 import kz.dlp.shared.security.RateLimiter;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -17,7 +18,7 @@ import org.springframework.transaction.support.TransactionTemplate;
  * key do.
  */
 @Service
-class Credentials {
+class Credentials implements OwnerKeyCheck {
 
     private final OwnerRepository owners;
     private final SessionRepository sessions;
@@ -94,6 +95,12 @@ class Credentials {
     }
 
     // The same failure limit as login, per owner: a stolen session cannot guess the master password faster.
+    /** For other modules, such as the cancellation of an activation: the same check and limits as here. */
+    @Override
+    public void check(UUID ownerId, byte[] authKey) {
+        checkCurrentKey(ownerId, authKey);
+    }
+
     private Owner checkCurrentKey(UUID ownerId, byte[] typedKey) {
         byte[] key = Requests.key(typedKey, "authKey");
         String limitKey = ownerId.toString();

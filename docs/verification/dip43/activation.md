@@ -1,0 +1,71 @@
+# DIP-43: verification of the activation engine, part 1
+
+Checked on 17.12.2026. Environment:
+- Windows 10, JDK 25 building for Java 21, Spring Boot 4.2.0, Quartz from the Spring Boot BOM;
+- PostgreSQL 18 in Testcontainers;
+- CI: Ubuntu with Temurin 21.
+
+Part 1 covers the owner's side of the process, by contract v0.8.0 ("The owner's channels", "Activation"):
+- the owner's channels: the Telegram account bound with a single-use bot link, and the SMS number verified with a code (`OwnerChannels`);
+- the process: arming, check-ins by Telegram and SMS, the repeated and final check-ins, AWAITING_CONFIRMATION, answers, cancellation, and the return to NOT_ARMED (`ActivationEngine`);
+- due events: one periodic Quartz job and `/dev/clock/advance` (`DueEvents`, ADR 0006);
+- the history (`GET /activation/history`) and the check-in page of the SMS link (`/checkins/{token}`);
+- `409 ACTIVATION_IN_PROGRESS` for changes of capsules, persons, settings and channels during the process.
+
+Confirmations of trusted persons, the waiting period, the release and the recipients' capsules are part 2.
+
+## How it works
+
+1. The owner binds Telegram and/or verifies an SMS number, chooses the channels in the settings, and arms the process when the configuration is ready. Arming counts as an answer.
+2. The scheduled check-in is due `checkInIntervalDays` after the last answer, at `checkInTime` in the owner's time zone. Sending it moves the process to CHECK_IN_PENDING. Without an answer, the repeated check-in follows 2 days later and the final one 1 day after that; one hour after the final one, the process moves to AWAITING_CONFIRMATION.
+3. The Telegram check-in has an "I'm OK" button that counts only for the owner's linked account. The SMS check-in has the link `<web origin>/checkin#<token>`; the page shows the check-in and answers only with its button. Each step has a new token.
+4. A step counts as sent only when a chosen channel confirmed transport. Otherwise the process keeps its state, shows `deliveryFault`, and tries the same step again at the next check-in time; the answer window starts at the confirmed send (FR-NOT-13).
+5. ACTIVE needs at least k trusted persons with VERIFIED keys. When that stops, the process returns to NOT_ARMED and the owner gets an email and a Telegram message.
+
+## Rules and their tests
+
+The tests are in [`OwnerChannelsTests`](../../../src/backend/src/test/java/kz/dlp/telegram/OwnerChannelsTests.java), [`ActivationProcessTests`](../../../src/backend/src/test/java/kz/dlp/telegram/ActivationProcessTests.java) and [`DueEventsJobTests`](../../../src/backend/src/test/java/kz/dlp/activation/DueEventsJobTests.java). The business clock equals the security clock outside the demo, so the tests move the clock, process the due events themselves and log in again. The bots' messages and the emails are recorded; every answer is checked against the contract.
+
+| Rule | Source | Tests |
+|---|---|---|
+| A single-use bot link of 15 minutes binds the owner's Telegram account; a used, replaced or expired link is refused; a Telegram account belongs to one owner; unbinding works | Contract | `aSingleUseLinkBindsTheOwnersTelegram`, `aLinkExpiresAfterFifteenMinutesAndANewOneReplacesIt`, `aTelegramAccountBelongsToOneOwner` |
+| A 6-digit SMS code verifies the number: a wrong code is 422 and counted, 5 attempts and 10 minutes, then 410; the session shows the masked number | FR-ACT-02, contract | `theCodeFromTheSmsVerifiesTheNumber`, `aCodeHasFiveAttemptsAndTenMinutes` |
+| Links and codes: 5 each in 24 hours, then 429; a number that never subscribed to the SMS emulator gets no code | Contract | `codesAndLinksAreLimitedBecauseEachCostsAMessage`, `aNumberThatNeverSubscribedGetsNoCode` |
+| A code replaced by a newer one fails and the newer one still works: counting the attempt, comparing and binding the number are one transaction under the owner lock that a new code request takes too (review of #62) | Contract | `aCodeReplacedByANewerOneFailsAndTheNewerOneStillWorks` |
+| An upload during the process is refused with `ACTIVATION_IN_PROGRESS` before its body is read (review of #54) | Contract | `CapsulesTests.anUploadDuringACheckInIsRefusedBeforeItsBodyIsRead` |
+| Arming needs a ready configuration (`NOT_READY` with the readiness issues, among them `CHANNEL_NOT_LINKED`); arming counts as an answer, the first check-in is due at 10:00 after the interval; arming again changes nothing | FR-INV-07, FR-ACT-01, FR-NOT-09 | `armingNeedsAReadyConfiguration` |
+| Silence: scheduled, repeated after 2 days, final after 1 more day, AWAITING_CONFIRMATION exactly one hour after the final one; an old step's button no longer works; the dashboard answer is refused with `CANCEL_REQUIRED` there | FR-ACT-03, FR-ACT-07 | `silenceEscalatesThroughThreeCheckInsToAwaitingConfirmation` |
+| The button of the owner's linked account answers, another account's press does not; the dashboard answers too; the next check-in is scheduled from the answer | FR-NOT-02 | `theOwnersButtonOrTheDashboardAnswersAndSchedulesTheNextCheckIn` |
+| The SMS link opens a page that changes nothing; only its button answers; a used token is 410 | FR-ACT-16, FR-NOT-03 | `theSmsLinkOpensAPageThatAnswersOnlyWithItsButton` |
+| Without confirmed transport the step is not missed: ACTIVE with `deliveryFault`, one attempt per day, ten days of failures never escalate; after recovery the window starts at the confirmed send | FR-NOT-13 | `aCheckInWithoutConfirmedTransportIsNotMissed` |
+| Cancellation only after trusted persons were asked (`NOTHING_TO_CANCEL` before), needs the authentication key (401), returns to ACTIVE with a new activation ID and `rekeyRequired` | FR-ACT-10, FR-CRY-18 | `onlyAProcessThatAskedTrustedPersonsCanBeCancelled` |
+| During CHECK_IN_PENDING changes get `ACTIVATION_IN_PROGRESS`; a larger k than the verified trusted persons returns ACTIVE to NOT_ARMED, and the owner gets an email and a Telegram message | Contract, section 7.5 | `changesWaitUntilTheOwnerAnswersAndTooFewTrustedPersonsStopTheProcess` |
+| Two processors at once send every check-in once (ADR 0005, check 3) | ADR 0006 | `twoProcessorsAtOnceSendEveryCheckInOnce` |
+| The periodic Quartz job processes a due event by itself | ADR 0006 | `theJobProcessesAnEventWhoseTimeHasCome` |
+
+### Do the tests catch mistakes?
+
+| Change | Tests that failed |
+|---|---|
+| A step that no channel sent counts as sent | `aCheckInWithoutConfirmedTransportIsNotMissed` |
+| Any Telegram account may press the check-in button | `theOwnersButtonOrTheDashboardAnswersAndSchedulesTheNextCheckIn` |
+| An upload checks the phase only after reading its body | `anUploadDuringACheckInIsRefusedBeforeItsBodyIsRead` |
+
+## Decisions made in the code
+
+- **k moved to the trust module.** Capsules checked their shares against k through the activation module, and the engine needs the capsules, so the dependency is now capsules → trust only.
+- **The check-in page needs no session.** A browser that has the owner's session would otherwise turn the page's POST into a CSRF refusal; like the auth operations without a session, it needs the Origin of the web application.
+- **One token per step** serves the SMS link and the Telegram button. A step that could not be sent keeps the previous token.
+- **The owner is notified by email and Telegram** when the process stops; the email's result is not known before the commit, so the history shows the attempt without a result.
+- **Messages are sent inside the transaction of their step.** The bot and the SMS emulator give up after 5 seconds.
+
+## Known limits
+
+- **Part 2 is missing:** trusted persons are not asked yet when the process reaches AWAITING_CONFIRMATION, and there is no waiting period, release or recipients' capsules. The state stays AWAITING_CONFIRMATION until a cancellation.
+- **Notification attempts** are lines of the history with the channel and the result; the full log of FR-NOT-12 (attempt numbers, provider IDs) is not there.
+- **The check-in page** is the frontend's part.
+- **Kazakh texts** need a native speaker's reading.
+
+## Not checked yet
+
+- **Real bots and phones**, and the demo stand at 1 day = 10 seconds. The minimum window of 15 seconds of real time is computed by the clock, but no test runs the demo profile through a whole escalation.

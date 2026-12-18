@@ -1,6 +1,7 @@
 package kz.dlp.trust;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -16,6 +17,21 @@ public class TrustNetwork {
     TrustNetwork(PersonRepository persons) {
         this.persons = persons;
     }
+
+    /**
+     * The owner's k: saved in the activation settings, or the default of FR-ACT-04 (1 while the owner has one trusted
+     * person, otherwise 2). Read here because k counts trusted persons; capsules check their shares against it.
+     */
+    public int k(UUID ownerId) {
+        Integer saved = persons.savedK(ownerId);
+        if (saved != null) {
+            return saved;
+        }
+        return trustedPersonCount(ownerId) == 1 ? 1 : DEFAULT_K;
+    }
+
+    /** k of FR-ACT-04 for an owner with two or more trusted persons. */
+    public static final int DEFAULT_K = 2;
 
     public int trustedPersonCount(UUID ownerId) {
         return (int) persons.findByOwner(ownerId).stream().filter(PersonRepository.PersonRow::trustedPerson).count();
@@ -36,6 +52,17 @@ public class TrustNetwork {
             }
         }
         return verified;
+    }
+
+    /** One person as the readiness of the activation sees them. */
+    public record PersonStatus(UUID id, boolean trustedPerson, boolean recipient, boolean accepted, String keyStatus) {
+    }
+
+    public List<PersonStatus> persons(UUID ownerId) {
+        return persons.findByOwner(ownerId).stream()
+                .map(person -> new PersonStatus(person.id(), person.trustedPerson(), person.recipient(),
+                        "ACCEPTED".equals(person.invitation()), person.keyStatus()))
+                .toList();
     }
 
     /** Whether every ID is a person of the owner with the role RECIPIENT. */

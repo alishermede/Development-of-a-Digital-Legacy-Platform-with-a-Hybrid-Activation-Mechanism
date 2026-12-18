@@ -56,11 +56,11 @@ The size of capsule content alone does not decide between JPA and JDBC: with Spr
 
 ## To check before Accepted
 
-Three checks on Testcontainers. Owner registration and login (DIP-38) use none of them. Checks 1 and 2 were made in DIP-39 on 15.12.2026; check 3 moves to DIP-43, which adds the due events.
+Three checks on Testcontainers. Owner registration and login (DIP-38) use none of them. Checks 1 and 2 were made in DIP-39 on 15.12.2026, check 3 in DIP-43 on 17.12.2026.
 
 1. **Writing and reading 50 MB of `bytea` through `JdbcClient`: memory used per request, and whether the PostgreSQL JDBC driver can return `bytea` as a stream.** Result: the driver writes from a stream without a copy (`setBinaryStream` with the length: 0 MiB allocated for 50,000,029 bytes), but reads the whole value into memory even through `getBinaryStream` (143 MiB allocated). So `DatabaseFileStorage` reads the content in slices of 1 MiB with `substring`, each in its own short query, and the column is stored outside the row without compression (`STORAGE EXTERNAL`), so a slice fetches only its own chunks. The upload is counted into a temporary file and then written from a stream. A test uploads and downloads 50,000,029 bytes, and the server threads allocate less than 16 MiB for the upload. The measurements are in the [DIP-39 report](../verification/dip39/capsules.md#measurements-for-adr-0005-check-1).
 2. **Committing shares: of two concurrent commits with the same `uploadId` exactly one succeeds; of two concurrent re-splits of the current key exactly one succeeds.** Result: with the owner lock of point 4, of two commits of the same upload one gets 204 and the other 409 `STALE_UPLOAD`. Two re-splits of the current key both get 204: they run one after the other, and each replaces the whole share set, so the stored set is one of the two and never a mix. Refusing the second re-split would protect nothing, because both are valid splits of the same key for the same holders. The test is `CapsulesTests.concurrentCommitsNeverMixTwoShareSets`.
-3. Due events: the periodic job and `/dev/clock/advance` never process events at the same time, and the order is the same from run to run. To check in DIP-43.
+3. Due events: the periodic job and `/dev/clock/advance` never process events at the same time, and the order is the same from run to run. Result: each event is processed in its own transaction under one advisory lock and is always the first in the order of the contract (ADR 0006). Two callers at once processed the check-ins of five owners, each exactly once (`ActivationProcessTests.twoProcessorsAtOnceSendEveryCheckInOnce`).
 
 ## Consequences
 

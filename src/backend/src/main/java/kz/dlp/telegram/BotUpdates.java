@@ -1,12 +1,16 @@
 package kz.dlp.telegram;
 
 import java.time.Instant;
+import kz.dlp.activation.ActivationEngine;
+import kz.dlp.activation.OwnerChannels;
 import kz.dlp.shared.clock.SecurityClock;
 import kz.dlp.shared.security.WebOrigins;
 import kz.dlp.trust.Invitations;
 import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Component;
+import org.telegram.telegrambots.meta.api.methods.AnswerCallbackQuery;
 import org.telegram.telegrambots.meta.api.methods.send.SendMessage;
+import org.telegram.telegrambots.meta.api.objects.CallbackQuery;
 import org.telegram.telegrambots.meta.api.objects.Contact;
 import org.telegram.telegrambots.meta.api.objects.Update;
 import org.telegram.telegrambots.meta.api.objects.User;
@@ -33,20 +37,25 @@ import org.telegram.telegrambots.meta.api.objects.webapp.WebAppInfo;
  *       button: Telegram gives that Mini App empty {@code initData}.</li>
  * </ol>
  *
- * Only private chats with people are answered. The texts never repeat the invited number.
+ * {@code /start own_<token>} with the owner's link from the cabinet binds the owner's Telegram account (contract,
+ * "The owner's channels"). Only private chats with people are answered. The texts never repeat the invited number.
  */
 @Component
 class BotUpdates {
 
     private final Invitations invitations;
+    private final OwnerChannels ownerChannels;
+    private final ActivationEngine activation;
     private final StartedInvitations started;
     private final TelegramGateway telegram;
     private final WebOrigins origins;
     private final SecurityClock clock;
 
-    BotUpdates(Invitations invitations, StartedInvitations started, TelegramGateway telegram, WebOrigins origins,
-            SecurityClock clock) {
+    BotUpdates(Invitations invitations, OwnerChannels ownerChannels, ActivationEngine activation,
+            StartedInvitations started, TelegramGateway telegram, WebOrigins origins, SecurityClock clock) {
         this.invitations = invitations;
+        this.ownerChannels = ownerChannels;
+        this.activation = activation;
         this.started = started;
         this.telegram = telegram;
         this.origins = origins;
@@ -54,6 +63,10 @@ class BotUpdates {
     }
 
     void handle(Update update) {
+        if (update.hasCallbackQuery()) {
+            callback(update.getCallbackQuery());
+            return;
+        }
         if (!update.hasMessage()) {
             return;
         }
@@ -74,6 +87,10 @@ class BotUpdates {
     }
 
     private void start(long chatId, long telegramUserId, String parameter, BotTexts texts) {
+        if (parameter.startsWith(OwnerChannels.START_PREFIX)) {
+            bindOwner(chatId, telegramUserId, parameter.substring(OwnerChannels.START_PREFIX.length()), texts);
+            return;
+        }
         if (!parameter.startsWith(Invitations.START_PREFIX)) {
             send(chatId, texts.help, null);
             return;
@@ -132,6 +149,34 @@ class BotUpdates {
                 .webApp(WebAppInfo.builder().url(origin + "/mini?invitation=" + token).build()).build();
         send(chatId, texts.openInvitation, InlineKeyboardMarkup.builder().keyboardRow(new InlineKeyboardRow(open))
                 .build());
+    }
+
+    // The "I'm OK" button of a check-in: counts only for the owner's linked account and the current step.
+    private void callback(CallbackQuery query) {
+        OwnerBotTexts owner = OwnerBotTexts.of(query.getFrom().getLanguageCode());
+        String data = query.getData();
+        String answer = null;
+        if (data != null && data.startsWith(ActivationEngine.CALLBACK_PREFIX)) {
+            ActivationEngine.TelegramAnswer result = ActivationEngine.TelegramAnswer.GONE;
+            try {
+                result = activation.answerByTelegram(data.substring(ActivationEngine.CALLBACK_PREFIX.length()),
+                        query.getFrom().getId());
+            } catch (RuntimeException failed) {
+                // For example an account deleted meanwhile: the button then has nothing to answer.
+            }
+            answer = result == ActivationEngine.TelegramAnswer.ANSWERED ? owner.checkInAnswered : owner.checkInGone;
+        }
+        telegram.answer(AnswerCallbackQuery.builder().callbackQueryId(query.getId()).text(answer).build());
+    }
+
+    // The owner's link from the cabinet: binds this Telegram account to the owner for check-ins and notices.
+    private void bindOwner(long chatId, long telegramUserId, String token, BotTexts texts) {
+        OwnerBotTexts owner = texts == BotTexts.KK ? OwnerBotTexts.KK : OwnerBotTexts.RU;
+        send(chatId, switch (ownerChannels.bindTelegram(token, telegramUserId)) {
+            case BOUND -> owner.linked;
+            case GONE -> owner.linkInvalid;
+            case TAKEN -> owner.taken;
+        }, null);
     }
 
     private static ReplyKeyboardRemove removeKeyboard() {

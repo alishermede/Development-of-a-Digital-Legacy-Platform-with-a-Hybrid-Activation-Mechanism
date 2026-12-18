@@ -87,6 +87,11 @@
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-flyway</artifactId>
         </dependency>
+        <!-- One periodic job for the due events of the activation (section 5.4b, ADR 0006). -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-quartz</artifactId>
+        </dependency>
         <dependency>
             <groupId>org.flywaydb</groupId>
             <artifactId>flyway-database-postgresql</artifactId>
@@ -210,6 +215,8 @@
                         <dl.telegram.bot-username>example_test_bot</dl.telegram.bot-username>
                         <dl.telegram.bot-token>123456:test-only-bot-token</dl.telegram.bot-token>
                         <dl.telegram.long-polling>false</dl.telegram.long-polling>
+                        <!-- Tests process due events themselves, so the periodic job never runs in between. -->
+                        <spring.quartz.auto-startup>false</spring.quartz.auto-startup>
                     </systemPropertyVariables>
                 </configuration>
             </plugin>

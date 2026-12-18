@@ -9,6 +9,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.telegram.telegrambots.meta.api.methods.AnswerCallbackQuery;
 import org.telegram.telegrambots.meta.api.methods.send.SendMessage;
 
 /** Records the messages of both bots and the emails instead of sending them. */
@@ -49,10 +50,19 @@ class TelegramTestConfiguration {
     static class RecordingGateway implements TelegramGateway {
 
         final List<SendMessage> sent = new CopyOnWriteArrayList<>();
+        final List<AnswerCallbackQuery> answers = new CopyOnWriteArrayList<>();
+        /** When false, Telegram refuses every message, as when the bot is blocked. */
+        volatile boolean accepting = true;
 
         @Override
-        public void send(SendMessage message) {
+        public boolean send(SendMessage message) {
             sent.add(message);
+            return accepting;
+        }
+
+        @Override
+        public void answer(AnswerCallbackQuery answer) {
+            answers.add(answer);
         }
     }
 
