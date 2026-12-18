@@ -322,7 +322,9 @@ export function ConnectedCabinet({
                 <div className="people-grid">
                   {data.persons.map((p) => (
                     <article className="person-card" key={p.id}>
-                      <span className="avatar large">{initials(p.name)}</span>
+                      <span className="avatar large">
+                        {initials(p.name ?? "")}
+                      </span>
                       <h3>{p.name}</h3>
                       <p>
                         {p.roles
@@ -536,8 +538,14 @@ function CreateForm({
   const [title, setTitle] = useState(""),
     [text, setText] = useState(""),
     [files, setFiles] = useState<File[]>([]);
-  const [recipients, setRecipients] = useState<string[]>([]),
-    [trustees, setTrustees] = useState<string[]>([]);
+  const [recipients, setRecipients] = useState<string[]>([]);
+  const trustees = persons.filter(
+    (p) =>
+      p.roles.includes("TRUSTED_PERSON") &&
+      p.invitation === "ACCEPTED" &&
+      p.keyStatus === "VERIFIED" &&
+      p.publicKey,
+  );
   const [delay, setDelay] = useState(0),
     [busy, setBusy] = useState(false),
     [stage, setStage] = useState<SaveStage>(),
@@ -553,9 +561,7 @@ function CreateForm({
         <label className="checkbox" key={p.id}>
           <input
             type="checkbox"
-            disabled={
-              busy || !client.isCompared(p) || p.keyStatus !== "VERIFIED"
-            }
+            disabled={busy}
             checked={ids.includes(p.id)}
             onChange={(e) =>
               setIds(
@@ -566,7 +572,6 @@ function CreateForm({
             }
           />
           {p.name}
-          {!client.isCompared(p) && " · Сначала сверьте код"}
         </label>
       ));
   return (
@@ -584,7 +589,6 @@ function CreateForm({
                 text,
                 files,
                 recipientIds: recipients,
-                trustedIds: trustees,
                 releaseDelayDays: delay,
               },
               setStage,
@@ -630,10 +634,11 @@ function CreateForm({
           <legend>Получатели</legend>
           {people("RECIPIENT", recipients, setRecipients)}
         </fieldset>
-        <fieldset>
-          <legend>Доверенные лица · Нужно подтверждений: {k}</legend>
-          {people("TRUSTED_PERSON", trustees, setTrustees)}
-        </fieldset>
+        <p>
+          Доверенные лица общие для владельца. Доли получат все{" "}
+          {trustees.length} доверенных лиц со сверенными ключами. Порог
+          подтверждений: {k}.
+        </p>
         <label>
           Дополнительная задержка, дней
           <input
@@ -651,7 +656,12 @@ function CreateForm({
         {busy && stage && <p role="status">{stages[stage]}…</p>}
         <button
           className="button primary"
-          disabled={busy || !recipients.length || trustees.length < k}
+          disabled={
+            busy ||
+            !recipients.length ||
+            trustees.length < k ||
+            trustees.some((p) => !client.isCompared(p))
+          }
         >
           Сохранить капсулу
         </button>

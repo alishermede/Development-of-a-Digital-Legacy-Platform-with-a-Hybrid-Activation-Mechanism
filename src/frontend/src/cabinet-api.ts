@@ -40,7 +40,6 @@ export type CapsuleDraft = {
   text: string;
   files: File[];
   recipientIds: string[];
-  trustedIds: string[];
   releaseDelayDays: number;
 };
 export type SaveStage = "encrypting" | "creating" | "uploading" | "committing";
@@ -220,8 +219,25 @@ export class CabinetApi {
           return p;
         });
       };
-      select(draft.recipientIds, "RECIPIENT");
-      const trustees = select(draft.trustedIds, "TRUSTED_PERSON");
+      if (
+        !draft.recipientIds.length ||
+        new Set(draft.recipientIds).size !== draft.recipientIds.length ||
+        draft.recipientIds.some(
+          (id) =>
+            !persons.some((p) => p.id === id && p.roles.includes("RECIPIENT")),
+        )
+      )
+        throw new CabinetError("INVALID_PEOPLE");
+      const trusteeIds = persons
+        .filter(
+          (p) =>
+            p.roles.includes("TRUSTED_PERSON") &&
+            p.invitation === "ACCEPTED" &&
+            p.keyStatus === "VERIFIED" &&
+            p.publicKey,
+        )
+        .map((p) => p.id);
+      const trustees = select(trusteeIds, "TRUSTED_PERSON");
       if (trustees.length > 5 || settings.k < 1 || settings.k > trustees.length)
         throw new CabinetError("NOT_ENOUGH_TRUSTED_PERSONS");
       progress(stage);
