@@ -126,7 +126,7 @@ module.exports = {
   ],
 
   fig1Text: [
-    "Figure 1 shows the requirements engineering process as it was carried out in the project. Elicitation started with identifying the stakeholders (Table 1) and then combined the interviews with an analysis of existing systems, the literature and Kazakhstan law. Each finding was marked verified only when at least two interviews supported it, and conflicts were resolved before the requirements were written in “The system shall…” form with acceptance criteria and sources.",
+    "Figure 1 shows the requirements engineering process as it was carried out in the project. The process starts with a separate stage, stakeholder identification: all affected parties are listed, classified and recorded with their interests and influence (Table 1). Elicitation then combined the interviews with an analysis of existing systems, the literature and Kazakhstan law. Each finding was marked verified only when at least two interviews supported it, and conflicts were resolved before the requirements were written in “The system shall…” form with acceptance criteria and sources.",
     "Validation had two levels: a cross-review of every pull request by the second team member and a review by the supervisor. The supervisor's first comments (October 2026) sent the work back to analysis, for example to turn notification reliability into separate requirements. After approval the requirements were frozen as a baseline. Since then every change goes through an impact analysis and is either accepted as a new version or logged in the backlog with a reason.",
   ],
 

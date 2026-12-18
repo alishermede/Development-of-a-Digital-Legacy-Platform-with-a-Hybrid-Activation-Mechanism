@@ -173,95 +173,106 @@ class Canvas:
 # Figure 1: requirements engineering process of the project
 # =====================================================================
 def re_process(path, scale=3):
-    W, H = 1000, 602
+    W, H = 1070, 602
     cv = Canvas(W, H, scale, path)
-    pw, gap, x0 = 180, 21, 6
-    xs = [x0 + i * (pw + gap) for i in range(5)]
+    cv.fs = 0.95
+    pw, gap, x0 = 162, 17, 6
+    xs = [x0 + i * (pw + gap) for i in range(6)]
     cxs = [x + pw / 2 for x in xs]
     ptop, pbot = 52, 547
     s = {1: 128, 2: 226, 3: 318, 4: 410, 5: 500}
-    bw, bh = 164, 70
+    bw, bh = 150, 72
+    dw = 142
 
     panels = [
-        ("#EBF4FF", "#90B4E0", "1. Elicitation", "team, respondents"),
-        ("#F0FFF4", "#8CC9A0", "2. Analysis and\nnegotiation", None),
-        ("#FFFAF0", "#E0B97A", "3. Specification", "team"),
-        ("#FAF5FF", "#B794D4", "4. Validation", "team, supervisor"),
-        ("#F2F5F9", "#A0AEC0", "5. Requirements\nmanagement", None),
+        ("#FFF5F5", "#E8A0A0", "1. Stakeholder\nidentification", None),
+        ("#EBF4FF", "#90B4E0", "2. Elicitation", "team, respondents"),
+        ("#F0FFF4", "#8CC9A0", "3. Analysis and\nnegotiation", None),
+        ("#FFFAF0", "#E0B97A", "4. Specification", "team"),
+        ("#FAF5FF", "#B794D4", "5. Validation", "team, supervisor"),
+        ("#F2F5F9", "#A0AEC0", "6. Requirements\nmanagement", None),
     ]
     for (f, st, t, sub), x in zip(panels, xs):
         cv.panel(x, ptop, pw, pbot - ptop, f, st, t, sub)
 
-    # column 1 (top -> down)
-    sx = cxs[0] + 62
-    cv.start(sx, 26)
-    c0 = cv.box(cxs[0], 151, bw, 50, "Identify stakeholders\n(stakeholder matrix)")
-    cv.arrow([(sx, 35), (sx, c0["t"])])
-    c1 = [
-        cv.box(cxs[0], s[2], bw, bh, "Prepare interview\nguide (15 open\nquestions, consent)"),
-        cv.box(cxs[0], s[3], bw, bh, "Interview three\nowners (I-01…I-03,\nOctober 2026)"),
-        cv.box(cxs[0], s[4], bw, bh, "Analyse existing\nsystems, literature,\nKazakhstan law"),
+    # column 0: stakeholder identification (top -> down)
+    cv.start(cxs[0], s[1] + 22)
+    c0 = [
+        cv.box(cxs[0], s[2], bw, bh, "List all affected\nparties: users,\noperator, regulator"),
+        cv.box(cxs[0], s[3], bw, bh, "Classify: end users,\nsponsor, operations,\ncompliance"),
+        cv.box(cxs[0], s[4], bw, bh, "Record interests\nand influence\n(Table 1)"),
     ]
-    cv.arrow([(cxs[0], c0["b"]), (cxs[0], c1[0]["t"])])
-    cv.arrow([(cxs[0], c1[0]["b"]), (cxs[0], c1[1]["t"])])
-    cv.arrow([(cxs[0], c1[1]["b"]), (cxs[0], c1[2]["t"])])
+    cv.arrow([(cxs[0], s[1] + 31), (cxs[0], c0[0]["t"])])
+    cv.arrow([(cxs[0], c0[0]["b"]), (cxs[0], c0[1]["t"])])
+    cv.arrow([(cxs[0], c0[1]["b"]), (cxs[0], c0[2]["t"])])
 
-    # column 2 (bottom -> up)
+    # column 1: elicitation (top -> down)
+    c1 = [
+        cv.box(cxs[1], s[2], bw, bh, "Prepare interview\nguide (15 open\nquestions, consent)"),
+        cv.box(cxs[1], s[3], bw, bh, "Interview three\nowners (I-01…I-03,\nOctober 2026)"),
+        cv.box(cxs[1], s[4], bw, bh, "Analyse existing\nsystems, literature,\nKazakhstan law"),
+    ]
+    g01 = xs[1] - gap / 2
+    cv.arrow([(c0[2]["r"], s[4]), (g01, s[4]), (g01, s[2]), (c1[0]["l"], s[2])])
+    cv.arrow([(cxs[1], c1[0]["b"]), (cxs[1], c1[1]["t"])])
+    cv.arrow([(cxs[1], c1[1]["b"]), (cxs[1], c1[2]["t"])])
+
+    # column 2: analysis (bottom -> up)
     c2 = {
-        4: cv.box(cxs[1], s[4], bw, bh, "Extract findings\nF-01…F-16 from\nthe notes"),
-        3: cv.box(cxs[1], s[3], bw, bh, "Mark each finding\nverified (≥ 2 interviews)\nor assumption"),
-        2: cv.box(cxs[1], s[2], bw, bh, "Resolve conflicts,\nset MoSCoW\npriorities"),
+        4: cv.box(cxs[2], s[4], bw, bh, "Extract findings\nF-01…F-16 from\nthe notes"),
+        3: cv.box(cxs[2], s[3], bw, bh, "Verify findings\n(≥ 2 interviews) or\nmark assumption"),
+        2: cv.box(cxs[2], s[2], bw, bh, "Resolve conflicts,\nset MoSCoW\npriorities"),
     }
     cv.arrow([(c1[2]["r"], s[4]), (c2[4]["l"], s[4])])
-    cv.arrow([(cxs[1], c2[4]["t"]), (cxs[1], c2[3]["b"])])
-    cv.arrow([(cxs[1], c2[3]["t"]), (cxs[1], c2[2]["b"])])
+    cv.arrow([(cxs[2], c2[4]["t"]), (cxs[2], c2[3]["b"])])
+    cv.arrow([(cxs[2], c2[3]["t"]), (cxs[2], c2[2]["b"])])
 
-    # column 3 (top -> down)
+    # column 3: specification (top -> down)
     c3 = {
-        2: cv.box(cxs[2], s[2], bw, bh, "Write FR and NFR\n(\"The system\nshall…\")"),
-        3: cv.box(cxs[2], s[3], bw, bh, "Add acceptance\ncriterion and source\nto each requirement"),
-        4: cv.box(cxs[2], s[4], bw, bh, "Model: context, use\ncase, state machine,\nactivity diagrams"),
+        2: cv.box(cxs[3], s[2], bw, bh, "Write FR and NFR\n(\"The system\nshall…\")"),
+        3: cv.box(cxs[3], s[3], bw, bh, "Add acceptance\ncriterion and source\nto each requirement"),
+        4: cv.box(cxs[3], s[4], bw, bh, "Model: context, use\ncase, state machine,\nactivity diagrams"),
     }
     cv.arrow([(c2[2]["r"], s[2]), (c3[2]["l"], s[2])])
-    cv.arrow([(cxs[2], c3[2]["b"]), (cxs[2], c3[3]["t"])])
-    cv.arrow([(cxs[2], c3[3]["b"]), (cxs[2], c3[4]["t"])])
+    cv.arrow([(cxs[3], c3[2]["b"]), (cxs[3], c3[3]["t"])])
+    cv.arrow([(cxs[3], c3[3]["b"]), (cxs[3], c3[4]["t"])])
 
-    # column 4 (bottom -> up)
+    # column 4: validation (bottom -> up)
     c4 = {
-        4: cv.box(cxs[3], s[4], bw, bh, "Cross-review in a\npull request\n(second member)"),
-        3: cv.box(cxs[3], s[3], bw, bh, "Supervisor review\nand written\ncomments"),
-        2: cv.diamond(cxs[3], s[2], 150, 84, "Approved?"),
+        4: cv.box(cxs[4], s[4], bw, bh, "Cross-review in a\npull request\n(second member)"),
+        3: cv.box(cxs[4], s[3], bw, bh, "Supervisor review\nand written\ncomments"),
+        2: cv.diamond(cxs[4], s[2], dw, 84, "Approved?"),
     }
     cv.arrow([(c3[4]["r"], s[4]), (c4[4]["l"], s[4])])
-    cv.arrow([(cxs[3], c4[4]["t"]), (cxs[3], c4[3]["b"])])
-    cv.arrow([(cxs[3], c4[3]["t"]), (cxs[3], c4[2]["b"])])
+    cv.arrow([(cxs[4], c4[4]["t"]), (cxs[4], c4[3]["b"])])
+    cv.arrow([(cxs[4], c4[3]["t"]), (cxs[4], c4[2]["b"])])
 
-    # column 5 (top -> down)
+    # column 5: management (top -> down)
     c5 = {
-        2: cv.box(cxs[4], s[2], bw, bh, "Freeze baseline\n(tag pre-defense-1,\n24.10.2026)"),
-        3: cv.box(cxs[4], s[3], bw, bh, "Change request or\nnew evidence; impact\nanalysis via RTM"),
-        4: cv.diamond(cxs[4], s[4], 150, 84, "Accept\nchange?"),
-        5: cv.box(cxs[4], s[5], bw, 62, "Backlog with reason\n(Won't / version 2)"),
+        2: cv.box(cxs[5], s[2], bw, bh, "Freeze baseline\n(tag pre-defense-1,\n24.10.2026)"),
+        3: cv.box(cxs[5], s[3], bw, bh, "Change request or\nnew evidence; impact\nanalysis via RTM"),
+        4: cv.diamond(cxs[5], s[4], dw, 84, "Accept\nchange?"),
+        5: cv.box(cxs[5], s[5], bw, 62, "Backlog with reason\n(Won't / version 2)"),
     }
     cv.arrow([(c4[2]["r"], s[2]), (c5[2]["l"], s[2])])
     cv.text((c4[2]["r"] + c5[2]["l"]) / 2, s[2] - 12, "yes", size=13, color=INK, bg=True)
-    cv.arrow([(cxs[4], c5[2]["b"]), (cxs[4], c5[3]["t"])], dashed=True)
-    cv.arrow([(cxs[4], c5[3]["b"]), (cxs[4], c5[4]["t"])])
-    cv.arrow([(cxs[4], c5[4]["b"]), (cxs[4], c5[5]["t"])])
-    cv.text(cxs[4] + 14, (c5[4]["b"] + c5[5]["t"]) / 2, "no", size=13, align="left", bg=True)
+    cv.arrow([(cxs[5], c5[2]["b"]), (cxs[5], c5[3]["t"])], dashed=True)
+    cv.arrow([(cxs[5], c5[3]["b"]), (cxs[5], c5[4]["t"])])
+    cv.arrow([(cxs[5], c5[4]["b"]), (cxs[5], c5[5]["t"])])
+    cv.text(cxs[5] + 14, (c5[4]["b"] + c5[5]["t"]) / 2, "no", size=13, align="left", bg=True)
 
     # loop: not approved -> back to analysis (over the top)
-    gx34 = xs[3] - gap / 2
-    rx = cxs[1] + 70
-    cv.arrow([(c4[2]["l"], s[2]), (gx34, s[2]), (gx34, 24), (rx, 24), (rx, c2[2]["t"])], color=RED)
-    cv.text((rx + gx34) / 2, 24, "no: rework the analysis", size=13, color=RED, bg=True)
+    g34 = xs[4] - gap / 2
+    rx = cxs[2] + 62
+    cv.arrow([(c4[2]["l"], s[2]), (g34, s[2]), (g34, 24), (rx, 24), (rx, c2[2]["t"])], color=RED)
+    cv.text((rx + g34) / 2, 24, "no: rework the analysis", size=13, color=RED, bg=True)
 
     # loop: change accepted -> back to specification (under the bottom)
-    gx45 = xs[4] - gap / 2
-    lx = cxs[2] + 40
+    g45 = xs[5] - gap / 2
+    lx = cxs[3] + 40
     yb = pbot + 26
-    cv.arrow([(c5[4]["l"], s[4]), (gx45, s[4]), (gx45, yb), (lx, yb), (lx, c3[4]["b"])], color=GREEN)
-    cv.text((lx + gx45) / 2, yb, "yes: new version of the specification", size=13, color=GREEN, bg=True)
+    cv.arrow([(c5[4]["l"], s[4]), (g45, s[4]), (g45, yb), (lx, yb), (lx, c3[4]["b"])], color=GREEN)
+    cv.text((lx + g45) / 2, yb, "yes: new version of the specification", size=13, color=GREEN, bg=True)
     cv.save()
 
 
