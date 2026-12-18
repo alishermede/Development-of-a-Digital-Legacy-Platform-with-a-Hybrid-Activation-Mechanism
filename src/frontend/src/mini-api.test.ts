@@ -184,7 +184,7 @@ it("proves possession by signing the actual challenge", async () => {
   expect(valid).toBe(true);
   wipe(key.secretKey);
 });
-it("does not sign an expired challenge", async () => {
+it("lets the server decide challenge expiry despite phone clock skew", async () => {
   const key = await registerLocal();
   route = async (path) =>
     path === "/me"
@@ -193,11 +193,11 @@ it("does not sign an expired challenge", async () => {
           challenge: toBase64(new Uint8Array(32)),
           expiresAt: "2020-01-01T00:00:00Z",
         });
-  await expect(client.checkKey()).rejects.toThrow("CHALLENGE_EXPIRED");
-  expect(calls.some((c) => c.method === "POST")).toBe(false);
+  await client.checkKey();
+  expect(calls.some((c) => c.method === "POST")).toBe(true);
   wipe(key.secretKey);
 });
-it("reseals only its share and signs version, episode and recipient with real time", async () => {
+it("confirms available pairs despite a blocked recipient and preserves signed issuedAt", async () => {
   const key = await registerLocal(),
     recipient = await generateIdentity(),
     capsuleKey = generateCapsuleKey();
@@ -207,7 +207,7 @@ it("reseals only its share and signs version, episode and recipient with real ti
     ownerId,
     trustedPersonId,
     activationId,
-    blockedRecipients: [],
+    blockedRecipients: [{ capsuleId, recipientId: crypto.randomUUID() }],
     capsules: [
       {
         capsuleId,
@@ -257,7 +257,7 @@ it("reseals only its share and signs version, episode and recipient with real ti
   wipe(capsuleKey);
   wipe(share);
 });
-it("does not send an incomplete confirmation with blocked recipients", async () => {
+it("refuses an empty task even when blocked recipients are listed", async () => {
   const key = await registerLocal();
   route = async (path) =>
     path === "/me"

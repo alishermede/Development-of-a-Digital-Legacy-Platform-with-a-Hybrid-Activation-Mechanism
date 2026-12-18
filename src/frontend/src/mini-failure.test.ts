@@ -47,7 +47,7 @@ it.each(["TimeoutError", "AbortError"])(
       error.name = name;
       throw error;
     });
-    await expect(api.withdraw("owner")).rejects.toThrow();
+    await expect(api.withdraw("owner", "episode")).rejects.toThrow();
     expect(count).toBe(1);
     const error = new Error("private internal details");
     error.name = name;

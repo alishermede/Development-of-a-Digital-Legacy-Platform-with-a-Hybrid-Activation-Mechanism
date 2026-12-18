@@ -1,31 +1,31 @@
-# Подключение существующего фронта
+# Connecting the existing frontend
 
-DIP-45 / DIP-47. 16 декабря 2026 года.
+DIP-45 / DIP-47. Updated 18 December 2026.
 
-Айбын отвечает за src/frontend: веб-кабинет, Mini App, клиентскую криптографию через crypto-core, SecureStorage, тексты, доступность и испытания на телефонах.
+Aibyn owns src/frontend: the owner cabinet, Mini App, client cryptography through crypto-core, SecureStorage, copy, accessibility and phone checks. Alisher owns the bot server, message delivery, initData verification, /mini/\* authorization, invitations and the activation engine. First end-to-end checks are joint work. Client fixtures do not close backend tasks.
 
-Алишер отвечает за сервер бота, webhook, отправку сообщений, проверку initData, /mini/*, приглашения, серверные права и движок активации. Клиентские проверки не закрывают эти задачи. Первый end-to-end прогон выполняем совместно.
+## Integration points
 
-## Точки подключения
+- DIP-47-mini-api (#57) is based on DIP-45-cabinet-api (#46). Respect the frontend branch dependencies when merging.
+- connected.html is the API-backed cabinet. index.html is the demonstration entry; a demo session is not a registered backend account.
+- The bot opens /mini?invitation=<token> with an inline Web App button. The Mini App reads and removes the query parameter before React mounts. The production static server must route /mini to mini.html. start_param is not required for this launch.
+- The Mini App calls same-origin /api/v1/mini/\* with raw X-Telegram-Init-Data. The backend validates it independently. Owner cookies do not replace Telegram authorization.
+- The owner cabinet uses same-origin credentials and the API's CSRF protection.
+- npm run dev proxies /api to http://127.0.0.1:8080. npm run dev:mock uses the local fixture, not Alisher's backend.
+- npm run build produces dist. Production routing must send /api to the backend; Vite's development proxy is not part of dist.
 
-- Ветка DIP-47-mini-api, PR #57, основана на DIP-45-cabinet-api, PR #46. Учитывать зависимости при слиянии.
-- connected.html: кабинет с API. index.html: основной демонстрационный вход; демо-сессия не означает регистрацию на сервере.
-- mini.html: Mini App. Бот открывает её по HTTPS. Клиент распознаёт start_param=inv_<token>, сервер проверяет токен и права.
-- Mini App вызывает /api/v1/mini/* на том же origin, передаёт исходный initData в X-Telegram-Init-Data. Сервер проверяет его самостоятельно. Cookie владельца не заменяют Telegram-авторизацию.
-- Веб-кабинет использует same-origin credentials и предусмотренную API защиту CSRF.
-- npm run dev: /api проксируется на http://127.0.0.1:8080. npm run dev:mock: подставной сервер, не настоящий backend.
-- npm run build создаёт dist. В production нужно отдельно направить /api на backend: Vite dev proxy туда не переносится.
+The API has evolved to v0.8.0 through #49, #53, #55, #58 and #61. Bot invitation and initData code is in #56, person-key operations in #59, owner check-ins in #62 and confirmation/release in #63. These are open PRs, not missing implementations. Frontend migration and joint validation remain necessary.
 
-Перед испытаниями записать HTTPS origin, путь Mini App, username бота, способ открытия приглашений, commit frontend/backend и версию API. Токен бота, initData и приватные ключи в задачи не публиковать. Использовать текущий фронт, отдельный фронт для подключения не нужен.
+Before phone checks, record the HTTPS origin, Mini App route, bot username, launch method, frontend/backend commits and API version. Never put bot tokens, initData or private keys in issues or reports. Connect the existing frontend; a separate frontend is unnecessary.
 
-## Что остаётся
+## Remaining integration work
 
-На стороне клиента: интерфейс потери/замены ключа после согласования актуального контракта, вычитка казахского, проверки на телефонах. Ключ нельзя молча заменить локально: нужны серверная процедура и повторная сверка с владельцем. Потеря ключа получателем во время активации остаётся открытым вопросом DIP-42.
+The current Mini App fixes query-token handling, confirms available pairs despite blocked recipients, sends the exact signed issuedAt string, lets the server decide challenge expiry, and distinguishes operation error codes. A content download has a five-minute request timeout rather than the default fifteen seconds. The frontend migration to the newer owner and key-management operations is tracked separately; these fixes alone are not completion of that migration.
 
-После подключения выполнить mini-device-protocol.md с разными Telegram-аккаунтами. До реального прогона не считать DIP-47 завершённой.
+Lost-key replacement must use the agreed POST /mini/key/lost then PUT /mini/key procedure and repeat owner comparison. A recipient blocked during activation receives no data from that activation, as decided in v0.8.0. Do not describe this as unresolved or silently generate a replacement key.
 
-## Проверки отказов
+Run mini-device-protocol.md with distinct Telegram accounts after integration. Native-speaker review and TalkBack/VoiceOver remain pending. Keep DIP-47 in development until its actual acceptance criteria have been checked.
 
-Клиентские тесты проверяют, что отказ хранилища или тайм-аут чтения ключа останавливают принятие до отправки публичного ключа. Сетевой тайм-аут и отмена запроса не вызывают автоматическую повторную запись. Произвольный внутренний текст исключения не выводится пользователю. Сообщения подготовлены на русском и казахском.
+## Client failure checks
 
-Это тесты с подставным transport/storage. Они не доказывают работу Telegram на телефоне или корректность серверной активации.
+Service tests verify that unavailable storage or a read timeout stops acceptance before key registration. A network timeout does not automatically repeat a write. Arbitrary internal exception text is not shown to users. Error copy exists in Russian and Kazakh. These tests use injected transport/storage and do not establish real-device Telegram behavior or server correctness.

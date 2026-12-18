@@ -1,57 +1,54 @@
-# Mini App: проверка между телефонами
+# Mini App cross-device protocol
 
-DIP-33 / DIP-47. Подготовлено 16 декабря 2026 года. Статус: план; физические испытания по этому протоколу ещё не проведены.
+DIP-33 / DIP-47. Updated 18 December 2026. Status: plan; the physical-device checks below have not been run.
 
-## Перед запуском
+## Setup
 
-Алишер предоставляет HTTPS-адрес, username бота и рабочие ссылки приглашений. Backend проверяет initData, собственный контакт пользователя и права на каждую операцию. Веб-кабинет и Mini App используют согласованный API. Записать commit frontend и backend, версию API, настройки k/n и длительность ожидания. Ускорение времени указывать отдельно от реального времени подписи.
+Use the HTTPS stand, the existing owner cabinet and the bot's inline Mini App link /mini?invitation=<token>. Record frontend/backend commits, API version, k/n and the waiting period. Record demo clock acceleration separately from the real time used by signatures. The backend, not the phone, decides challenge expiry.
 
-Использовать отдельные тестовые аккаунты и вымышленные данные. Не включать в отчёт токен бота, initData, приватный ключ, номер телефона или содержимое SecureStorage. Не очищать хранилище до фиксации результата проверки повторного входа.
+Use test accounts and synthetic content. Exclude bot tokens, initData, private keys, phone numbers and SecureStorage contents from evidence. Do not clear storage before testing persistence.
 
-## Устройства и роли
+| Device        | OS reported by the participant        | First role       | Telegram / Mini App API version |
+| ------------- | ------------------------------------- | ---------------- | ------------------------------- |
+| POCO F6       | Android 16, HyperOS 3.0.303.0         | trusted person A | record                          |
+| Redmi 10C     | Android 13, MIUI 14.0.9               | trusted person B | record                          |
+| iPhone 15 Pro | iOS 27.2.1 in the supplied screenshot | recipient        | record                          |
 
-| Устройство | Известная ОС | Роль первого прогона | Версия Telegram / Mini App API |
-| --- | --- | --- | --- |
-| POCO F6 | Android 16, HyperOS 3.0.303.0 | доверенное лицо A | заполнить |
-| Redmi 10C | Android 13, MIUI 14.0.9 | доверенное лицо B | заполнить |
-| iPhone 15 Pro | iOS 27.2.1 по предоставленному скриншоту | получатель | заполнить |
+The owner uses the laptop cabinet. Start with k=2, n=2. Different people need different Telegram accounts; three phones using one account do not represent independent trustees. Then swap Android/iPhone roles to cover both trustee and recipient paths.
 
-Владелец работает в веб-кабинете на ноутбуке. Порог первого прогона k=2, n=2. Нужны разные Telegram-аккаунты для разных участников; три телефона с одним аккаунтом не воспроизводят три независимых лица. Затем поменять роли Android и iPhone, чтобы проверить обе платформы в роли доверенного лица и получателя. Возможность совместить роли определяется контрактом и настройками backend.
+## Cases
 
-## Сценарии
+| ID    | Action                                                                                   | Expected result                                                                                                            |
+| ----- | ---------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| MA-01 | Open the invitation from the bot                                                         | Correct owner and roles; acceptance requires consent; invitation query parameter removed from address bar                  |
+| MA-02 | Try before sharing a contact, then share the sender's own contact with the bot button    | Acceptance first blocked, then available after backend verification                                                        |
+| MA-03 | Accept and compare the safety code with the owner outside the Mini App                   | Public key registered; both codes equal; owner records comparison                                                          |
+| MA-04 | Close and reopen Mini App; check possession                                              | Existing key reused and signature accepted; code unchanged                                                                 |
+| MA-05 | Decline a separate invitation and reopen its link                                        | Refusal recorded; used link cannot change participation; existing capsule list still loads                                 |
+| MA-06 | Create a capsule with a unique test phrase and file; try recipient access before RELEASE | Plaintext unavailable; hiding a button alone is not proof of server enforcement                                            |
+| MA-07 | Start activation; get one confirmation at k=2                                            | No RELEASE                                                                                                                 |
+| MA-08 | Withdraw the first confirmation before waiting starts                                    | Correct activationId sent; server removes that episode's confirmation                                                      |
+| MA-09 | Get two confirmations and inspect recipient before waiting ends                          | Content still unavailable; waiting start recorded                                                                          |
+| MA-10 | Owner cancels before release                                                             | Release stopped; subsequent activation needs key/share rotation; already downloaded data cannot be revoked                 |
+| MA-11 | In a separate episode, complete waiting and release                                      | Recipient decrypts the exact phrase and original file                                                                      |
+| MA-12 | Open capsule, background Mini App, then return                                           | Plaintext panel closes; a late download must not reopen it                                                                 |
+| MA-13 | Interrupt the network during a request and reconnect                                     | Clear error; no automatic confirmation retry; refresh shows server state                                                   |
+| MA-14 | Try an ordinary browser link and expired Telegram authorization                          | No Telegram rights from browser navigation; 401 requires relaunch                                                          |
+| MA-15 | Report a key lost and replace it through the explicit UI                                 | Lost key not reused; replacement persisted; owners must compare again; blocked recipients get nothing from that activation |
+| MA-16 | Task has available recipient pairs and nonempty blockedRecipients                        | UI shows blocked count and confirms exactly the available pairs                                                            |
+| MA-17 | Download a decrypted file from Telegram on Android and iPhone                            | File can be saved/opened; record WebView limitations of Blob URLs and a.download rather than assuming support              |
+| MA-18 | Use TalkBack/VoiceOver and external keyboard where available                             | Controls have names; focus enters/leaves confirmation and capsule panels; errors announced; no focus trap                  |
 
-| ID | Действия | Ожидаемый результат |
-| --- | --- | --- |
-| MA-01 | Открыть приглашение из бота на каждом телефоне | правильный владелец и роли; без согласия принять нельзя |
-| MA-02 | До передачи собственного контакта попробовать принять; затем передать контакт штатной кнопкой бота | первое принятие заблокировано; после подтверждения контакта доступно |
-| MA-03 | Принять приглашение, сверить код с владельцем вне Telegram | публичный ключ зарегистрирован; коды совпадают; владелец фиксирует сверку |
-| MA-04 | Закрыть Mini App, открыть вновь, проверить ключ | используется прежний ключ; проверка подписи успешна, код тот же |
-| MA-05 | Другим тестовым приглашением проверить отказ и повторное использование ссылки | отказ записан; использованная/недействительная ссылка не меняет участие |
-| MA-06 | Владелец создаёт капсулу с уникальной тестовой фразой и файлом; до RELEASE получатель пытается открыть | содержимое не выдаётся; скрытая кнопка сама по себе не считается проверкой серверного запрета |
-| MA-07 | Начать активацию, получить одно подтверждение при k=2 | RELEASE не наступает; статус первого подтверждения виден |
-| MA-08 | Отозвать первое подтверждение, обновить оба клиента | подтверждение снято сервером; счётчик соответствует состоянию |
-| MA-09 | Получить два подтверждения; до конца ожидания проверить получателя | данные ещё недоступны; зафиксировано начало ожидания |
-| MA-10 | Владелец отменяет активацию до RELEASE | выдача остановлена; дальнейший прогон выполняется после предусмотренной ротации ключей/долей |
-| MA-11 | В отдельном эпизоде пройти подтверждения и ожидание без отмены | после RELEASE получатель расшифровывает точную фразу и скачивает исходный файл |
-| MA-12 | Открыть капсулу, свернуть приложение, вернуться | открытый текст закрыт; для просмотра требуется снова открыть капсулу |
-| MA-13 | Во время запроса отключить сеть, затем восстановить | понятная ошибка; нет автоматического повтора подтверждения; после обновления видно фактическое состояние сервера |
-| MA-14 | Открыть Mini App по обычной браузерной ссылке, затем с просроченной сессией через тестовый backend | браузер не получает Telegram-права; после 401 нужно открыть приложение заново |
-| MA-15 | На отдельном тестовом участнике проверить потерянный/несовпадающий ключ | операции с долями блокируются, новый ключ не создаётся молча; полное восстановление пока не реализовано в клиенте |
+Backend integration tests jointly check changed IDs, replayed confirmations, stale activationId and early ciphertext access. UI button states alone do not verify these properties.
 
-Прямые запросы с изменёнными ID, повтор подписанных подтверждений и серверный запрет ранней выдачи проверяются интеграционными тестами backend совместно с Алишером. Нельзя засчитывать их только по состоянию кнопок.
+## Results and timing
 
-## Что записывать
+Every MA case is NOT RUN until executed. Record date, device, role, versions, commits, PASS/FAIL/BLOCKED, actual result and a redacted screenshot or test log. File reproducible defects as tasks.
 
-Для каждого сценария: дата, устройство, версии, commit, PASS/FAIL/BLOCKED, фактический результат и ссылка на обезличенное доказательство. Для ошибки приложить шаги повторения и ID задачи. Сейчас все MA-01…MA-15 имеют статус NOT RUN.
+Record server send, approximate phone receipt, button press, server acceptance, waiting start and RELEASE separately. Telegram transport acknowledgement is not a read receipt. Use server timestamps for delay comparisons and identify approximate manual timings. This functional protocol does not replace DIP-27 delivery measurements or DIP-48 Monte Carlo experiments.
 
-| ID | Устройство / роль | Статус | Фактический результат | Доказательство |
-| --- | --- | --- | --- | --- |
-| MA-__ | заполнить | NOT RUN | заполнить после запуска | обезличенный скриншот / тестовый лог |
+Compare SHA-256 of the original and downloaded file. That checks transfer/decryption output; it does not replace Argon2id benchmarks or crypto known-answer tests. Earlier browser benchmarks do not prove Telegram SecureStorage works.
 
-Отдельно записать моменты отправки события сервером, получения уведомления телефоном, нажатия и принятия подтверждения сервером, начала ожидания и RELEASE. Доставку Telegram и задержку HTTP не объединять. Для сравнения задержек использовать часы сервера; ручное время получения на телефоне отметить как приближённое. Этот функциональный прогон не заменяет серию замеров доставки DIP-27 или Monte Carlo DIP-48.
+## Demonstration readiness
 
-Проверка файла: сравнить SHA-256 исходного файла и скачанного. Это проверка целостности результата передачи; она не заменяет проверку Argon2id и криптографических тест-векторов DIP-29. Ранее собранные браузерные бенчмарки не доказывают работу SecureStorage в Telegram.
-
-## Условия готовности демонстрации
-
-MA-01…MA-14 выполнены на настоящем backend, отклонения разобраны. В сводке отдельно указать платформенные пробелы, незавершённое восстановление ключа MA-15 и ограничения отмены: уже скачанные данные невозможно отозвать. До выполнения этих условий результат называется подготовкой клиента, а не завершённой end-to-end проверкой.
+Run the applicable cases on the real stand and document deviations. Report platform gaps, key-recovery limitations and untested cases explicitly. Until then, describe the result as client preparation rather than a completed end-to-end prototype.

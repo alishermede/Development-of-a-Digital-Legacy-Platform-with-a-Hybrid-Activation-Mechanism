@@ -28,7 +28,9 @@ import { CapsuleArtwork } from "./components/CapsuleArtwork";
 export function MiniConnected({
   initData,
   storage,
+  invitationToken,
 }: {
+  invitationToken: string;
   initData: string;
   storage: SdkStorage;
 }) {
@@ -70,10 +72,9 @@ export function MiniConnected({
     if (ownerToConfirm) confirmationPanel.current?.focus();
   }, [ownerToConfirm]);
   const [keyHelp, setKeyHelp] = useState(false);
-  const [token, setToken] = useState(() => {
-    const value = new URLSearchParams(initData).get("start_param") ?? "";
-    return /^inv_[A-Za-z0-9_-]{1,256}$/.test(value) ? value.slice(4) : "";
-  });
+  const [token, setToken] = useState(invitationToken);
+  const [refreshFailed, setRefreshFailed] = useState(false);
+  const [blockedCount, setBlockedCount] = useState(0);
   useEffect(() => {
     api.onExpired = () => {
       visibilityEpoch.current++;
@@ -112,6 +113,7 @@ export function MiniConnected({
   }, []);
   async function load(inviteToken = token) {
     const current = await api.me();
+    setRefreshFailed(false);
     setMe(current);
     let invitationError: unknown;
     if (inviteToken) {
@@ -182,6 +184,13 @@ export function MiniConnected({
           </>
         )}
       </div>
+      {refreshFailed && (
+        <p role="status">
+          {tr(
+            "Действие выполнено, но обновить экран не удалось. Нажмите «Обновить», чтобы проверить состояние.",
+          )}
+        </p>
+      )}
       {expired ? (
         <p>{tr("Откройте приложение заново через бота.")}</p>
       ) : (
@@ -246,7 +255,11 @@ export function MiniConnected({
                           setCode(value);
                         setToken("");
                         setInvitation(undefined);
-                        await load("");
+                        try {
+                          await load("");
+                        } catch {
+                          setRefreshFailed(true);
+                        }
                         focusKeyAfterLoad.current = true;
                       }, "Приглашение принято. Сверьте код с владельцем лично или по телефону.")
                     }
@@ -352,7 +365,17 @@ export function MiniConnected({
                           disabled={busy}
                           onClick={(event) => {
                             actionOrigin.current = event.currentTarget;
-                            setOwnerToConfirm(role.ownerId);
+                            void run(async () => {
+                              const task = await api.task(role.ownerId);
+                              setBlockedCount(
+                                new Set(
+                                  task.blockedRecipients.map(
+                                    (r) => r.recipientId,
+                                  ),
+                                ).size,
+                              );
+                              setOwnerToConfirm(role.ownerId);
+                            });
                           }}
                         >
                           {tr("Подтвердить событие")}
@@ -365,7 +388,11 @@ export function MiniConnected({
                           disabled={busy}
                           onClick={() =>
                             run(async () => {
-                              await api.withdraw(role.ownerId);
+                              const task = await api.task(role.ownerId);
+                              await api.withdraw(
+                                role.ownerId,
+                                task.activationId,
+                              );
                               await load();
                             }, "Подтверждение отозвано.")
                           }
@@ -390,6 +417,14 @@ export function MiniConnected({
                           }
                         }}
                       >
+                        {blockedCount > 0 && (
+                          <p>
+                            {tr(
+                              "Получателей без доступного ключа: {{count}}. Они не получат данные в этой активации. Остальные получатели продолжат участие.",
+                              { count: blockedCount },
+                            )}
+                          </p>
+                        )}
                         <p>
                           {tr(
                             "Ваши доли будут зашифрованы для получателей и отправлены с подписью вашего ключа.",

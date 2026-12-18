@@ -1,3 +1,4 @@
+import { invitationFromUrl } from "./mini-launch";
 import {
   init,
   retrieveLaunchParams,
@@ -24,6 +25,9 @@ import "./mini.css";
 import { BrandMark } from "./components/BrandMark";
 import { MiniConnected } from "./MiniConnected";
 import type { SdkStorage } from "./telegram-sdk";
+const launchInvitation = invitationFromUrl(location.href);
+if (new URL(location.href).searchParams.has("invitation"))
+  history.replaceState(history.state, "", launchInvitation.cleanUrl);
 let liveStorage: SdkStorage | undefined;
 let app: TelegramApp | undefined;
 let sdkReady = false;
@@ -127,6 +131,9 @@ function Mini() {
       <div id="mini-content" tabIndex={-1}>
         {(app?.initData || import.meta.env.MODE === "mock") && liveStorage ? (
           <MiniConnected
+            invitationToken={
+              import.meta.env.MODE === "mock" ? "token" : launchInvitation.token
+            }
             initData={
               import.meta.env.MODE === "mock"
                 ? "fixture&start_param=inv_token"

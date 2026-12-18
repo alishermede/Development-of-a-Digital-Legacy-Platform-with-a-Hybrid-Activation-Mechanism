@@ -97,7 +97,9 @@ export class MiniApi {
       method,
       credentials: "omit",
       cache: "no-store",
-      signal: AbortSignal.timeout(15000),
+      signal: AbortSignal.timeout(
+        method === "GET" && path.endsWith("/content") ? 300000 : 15000,
+      ),
       headers: {
         "X-Telegram-Init-Data": this.initData,
         ...(body === undefined ? {} : { "Content-Type": "application/json" }),
@@ -142,9 +144,12 @@ export class MiniApi {
   task(ownerId: string) {
     return this.request<Task>("/confirmations/" + encodeURIComponent(ownerId));
   }
-  withdraw(ownerId: string) {
+  withdraw(ownerId: string, activationId: string) {
     return this.request<void>(
-      "/confirmations/" + encodeURIComponent(ownerId),
+      "/confirmations/" +
+        encodeURIComponent(ownerId) +
+        "?activationId=" +
+        encodeURIComponent(activationId),
       "DELETE",
     );
   }
@@ -227,8 +232,7 @@ export class MiniClient {
         const bytes = fromBase64(challenge.challenge);
         if (
           bytes.length !== 32 ||
-          !Number.isFinite(Date.parse(challenge.expiresAt)) ||
-          Date.parse(challenge.expiresAt) <= Date.now()
+          !Number.isFinite(Date.parse(challenge.expiresAt))
         )
           throw new MiniError("CHALLENGE_EXPIRED");
         await this.api.request<void>("/key-check", "POST", {
@@ -246,11 +250,7 @@ export class MiniClient {
       const key = await this.identity(await this.api.me());
       try {
         const task = await this.api.task(ownerId);
-        if (
-          task.ownerId !== ownerId ||
-          !task.capsules.length ||
-          task.blockedRecipients.length
-        )
+        if (task.ownerId !== ownerId || !task.capsules.length)
           throw new MiniError("RECIPIENTS_BLOCKED");
         const items: S["Confirmation"]["items"] = [];
         const seen = new Set<string>();
@@ -386,6 +386,23 @@ export function miniMessage(error: unknown): string {
   if (error instanceof ApiError) {
     if (error.status === 401)
       return "Вход устарел. Закройте приложение и откройте его из бота.";
+    if (error.code === "PHONE_NOT_VERIFIED")
+      return "Сначала отправьте боту свой контакт кнопкой в сообщении.";
+    const specific: Record<string, string> = {
+      NO_KEY: "Ключ ещё не зарегистрирован или отмечен как потерянный.",
+      KEY_MISMATCH:
+        "Ключ устройства отличается от зарегистрированного. Действие остановлено.",
+      KEY_NOT_LOST: "Замена доступна только после сообщения о потере ключа.",
+      KEY_LOST:
+        "Ключ отмечен как потерянный. Нужна замена и повторная сверка с владельцем.",
+      STALE_ACTIVATION: "Эпизод активации изменился. Обновите экран.",
+      WAITING_PERIOD:
+        "Период ожидания уже начался. Отозвать подтверждение нельзя.",
+      NOT_AWAITING_CONFIRMATION: "Сейчас подтверждение не требуется.",
+      ISSUED_AT_OUT_OF_RANGE:
+        "Проверьте дату и время телефона, затем повторите подтверждение.",
+    };
+    if (specific[error.code]) return specific[error.code];
     if (error.status === 403) return "Действие недоступно для вашего аккаунта.";
     if (error.status === 409)
       return "Данные изменились. Обновите экран перед повторной попыткой.";
