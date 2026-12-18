@@ -144,7 +144,7 @@ Recipient, Mini App. Requirements: FR-NOT-06, FR-TRU-08, FR-TRU-09, FR-CRY-07, F
 
 ## 8.2 API examples
 
-For external systems and for the Mini App the interaction is described by a REST API contract (version 0.5.0, the working contract for implementation; the pre-defense draft was version 0.1):
+For external systems and for the Mini App the interaction is described by a REST API contract (version 0.8.0, the working contract for implementation; the pre-defense draft was version 0.1):
 
 - Specification: [`prototype/api/openapi.yaml`](../prototype/api/openapi.yaml) — OpenAPI 3.0.3, 43 paths and 54 operations with security schemes, error format and examples (validated with `openapi-spec-validator` and Redocly CLI; can be opened in Swagger Editor).
 - Explanation and example flow: [`prototype/api/README.md`](../prototype/api/README.md).

@@ -1,10 +1,10 @@
 openapi: 3.0.3
 info:
   title: Digital Legacy Platform API
-  version: 0.5.0
+  version: 0.8.0
   description: |
     Contract between the owner web application, the Telegram Mini App and the backend (DIP-35).
-    Version 0.5.0 is the working contract for implementation: the backend (DIP-31) and both clients
+    Version 0.6.0 is the working contract for implementation: the backend (DIP-31) and both clients
     (DIP-33, DIP-45) are built against it, and changes go through a pull request that edits this file first.
 
     **What the server receives.** Only ciphertext, sealed shares, public keys, signatures and the
@@ -62,6 +62,83 @@ info:
     - Check-in links and invitations: single-use tokens of 256 bits in the path (FR-ACT-16, FR-INV-06).
       The server stores only SHA-256 of each token.
     - Telegram bot: long polling in development; webhook with the secret token header in deployment.
+
+    **Invitations.** How a person accepts (FR-INV-02 to FR-INV-08):
+    1. The SMS, or the owner's own Telegram message (FR-INV-03), carries `botLink`:
+       `https://t.me/<bot>?start=inv_<token>`, where the token is 43 Base64url characters (Telegram allows 64).
+    2. After Start the bot checks the token and sends the welcome message (FR-INV-04): who invited the person
+       (the owner's `name`), the roles, what will be asked of them, that they cannot see the owner's data, that taking
+       part is voluntary, and the consent notice (FR-INV-08). It asks for the phone number with a button that
+       shares the person's own contact.
+    3. A contact counts only when `contact.user_id` equals the sender and its digits equal the invited number
+       (Telegram may send the number with or without `+`). A forwarded contact of someone else does not count. The
+       invitation is then bound to this Telegram user; any other Telegram user gets `410` for it.
+    4. The bot answers with an inline button that opens the Mini App at `<web origin>/mini?invitation=<token>`.
+       The Mini App takes the token, removes it from the address bar, and calls `GET /mini/invitations/{token}`,
+       then `accept` or `decline`. The bot never opens the Mini App from a reply keyboard button: Telegram gives
+       such a Mini App empty `initData`.
+    5. After acceptance the owner compares the safety code of the person's key (`verify-key`). Until the person
+       accepts, the owner sees no key and `keyStatus` `NONE`, even if the same Telegram user already has a key
+       for another owner.
+
+    **The person's key.** One Telegram user has one Ed25519 key for every owner (CON-02).
+    - A key check (`/mini/key-check`, FR-CRY-10, FR-TRU-07) shows that the key is still in SecureStorage: the Mini
+      App signs a single-use challenge, valid for 5 minutes of the real clock, with `signKeyCheck`. The Mini App may
+      run it every time it opens; the server keeps the time of the last success. A signature that does not verify
+      notifies every owner who accepted the person, at most once in 24 hours per person (FR-NOT-05).
+    - A lost key (new phone, reinstalled Telegram, cleared SecureStorage) is reported with `POST /mini/key/lost`.
+      Every owner sees `keyStatus` `LOST` and is notified; their shares need a re-split. `PUT /mini/key` then
+      registers a new key, never the lost one. It is `UNVERIFIED` for every owner, who are notified again, and no
+      share is sealed to it before the owner compares its safety code (FR-CRY-17).
+    - `POST /mini/owners/{ownerId}/decline-role` ends the person's part for one owner, like a declined invitation:
+      the owner's entry becomes `DECLINED`, its name and phone are deleted (FR-INV-08), and the owner is notified
+      (FR-TRU-06). Capsules that list the person as a recipient keep the entry until the owner edits them.
+    - Owners are notified by email until their Telegram channel exists. No notification names a capsule or shows
+      its content (FR-NOT-07).
+
+    **The owner's channels.** Check-ins go by Telegram and SMS only (FR-ACT-02), so the owner links them first:
+    - Telegram: `POST /account/telegram-link` gives a single-use bot link `https://t.me/<bot>?start=own_<token>`,
+      valid for 15 minutes of the real clock. Start with it binds the owner to the Telegram account that pressed it.
+      A Telegram account belongs to at most one owner. `DELETE /account/telegram-link` unbinds it.
+    - SMS: `PUT /account/phone` sends a 6-digit code to the number by SMS, valid for 10 minutes of the real clock and
+      for 5 attempts; `POST /account/phone/verify` with the code makes it the owner's SMS number.
+      `DELETE /account/phone` removes it.
+    - A channel of `ActivationSettings.channels` that is not linked is the readiness issue `CHANNEL_NOT_LINKED`.
+    - Once Telegram is linked, notices to the owner go by Telegram as well as by email.
+
+    **Activation.** One process per owner (FR-ACT-14), on the business clock; every transition is in the history.
+    - `arm` starts it from NOT_ARMED when the configuration is ready; arming counts as an answer. In ACTIVE the
+      process needs at least k trusted persons whose keys are VERIFIED. When that stops (a decline, a removal, a lost
+      key, a larger k), it returns to NOT_ARMED and the owner is notified. Other readiness issues are only shown.
+    - Check-ins: the scheduled one is due `checkInIntervalDays` after the last answer, at `checkInTime` in
+      `timeZone`. Sending it moves ACTIVE to CHECK_IN_PENDING with stage SCHEDULED. Without an answer, the repeated
+      one follows 2 days later (REPEATED) and the final one 1 day after that (FINAL), at the same time of day. One
+      hour after the final one the process moves to AWAITING_CONFIRMATION (FR-ACT-03). In the demo every answer
+      window lasts at least 15 seconds of real time.
+    - An answer in ACTIVE or CHECK_IN_PENDING returns the process to ACTIVE and schedules the next check-in from the
+      time of the answer: the Telegram button, the SMS link with its "I'm OK" button, or `POST /activation/check-in`.
+      In AWAITING_CONFIRMATION and WAITING_PERIOD only a cancellation stops the process.
+    - The Telegram check-in is a bot message with an "I'm OK" button; it counts only when the owner's linked Telegram
+      account presses it. The SMS check-in has the link `<web origin>/checkin#<token>`: the page reads the token from
+      the fragment, shows `GET /checkins/{token}` and calls `POST /checkins/{token}/answer` only when the button is
+      pressed (FR-ACT-16). Every step has new tokens; a token stops working at the next step or after an answer.
+    - A step counts as sent only when at least one chosen channel confirmed transport: Telegram accepted the message,
+      or the SMS gateway accepted the SMS. Otherwise `deliveryFault` is true, the step is sent again at the next
+      `checkInTime`, and its answer window starts only after a confirmed send (FR-NOT-13).
+    - In AWAITING_CONFIRMATION every trusted person gets a Telegram message with a button to the Mini App, or an SMS
+      with the bot link when Telegram does not accept it (FR-NOT-04). The k-th distinct valid confirmation starts
+      WAITING_PERIOD. The owner is notified on every channel (SMS, Telegram, email) at its start and every 24 hours
+      (FR-ACT-09). When none of the owner's channels confirms a notice, the countdown pauses, and the next confirmed
+      notice starts the full waiting period again (FR-NOT-14).
+    - `POST /activation/cancel` works in AWAITING_CONFIRMATION and WAITING_PERIOD: CANCELLED is recorded, the process
+      returns to ACTIVE with a new `activationId`, submitted confirmations are deleted, trusted persons are notified,
+      and `rekeyRequired` is set until every capsule has committed a new key version (FR-ACT-10, FR-CRY-18).
+    - When the waiting period ends, the process is RELEASED. Each capsule becomes AVAILABLE to its recipients at
+      once, or stays SCHEDULED until its release delay ends (FR-ACT-15); recipients are notified when it becomes
+      AVAILABLE (FR-NOT-06). A recipient gets the shares that the confirmations sealed to their key.
+    - A recipient whose key is not VERIFIED when a trusted person confirms is left out of that confirmation
+      (`blockedRecipients`) and gets nothing from this activation: a new key could be trusted only after the owner
+      compared its safety code. The owner is warned as soon as such a key appears (readiness issue and email).
 
     **Two clocks.** The server uses two `java.time.Clock` instances.
     - The *business clock* drives only the activation process: check-in schedule and stages, answer windows,
@@ -346,7 +423,107 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '429': { $ref: '#/components/responses/RateLimited' }
 
+  /account/telegram-link:
+    post:
+      operationId: createOwnerTelegramLink
+      tags: [auth]
+      summary: A single-use bot link that binds the owner's Telegram account for check-ins and notices (FR-ACT-02)
+      description: |
+        Start with the link binds the owner to the Telegram account that pressed it and replaces an earlier binding.
+        A Telegram account that already belongs to another owner is refused by the bot. A new link replaces the
+        previous one.
+      responses:
+        '201':
+          description: Link created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OwnerTelegramLink' }
+              example: { botLink: "https://t.me/dl_test_bot?start=own_q8Zr…", expiresAt: "2026-12-24T10:15:00+05:00" }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+    delete:
+      operationId: deleteOwnerTelegramLink
+      tags: [auth]
+      summary: Unbind the owner's Telegram account
+      description: Without it the Telegram channel is the readiness issue CHANNEL_NOT_LINKED.
+      responses:
+        '204': { description: "Unbound, also when nothing was bound" }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { description: "ACTIVATION_IN_PROGRESS or RELEASED", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+
+  /account/phone:
+    put:
+      operationId: setOwnerPhone
+      tags: [auth]
+      summary: Send a code to the owner's number for SMS check-ins (FR-ACT-02)
+      description: |
+        The code has 6 digits and is valid for 10 minutes of the real clock and for 5 attempts; a new request replaces
+        it. The number becomes the owner's SMS number only after `POST /account/phone/verify`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PhoneRequest' }
+            example: { phone: "+77011234567" }
+      responses:
+        '202':
+          description: Code sent when `smsSent` is true
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PhoneCodeSent' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '422': { $ref: '#/components/responses/Invalid' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+    delete:
+      operationId: deleteOwnerPhone
+      tags: [auth]
+      summary: Remove the owner's SMS number
+      description: Without it the SMS channel is the readiness issue CHANNEL_NOT_LINKED.
+      responses:
+        '204': { description: "Removed, also when there was none" }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { description: "ACTIVATION_IN_PROGRESS or RELEASED", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+
+  /account/phone/verify:
+    post:
+      operationId: verifyOwnerPhone
+      tags: [auth]
+      summary: Confirm the owner's number with the code from the SMS
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PhoneCode' }
+            example: { code: "482913" }
+      responses:
+        '200': { description: The number is the owner's SMS number, content: { application/json: { schema: { $ref: '#/components/schemas/OwnerSession' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '410': { description: "No code, or it expired or used its 5 attempts", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '422': { description: "Wrong code (code WRONG_CODE); the attempt is counted", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+
   /account:
+    patch:
+      operationId: updateAccount
+      tags: [auth]
+      summary: Set the owner's name, which invited persons see (FR-INV-04)
+      description: |
+        The name is shown in the bot's welcome message and in the Mini App, so the person knows who invited them.
+        An owner without a name cannot send invitations (`409` `NAME_REQUIRED` from `createPerson` and
+        `resendInvitation`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AccountUpdate' }
+            example: { name: "Alexei" }
+      responses:
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OwnerSession' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '422': { $ref: '#/components/responses/Invalid' }
     delete:
       operationId: deleteAccount
       tags: [auth]
@@ -568,7 +745,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/InvitationCreated' }
-        '409': { description: "The phone is already in the list (PERSON_EXISTS), a limit is reached (LIMIT_REACHED), ACTIVATION_IN_PROGRESS or RELEASED", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '409': { description: "The phone is already in the list (PERSON_EXISTS), a limit is reached (LIMIT_REACHED), the owner has no name yet (NAME_REQUIRED), ACTIVATION_IN_PROGRESS or RELEASED", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
         '422': { $ref: '#/components/responses/Invalid' }
         '429': { $ref: '#/components/responses/RateLimited' }
 
@@ -614,7 +791,7 @@ paths:
       responses:
         '201': { description: Sent, content: { application/json: { schema: { $ref: '#/components/schemas/InvitationCreated' } } } }
         '404': { $ref: '#/components/responses/NotFound' }
-        '409': { description: "Already accepted (INVITATION_ACCEPTED), or declined, or expired with the name and phone already deleted (INVITATION_CLOSED, FR-INV-08): add the person again", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '409': { description: "Already accepted (INVITATION_ACCEPTED), or declined, or expired with the name and phone already deleted (INVITATION_CLOSED, FR-INV-08): add the person again. NAME_REQUIRED as in createPerson", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
         '429': { $ref: '#/components/responses/RateLimited' }
 
   /persons/{personId}/verify-key:
@@ -652,7 +829,9 @@ paths:
       summary: Update activation settings (FR-ACT-01, FR-ACT-02, FR-ACT-04, FR-ACT-05, FR-NOT-09)
       description: |
         A change of k invalidates readiness like a role change. k may be larger than the current number of trusted
-        persons; `arm` then reports NOT_ENOUGH_TRUSTED_PERSONS.
+        persons; `arm` then reports NOT_ENOUGH_TRUSTED_PERSONS. A channel needs no link to be saved; `arm` reports a
+        channel without its link as CHANNEL_NOT_LINKED. A new interval or time of day applies from the next scheduled
+        check-in.
       requestBody:
         required: true
         content:
@@ -674,6 +853,7 @@ paths:
       operationId: getActivationState
       tags: [activation]
       summary: Current state for the dashboard (FR-OWN-08, FR-ACT-06)
+      description: "`readinessIssues` are listed in every state; outside NOT_ARMED they are warnings (see \"Activation\" above)."
       responses:
         '200': { description: State, content: { application/json: { schema: { $ref: '#/components/schemas/ActivationState' } } } }
 
@@ -686,11 +866,12 @@ paths:
         Refused with the list of `readinessIssues` unless all of the following hold: `rekeyRequired` is false; no upload
         is pending; every capsule has title, content, wrapped key and shares of the same current key version; the
         shares follow the current k and trusted persons; at least k distinct trusted persons have accepted with
-        VERIFIED keys; every recipient of every capsule has accepted with a VERIFIED key. Accepted invitations alone
-        are not enough.
+        VERIFIED keys; every recipient of every capsule has accepted with a VERIFIED key; every chosen check-in
+        channel is linked. Accepted invitations alone are not enough. Arming counts as an answer: the first check-in
+        is due `checkInIntervalDays` later. In ACTIVE it changes nothing.
       responses:
         '200': { description: ACTIVE, content: { application/json: { schema: { $ref: '#/components/schemas/ActivationState' } } } }
-        '409': { description: Configuration not ready; `readinessIssues` in the problem detail, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '409': { description: "Configuration not ready (code NOT_READY, with `readinessIssues`), ACTIVATION_IN_PROGRESS or RELEASED", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
 
   /activation/check-in:
     post:
@@ -699,7 +880,7 @@ paths:
       summary: '"I''m OK" from the dashboard; counts as an answer to the current check-in (FR-NOT-02)'
       responses:
         '200': { description: Answer counted, content: { application/json: { schema: { $ref: '#/components/schemas/ActivationState' } } } }
-        '409': { description: In WAITING PERIOD the owner must cancel instead, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '409': { description: "Not armed (NOT_ARMED); in AWAITING_CONFIRMATION and WAITING_PERIOD the owner must cancel instead (CANCEL_REQUIRED); RELEASED", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
 
   /activation/cancel:
     post:
@@ -719,13 +900,18 @@ paths:
       responses:
         '200': { description: ACTIVE, content: { application/json: { schema: { $ref: '#/components/schemas/ActivationState' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
-        '409': { description: Already released (RELEASED), content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '409': { description: "Trusted persons were not asked yet: NOT_ARMED, ACTIVE or CHECK_IN_PENDING (code NOTHING_TO_CANCEL; answer the check-in instead); RELEASED", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '429': { $ref: '#/components/responses/RateLimited' }
 
   /activation/history:
     get:
       operationId: listActivationHistory
       tags: [activation]
       summary: Audit log of transitions and notifications (FR-ACT-13, FR-OWN-10)
+      description: |
+        Types: `STATE_CHANGED` (from, to), `CHECK_IN_SENT` and `NOTICE_SENT` (channel, result), `CHECK_IN_ANSWERED`
+        (channel), `CONFIRMED` and `WITHDRAWN` (personId), `CANCELLED`, `CAPSULE_AVAILABLE` (capsuleId). Times are
+        business times. No event names a capsule title or shows content.
       parameters:
         - { name: before, in: query, schema: { type: string, format: date-time }, description: "Page before this time" }
         - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
@@ -745,6 +931,7 @@ paths:
       operationId: getCheckIn
       tags: [checkins]
       summary: Data for the check-in page; opening the page changes nothing (FR-ACT-16)
+      description: The link in the SMS is `<web origin>/checkin#<token>`; the page reads the token from the fragment.
       security: []
       responses:
         '200':
@@ -770,8 +957,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/CheckInAnswer' }
               example: { nextCheckInAt: "2027-01-10T10:00:00+05:00" }
-        '409': { description: The process is in WAITING PERIOD; cancellation needs the web application, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
-        '410': { $ref: '#/components/responses/Gone' }
+        '410': { description: "Token used, expired or replaced; also after the check-in stage ended, so the link can never stop AWAITING_CONFIRMATION or WAITING_PERIOD (FR-ACT-16)", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
         '429': { $ref: '#/components/responses/RateLimited' }
 
   /mini/me:
@@ -779,6 +965,7 @@ paths:
       operationId: miniGetMe
       tags: [mini-app]
       summary: Roles of the current Telegram user for each owner (FR-TRU-01)
+      description: Lists the owners whose invitations this Telegram user accepted. Before any acceptance the list is empty.
       security:
         - telegramInitData: []
       responses:
@@ -796,6 +983,9 @@ paths:
       operationId: miniGetInvitation
       tags: [mini-app]
       summary: Invitation details for the welcome screen (FR-INV-04, FR-INV-08)
+      description: |
+        Reading changes nothing. `410` when the token is unknown, replaced by a resend, expired, accepted or declined,
+        and when the invitation is bound to another Telegram user.
       security:
         - telegramInitData: []
       responses:
@@ -805,6 +995,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/InvitationDetails' }
               example: { ownerName: "Alexei", roles: [TRUSTED_PERSON], phoneVerified: false, expiresAt: "2026-12-24T10:00:00+05:00" }
+        '401': { $ref: '#/components/responses/Unauthorized' }
         '410': { $ref: '#/components/responses/Gone' }
 
   /mini/invitations/{token}/accept:
@@ -819,6 +1010,8 @@ paths:
         number matches the invited number (FR-INV-05); a forwarded contact of someone else does not count. The link is
         then bound to that Telegram user. One Telegram user has one key for all owners: if a key is already registered,
         `publicKey` must equal it, otherwise `409` (code `KEY_MISMATCH`; use `PUT /mini/key` after reporting loss).
+        A key reported lost also gives `KEY_MISMATCH`. Acceptance uses up the token; the owner then sees the key as
+        `UNVERIFIED` until they compare its safety code.
       security:
         - telegramInitData: []
       requestBody:
@@ -828,9 +1021,11 @@ paths:
             schema: { $ref: '#/components/schemas/InvitationAccept' }
       responses:
         '200': { description: Accepted, content: { application/json: { schema: { $ref: '#/components/schemas/MiniMe' } } } }
-        '403': { description: "Phone number not shared, not the sender's own contact, or does not match", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
-        '409': { description: A different key is already registered for this Telegram user, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: "The bot has not received this user's own contact with the invited number (PHONE_NOT_VERIFIED)", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '409': { description: "A different key is already registered for this Telegram user, or the key was reported lost (KEY_MISMATCH)", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
         '410': { $ref: '#/components/responses/Gone' }
+        '422': { $ref: '#/components/responses/Invalid' }
 
   /mini/invitations/{token}/decline:
     parameters:
@@ -839,10 +1034,14 @@ paths:
       operationId: miniDeclineInvitation
       tags: [mini-app]
       summary: Decline the invitation; name and phone are deleted (FR-INV-08)
+      description: |
+        Needs no shared contact, so a person who does not want to share the number can still decline. The owner sees
+        `DECLINED` and no name or phone.
       security:
         - telegramInitData: []
       responses:
         '204': { description: Declined }
+        '401': { $ref: '#/components/responses/Unauthorized' }
         '410': { $ref: '#/components/responses/Gone' }
 
   /mini/owners/{ownerId}/decline-role:
@@ -852,17 +1051,23 @@ paths:
       operationId: miniDeclineRole
       tags: [mini-app]
       summary: Give up an accepted role at any time (FR-TRU-06)
-      description: The owner is notified and readiness is invalidated as for a removed person.
+      description: |
+        Ends every role of this Telegram user with this owner, like declining the invitation: the owner's entry
+        becomes `DECLINED`, its name and phone are deleted (FR-INV-08), and the owner is notified. Readiness follows
+        as for a removed person: shares that went to this person need a re-split.
       security:
         - telegramInitData: []
       responses:
         '204': { description: Role removed; the owner is notified }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { description: This Telegram user has no accepted role with this owner, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
 
   /mini/key-check:
     get:
       operationId: miniGetKeyCheckChallenge
       tags: [mini-app]
       summary: Get a challenge for the key check (FR-CRY-10, FR-TRU-07)
+      description: A new challenge replaces the previous one of this Telegram user.
       security:
         - telegramInitData: []
       responses:
@@ -872,13 +1077,16 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/KeyCheckChallenge' }
               example: { challenge: "c2FsdC1jaGFsbGVuZ2UA", expiresAt: "2026-12-10T12:05:00+05:00" }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { description: "No key to check: none was registered, or it was reported lost (NO_KEY)", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
     post:
       operationId: miniSubmitKeyCheck
       tags: [mini-app]
       summary: Prove that the key is still in SecureStorage by signing the challenge (FR-CRY-10)
       description: |
         Shows only that the phone still holds the registered key. It does not restore a lost key; that needs
-        `POST /mini/key/lost` and `PUT /mini/key`.
+        `POST /mini/key/lost` and `PUT /mini/key`. `challenge` must be the last one issued to this Telegram user;
+        any answer uses it up.
       security:
         - telegramInitData: []
       requestBody:
@@ -887,9 +1095,11 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/KeyCheckResponse' }
       responses:
-        '204': { description: Key present }
-        '410': { description: Challenge expired or already used, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
-        '422': { description: Signature does not verify; the owner is notified (FR-NOT-05), content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '204': { description: Key present; the time of the check is kept }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { description: "No key to check: none was registered, or it was reported lost (NO_KEY)", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '410': { description: "Challenge expired, already used, replaced or never issued", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '422': { description: "Signature does not verify (code KEY_CHECK_FAILED); every owner who accepted the person is notified, at most once in 24 hours (FR-NOT-05)", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
 
   /mini/key/lost:
     post:
@@ -900,11 +1110,13 @@ paths:
         Sets `keyStatus` LOST on every link of this Telegram user. From now on the old key is not accepted for
         key checks or confirmations and no new shares are sealed to it. Every affected owner is notified and sees
         which capsules need a re-split. Shares already sealed to the old key stay stored until the owner re-splits;
-        without the private key nobody can open them.
+        without the private key nobody can open them. A second report changes nothing and notifies nobody.
       security:
         - telegramInitData: []
       responses:
         '204': { description: Marked as lost; owners notified }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { description: "No key was registered for this Telegram user (NO_KEY)", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
         '429': { $ref: '#/components/responses/RateLimited' }
 
   /mini/key:
@@ -916,7 +1128,7 @@ paths:
         Allowed only when the current status is LOST, so a single Telegram login cannot silently swap a working key.
         The new key applies to all links of this Telegram user; every link becomes UNVERIFIED and every owner is asked
         to compare the new safety code. Shares are sealed to the new key only after the owner marks it VERIFIED and
-        re-splits.
+        re-splits. The lost key is never accepted again.
       security:
         - telegramInitData: []
       requestBody:
@@ -926,7 +1138,9 @@ paths:
             schema: { $ref: '#/components/schemas/PublicKeyRequest' }
       responses:
         '200': { description: New key registered as UNVERIFIED, content: { application/json: { schema: { $ref: '#/components/schemas/MiniMe' } } } }
-        '409': { description: The current key was not reported lost, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { description: "The current key was not reported lost, or there is none (KEY_NOT_LOST)", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '422': { description: "Not a 32-byte key, or the lost key again", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
         '429': { $ref: '#/components/responses/RateLimited' }
 
   /mini/confirmations/{ownerId}:
@@ -949,7 +1163,9 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ConfirmationTask' }
-        '409': { description: "Not in AWAITING CONFIRMATION, or this person's key is LOST", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { description: This Telegram user is not an accepted trusted person of this owner, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '409': { description: "Not in AWAITING_CONFIRMATION (code NOT_AWAITING_CONFIRMATION), or this person's key is LOST (KEY_LOST)", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
     post:
       operationId: miniSubmitConfirmation
       tags: [mini-app]
@@ -962,9 +1178,11 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/Confirmation' }
       responses:
-        '202': { description: Recorded; the number of other confirmations is not returned (FR-TRU-02) }
-        '409': { description: Not in AWAITING CONFIRMATION or activation ID is not current, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
-        '422': { description: "Signature does not verify, items do not match the task exactly, or issuedAt is outside 10 minutes of the real clock; not counted", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '202': { description: "Recorded; the number of other confirmations is not returned (FR-TRU-02). A second confirmation of the same person replaces the first and is counted once" }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { description: This Telegram user is not an accepted trusted person of this owner, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '409': { description: "Not in AWAITING_CONFIRMATION (NOT_AWAITING_CONFIRMATION), activationId is not current (STALE_ACTIVATION), or this person's key is LOST (KEY_LOST)", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '422': { description: "Signature does not verify (SIGNATURE_INVALID), items do not match the task exactly (ITEMS_MISMATCH), or issuedAt is outside 10 minutes of the real clock (ISSUED_AT_OUT_OF_RANGE); not counted", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
         '429': { $ref: '#/components/responses/RateLimited' }
     delete:
       operationId: miniWithdrawConfirmation
@@ -978,7 +1196,9 @@ paths:
       parameters:
         - { name: activationId, in: query, required: true, schema: { type: string, format: uuid } }
       responses:
-        '204': { description: Withdrawn }
+        '204': { description: "Withdrawn, also when there was no confirmation" }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { description: This Telegram user is not an accepted trusted person of this owner, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
         '409': { description: "Waiting period already started (code WAITING_PERIOD), or activationId is not the current episode (code STALE_ACTIVATION); nothing changes", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
 
   /mini/capsules:
@@ -986,6 +1206,9 @@ paths:
       operationId: miniListCapsules
       tags: [mini-app]
       summary: Recipient's capsules after release (FR-TRU-08)
+      description: |
+        Capsules of released owners for which this recipient got shares; empty before any release. A SCHEDULED
+        capsule has no title until its date.
       security:
         - telegramInitData: []
       responses:
@@ -1017,7 +1240,9 @@ paths:
                 keyVersion: 1
                 encryptedTitle: "AYk3pWAA"
                 sealedShares: ["Qm9yX1AA", "Zx1Tq8AA", "Hv4Lm2AA"]
-        '403': { description: Not AVAILABLE for this recipient, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: "SCHEDULED, not AVAILABLE yet (code NOT_AVAILABLE)", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '404': { $ref: '#/components/responses/NotFound' }
 
   /mini/capsules/{capsuleId}/content:
     parameters:
@@ -1034,7 +1259,9 @@ paths:
           headers:
             X-DL-Key-Version: { schema: { type: integer } }
           content: { application/octet-stream: { schema: { type: string, format: binary } } }
-        '403': { description: Not AVAILABLE for this recipient, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: "SCHEDULED, not AVAILABLE yet (code NOT_AVAILABLE)", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '404': { $ref: '#/components/responses/NotFound' }
 
   /telegram/webhook:
     post:
@@ -1260,6 +1487,9 @@ components:
         encryptedPrivateKey: { type: string, format: byte }
         language: { type: string, enum: [kk, ru] }
         totpEnabled: { type: boolean }
+        name: { $ref: '#/components/schemas/OwnerName' }
+        telegramLinked: { type: boolean, description: "The owner's Telegram account is bound for check-ins and notices" }
+        phoneMasked: { type: string, example: "+7 701 *** ** 67", description: "The verified SMS number, masked as the persons' numbers; absent without one" }
     Capsule:
       type: object
       required: [id, encryptedTitle, keyVersion, releaseDelayDays, recipientIds, sharesReady, uploadPending]
@@ -1325,7 +1555,7 @@ components:
     KeyStatus:
       type: string
       enum: [NONE, UNVERIFIED, VERIFIED, LOST]
-      description: "Any key change resets to UNVERIFIED (FR-CRY-17); LOST after the person reported the key lost"
+      description: "NONE until the person accepts with a key; any key change resets to UNVERIFIED (FR-CRY-17); LOST after the person reported the key lost"
     Person:
       type: object
       required: [id, roles, invitation, keyStatus]
@@ -1364,13 +1594,49 @@ components:
         botLink: { type: string, example: "https://t.me/dl_test_bot?start=inv_q8Zr…", description: "Contains the single-use token; shown once" }
         smsSent: { type: boolean, description: "The SMS gateway accepted the message; not proof of delivery" }
         expiresAt: { type: string, format: date-time, description: "Real clock; 14 days (FR-INV-06)" }
+    OwnerName:
+      type: string
+      minLength: 1
+      maxLength: 60
+      description: |
+        Letters of any alphabet, spaces, dots, hyphens and apostrophes; starts with a letter and ends with a letter or a
+        dot. No digits and no links, because the name goes into messages to invited persons. The server checks this
+        (`422` otherwise); the rule is not a `pattern` here, because Unicode letter classes are not portable between
+        the validators. Absent until the owner sets it.
+    OwnerTelegramLink:
+      type: object
+      required: [botLink, expiresAt]
+      properties:
+        botLink: { type: string, description: "Contains the single-use token; shown once" }
+        expiresAt: { type: string, format: date-time, description: "Real clock" }
+    PhoneRequest:
+      type: object
+      required: [phone]
+      properties:
+        phone: { type: string, pattern: '^\+7[0-9]{10}$' }
+    PhoneCodeSent:
+      type: object
+      required: [smsSent, expiresAt]
+      properties:
+        smsSent: { type: boolean, description: "The SMS gateway accepted the message; not proof of delivery" }
+        expiresAt: { type: string, format: date-time, description: "Real clock" }
+    PhoneCode:
+      type: object
+      required: [code]
+      properties:
+        code: { type: string, pattern: '^[0-9]{6}$' }
+    AccountUpdate:
+      type: object
+      required: [name]
+      properties:
+        name: { $ref: '#/components/schemas/OwnerName' }
     InvitationDetails:
       type: object
       required: [ownerName, roles, phoneVerified, expiresAt]
       properties:
         ownerName: { type: string }
         roles: { type: array, items: { $ref: '#/components/schemas/Role' } }
-        phoneVerified: { type: boolean, description: "The sender's own contact matched the invited number" }
+        phoneVerified: { type: boolean, description: "The bot received this user's own contact with the invited number; needed for accept" }
         expiresAt: { type: string, format: date-time }
     InvitationAccept:
       type: object
@@ -1399,9 +1665,10 @@ components:
       type: object
       required: [code]
       properties:
-        code: { type: string, enum: [REKEY_REQUIRED, UPLOAD_PENDING, NO_CAPSULES, SHARES_MISSING, SHARES_OUTDATED, NOT_ENOUGH_TRUSTED_PERSONS, INVITATION_NOT_ACCEPTED, KEY_NOT_VERIFIED, KEY_LOST] }
+        code: { type: string, enum: [REKEY_REQUIRED, UPLOAD_PENDING, NO_CAPSULES, SHARES_MISSING, SHARES_OUTDATED, NOT_ENOUGH_TRUSTED_PERSONS, INVITATION_NOT_ACCEPTED, KEY_NOT_VERIFIED, KEY_LOST, CHANNEL_NOT_LINKED] }
         capsuleId: { type: string, format: uuid }
         personId: { type: string, format: uuid }
+        channel: { type: string, enum: [SMS, TELEGRAM], description: "Only for CHANNEL_NOT_LINKED" }
     ActivationState:
       type: object
       required: [state, k, confirmations, rekeyRequired, readinessIssues, deliveryFault]
@@ -1426,7 +1693,9 @@ components:
         from: { type: string }
         to: { type: string }
         channel: { type: string, enum: [SMS, TELEGRAM, EMAIL, WEB] }
+        result: { type: string, enum: [ACCEPTED, FAILED], description: "For CHECK_IN_SENT and NOTICE_SENT: transport confirmation of FR-NOT-12, not reading" }
         personId: { type: string, format: uuid }
+        capsuleId: { type: string, format: uuid }
     CheckInPage:
       type: object
       required: [ownerName, stage, expiresAt]
@@ -1441,6 +1710,9 @@ components:
         nextCheckInAt: { type: string, format: date-time }
     MiniMe:
       type: object
+      description: |
+        `keyStatus` is `NONE` before a key is registered, `LOST` after a loss report, `VERIFIED` when every owner who
+        accepted this person compared the safety code, otherwise `UNVERIFIED`.
       required: [keyStatus, roles]
       properties:
         language: { type: string, enum: [kk, ru] }
@@ -1517,7 +1789,11 @@ components:
           keyVersion of each capsule; an empty list is refused.
       properties:
         activationId: { type: string, format: uuid }
-        issuedAt: { type: string, format: date-time, description: "Real clock of the phone" }
+        issuedAt:
+          type: string
+          pattern: '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,9})?(Z|[+-][0-9]{2}:[0-9]{2})$'
+          example: "2026-12-24T09:00:00.000Z"
+          description: "Real clock of the phone, an RFC 3339 date-time. Signed exactly as sent, so it is a string, not a parsed date: a parser could change its form"
         items:
           type: array
           minItems: 1
