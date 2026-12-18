@@ -7,6 +7,10 @@ import kz.dlp.contract.model.KdfParams;
 import kz.dlp.contract.model.LoginRequest;
 import kz.dlp.contract.model.AccountUpdate;
 import kz.dlp.contract.model.OwnerSession;
+import kz.dlp.contract.model.OwnerTelegramLink;
+import kz.dlp.contract.model.PhoneCode;
+import kz.dlp.contract.model.PhoneCodeSent;
+import kz.dlp.contract.model.PhoneRequest;
 import kz.dlp.contract.model.PasswordChange;
 import kz.dlp.contract.model.ReauthRequest;
 import kz.dlp.contract.model.RecoveryComplete;
@@ -114,6 +118,38 @@ class AuthController implements AuthApi {
     public ResponseEntity<Void> completeRecovery(RecoveryComplete recoveryComplete) {
         credentials.completeRecovery(recoveryComplete, client());
         return ResponseEntity.noContent().build();
+    }
+
+    // Operations of a later contract version: the owner's channels come with DIP-43.
+    // The security configuration denies their paths until then, so these methods are never called.
+
+    @Override
+    public ResponseEntity<OwnerTelegramLink> createOwnerTelegramLink() {
+        throw notYet();
+    }
+
+    @Override
+    public ResponseEntity<Void> deleteOwnerTelegramLink() {
+        throw notYet();
+    }
+
+    @Override
+    public ResponseEntity<PhoneCodeSent> setOwnerPhone(PhoneRequest phoneRequest) {
+        throw notYet();
+    }
+
+    @Override
+    public ResponseEntity<Void> deleteOwnerPhone() {
+        throw notYet();
+    }
+
+    @Override
+    public ResponseEntity<OwnerSession> verifyOwnerPhone(PhoneCode phoneCode) {
+        throw notYet();
+    }
+
+    private static UnsupportedOperationException notYet() {
+        return new UnsupportedOperationException("Comes with a later task of the contract");
     }
 
     private String client() {
