@@ -124,12 +124,12 @@ The server components are packages of one Spring Boot application, [`src/backend
 | `contract` | REST API: interfaces and models generated from [`openapi.yaml`](../prototype/api/openapi.yaml) in every build (ADR 0002) | 9 interfaces; implemented: `SystemApi`, `DevApi`, `AuthApi`, `CapsulesApi`, `PersonsApi`; of `ActivationApi` only the settings; of `MiniAppApi` the invitations |
 | `shared` | Shared kernel: the two clocks, error format, security, health check, demo clock, the owner lock | Implemented |
 | `auth` | Identity & Auth | Registration with email confirmation, login, sessions with a CSRF token, password change, recovery, account deletion (DIP-38); the owner's name for invited persons (DIP-41); tables `owner`, `owner_session`, `pending_registration` |
-| `notifications` | Notification Service | Email through SMTP after the transaction commits (Mailpit on the development machine) |
+| `notifications` | Notification Service | Email through SMTP after the transaction commits (Mailpit on the development machine); the interface `SmsGateway`, implemented by the SMS emulator until a real provider (DIP-42) |
 | `capsules` | Capsule Service | Capsules, recipients and content behind `FileStorage` (table `capsule_content`): uploads streamed through a temporary file, downloads in 1 MiB slices, the commit of content, title, wrapped key and shares in one transaction (DIP-39) |
 | `trust` | Trust Network Service | Trusted persons and recipients, invitation links to the stand's bot, key status and verification (DIP-39); binding an invitation to the Telegram user who shared their own contact, acceptance with a key and decline (DIP-41); key checks, a lost key and its replacement, giving up a role, emails to the owner about them (DIP-42) |
 | `shares` | Share Vault | Sealed shares of the current key version, with the key each was sealed to (DIP-39); release comes with DIP-43 |
 | `activation` | Activation Engine | Owner-level settings and k (DIP-39); the state machine comes with DIP-43 |
-| `telegram` | Telegram Bot Adapter | Long polling with TelegramBots 10.4.0 (ADR 0004), the invitation dialog of the bot, the check of the Mini App's `initData`, the Mini App invitation operations (DIP-41) and the operations of the person's key (DIP-42); the webhook comes with deployment |
+| `telegram` | Telegram Bot Adapter | Long polling with TelegramBots 10.4.0 (ADR 0004), the invitation dialog of the bot, the check of the Mini App's `initData`, the Mini App invitation operations (DIP-41) and the operations of the person's key (DIP-42); the SMS emulator, a second bot that delivers SMS as Telegram messages (DIP-42); the webhook comes with deployment |
 | `audit` | Audit Log | Empty module |
 
 Rules that every module follows:

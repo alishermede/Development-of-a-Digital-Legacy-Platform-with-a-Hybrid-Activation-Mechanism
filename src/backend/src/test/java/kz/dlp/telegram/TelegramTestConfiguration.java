@@ -11,7 +11,7 @@ import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.telegram.telegrambots.meta.api.methods.send.SendMessage;
 
-/** Records the bot's messages and the emails instead of sending them. */
+/** Records the messages of both bots and the emails instead of sending them. */
 @TestConfiguration(proxyBeanMethods = false)
 class TelegramTestConfiguration {
 
@@ -25,6 +25,24 @@ class TelegramTestConfiguration {
     @Primary
     RecordingEmailSender recordingEmailSender() {
         return new RecordingEmailSender();
+    }
+
+    @Bean
+    @Primary
+    RecordingSmsTransport recordingSmsTransport() {
+        return new RecordingSmsTransport();
+    }
+
+    /** The SMS emulator bot's messages, in order; Telegram accepts every one. */
+    static class RecordingSmsTransport implements SmsEmulatorTransport {
+
+        final List<SendMessage> sent = new CopyOnWriteArrayList<>();
+
+        @Override
+        public boolean send(SendMessage message) {
+            sent.add(message);
+            return true;
+        }
     }
 
     /** The bot's messages, in order. */

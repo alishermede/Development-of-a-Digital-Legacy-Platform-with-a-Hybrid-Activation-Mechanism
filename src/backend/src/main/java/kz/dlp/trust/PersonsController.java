@@ -28,10 +28,12 @@ import org.springframework.web.bind.annotation.RestController;
 class PersonsController implements PersonsApi {
 
     private final Persons persons;
+    private final InvitationSms sms;
     private final SecurityClock clock;
 
-    PersonsController(Persons persons, SecurityClock clock) {
+    PersonsController(Persons persons, InvitationSms sms, SecurityClock clock) {
         this.persons = persons;
+        this.sms = sms;
         this.clock = clock;
     }
 
@@ -65,7 +67,8 @@ class PersonsController implements PersonsApi {
 
     @Override
     public ResponseEntity<InvitationCreated> resendInvitation(UUID personId) {
-        return ResponseEntity.status(HttpStatus.CREATED).body(created(persons.resend(CurrentOwner.id(), personId)));
+        Persons.Invitation invitation = persons.resend(CurrentOwner.id(), personId);
+        return ResponseEntity.status(HttpStatus.CREATED).body(created(invitation));
     }
 
     @Override
@@ -74,8 +77,9 @@ class PersonsController implements PersonsApi {
         return ResponseEntity.noContent().build();
     }
 
-    private static InvitationCreated created(Persons.Invitation invitation) {
-        return new InvitationCreated(invitation.personId(), invitation.botLink(), false,
+    // The transaction of the invitation has committed, so the SMS never carries a link that does not exist yet.
+    private InvitationCreated created(Persons.Invitation invitation) {
+        return new InvitationCreated(invitation.personId(), invitation.botLink(), sms.send(invitation),
                 OffsetDateTime.ofInstant(invitation.expiresAt(), ZoneOffset.UTC));
     }
 

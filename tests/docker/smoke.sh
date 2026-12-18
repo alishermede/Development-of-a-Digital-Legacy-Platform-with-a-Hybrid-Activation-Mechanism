@@ -13,8 +13,8 @@ set -euo pipefail
 # jq from the PATH, or from its official image when it is not installed (Docker is needed anyway).
 command -v jq > /dev/null 2>&1 || jq() { docker run --rm -i ghcr.io/jqlang/jq:1.8.2 "$@"; }
 compose=(docker compose -p digital-legacy-smoke -f compose.yaml -f compose.demo.yaml -f compose.stand.yaml)
-# No bot: the smoke backend must not take the updates of the stand's bot, and the Mini App answers 401.
-export TELEGRAM_BOT_TOKEN=
+# No bots: the smoke backend must not take the updates of the stand's bots, and the Mini App answers 401.
+export TELEGRAM_BOT_TOKEN="" SMS_EMULATOR_BOT_TOKEN=""
 if [[ -z "${DL_DEMO_TOKEN:-}" && -f .env ]]; then
   DL_DEMO_TOKEN=$(sed -n 's/^DL_DEMO_TOKEN=//p' .env | tr -d '\r')
 fi

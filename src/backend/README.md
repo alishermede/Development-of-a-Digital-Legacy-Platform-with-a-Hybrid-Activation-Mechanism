@@ -18,7 +18,7 @@ The build generates the Spring interfaces and models from [`prototype/api/openap
 
 The Java extension of VS Code compiles into the same `target/classes`. If a test fails with `NoClassDefFoundError` or a class looks out of date, run `./mvnw clean verify`.
 
-What the 207 tests check: [`docs/verification/dip36/backend-skeleton.md`](../../docs/verification/dip36/backend-skeleton.md); for the crypto formats and the hash of the authentication key [`docs/verification/dip37/hashing.md`](../../docs/verification/dip37/hashing.md); for registration, login and sessions [`docs/verification/dip38/owner-auth.md`](../../docs/verification/dip38/owner-auth.md); for capsules, persons and shares [`docs/verification/dip39/capsules.md`](../../docs/verification/dip39/capsules.md); for invitations through the bot and the Mini App [`docs/verification/dip41/invitations.md`](../../docs/verification/dip41/invitations.md); for key checks, a lost key and giving up a role [`docs/verification/dip42/person-key.md`](../../docs/verification/dip42/person-key.md). The compatibility check of TelegramBots is a separate project: [`tests/telegram-compat`](../../tests/telegram-compat/).
+What the 215 tests check: [`docs/verification/dip36/backend-skeleton.md`](../../docs/verification/dip36/backend-skeleton.md); for the crypto formats and the hash of the authentication key [`docs/verification/dip37/hashing.md`](../../docs/verification/dip37/hashing.md); for registration, login and sessions [`docs/verification/dip38/owner-auth.md`](../../docs/verification/dip38/owner-auth.md); for capsules, persons and shares [`docs/verification/dip39/capsules.md`](../../docs/verification/dip39/capsules.md); for invitations through the bot and the Mini App [`docs/verification/dip41/invitations.md`](../../docs/verification/dip41/invitations.md); for key checks, a lost key and giving up a role [`docs/verification/dip42/person-key.md`](../../docs/verification/dip42/person-key.md); for the SMS emulator [`docs/verification/dip42/sms-emulator.md`](../../docs/verification/dip42/sms-emulator.md). The compatibility check of TelegramBots is a separate project: [`tests/telegram-compat`](../../tests/telegram-compat/).
 
 ## Run with Docker
 
@@ -122,6 +122,12 @@ Every error is `application/problem+json` with a `code` (contract, "Conventions"
 - `PersonKeys` of the `trust` module: key checks, a lost key, a new key, giving up a role. One Telegram user has one key for every owner, so a change locks all of the person's owners with `OwnerLock.lockAll` (in the order of their IDs), then the contact row.
 - Emails to owners about their persons are in `PersonNotices`; email is the owner's only channel until the owner's Telegram channel exists.
 - Key-check challenges live in memory (`KeyCheckChallenges`), 5 minutes of the real clock.
+
+### SMS emulator (DIP-42)
+
+- SMS go through `SmsGateway` of the `notifications` module. Its implementation is the SMS emulator of the `telegram` module: a second test bot, `SMS_EMULATOR_BOT_TOKEN` in `.env` (Compose passes it as `DL_SMS_EMULATOR_BOT_TOKEN`). It must never be the main bot's token; the backend does not start then.
+- A test phone starts the emulator bot and shares its own number; what would go to that number by SMS then comes from the emulator bot. Without the token no SMS is sent and `smsSent` is false.
+- `DL_SMS_EMULATOR_DROP_RATE` (0 to 1) drops that share of messages on purpose. Tests switch the polling off and record the emulator's messages (`TelegramTestConfiguration`).
 
 ### Demo profile
 

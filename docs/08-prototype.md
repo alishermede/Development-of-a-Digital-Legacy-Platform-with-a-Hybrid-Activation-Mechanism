@@ -202,12 +202,14 @@ The person's key (DIP-42) is one for every owner who accepted the person:
 - **Key check.** The Mini App signs a single-use challenge with the key from SecureStorage; the server keeps the time of the last success. A failed check emails every owner, at most once a day.
 - **Lost key.** The person reports it in the Mini App: the key is `LOST` for every owner, who get an email, and is never accepted again. A new key is `UNVERIFIED` until each owner compares its safety code.
 - **Giving up a role.** It ends the roles with one owner, deletes the name and phone, and emails that owner.
+- **SMS emulator.** Real SMS are replaced by a second test bot. A test phone starts it once and shares its own number; the invitation SMS for that number then arrives there, marked "SMS". It goes through Telegram, so it is not an independent channel and has no delivery report.
 
-The build runs 207 tests. What they check is listed in six reports:
+The build runs 215 tests. What they check is listed in seven reports:
 - [`docs/verification/dip36/backend-skeleton.md`](verification/dip36/backend-skeleton.md);
 - [`docs/verification/dip37/hashing.md`](verification/dip37/hashing.md): the crypto formats shared with the browser and the slow hash of the authentication key;
 - [`docs/verification/dip41/invitations.md`](verification/dip41/invitations.md): the bot, `initData` and acceptance in the Mini App;
 - [`docs/verification/dip42/person-key.md`](verification/dip42/person-key.md): key checks, a lost key, a new key and giving up a role;
+- [`docs/verification/dip42/sms-emulator.md`](verification/dip42/sms-emulator.md): the SMS emulator and the invitation SMS;
 - [`docs/verification/dip39/capsules.md`](verification/dip39/capsules.md): capsules, persons, shares and settings;
 - [`docs/verification/dip38/owner-auth.md`](verification/dip38/owner-auth.md): registration, login and sessions. `docker compose up --build` in the repository root starts the backend with PostgreSQL and Mailpit, every port on `127.0.0.1` only ([backend README](../src/backend/README.md#run-with-docker)).
 
