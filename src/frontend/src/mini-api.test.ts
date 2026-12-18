@@ -1,0 +1,347 @@
+import { beforeEach, it, expect } from "vitest";
+import {
+  MiniApi,
+  MiniClient,
+  MiniKeyStore,
+  type MiniMe,
+  type Task,
+} from "./mini-api";
+import { toBase64, fromBase64 } from "./owner-api";
+import {
+  generateIdentity,
+  generateCapsuleKey,
+  splitKey,
+  sealTo,
+  openSealed,
+  encryptField,
+  encryptContent,
+  utf8,
+  verifyConfirmation,
+  verifyKeyCheck,
+  wipe,
+} from "../../crypto-core/src/index";
+import type { SdkStorage } from "./telegram-sdk";
+let memory: Map<string, string>,
+  storage: SdkStorage,
+  vault: MiniKeyStore,
+  me: MiniMe;
+let calls: Array<{ path: string; method: string; body: any; headers: Headers }>;
+let route: (path: string, method: string, body: any) => Promise<Response>;
+let api: MiniApi, client: MiniClient;
+const ownerId = "a3073587-5d12-4b96-94c8-1bfc7ea77879";
+const trustedPersonId = "24e4be0a-81ba-43ee-b34e-7bb98d1e48e0";
+const activationId = "96455e76-2343-408e-bf2a-4ce179e407a8";
+const capsuleId = "2ba163ad-5363-4594-8770-9644485d001e";
+const recipientId = "98f06d6e-aa10-4d5f-82c6-573b7fc5ab67";
+beforeEach(() => {
+  memory = new Map();
+  calls = [];
+  storage = {
+    async getItem(k) {
+      return { value: memory.get(k) ?? null };
+    },
+    async setItem(k, v) {
+      memory.set(k, v);
+    },
+    async deleteItem(k) {
+      memory.delete(k);
+    },
+  };
+  vault = new MiniKeyStore(storage);
+  me = { keyStatus: "NONE", roles: [] };
+  route = async (path) =>
+    path === "/me"
+      ? Response.json(me)
+      : path === "/invitations/token"
+        ? Response.json({
+            ownerName: "Test owner",
+            roles: ["RECIPIENT"],
+            phoneVerified: true,
+            expiresAt: "2027-01-01T00:00:00Z",
+          })
+        : new Response(null, { status: 204 });
+  api = new MiniApi("synthetic-launch-data", async (url, init = {}) => {
+    const path = String(url).replace("/api/v1/mini", ""),
+      method = init.method ?? "GET",
+      body = init.body ? JSON.parse(String(init.body)) : undefined;
+    expect(init.credentials).toBe("omit");
+    expect(new Headers(init.headers).get("X-Telegram-Init-Data")).toBe(
+      "synthetic-launch-data",
+    );
+    calls.push({ path, method, body, headers: new Headers(init.headers) });
+    return route(path, method, body);
+  });
+  client = new MiniClient(api, vault);
+});
+async function registerLocal() {
+  const key = await vault.create();
+  me = { ...me, keyStatus: "VERIFIED", publicKey: toBase64(key.publicKey) };
+  return key;
+}
+it("persists one identity, verifies readback and reuses it after reload", async () => {
+  const key = await vault.create(),
+    publicKey = toBase64(key.publicKey);
+  wipe(key.secretKey);
+  const restored = await new MiniKeyStore(storage).read();
+  expect(toBase64(restored!.publicKey)).toBe(publicKey);
+  const again = await vault.create();
+  expect(toBase64(again.publicKey)).toBe(publicKey);
+  expect(memory.size).toBe(1);
+  wipe(restored!.secretKey);
+  wipe(again.secretKey);
+});
+it("preserves corrupt storage and never silently creates a replacement", async () => {
+  memory.set("mura_identity_v1", "bad");
+  await expect(vault.create()).rejects.toThrow("KEY_CORRUPT");
+  expect(memory.get("mura_identity_v1")).toBe("bad");
+});
+it("does not accept an invitation if SecureStorage cannot confirm the key", async () => {
+  storage.setItem = async () => {};
+  await expect(client.accept("token", true, "ru")).rejects.toThrow(
+    "STORAGE_NOT_CONFIRMED",
+  );
+  expect(calls.some((c) => c.path.endsWith("/accept"))).toBe(false);
+});
+it("requires consent and own-contact verification before key generation", async () => {
+  await expect(client.accept("token", false, "ru")).rejects.toThrow(
+    "CONSENT_REQUIRED",
+  );
+  route = async (path) =>
+    path === "/me"
+      ? Response.json(me)
+      : Response.json({ phoneVerified: false });
+  await expect(client.accept("token", true, "ru")).rejects.toThrow(
+    "CONTACT_REQUIRED",
+  );
+  expect(memory.size).toBe(0);
+});
+it("accepts using a durable key and sends only the public key", async () => {
+  await client.accept("token", true, "ru");
+  const saved = JSON.parse([...memory.values()][0]);
+  const sent = calls.find((c) => c.path.endsWith("/accept"))!;
+  expect(sent.body).toEqual({
+    consent: true,
+    language: "ru",
+    publicKey: saved.publicKey,
+  });
+  expect(JSON.stringify(calls)).not.toContain(saved.secretKey);
+});
+it("retains the same stored key after a lost acceptance response", async () => {
+  route = async (path) =>
+    path === "/me"
+      ? Response.json(me)
+      : path.endsWith("/accept")
+        ? new Response(null, { status: 503 })
+        : Response.json({ phoneVerified: true });
+  await expect(client.accept("token", true, "ru")).rejects.toMatchObject({
+    status: 503,
+  });
+  const saved = [...memory.values()][0];
+  await expect(client.accept("token", true, "ru")).rejects.toMatchObject({
+    status: 503,
+  });
+  expect([...memory.values()][0]).toBe(saved);
+  expect(calls.filter((c) => c.path.endsWith("/accept"))).toHaveLength(2);
+});
+it("does not regenerate a registered key absent on this device", async () => {
+  const remote = await generateIdentity();
+  me = { ...me, keyStatus: "VERIFIED", publicKey: toBase64(remote.publicKey) };
+  await expect(client.accept("token", true, "ru")).rejects.toThrow(
+    "KEY_MISSING",
+  );
+  expect(memory.size).toBe(0);
+  wipe(remote.secretKey);
+});
+it("rejects a different or lost registered identity", async () => {
+  const local = await registerLocal(),
+    other = await generateIdentity();
+  me.publicKey = toBase64(other.publicKey);
+  await expect(client.code()).rejects.toThrow("KEY_MISMATCH");
+  me.keyStatus = "LOST";
+  await expect(client.code()).rejects.toThrow("KEY_LOST");
+  wipe(local.secretKey);
+  wipe(other.secretKey);
+});
+it("proves possession by signing the actual challenge", async () => {
+  const key = await registerLocal(),
+    challenge = crypto.getRandomValues(new Uint8Array(32));
+  let valid = false;
+  route = async (path, method, body) => {
+    if (path === "/me") return Response.json(me);
+    if (method === "GET")
+      return Response.json({
+        challenge: toBase64(challenge),
+        expiresAt: new Date(Date.now() + 60000).toISOString(),
+      });
+    valid = await verifyKeyCheck(
+      key.publicKey,
+      challenge,
+      fromBase64(body.signature),
+    );
+    return new Response(null, { status: 204 });
+  };
+  await client.checkKey();
+  expect(valid).toBe(true);
+  wipe(key.secretKey);
+});
+it("lets the server decide challenge expiry despite phone clock skew", async () => {
+  const key = await registerLocal();
+  route = async (path) =>
+    path === "/me"
+      ? Response.json(me)
+      : Response.json({
+          challenge: toBase64(new Uint8Array(32)),
+          expiresAt: "2020-01-01T00:00:00Z",
+        });
+  await client.checkKey();
+  expect(calls.some((c) => c.method === "POST")).toBe(true);
+  wipe(key.secretKey);
+});
+it("confirms available pairs despite a blocked recipient and preserves signed issuedAt", async () => {
+  const key = await registerLocal(),
+    recipient = await generateIdentity(),
+    capsuleKey = generateCapsuleKey();
+  const share = (await splitKey(capsuleKey, 2, 3))[0];
+  let valid = false;
+  const task: Task = {
+    ownerId,
+    trustedPersonId,
+    activationId,
+    blockedRecipients: [{ capsuleId, recipientId: crypto.randomUUID() }],
+    capsules: [
+      {
+        capsuleId,
+        keyVersion: 2,
+        sealedShare: toBase64(await sealTo(key.publicKey, share)),
+        recipients: [{ recipientId, publicKey: toBase64(recipient.publicKey) }],
+      },
+    ],
+  };
+  route = async (path, method, body) => {
+    if (path === "/me") return Response.json(me);
+    if (method === "GET") return Response.json(task);
+    const confirmation = {
+      ownerId,
+      trustedPersonId,
+      activationId,
+      issuedAt: body.issuedAt,
+      items: body.items.map((i: any) => ({
+        ...i,
+        sealedShare: fromBase64(i.sealedShare),
+      })),
+    };
+    valid = await verifyConfirmation(
+      key.publicKey,
+      confirmation,
+      fromBase64(body.signature),
+    );
+    expect(Math.abs(Date.now() - Date.parse(body.issuedAt))).toBeLessThan(
+      10000,
+    );
+    expect(
+      await openSealed(recipient, fromBase64(body.items[0].sealedShare)),
+    ).toEqual(share);
+    expect(
+      await verifyConfirmation(
+        key.publicKey,
+        { ...confirmation, activationId: crypto.randomUUID() },
+        fromBase64(body.signature),
+      ),
+    ).toBe(false);
+    return new Response(null, { status: 202 });
+  };
+  await client.confirm(ownerId);
+  expect(valid).toBe(true);
+  wipe(key.secretKey);
+  wipe(recipient.secretKey);
+  wipe(capsuleKey);
+  wipe(share);
+});
+it("refuses an empty task even when blocked recipients are listed", async () => {
+  const key = await registerLocal();
+  route = async (path) =>
+    path === "/me"
+      ? Response.json(me)
+      : Response.json({
+          ownerId,
+          trustedPersonId,
+          activationId,
+          capsules: [],
+          blockedRecipients: [{ capsuleId, recipientId }],
+        });
+  await expect(client.confirm(ownerId)).rejects.toThrow("RECIPIENTS_BLOCKED");
+  expect(calls.some((c) => c.method === "POST")).toBe(false);
+  wipe(key.secretKey);
+});
+async function recipientFixture(
+  version = "1",
+  tamper = false,
+  badShare = false,
+) {
+  const key = await registerLocal(),
+    capsuleKey = generateCapsuleKey(),
+    shares = await splitKey(capsuleKey, 2, 3);
+  const sealedShares = await Promise.all(
+    shares.map((s) => sealTo(key.publicKey, s).then(toBase64)),
+  );
+  if (badShare) sealedShares[2] = toBase64(new Uint8Array(50));
+  const encryptedTitle = toBase64(
+    await encryptField(capsuleKey, capsuleId, "title", utf8("Private title")),
+  );
+  const content = await encryptContent(capsuleKey, capsuleId, {
+    text: "Private message",
+    files: [
+      { name: "letter.txt", type: "text/plain", data: utf8("Private file") },
+    ],
+  });
+  if (tamper) content[content.length - 1] ^= 1;
+  route = async (path) =>
+    path === "/me"
+      ? Response.json(me)
+      : path.endsWith("/content")
+        ? new Response(content, { headers: { "X-DL-Key-Version": version } })
+        : Response.json({
+            id: capsuleId,
+            keyVersion: 1,
+            encryptedTitle,
+            sealedShares,
+          });
+  wipe(key.secretKey);
+  wipe(capsuleKey);
+  shares.forEach(wipe);
+}
+it("reconstructs and decrypts real text and files with one unopened share", async () => {
+  await recipientFixture("1", false, true);
+  const opened = await client.open(capsuleId);
+  expect(opened.title).toBe("Private title");
+  expect(opened.bundle.text).toBe("Private message");
+  expect(new TextDecoder().decode(opened.bundle.files[0].data)).toBe(
+    "Private file",
+  );
+  expect(opened.invalidShares).toBe(1);
+  expect(JSON.stringify(calls)).not.toContain("Private message");
+  opened.bundle.files.forEach((f) => wipe(f.data));
+});
+it("rejects a content version mismatch before decryption", async () => {
+  await recipientFixture("2");
+  await expect(client.open(capsuleId)).rejects.toThrow("VERSION_CHANGED");
+});
+it("rejects authenticated ciphertext tampering", async () => {
+  await recipientFixture("1", true);
+  await expect(client.open(capsuleId)).rejects.toThrow();
+});
+it("locks the transport after 401 without retrying requests", async () => {
+  let expired = 0;
+  api.onExpired = () => expired++;
+  route = async () => new Response(null, { status: 401 });
+  await expect(api.me()).rejects.toMatchObject({ status: 401 });
+  await expect(api.me()).rejects.toThrow("SESSION_EXPIRED");
+  expect(calls).toHaveLength(1);
+  expect(expired).toBe(1);
+});
+it("refuses an ordinary browser with no initData", async () => {
+  const browser = new MiniApi("", async () => {
+    throw Error("must not fetch");
+  });
+  await expect(browser.me()).rejects.toThrow("OPEN_IN_TELEGRAM");
+});

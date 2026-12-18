@@ -58,9 +58,22 @@ export interface paths {
          * @description The browser generates `ownerId` (UUID v4), the salt, the account key, the Ed25519 key pair and the recovery
          *     key, derives the encryption and authentication keys from the master password, and wraps the keys with
          *     `ownerId` in the associated data (FR-CRY-13). Only the values below are sent. `ownerId` never changes.
-         *     The server checks that `ownerId` and the email are unused, stores a slow hash of `authKey` and of
-         *     `recoveryAuthKey` (FR-CRY-12) and sends an email confirmation link. On `409` the browser generates a new
-         *     `ownerId` and wraps the keys again.
+         *     The browser accepts only a master password of at least 12 characters (NFR-SEC-11); the server cannot check
+         *     this, because it receives only derived keys.
+         *
+         *     The request creates a *pending registration*, not an account (FR-OWN-01). The server stores the values,
+         *     with slow hashes of `authKey` and `recoveryAuthKey` (FR-CRY-12), for 24 hours of the real clock and sends
+         *     a confirmation link to the address; `POST /auth/confirm-email` creates the account. A new registration
+         *     with the same address replaces the pending one, and the old link stops working. The link is
+         *     `<application origin>/#confirm-email=<token>`: the token is in the fragment, so it never reaches a server
+         *     log or a `Referer`. The web application reads it, sends it to `POST /auth/confirm-email` and removes it
+         *     from the address bar.
+         *
+         *     The answer is always `201` without a body, so it does not show whether the address has an account
+         *     (NFR-SEC-13). If it has one, nothing is stored and the owner gets an email that someone tried to register
+         *     with the address. An `ownerId` that an account already uses is treated as a new registration, but its
+         *     link cannot be confirmed (see `confirm-email`). Emails are sent after the answer, so their delivery does
+         *     not change the response time.
          */
         post: operations["register"];
         delete?: never;
@@ -78,8 +91,36 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Confirm the email with the token from the confirmation link (FR-OWN-01) */
+        /**
+         * Create the account from the pending registration of the confirmation link (FR-OWN-01)
+         * @description Creates the owner from the pending registration in one transaction and deletes the registration. The
+         *     token is single-use. `410` when it is used, older than 24 hours, replaced by a newer registration or resend,
+         *     or when the address or `ownerId` got an account in the meantime; then the person registers again.
+         *     Confirming does not log in.
+         */
         post: operations["confirmEmail"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/confirm-email/resend": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send the confirmation link of a pending registration again (FR-OWN-01)
+         * @description Sends a new link and makes the previous one invalid; the 24 hours still count from the registration.
+         *     The answer is always `204`, whether or not the address has a pending registration or an account
+         *     (NFR-SEC-13). Rate-limited per address and per IP (NFR-SEC-05).
+         */
+        post: operations["resendConfirmationEmail"];
         delete?: never;
         options?: never;
         head?: never;
@@ -95,7 +136,11 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Log in with the authentication key; the master password is never sent (FR-CRY-12, NFR-SEC-06) */
+        /**
+         * Log in with the authentication key; the master password is never sent (FR-CRY-12, NFR-SEC-06)
+         * @description A wrong key, an unknown address and an unconfirmed registration all get the same `401` (NFR-SEC-13).
+         *     TOTP (NFR-SEC-06) is not available yet: no operation enables it, so `403` does not occur until it is added.
+         */
         post: operations["login"];
         delete?: never;
         options?: never;
@@ -131,7 +176,7 @@ export interface paths {
          * Current owner and encrypted keys, used after a page reload
          * @description Returns the same data as login, including the KDF parameters. After a reload the browser asks for the master
          *     password again and unlocks the keys locally; decrypted keys are kept only in memory, never in localStorage
-         *     or sessionStorage.
+         *     or sessionStorage. Like every request with the session, it resets the 30 minutes of inactivity.
          */
         get: operations["getSession"];
         put?: never;
@@ -205,6 +250,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/account/telegram-link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * A single-use bot link that binds the owner's Telegram account for check-ins and notices (FR-ACT-02)
+         * @description Start with the link binds the owner to the Telegram account that pressed it and replaces an earlier binding.
+         *     A Telegram account that already belongs to another owner is refused by the bot. A new link replaces the
+         *     previous one.
+         */
+        post: operations["createOwnerTelegramLink"];
+        /**
+         * Unbind the owner's Telegram account
+         * @description Without it the Telegram channel is the readiness issue CHANNEL_NOT_LINKED.
+         */
+        delete: operations["deleteOwnerTelegramLink"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/account/phone": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Send a code to the owner's number for SMS check-ins (FR-ACT-02)
+         * @description The code has 6 digits and is valid for 10 minutes of the real clock and for 5 attempts; a new request replaces
+         *     it. The number becomes the owner's SMS number only after `POST /account/phone/verify`.
+         */
+        put: operations["setOwnerPhone"];
+        post?: never;
+        /**
+         * Remove the owner's SMS number
+         * @description Without it the SMS channel is the readiness issue CHANNEL_NOT_LINKED.
+         */
+        delete: operations["deleteOwnerPhone"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/account/phone/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Confirm the owner's number with the code from the SMS */
+        post: operations["verifyOwnerPhone"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/account": {
         parameters: {
             query?: never;
@@ -219,7 +332,13 @@ export interface paths {
         delete: operations["deleteAccount"];
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Set the owner's name, which invited persons see (FR-INV-04)
+         * @description The name is shown in the bot's welcome message and in the Mini App, so the person knows who invited them.
+         *     An owner without a name cannot send invitations (`409` `NAME_REQUIRED` from `createPerson` and
+         *     `resendInvitation`).
+         */
+        patch: operations["updateAccount"];
         trace?: never;
     };
     "/capsules": {
@@ -237,6 +356,9 @@ export interface paths {
          * @description The browser generates the capsule ID and the key of version 1, encrypts the title with AAD bound to this ID
          *     (FR-CRY-13) and sends the capsule key encrypted with the account key. The capsule has `keyVersion` 0 until
          *     content and shares of version 1 are committed.
+         *
+         *     Every ID in `recipientIds` must be one of the owner's persons with the role RECIPIENT, otherwise `422`.
+         *     The recipient does not need to have accepted yet; `arm` checks that later.
          */
         post: operations["createCapsule"];
         delete?: never;
@@ -266,8 +388,8 @@ export interface paths {
          * Update the title, recipients or release delay (FR-OWN-04, FR-ACT-15)
          * @description A new `encryptedTitle` must be encrypted with the current capsule key and sent together with `keyVersion`
          *     equal to the current version; while an upload is pending the title changes only through `PUT /shares`.
-         *     Changing recipients invalidates readiness (see `ActivationState.readinessIssues`) and is refused in
-         *     CHECK_IN_PENDING, AWAITING_CONFIRMATION and WAITING_PERIOD.
+         *     Changing recipients invalidates readiness (see `ActivationState.readinessIssues`). Recipients follow the
+         *     rule of `createCapsule`.
          */
         patch: operations["updateCapsule"];
         trace?: never;
@@ -281,7 +403,10 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** Download the current encrypted content for editing */
+        /**
+         * Download the current encrypted content for editing
+         * @description `404` also while `keyVersion` is 0: nothing is committed yet.
+         */
         get: operations["downloadCapsuleContent"];
         /**
          * Upload encrypted content for the next key version (NFR-CAP-01)
@@ -294,6 +419,9 @@ export interface paths {
          *     `uploadId`. A new upload for the same `keyVersion` replaces the pending one and makes its `uploadId` invalid,
          *     so a client can never commit another client's upload. A pending upload that is not committed within
          *     24 hours of the real clock is deleted.
+         *
+         *     The server checks the capsule, the header and the process before it reads the body, and stores the body
+         *     without holding it in memory.
          */
         put: operations["uploadCapsuleContent"];
         post?: never;
@@ -323,8 +451,12 @@ export interface paths {
          *       trusted person or changing k. Not allowed while `rekeyRequired` is set.
          *
          *     Validation: 1 ≤ k ≤ n ≤ 5; `shares` has exactly n items with distinct `trustedPersonId`; `scheme` is `copy`
-         *     exactly when k = 1; k equals the owner's activation setting; every trusted person has an accepted key with
-         *     status VERIFIED (FR-CRY-17). Repeating a commit that already succeeded returns `409` with code `STALE_VERSION`.
+         *     exactly when k = 1 (otherwise `422`). The shares go exactly to the owner's trusted persons whose keys are
+         *     VERIFIED, and k equals the owner's activation setting; otherwise `409` `SHARES_MISMATCH`: the client reloads
+         *     persons and settings and splits again. A share for a trusted person whose key is not VERIFIED gives
+         *     `KEY_NOT_VERIFIED` (FR-CRY-17). Trusted persons who have not accepted yet get no share. The server records
+         *     the key each share was sealed to. Repeating a commit that already succeeded returns `409` with code
+         *     `STALE_VERSION`.
          */
         put: operations["commitCapsuleShares"];
         post?: never;
@@ -347,7 +479,12 @@ export interface paths {
          */
         get: operations["listPersons"];
         put?: never;
-        /** Add a person and send the invitation (FR-INV-02, FR-INV-03, FR-OWN-06, FR-OWN-13) */
+        /**
+         * Add a person and send the invitation (FR-INV-02, FR-INV-03, FR-OWN-06, FR-OWN-13)
+         * @description One person has one entry per owner: a person with both roles is one entry with two roles, and a phone that
+         *     is already in the owner's list gives `409` `PERSON_EXISTS`. At most 20 invitations, new or resent, per owner
+         *     in 24 hours of the real clock (SMS cost, NFR-SEC-05).
+         */
         post: operations["createPerson"];
         delete?: never;
         options?: never;
@@ -369,7 +506,7 @@ export interface paths {
         post?: never;
         /**
          * Remove a person; the owner client must re-split affected capsule keys (FR-CRY-08)
-         * @description Same readiness rules as a role change.
+         * @description Same readiness rules as a role change. Shares sealed to the person are deleted at once.
          */
         delete: operations["deletePerson"];
         options?: never;
@@ -377,7 +514,8 @@ export interface paths {
         /**
          * Rename a person or change roles (FR-OWN-06)
          * @description A role change invalidates readiness: affected capsules lose `sharesReady` and the process goes back to NOT_ARMED
-         *     until the owner re-splits and arms again. Refused in CHECK_IN_PENDING, AWAITING_CONFIRMATION and WAITING_PERIOD.
+         *     until the owner re-splits and arms again. The role RECIPIENT cannot be removed while a capsule lists the person
+         *     (`RECIPIENT_IN_USE`): the owner first changes the recipients of that capsule.
          */
         patch: operations["updatePerson"];
         trace?: never;
@@ -393,7 +531,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Resend the invitation with a new single-use link; the old link stops working (FR-INV-06) */
+        /**
+         * Resend the invitation with a new single-use link; the old link stops working (FR-INV-06)
+         * @description Counts toward the invitation limit of `createPerson`.
+         */
         post: operations["resendInvitation"];
         delete?: never;
         options?: never;
@@ -431,11 +572,17 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Owner-level activation settings (FR-OWN-07, FR-ACT-14) */
+        /**
+         * Owner-level activation settings (FR-OWN-07, FR-ACT-14)
+         * @description Before the first save the defaults are returned, with the channel TELEGRAM; the default k is 1 while the owner has one trusted person, otherwise 2 (FR-ACT-04).
+         */
         get: operations["getActivationSettings"];
         /**
          * Update activation settings (FR-ACT-01, FR-ACT-02, FR-ACT-04, FR-ACT-05, FR-NOT-09)
-         * @description A change of k invalidates readiness like a role change and is refused in CHECK_IN_PENDING, AWAITING_CONFIRMATION and WAITING_PERIOD.
+         * @description A change of k invalidates readiness like a role change. k may be larger than the current number of trusted
+         *     persons; `arm` then reports NOT_ENOUGH_TRUSTED_PERSONS. A channel needs no link to be saved; `arm` reports a
+         *     channel without its link as CHANNEL_NOT_LINKED. A new interval or time of day applies from the next scheduled
+         *     check-in.
          */
         put: operations["updateActivationSettings"];
         post?: never;
@@ -452,7 +599,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Current state for the dashboard (FR-OWN-08, FR-ACT-06) */
+        /**
+         * Current state for the dashboard (FR-OWN-08, FR-ACT-06)
+         * @description `readinessIssues` are listed in every state; outside NOT_ARMED they are warnings (see "Activation" above).
+         */
         get: operations["getActivationState"];
         put?: never;
         post?: never;
@@ -476,8 +626,9 @@ export interface paths {
          * @description Refused with the list of `readinessIssues` unless all of the following hold: `rekeyRequired` is false; no upload
          *     is pending; every capsule has title, content, wrapped key and shares of the same current key version; the
          *     shares follow the current k and trusted persons; at least k distinct trusted persons have accepted with
-         *     VERIFIED keys; every recipient of every capsule has accepted with a VERIFIED key. Accepted invitations alone
-         *     are not enough.
+         *     VERIFIED keys; every recipient of every capsule has accepted with a VERIFIED key; every chosen check-in
+         *     channel is linked. Accepted invitations alone are not enough. Arming counts as an answer: the first check-in
+         *     is due `checkInIntervalDays` later. In ACTIVE it changes nothing.
          */
         post: operations["armActivation"];
         delete?: never;
@@ -533,7 +684,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Audit log of transitions and notifications (FR-ACT-13, FR-OWN-10) */
+        /**
+         * Audit log of transitions and notifications (FR-ACT-13, FR-OWN-10)
+         * @description Types: `STATE_CHANGED` (from, to), `CHECK_IN_SENT` and `NOTICE_SENT` (channel, result), `CHECK_IN_ANSWERED`
+         *     (channel), `CONFIRMED` and `WITHDRAWN` (personId), `CANCELLED`, `CAPSULE_AVAILABLE` (capsuleId). Times are
+         *     business times. No event names a capsule title or shows content.
+         */
         get: operations["listActivationHistory"];
         put?: never;
         post?: never;
@@ -553,7 +709,10 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** Data for the check-in page; opening the page changes nothing (FR-ACT-16) */
+        /**
+         * Data for the check-in page; opening the page changes nothing (FR-ACT-16)
+         * @description The link in the SMS is `<web origin>/checkin#<token>`; the page reads the token from the fragment.
+         */
         get: operations["getCheckIn"];
         put?: never;
         post?: never;
@@ -590,7 +749,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Roles of the current Telegram user for each owner (FR-TRU-01) */
+        /**
+         * Roles of the current Telegram user for each owner (FR-TRU-01)
+         * @description Lists the owners whose invitations this Telegram user accepted. Before any acceptance the list is empty.
+         */
         get: operations["miniGetMe"];
         put?: never;
         post?: never;
@@ -610,7 +772,11 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** Invitation details for the welcome screen (FR-INV-04, FR-INV-08) */
+        /**
+         * Invitation details for the welcome screen (FR-INV-04, FR-INV-08)
+         * @description Reading changes nothing. `410` when the token is unknown, replaced by a resend, expired, accepted or declined,
+         *     and when the invitation is bound to another Telegram user.
+         */
         get: operations["miniGetInvitation"];
         put?: never;
         post?: never;
@@ -638,6 +804,8 @@ export interface paths {
          *     number matches the invited number (FR-INV-05); a forwarded contact of someone else does not count. The link is
          *     then bound to that Telegram user. One Telegram user has one key for all owners: if a key is already registered,
          *     `publicKey` must equal it, otherwise `409` (code `KEY_MISMATCH`; use `PUT /mini/key` after reporting loss).
+         *     A key reported lost also gives `KEY_MISMATCH`. Acceptance uses up the token; the owner then sees the key as
+         *     `UNVERIFIED` until they compare its safety code.
          */
         post: operations["miniAcceptInvitation"];
         delete?: never;
@@ -658,7 +826,11 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Decline the invitation; name and phone are deleted (FR-INV-08) */
+        /**
+         * Decline the invitation; name and phone are deleted (FR-INV-08)
+         * @description Needs no shared contact, so a person who does not want to share the number can still decline. The owner sees
+         *     `DECLINED` and no name or phone.
+         */
         post: operations["miniDeclineInvitation"];
         delete?: never;
         options?: never;
@@ -679,7 +851,9 @@ export interface paths {
         put?: never;
         /**
          * Give up an accepted role at any time (FR-TRU-06)
-         * @description The owner is notified and readiness is invalidated as for a removed person.
+         * @description Ends every role of this Telegram user with this owner, like declining the invitation: the owner's entry
+         *     becomes `DECLINED`, its name and phone are deleted (FR-INV-08), and the owner is notified. Readiness follows
+         *     as for a removed person: shares that went to this person need a re-split.
          */
         post: operations["miniDeclineRole"];
         delete?: never;
@@ -695,13 +869,17 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get a challenge for the key check (FR-CRY-10, FR-TRU-07) */
+        /**
+         * Get a challenge for the key check (FR-CRY-10, FR-TRU-07)
+         * @description A new challenge replaces the previous one of this Telegram user.
+         */
         get: operations["miniGetKeyCheckChallenge"];
         put?: never;
         /**
          * Prove that the key is still in SecureStorage by signing the challenge (FR-CRY-10)
          * @description Shows only that the phone still holds the registered key. It does not restore a lost key; that needs
-         *     `POST /mini/key/lost` and `PUT /mini/key`.
+         *     `POST /mini/key/lost` and `PUT /mini/key`. `challenge` must be the last one issued to this Telegram user;
+         *     any answer uses it up.
          */
         post: operations["miniSubmitKeyCheck"];
         delete?: never;
@@ -724,7 +902,7 @@ export interface paths {
          * @description Sets `keyStatus` LOST on every link of this Telegram user. From now on the old key is not accepted for
          *     key checks or confirmations and no new shares are sealed to it. Every affected owner is notified and sees
          *     which capsules need a re-split. Shares already sealed to the old key stay stored until the owner re-splits;
-         *     without the private key nobody can open them.
+         *     without the private key nobody can open them. A second report changes nothing and notifies nobody.
          */
         post: operations["miniReportKeyLost"];
         delete?: never;
@@ -746,7 +924,7 @@ export interface paths {
          * @description Allowed only when the current status is LOST, so a single Telegram login cannot silently swap a working key.
          *     The new key applies to all links of this Telegram user; every link becomes UNVERIFIED and every owner is asked
          *     to compare the new safety code. Shares are sealed to the new key only after the owner marks it VERIFIED and
-         *     re-splits.
+         *     re-splits. The lost key is never accepted again.
          */
         put: operations["miniReplaceKey"];
         post?: never;
@@ -776,7 +954,11 @@ export interface paths {
         put?: never;
         /** Confirm the event with re-sealed shares and an Ed25519 signature (FR-CRY-06, FR-CRY-16, FR-ACT-08) */
         post: operations["miniSubmitConfirmation"];
-        /** Withdraw the confirmation before the waiting period (FR-ACT-12, FR-TRU-05) */
+        /**
+         * Withdraw the confirmation before the waiting period (FR-ACT-12, FR-TRU-05)
+         * @description `activationId` names the activation episode of the confirmation, as in `ConfirmationTask`. A withdrawal
+         *     meant for an earlier episode never touches a confirmation of the current one.
+         */
         delete: operations["miniWithdrawConfirmation"];
         options?: never;
         head?: never;
@@ -790,7 +972,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Recipient's capsules after release (FR-TRU-08) */
+        /**
+         * Recipient's capsules after release (FR-TRU-08)
+         * @description Capsules of released owners for which this recipient got shares; empty before any release. A SCHEDULED
+         *     capsule has no title until its date.
+         */
         get: operations["miniListCapsules"];
         put?: never;
         post?: never;
@@ -916,7 +1102,10 @@ export interface components {
             title: string;
             status: number;
             detail?: string;
-            /** @example KEY_NOT_VERIFIED */
+            /**
+             * @description Generic codes are listed in the API description (Conventions); operation codes in each operation
+             * @example KEY_NOT_VERIFIED
+             */
             code: string;
             /** @description Only for a refused arm */
             readinessIssues?: components["schemas"]["ReadinessIssue"][];
@@ -924,14 +1113,19 @@ export interface components {
         Health: {
             /** @enum {string} */
             status: "UP";
+            /** @description Short ID of the git commit the backend was built from, or the project version for a build outside git (a source archive) */
             version: string;
             clock: {
                 demo: boolean;
             };
         };
+        /**
+         * @description ASCII without spaces inside, exactly one @; spaces around are removed by the server (see Conventions)
+         * @example owner@example.kz
+         */
+        Email: string;
         EmailRequest: {
-            /** Format: email */
-            email: string;
+            email: components["schemas"]["Email"];
         };
         TokenRequest: {
             token: string;
@@ -959,8 +1153,7 @@ export interface components {
              * @description UUID v4 generated in the browser before wrapping; bound as AAD and never changed
              */
             ownerId: string;
-            /** Format: email */
-            email: string;
+            email: components["schemas"]["Email"];
             kdf: components["schemas"]["KdfParams"];
             /**
              * Format: byte
@@ -1001,8 +1194,7 @@ export interface components {
             timeZone?: string;
         };
         LoginRequest: {
-            /** Format: email */
-            email: string;
+            email: components["schemas"]["Email"];
             /** Format: byte */
             authKey: string;
             /** @description Required when 2FA is enabled */
@@ -1027,8 +1219,7 @@ export interface components {
             encryptedAccountKeyByRecoveryKey: string;
         };
         RecoveryComplete: {
-            /** Format: email */
-            email: string;
+            email: components["schemas"]["Email"];
             /** Format: byte */
             recoveryAuthKey: string;
             kdf: components["schemas"]["KdfParams"];
@@ -1040,8 +1231,7 @@ export interface components {
         OwnerSession: {
             /** Format: uuid */
             ownerId: string;
-            /** Format: email */
-            email: string;
+            email: components["schemas"]["Email"];
             kdf: components["schemas"]["KdfParams"];
             /** Format: byte */
             publicKey: string;
@@ -1052,6 +1242,14 @@ export interface components {
             /** @enum {string} */
             language: "kk" | "ru";
             totpEnabled: boolean;
+            name?: components["schemas"]["OwnerName"];
+            /** @description The owner's Telegram account is bound for check-ins and notices */
+            telegramLinked?: boolean;
+            /**
+             * @description The verified SMS number, masked as the persons' numbers; absent without one
+             * @example +7 701 *** ** 67
+             */
+            phoneMasked?: string;
         };
         Capsule: {
             /** Format: uuid */
@@ -1066,7 +1264,7 @@ export interface components {
             sizeBytes?: number;
             releaseDelayDays: number;
             recipientIds: string[];
-            /** @description Shares of the current key version match the current k, trusted persons and verified keys */
+            /** @description Shares of the current key version exist, use the current k and go exactly to the trusted persons whose keys are VERIFIED, each to the key it was verified with */
             sharesReady: boolean;
             uploadPending: boolean;
             /** Format: date-time */
@@ -1142,7 +1340,7 @@ export interface components {
         /** @enum {string} */
         Role: "TRUSTED_PERSON" | "RECIPIENT";
         /**
-         * @description Any key change resets to UNVERIFIED (FR-CRY-17); LOST after the person reported the key lost
+         * @description NONE until the person accepts with a key; any key change resets to UNVERIFIED (FR-CRY-17); LOST after the person reported the key lost
          * @enum {string}
          */
         KeyStatus: "NONE" | "UNVERIFIED" | "VERIFIED" | "LOST";
@@ -1153,7 +1351,8 @@ export interface components {
              */
             id: string;
             roles: components["schemas"]["Role"][];
-            name: string;
+            /** @description Absent, like phoneMasked, once the name and phone were deleted after a decline or expiry (FR-INV-08) */
+            name?: string;
             /** @example +7 701 *** ** 00 */
             phoneMasked?: string;
             /** @enum {string} */
@@ -1171,6 +1370,7 @@ export interface components {
         };
         PersonCreate: {
             roles: components["schemas"]["Role"][];
+            /** @description Spaces around the name are removed */
             name: string;
             phone: string;
         };
@@ -1201,10 +1401,44 @@ export interface components {
              */
             expiresAt: string;
         };
+        /**
+         * @description Letters of any alphabet, spaces, dots, hyphens and apostrophes; starts with a letter and ends with a letter or a
+         *     dot. No digits and no links, because the name goes into messages to invited persons. The server checks this
+         *     (`422` otherwise); the rule is not a `pattern` here, because Unicode letter classes are not portable between
+         *     the validators. Absent until the owner sets it.
+         */
+        OwnerName: string;
+        OwnerTelegramLink: {
+            /** @description Contains the single-use token; shown once */
+            botLink: string;
+            /**
+             * Format: date-time
+             * @description Real clock
+             */
+            expiresAt: string;
+        };
+        PhoneRequest: {
+            phone: string;
+        };
+        PhoneCodeSent: {
+            /** @description The SMS gateway accepted the message; not proof of delivery */
+            smsSent: boolean;
+            /**
+             * Format: date-time
+             * @description Real clock
+             */
+            expiresAt: string;
+        };
+        PhoneCode: {
+            code: string;
+        };
+        AccountUpdate: {
+            name: components["schemas"]["OwnerName"];
+        };
         InvitationDetails: {
             ownerName: string;
             roles: components["schemas"]["Role"][];
-            /** @description The sender's own contact matched the invited number */
+            /** @description The bot received this user's own contact with the invited number; needed for accept */
             phoneVerified: boolean;
             /** Format: date-time */
             expiresAt: string;
@@ -1234,17 +1468,22 @@ export interface components {
             waitingPeriodDays: number;
         };
         ActivationSettingsResult: {
-            /** @description Business days from the last answer until trusted persons are asked, including all reminder stages and the final answer window (FR-ACT-03) */
+            /** @description Business days from the last answer until the process starts: checkInIntervalDays + 3 (FR-ACT-03); the final one-hour answer window comes on top */
             totalSilenceDays: number;
             rekeyRequired: boolean;
         };
         ReadinessIssue: {
             /** @enum {string} */
-            code: "REKEY_REQUIRED" | "UPLOAD_PENDING" | "NO_CAPSULES" | "SHARES_MISSING" | "SHARES_OUTDATED" | "NOT_ENOUGH_TRUSTED_PERSONS" | "INVITATION_NOT_ACCEPTED" | "KEY_NOT_VERIFIED" | "KEY_LOST";
+            code: "REKEY_REQUIRED" | "UPLOAD_PENDING" | "NO_CAPSULES" | "SHARES_MISSING" | "SHARES_OUTDATED" | "NOT_ENOUGH_TRUSTED_PERSONS" | "INVITATION_NOT_ACCEPTED" | "KEY_NOT_VERIFIED" | "KEY_LOST" | "CHANNEL_NOT_LINKED";
             /** Format: uuid */
             capsuleId?: string;
             /** Format: uuid */
             personId?: string;
+            /**
+             * @description Only for CHANNEL_NOT_LINKED
+             * @enum {string}
+             */
+            channel?: "SMS" | "TELEGRAM";
         };
         ActivationState: {
             /** @enum {string} */
@@ -1283,8 +1522,15 @@ export interface components {
             to?: string;
             /** @enum {string} */
             channel?: "SMS" | "TELEGRAM" | "EMAIL" | "WEB";
+            /**
+             * @description For CHECK_IN_SENT and NOTICE_SENT: transport confirmation of FR-NOT-12, not reading
+             * @enum {string}
+             */
+            result?: "ACCEPTED" | "FAILED";
             /** Format: uuid */
             personId?: string;
+            /** Format: uuid */
+            capsuleId?: string;
         };
         CheckInPage: {
             ownerName: string;
@@ -1300,6 +1546,10 @@ export interface components {
             /** Format: date-time */
             nextCheckInAt: string;
         };
+        /**
+         * @description `keyStatus` is `NONE` before a key is registered, `LOST` after a loss report, `VERIFIED` when every owner who
+         *     accepted this person compared the safety code, otherwise `UNVERIFIED`.
+         */
         MiniMe: {
             /** @enum {string} */
             language?: "kk" | "ru";
@@ -1388,8 +1638,8 @@ export interface components {
             /** Format: uuid */
             activationId: string;
             /**
-             * Format: date-time
-             * @description Real clock of the phone
+             * @description Real clock of the phone, an RFC 3339 date-time. Signed exactly as sent, so it is a string, not a parsed date: a parser could change its form
+             * @example 2026-12-24T09:00:00.000Z
              */
             issuedAt: string;
             items: {
@@ -1471,15 +1721,6 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
-        /** @description Conflicts with the current state */
-        Conflict: {
-            headers: {
-                [name: string]: unknown;
-            };
-            content: {
-                "application/problem+json": components["schemas"]["Problem"];
-            };
-        };
         /** @description Value out of range or malformed */
         Invalid: {
             headers: {
@@ -1540,7 +1781,7 @@ export interface operations {
                     /**
                      * @example {
                      *       "status": "UP",
-                     *       "version": "0.3.1",
+                     *       "version": "0beb36d",
                      *       "clock": {
                      *         "demo": false
                      *       }
@@ -1622,21 +1863,12 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Account created; confirmation email sent */
+            /** @description Accepted; the same answer whether or not the address has an account */
             201: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
-            };
-            /** @description Email or ownerId already used (code EMAIL_TAKEN or OWNER_ID_TAKEN) */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
             };
             422: components["responses"]["Invalid"];
             429: components["responses"]["RateLimited"];
@@ -1655,7 +1887,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Email confirmed */
+            /** @description Account created */
             204: {
                 headers: {
                     [name: string]: unknown;
@@ -1663,6 +1895,36 @@ export interface operations {
                 content?: never;
             };
             410: components["responses"]["Gone"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    resendConfirmationEmail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "email": "owner@example.kz"
+                 *     }
+                 */
+                "application/json": components["schemas"]["EmailRequest"];
+            };
+        };
+        responses: {
+            /** @description Accepted; the same answer in every case */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: components["responses"]["Invalid"];
+            429: components["responses"]["RateLimited"];
         };
     };
     login: {
@@ -1696,7 +1958,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
-            /** @description Email not confirmed or TOTP required */
+            /** @description TOTP is enabled and `totp` is missing (code TOTP_REQUIRED) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -1825,6 +2087,170 @@ export interface operations {
             429: components["responses"]["RateLimited"];
         };
     };
+    createOwnerTelegramLink: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Link created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "botLink": "https://t.me/dl_test_bot?start=own_q8Zr…",
+                     *       "expiresAt": "2026-12-24T10:15:00+05:00"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["OwnerTelegramLink"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    deleteOwnerTelegramLink: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Unbound, also when nothing was bound */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description ACTIVATION_IN_PROGRESS or RELEASED */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    setOwnerPhone: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "phone": "+77011234567"
+                 *     }
+                 */
+                "application/json": components["schemas"]["PhoneRequest"];
+            };
+        };
+        responses: {
+            /** @description Code sent when `smsSent` is true */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PhoneCodeSent"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            422: components["responses"]["Invalid"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    deleteOwnerPhone: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed, also when there was none */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description ACTIVATION_IN_PROGRESS or RELEASED */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    verifyOwnerPhone: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "code": "482913"
+                 *     }
+                 */
+                "application/json": components["schemas"]["PhoneCode"];
+            };
+        };
+        responses: {
+            /** @description The number is the owner's SMS number */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnerSession"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description No code, or it expired or used its 5 attempts */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Wrong code (code WRONG_CODE); the attempt is counted */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     deleteAccount: {
         parameters: {
             query?: never;
@@ -1846,6 +2272,37 @@ export interface operations {
                 content?: never;
             };
             401: components["responses"]["Unauthorized"];
+        };
+    };
+    updateAccount: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "name": "Alexei"
+                 *     }
+                 */
+                "application/json": components["schemas"]["AccountUpdate"];
+            };
+        };
+        responses: {
+            /** @description Updated */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnerSession"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            422: components["responses"]["Invalid"];
         };
     };
     listCapsules: {
@@ -1901,7 +2358,15 @@ export interface operations {
                     "application/json": components["schemas"]["Capsule"];
                 };
             };
-            409: components["responses"]["Conflict"];
+            /** @description A capsule with this ID exists (CAPSULE_EXISTS), 20 capsules already (LIMIT_REACHED), ACTIVATION_IN_PROGRESS or RELEASED */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             422: components["responses"]["Invalid"];
         };
     };
@@ -1974,7 +2439,7 @@ export interface operations {
                 };
             };
             404: components["responses"]["NotFound"];
-            /** @description Released, process not in NOT_ARMED or ACTIVE, keyVersion not current, or upload pending */
+            /** @description keyVersion is not current (STALE_VERSION), a new title while an upload is pending (UPLOAD_PENDING), ACTIVATION_IN_PROGRESS or RELEASED */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -1983,6 +2448,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            422: components["responses"]["Invalid"];
         };
     };
     downloadCapsuleContent: {
@@ -2036,7 +2502,8 @@ export interface operations {
                     "application/json": components["schemas"]["PendingUpload"];
                 };
             };
-            /** @description keyVersion is not current + 1 */
+            404: components["responses"]["NotFound"];
+            /** @description X-DL-Key-Version is not current + 1 (STALE_VERSION), ACTIVATION_IN_PROGRESS or RELEASED */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -2045,13 +2512,16 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Ciphertext larger than 50,000,029 bytes */
+            /** @description Ciphertext larger than 50,000,029 bytes (TOO_LARGE) */
             413: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
             };
+            422: components["responses"]["Invalid"];
         };
     };
     commitCapsuleShares: {
@@ -2101,7 +2571,8 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Key not verified (KEY_NOT_VERIFIED), unknown or replaced upload (STALE_UPLOAD), version mismatch (STALE_VERSION), or rekey required (REKEY_REQUIRED) */
+            404: components["responses"]["NotFound"];
+            /** @description Key not verified (KEY_NOT_VERIFIED), shares do not match the trusted persons or k (SHARES_MISMATCH), unknown or replaced upload (STALE_UPLOAD), version mismatch (STALE_VERSION), rekey required (REKEY_REQUIRED), ACTIVATION_IN_PROGRESS or RELEASED */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -2164,7 +2635,17 @@ export interface operations {
                     "application/json": components["schemas"]["InvitationCreated"];
                 };
             };
+            /** @description The phone is already in the list (PERSON_EXISTS), a limit is reached (LIMIT_REACHED), the owner has no name yet (NAME_REQUIRED), ACTIVATION_IN_PROGRESS or RELEASED */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             422: components["responses"]["Invalid"];
+            429: components["responses"]["RateLimited"];
         };
     };
     deletePerson: {
@@ -2186,7 +2667,7 @@ export interface operations {
                 content?: never;
             };
             404: components["responses"]["NotFound"];
-            /** @description Process is not in NOT_ARMED or ACTIVE */
+            /** @description A capsule lists the person as a recipient (RECIPIENT_IN_USE), ACTIVATION_IN_PROGRESS or RELEASED */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -2222,7 +2703,7 @@ export interface operations {
                 };
             };
             404: components["responses"]["NotFound"];
-            /** @description Process is not in NOT_ARMED or ACTIVE */
+            /** @description RECIPIENT_IN_USE, a sixth trusted person (LIMIT_REACHED), ACTIVATION_IN_PROGRESS or RELEASED */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -2231,6 +2712,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            422: components["responses"]["Invalid"];
         };
     };
     resendInvitation: {
@@ -2253,7 +2735,8 @@ export interface operations {
                     "application/json": components["schemas"]["InvitationCreated"];
                 };
             };
-            /** @description Invitation already accepted */
+            404: components["responses"]["NotFound"];
+            /** @description Already accepted (INVITATION_ACCEPTED), or declined, or expired with the name and phone already deleted (INVITATION_CLOSED, FR-INV-08): add the person again. NAME_REQUIRED as in createPerson */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -2262,6 +2745,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            429: components["responses"]["RateLimited"];
         };
     };
     verifyPersonKey: {
@@ -2286,7 +2770,8 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description The key changed since the code was shown */
+            404: components["responses"]["NotFound"];
+            /** @description The key is not the person's current key: it changed or was reported lost since the code was shown (KEY_CHANGED) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -2295,6 +2780,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            422: components["responses"]["Invalid"];
         };
     };
     getActivationSettings: {
@@ -2357,7 +2843,7 @@ export interface operations {
                     "application/json": components["schemas"]["ActivationSettingsResult"];
                 };
             };
-            /** @description Process is not in NOT_ARMED or ACTIVE */
+            /** @description ACTIVATION_IN_PROGRESS or RELEASED */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -2407,7 +2893,7 @@ export interface operations {
                     "application/json": components["schemas"]["ActivationState"];
                 };
             };
-            /** @description Configuration not ready; `readinessIssues` in the problem detail */
+            /** @description Configuration not ready (code NOT_READY, with `readinessIssues`), ACTIVATION_IN_PROGRESS or RELEASED */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -2436,7 +2922,7 @@ export interface operations {
                     "application/json": components["schemas"]["ActivationState"];
                 };
             };
-            /** @description In WAITING PERIOD the owner must cancel instead */
+            /** @description Not armed (NOT_ARMED); in AWAITING_CONFIRMATION and WAITING_PERIOD the owner must cancel instead (CANCEL_REQUIRED); RELEASED */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -2470,7 +2956,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
-            /** @description Already RELEASED */
+            /** @description Trusted persons were not asked yet: NOT_ARMED, ACTIVE or CHECK_IN_PENDING (code NOTHING_TO_CANCEL; answer the check-in instead); RELEASED */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -2479,6 +2965,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            429: components["responses"]["RateLimited"];
         };
     };
     listActivationHistory: {
@@ -2562,8 +3049,8 @@ export interface operations {
                     "application/json": components["schemas"]["CheckInAnswer"];
                 };
             };
-            /** @description The process is in WAITING PERIOD; cancellation needs the web application */
-            409: {
+            /** @description Token used, expired or replaced; also after the check-in stage ended, so the link can never stop AWAITING_CONFIRMATION or WAITING_PERIOD (FR-ACT-16) */
+            410: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -2571,7 +3058,6 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            410: components["responses"]["Gone"];
             429: components["responses"]["RateLimited"];
         };
     };
@@ -2627,6 +3113,7 @@ export interface operations {
                     "application/json": components["schemas"]["InvitationDetails"];
                 };
             };
+            401: components["responses"]["Unauthorized"];
             410: components["responses"]["Gone"];
         };
     };
@@ -2655,7 +3142,8 @@ export interface operations {
                     "application/json": components["schemas"]["MiniMe"];
                 };
             };
-            /** @description Phone number not shared, not the sender's own contact, or does not match */
+            401: components["responses"]["Unauthorized"];
+            /** @description The bot has not received this user's own contact with the invited number (PHONE_NOT_VERIFIED) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -2664,7 +3152,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description A different key is already registered for this Telegram user */
+            /** @description A different key is already registered for this Telegram user, or the key was reported lost (KEY_MISMATCH) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -2674,6 +3162,7 @@ export interface operations {
                 };
             };
             410: components["responses"]["Gone"];
+            422: components["responses"]["Invalid"];
         };
     };
     miniDeclineInvitation: {
@@ -2695,6 +3184,7 @@ export interface operations {
                 };
                 content?: never;
             };
+            401: components["responses"]["Unauthorized"];
             410: components["responses"]["Gone"];
         };
     };
@@ -2715,6 +3205,16 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description This Telegram user has no accepted role with this owner */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
             };
         };
     };
@@ -2742,6 +3242,16 @@ export interface operations {
                     "application/json": components["schemas"]["KeyCheckChallenge"];
                 };
             };
+            401: components["responses"]["Unauthorized"];
+            /** @description No key to check: none was registered, or it was reported lost (NO_KEY) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     miniSubmitKeyCheck: {
@@ -2757,14 +3267,24 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Key present */
+            /** @description Key present; the time of the check is kept */
             204: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
             };
-            /** @description Challenge expired or already used */
+            401: components["responses"]["Unauthorized"];
+            /** @description No key to check: none was registered, or it was reported lost (NO_KEY) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Challenge expired, already used, replaced or never issued */
             410: {
                 headers: {
                     [name: string]: unknown;
@@ -2773,7 +3293,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Signature does not verify; the owner is notified (FR-NOT-05) */
+            /** @description Signature does not verify (code KEY_CHECK_FAILED); every owner who accepted the person is notified, at most once in 24 hours (FR-NOT-05) */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -2800,6 +3320,16 @@ export interface operations {
                 };
                 content?: never;
             };
+            401: components["responses"]["Unauthorized"];
+            /** @description No key was registered for this Telegram user (NO_KEY) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             429: components["responses"]["RateLimited"];
         };
     };
@@ -2825,8 +3355,18 @@ export interface operations {
                     "application/json": components["schemas"]["MiniMe"];
                 };
             };
-            /** @description The current key was not reported lost */
+            401: components["responses"]["Unauthorized"];
+            /** @description The current key was not reported lost, or there is none (KEY_NOT_LOST) */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not a 32-byte key, or the lost key again */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -2857,7 +3397,17 @@ export interface operations {
                     "application/json": components["schemas"]["ConfirmationTask"];
                 };
             };
-            /** @description Not in AWAITING CONFIRMATION, or this person's key is LOST */
+            401: components["responses"]["Unauthorized"];
+            /** @description This Telegram user is not an accepted trusted person of this owner */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not in AWAITING_CONFIRMATION (code NOT_AWAITING_CONFIRMATION), or this person's key is LOST (KEY_LOST) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -2883,14 +3433,24 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Recorded; the number of other confirmations is not returned (FR-TRU-02) */
+            /** @description Recorded; the number of other confirmations is not returned (FR-TRU-02). A second confirmation of the same person replaces the first and is counted once */
             202: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
             };
-            /** @description Not in AWAITING CONFIRMATION or activation ID is not current */
+            401: components["responses"]["Unauthorized"];
+            /** @description This Telegram user is not an accepted trusted person of this owner */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not in AWAITING_CONFIRMATION (NOT_AWAITING_CONFIRMATION), activationId is not current (STALE_ACTIVATION), or this person's key is LOST (KEY_LOST) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -2899,7 +3459,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Signature does not verify, items do not match the task exactly, or issuedAt is outside 10 minutes of the real clock; not counted */
+            /** @description Signature does not verify (SIGNATURE_INVALID), items do not match the task exactly (ITEMS_MISMATCH), or issuedAt is outside 10 minutes of the real clock (ISSUED_AT_OUT_OF_RANGE); not counted */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -2913,7 +3473,9 @@ export interface operations {
     };
     miniWithdrawConfirmation: {
         parameters: {
-            query?: never;
+            query: {
+                activationId: string;
+            };
             header?: never;
             path: {
                 ownerId: components["parameters"]["OwnerId"];
@@ -2922,14 +3484,24 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Withdrawn */
+            /** @description Withdrawn, also when there was no confirmation */
             204: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
             };
-            /** @description Waiting period already started */
+            401: components["responses"]["Unauthorized"];
+            /** @description This Telegram user is not an accepted trusted person of this owner */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Waiting period already started (code WAITING_PERIOD), or activationId is not the current episode (code STALE_ACTIVATION); nothing changes */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -2992,7 +3564,8 @@ export interface operations {
                     "application/json": components["schemas"]["RecipientCapsuleKeys"];
                 };
             };
-            /** @description Not AVAILABLE for this recipient */
+            401: components["responses"]["Unauthorized"];
+            /** @description SCHEDULED, not AVAILABLE yet (code NOT_AVAILABLE) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -3001,6 +3574,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            404: components["responses"]["NotFound"];
         };
     };
     miniDownloadCapsuleContent: {
@@ -3024,7 +3598,8 @@ export interface operations {
                     "application/octet-stream": string;
                 };
             };
-            /** @description Not AVAILABLE for this recipient */
+            401: components["responses"]["Unauthorized"];
+            /** @description SCHEDULED, not AVAILABLE yet (code NOT_AVAILABLE) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -3033,6 +3608,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            404: components["responses"]["NotFound"];
         };
     };
     telegramWebhook: {
