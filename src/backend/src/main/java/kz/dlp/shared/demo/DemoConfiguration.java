@@ -17,20 +17,22 @@ import org.springframework.security.web.authentication.AnonymousAuthenticationFi
 /**
  * The {@code /dev/clock} endpoints of the {@code demo} profile (contract, "Demo mode").
  *
- * <p>They are reached only through {@link DevConnector} on 127.0.0.1 and only with the demo token. The demo filter
+ * <p>They are reached only through {@link DevConnector}, only from this machine and only with the demo token. The demo filter
  * chain takes every request of that connector and allows nothing but {@code /api/v1/dev/**}. On the main port
  * {@code /dev} falls to the deny-by-default chain and gets the same 401 as without the demo profile, so the public
  * tunnel cannot tell whether the demo profile is on.
  *
- * <p>Startup fails if {@code DL_DEMO_TOKEN} is missing or shorter than 32 characters, or if the dev port is taken.
+ * <p>Startup fails if {@code DL_DEMO_TOKEN} is missing or shorter than 32 characters, if the dev address is not
+ * allowed or if the dev port is taken.
  */
 @Configuration(proxyBeanMethods = false)
 @Profile("demo")
 class DemoConfiguration {
 
     @Bean
-    DevConnector devConnector(@Value("${dl.demo.dev-port:8081}") int port) {
-        return new DevConnector(port);
+    DevConnector devConnector(@Value("${dl.demo.dev-port:8081}") int port,
+            @Value("${dl.demo.dev-address:127.0.0.1}") String address) {
+        return new DevConnector(port, address);
     }
 
     @Bean

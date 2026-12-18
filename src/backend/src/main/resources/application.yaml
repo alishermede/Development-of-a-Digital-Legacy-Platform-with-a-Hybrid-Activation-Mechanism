@@ -11,7 +11,9 @@ dl:
   demo:
     # Business clock speed: 8640 makes 1 day pass in 10 seconds.
     clock-speed: 8640
-    # Second connector for /api/v1/dev/**, bound to 127.0.0.1. Never point a tunnel at it.
+    # Second connector for /api/v1/dev/**, reachable only from this machine. Never point a tunnel at it.
     dev-port: 8081
+    # 127.0.0.1, or 0.0.0.0 inside a container whose port is published only on 127.0.0.1 (compose.demo.yaml).
+    dev-address: 127.0.0.1
     # From DL_DEMO_TOKEN in .env, at least 32 characters. Never put a value in this file.
     token: ${DL_DEMO_TOKEN:}

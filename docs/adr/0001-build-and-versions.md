@@ -19,6 +19,7 @@ The backend is built and tested by two people on Windows and in GitHub Actions, 
 | Spring Framework, Spring Security, Jackson 3, Flyway, PostgreSQL JDBC, Testcontainers, JUnit | 7.1.0, 7.2.0, 3.1.8, 12.11.0, 42.7.14, 2.0.5, 6.1.3 | Managed by Spring Boot 4.2.0, not set in `pom.xml` |
 | Maven | 3.9.16 through Maven Wrapper 3.3.4 (`mvnw`, `mvnw.cmd`) | Maven 4 has only release candidates |
 | PostgreSQL | 18 (`postgres:18-alpine`) in tests and Docker Compose | Docker Hub |
+| Container images | `eclipse-temurin:21-jdk` (build) and `eclipse-temurin:21-jre` (run), Ubuntu 26.04; Mailpit `axllent/mailpit:v1.35.1` | Docker Hub |
 | OpenAPI Generator | 7.28.0 | ADR 0002 |
 | Spring Modulith | 2.2.0 through `spring-modulith-bom`, the line released together with Spring Boot 4.2 [2] | Module boundaries (section 7.3) |
 | ArchUnit | 1.5.1, test scope | Rule against reading the system clock (ADR 0003) |

@@ -7,16 +7,20 @@ import org.apache.catalina.connector.Connector;
 import org.apache.coyote.AbstractProtocol;
 
 /**
- * A second Tomcat connector that serves only {@code /api/v1/dev/**}. It listens on 127.0.0.1, so it cannot be
- * reached from another machine; the public tunnel points at the main port, where {@code /dev} is denied.
+ * A second Tomcat connector that serves only {@code /api/v1/dev/**}. It is reachable only from this machine; the
+ * public tunnel points at the main port, where {@code /dev} is denied.
+ *
+ * <p>It listens on 127.0.0.1. In Docker the address is 0.0.0.0, because a port bound to the loopback of a container
+ * cannot be published; {@code compose.demo.yaml} publishes it only on 127.0.0.1 of the host. Any other address is
+ * refused, so a wrong setting cannot open the connector to the network.
  */
 final class DevConnector {
 
     private final Connector connector = new Connector();
 
-    DevConnector(int port) {
+    DevConnector(int port, String address) {
         connector.setPort(port);
-        ((AbstractProtocol<?>) connector.getProtocolHandler()).setAddress(loopback());
+        ((AbstractProtocol<?>) connector.getProtocolHandler()).setAddress(parse(address));
     }
 
     Connector connector() {
@@ -28,9 +32,15 @@ final class DevConnector {
         return request.getLocalPort() == connector.getLocalPort();
     }
 
-    private static InetAddress loopback() {
+    private static InetAddress parse(String address) {
+        byte[] bytes = switch (address.strip()) {
+            case "127.0.0.1" -> new byte[] {127, 0, 0, 1};
+            case "0.0.0.0" -> new byte[4];
+            default -> throw new IllegalStateException(
+                    "dl.demo.dev-address must be 127.0.0.1, or 0.0.0.0 inside a container");
+        };
         try {
-            return InetAddress.getByAddress(new byte[] {127, 0, 0, 1});
+            return InetAddress.getByAddress(bytes);
         } catch (UnknownHostException e) {
             throw new IllegalStateException(e);
         }
