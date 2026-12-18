@@ -39,6 +39,7 @@ The tests are in [`AuthTests`](../../../src/backend/src/test/java/kz/dlp/auth/Au
 | The database holds no key and no token in plaintext, in hexadecimal, in Base64 or in Base64url. Key hashes are Argon2id | NFR-SEC-01, FR-CRY-12 | `theDatabaseHasNoKeyAndNoTokenInPlaintext` |
 | A database error names the constraint but has no value of the row, so an unexpected error writes no address into the log | NFR-SEC-07 | `DatabaseMigrationTests.emailIsUnique` (the driver option `logServerErrorDetail=false`; with the option on, the test fails) |
 | `pending_registration` has the same checks as `owner`, one registration per address, a unique 32-byte token hash and a valid lifetime | V2 | `DatabaseMigrationTests` (16 new cases) |
+| A login checked with a key that a recovery or password change replaced before its session is created gets 401 and creates no session: login, password change and recovery lock the owner's row, and login checks the key's hash again under the lock (review of #52) | FR-CRY-09, NFR-SEC-12 | `aLoginCheckedBeforeARecoveryCreatesNoSession` |
 
 ### Rate limits
 
@@ -55,13 +56,14 @@ An attempt is counted before the work and taken back after a success. Parallel w
 
 ### Do the tests catch mistakes?
 
-Three changes were made on purpose and the tests run again:
+Four changes were made on purpose and the tests run again:
 
 | Change | Tests that failed |
 |---|---|
 | CSRF token not checked | `changesWithASessionNeedItsCsrfToken`, `passwordChangeEndsOtherSessionsAndReplacesTheCsrfToken`, `theSessionAndLogout` |
 | A correct login not taken back from the client's count | `tenFailedLoginsBlockTheClientButCorrectLoginsDoNotCount` |
 | 60 minutes of inactivity instead of 30 | `aSessionEndsAfter30MinutesWithoutARequest` |
+| Login does not check the key's hash again under the owner lock | `aLoginCheckedBeforeARecoveryCreatesNoSession` |
 
 ### In Docker, through the web server
 

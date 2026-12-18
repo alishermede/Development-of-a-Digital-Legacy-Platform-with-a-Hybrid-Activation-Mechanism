@@ -1,8 +1,8 @@
-# API contract (v0.7.0)
+# API contract (v0.8.0)
 
-Specification: [`openapi.yaml`](openapi.yaml) (OpenAPI 3.0.3, 43 paths, 55 operations, each with an `operationId`; validated with `openapi-spec-validator` and Redocly CLI; TypeScript types generated with `openapi-typescript` without errors). Open it in [Swagger Editor](https://editor.swagger.io) to browse the endpoints, schemas and examples.
+Specification: [`openapi.yaml`](openapi.yaml) (OpenAPI 3.0.3, 46 paths, 60 operations, each with an `operationId`; validated with `openapi-spec-validator` and Redocly CLI; TypeScript types generated with `openapi-typescript` without errors). Open it in [Swagger Editor](https://editor.swagger.io) to browse the endpoints, schemas and examples.
 
-Version 0.7.0 (rules of the person's key of 15.12.2026, on top of v0.6.0 for invitations, v0.5.0 for capsules and persons, v0.4.0 for owner authentication and v0.3.1 after Aibyn's review of 10.12.2026) replaces the pre-defense draft (DIP-20) and is the **working contract** between the backend (DIP-31) and both clients (owner web application, Telegram Mini App). Any change to the API starts with a pull request that edits `openapi.yaml`; the backend and the generated TypeScript client follow it.
+Version 0.8.0 (activation rules and the owner's channels of 17.12.2026, on top of v0.7.0 for the person's key, v0.6.0 for invitations, v0.5.0 for capsules and persons, v0.4.0 for owner authentication and v0.3.1 after Aibyn's review of 10.12.2026) replaces the pre-defense draft (DIP-20) and is the **working contract** between the backend (DIP-31) and both clients (owner web application, Telegram Mini App). Any change to the API starts with a pull request that edits `openapi.yaml`; the backend and the generated TypeScript client follow it.
 
 The server receives only ciphertext, sealed shares, public keys, signatures and the authentication key (NFR-SEC-01). Byte formats (ciphertext, share packages, safety codes, signatures) are defined in [`src/crypto-core/README.md`](../../src/crypto-core/README.md).
 
@@ -19,7 +19,7 @@ The server receives only ciphertext, sealed shares, public keys, signatures and 
 | Two clocks | Business clock (accelerated in the demo): check-ins, answer windows, waiting period, release delay. Real clock (never accelerated): `auth_date`, sessions, CSRF, invitations, challenges, `issuedAt`, uploads, rate limits |
 | Errors | `application/problem+json` (RFC 9457) with a `code` field. Codes any operation can return: `UNAUTHENTICATED` (401), `FORBIDDEN` (403), `NOT_FOUND` (404, also for another owner's object), `METHOD_NOT_ALLOWED` (405), `NOT_ACCEPTABLE` (406), `TOO_LARGE` (413), `UNSUPPORTED_MEDIA_TYPE` (415), `INVALID` (422, never 400), `RATE_LIMITED` (429), `INTERNAL` (500). Conflicts with the activation process: `ACTIVATION_IN_PROGRESS` and `RELEASED` (409). Codes of one operation are named in its description; `detail` never contains submitted values |
 | Limits | Per owner: 20 capsules, 20 persons, 5 of them trusted persons; beyond them `409 LIMIT_REACHED`. At most 20 invitations (new or resent) per owner in 24 hours |
-| Rate limits | `429` with `Retry-After` on registration, login, recovery, check-in and confirmation endpoints (NFR-SEC-05); key loss reports and new keys: 5 in 24 hours per Telegram user, because each notifies owners |
+| Rate limits | `429` with `Retry-After` on registration, login, recovery, check-in and confirmation endpoints (NFR-SEC-05); key loss reports and new keys: 5 in 24 hours per Telegram user, because each notifies owners; the owner's Telegram links and phone codes: 5 in 24 hours each, because a code costs an SMS |
 | Logging | Request bodies of these endpoints are never logged (NFR-SEC-07) |
 
 ## Authentication
@@ -36,7 +36,7 @@ The server receives only ciphertext, sealed shares, public keys, signatures and 
 
 | Group | Endpoints | Requirements |
 |---|---|---|
-| Auth | `POST /auth/prelogin`, `/auth/register`, `/auth/confirm-email`, `/auth/confirm-email/resend`, `/auth/login`, `/auth/logout`; `GET /auth/session`; `PUT /auth/password`; `POST /auth/recovery/start`, `/auth/recovery/complete`; `PATCH/DELETE /account` | FR-OWN-01, FR-OWN-11, FR-INV-04, FR-CRY-02, 03, 09, 12, 14, NFR-SEC-06, 11, 12, 13 |
+| Auth | `POST /auth/prelogin`, `/auth/register`, `/auth/confirm-email`, `/auth/confirm-email/resend`, `/auth/login`, `/auth/logout`; `GET /auth/session`; `PUT /auth/password`; `POST /auth/recovery/start`, `/auth/recovery/complete`; `PATCH/DELETE /account`; `POST/DELETE /account/telegram-link`; `PUT/DELETE /account/phone`, `POST /account/phone/verify` | FR-OWN-01, FR-OWN-11, FR-INV-04, FR-CRY-02, 03, 09, 12, 14, NFR-SEC-06, 11, 12, 13 |
 | Capsules | `GET/POST /capsules`; `GET/PATCH/DELETE /capsules/{id}`; `GET/PUT /capsules/{id}/content`; `PUT /capsules/{id}/shares` | FR-OWN-02…05, FR-ACT-15, FR-CRY-04, 05, 08, 13, 17, 18, NFR-CAP-01 |
 | Persons | `GET/POST /persons`; `PATCH/DELETE /persons/{id}`; `POST /persons/{id}/resend`, `/persons/{id}/verify-key` | FR-OWN-06, FR-OWN-13, FR-INV-02, 03, 06, 07, FR-CRY-11, 17 |
 | Activation | `GET/PUT /activation/settings`; `GET /activation`; `POST /activation/arm`, `/activation/check-in`, `/activation/cancel`; `GET /activation/history` | FR-ACT-01…06, 10, 13, 14, FR-OWN-07…10, FR-NOT-09, 13, 14, FR-CRY-18 |
@@ -45,6 +45,25 @@ The server receives only ciphertext, sealed shares, public keys, signatures and 
 | Telegram | `POST /telegram/webhook` | FR-INV-04, FR-INV-05 |
 | System | `GET /health` | — |
 | Dev (demo profile only) | `GET/PUT /dev/clock`, `POST /dev/clock/advance` | — |
+
+## Changes in v0.8.0 (activation, 17.12.2026)
+
+Decided before the code of DIP-43. Three paths and five operations are added for the owner's channels; the rules of the activation engine are in the new "The owner's channels" and "Activation" parts of the description.
+
+| # | Problem | Decision |
+|---|---|---|
+| 1 | Check-ins go by Telegram and SMS (FR-ACT-02), but the owner had neither a linked Telegram account nor a number | `POST/DELETE /account/telegram-link`: a single-use bot link `start=own_<token>`, 15 minutes, one Telegram account per owner. `PUT/DELETE /account/phone` and `POST /account/phone/verify`: a 6-digit SMS code, 10 minutes, 5 attempts. `OwnerSession.telegramLinked` and `phoneMasked`. A chosen channel without its link is the readiness issue `CHANNEL_NOT_LINKED` |
+| 2 | When check-ins are due and when a step is missed was not written down | Scheduled check-in `checkInIntervalDays` after the last answer at `checkInTime`; sending it starts CHECK_IN_PENDING (SCHEDULED); REPEATED 2 days later, FINAL 1 day after that; AWAITING_CONFIRMATION 1 hour after FINAL (FR-ACT-03). At least 15 seconds of real time per window in the demo |
+| 3 | Which answers count where | The Telegram button of the linked account, the SMS link with its button, or `POST /activation/check-in`, only in ACTIVE and CHECK_IN_PENDING. Later the owner must cancel (`CANCEL_REQUIRED`). Every step has new tokens; a used or old SMS link gets `410`, so `answerCheckIn` no longer needs `409` |
+| 4 | Where a cancellation is possible | In AWAITING_CONFIRMATION and WAITING_PERIOD, as in section 7.5; earlier states get `409` `NOTHING_TO_CANCEL` (answer the check-in instead). FR-OWN-09 says the button is available before RELEASED; its acceptance test names exactly these two states. A cancellation sets `rekeyRequired` and gives a new `activationId` |
+| 5 | What happens in ACTIVE when the configuration changes | ACTIVE needs at least k trusted persons with VERIFIED keys; otherwise NOT_ARMED and the owner is notified (section 7.5). Other readiness issues are warnings outside NOT_ARMED. `arm` in ACTIVE changes nothing; arming counts as an answer |
+| 6 | FR-NOT-13 and FR-NOT-14 were only in section 13 | A step counts as sent only with a confirmed transport on a chosen channel; otherwise `deliveryFault`, a new attempt at the next `checkInTime`, and the window starts after a confirmed send. A waiting period without any confirmed owner notice pauses and starts again in full |
+| 7 | Codes of the confirmation operations | `404` without an accepted trusted role; `409` `NOT_AWAITING_CONFIRMATION`, `STALE_ACTIVATION`, `KEY_LOST`; `422` `SIGNATURE_INVALID`, `ITEMS_MISMATCH`, `ISSUED_AT_OUT_OF_RANGE`. A second confirmation replaces the first; a withdrawal without a confirmation is `204` |
+| 8 | Open question of DIP-42: a recipient whose key is not VERIFIED during the activation (`blockedRecipients`) | Left out of the confirmation and gets nothing from this activation: after the owner is gone nobody can verify a new key, and an unverified key could be the server's. The owner is warned as soon as such a key appears |
+| 9 | Recipient capsules | Listed only after the owner's release and only with shares for this recipient; SCHEDULED without a title. `403` `NOT_AVAILABLE` before the date, `404` for another recipient's capsule |
+| 10 | The history had no list of event types | `STATE_CHANGED`, `CHECK_IN_SENT`, `NOTICE_SENT` (with `result`), `CHECK_IN_ANSWERED`, `CONFIRMED`, `WITHDRAWN`, `CANCELLED`, `CAPSULE_AVAILABLE` (with `capsuleId`) |
+| 11 | The SMS check-in link was not defined | `<web origin>/checkin#<token>`: the token stays in the fragment, so it reaches no server log when the page opens |
+| 12 | `Confirmation.issuedAt` had `format: date-time`, so generated servers parse it and lose the exact string that was signed | A string with an RFC 3339 pattern; the server checks the signature over the string as sent |
 
 ## Changes in v0.7.0 (the person's key, 15.12.2026)
 
@@ -161,6 +180,5 @@ Known limitation: `recovery/start` returns the real `ownerId` of an existing add
 ## Not yet fixed
 
 - Many operations do not yet declare the generic 401 and 422 responses; they are added, with the codes of each operation, when the operation is implemented.
-- Pagination exists only for the history; other lists are small (at most 5 persons, a few capsules).
-- How a recipient whose key was lost during an activation gets the share later (`blockedRecipients` in the confirmation task) is decided in DIP-42.
+- Pagination exists only for the history; other lists are small (at most 20 persons and 20 capsules per owner).
 - `totalSilenceDays` depends on the reminder stages defined in DIP-27 (section 13).

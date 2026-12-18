@@ -35,6 +35,7 @@ The tests are in [`InvitationsTests`](../../../src/backend/src/test/java/kz/dlp/
 | Once bound, the invitation is gone for every other Telegram user, in the bot and in the Mini App | Contract | `aBoundInvitationIsGoneForAnyOtherTelegramUser` |
 | A decline needs no contact and deletes the name and phone; the owner sees `DECLINED` and cannot resend | FR-INV-08 | `aDeclineNeedsNoContactAndDeletesTheNameAndPhone` |
 | One Telegram user has one key for every owner. A second owner does not see the key before acceptance; another key gets 409 `KEY_MISMATCH`; `MiniMe` lists both owners | CON-02, FR-CRY-17, contract | `oneTelegramUserHasOneKeyForEveryOwner` |
+| Two invitations of different owners accepted at the same moment with two keys: one key is registered, its invitation is accepted, the other gets 409 `KEY_MISMATCH` and stays open; acceptance locks the shared contact after the owner (review of #56) | CON-02 | `twoOwnersAcceptedAtOnceWithTwoKeysRegisterOneAndRefuseTheOther` |
 | A key reported lost shows `LOST` without the key, and is not accepted for a new invitation | Contract | `aKeyReportedLostIsNotAcceptedAgain` |
 | The Mini App needs `initData`: none, 2 hours old or signed for another bot gets 401. An owner's session cookie does not open it and does not turn a POST into a CSRF refusal | NFR-SEC-09 | `theMiniAppNeedsFreshInitDataSignedForThisBot` |
 | An owner without a name gets 409 `NAME_REQUIRED` for an invitation. Names with digits, links, spaces at the ends, a leading hyphen, a colon, more than 60 or no characters get 422; Cyrillic, Kazakh and Latin names with spaces, hyphens, apostrophes and dots are kept as typed | FR-INV-04, contract | `theOwnerNeedsANameToInvite` |
@@ -55,6 +56,7 @@ The tests are in [`InvitationsTests`](../../../src/backend/src/test/java/kz/dlp/
 |---|---|
 | The bot does not compare `contact.user_id` with the sender | `aContactCountsOnlyIfItIsTheSendersOwnWithTheInvitedNumber` |
 | The owner sees the contact's key before the person accepted | `oneTelegramUserHasOneKeyForEveryOwner` |
+| Acceptance reads the contact without a lock | `twoOwnersAcceptedAtOnceWithTwoKeysRegisterOneAndRefuseTheOther` |
 
 ### In Docker, through the web server
 

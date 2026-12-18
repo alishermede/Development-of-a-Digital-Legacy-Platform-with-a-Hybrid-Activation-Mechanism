@@ -47,6 +47,7 @@ class Credentials {
         byte[] encryptedAccountKey = Requests.wrappedKey(request.getEncryptedAccountKey(), "encryptedAccountKey");
         Tokens.Issued csrf = Tokens.issue();
         transaction.executeWithoutResult(status -> {
+            owners.lockAuthKeyHash(owner.id());
             owners.changePassword(owner.id(), kdf, authKeyHash, encryptedAccountKey);
             sessions.deleteOthersOf(owner.id(), sessionHash);
             sessions.replaceCsrf(sessionHash, csrf.hash());
@@ -86,6 +87,7 @@ class Credentials {
         limiter.refund(AuthLimits.RECOVERY_ACCOUNT, email);
         String authKeyHash = hasher.hash(authKey);
         transaction.executeWithoutResult(status -> {
+            owners.lockAuthKeyHash(owner.id());
             owners.changePassword(owner.id(), kdf, authKeyHash, encryptedAccountKey);
             sessions.deleteAllOf(owner.id());
         });
