@@ -197,10 +197,17 @@ Invitations (DIP-41) connect the owner's list with the bot and the Mini App:
 - **The bot.** The backend polls the stand's test bot. After Start with the invitation link the bot sends the welcome message with the consent notice and asks for the phone number with a button. It counts only the sender's own contact with the invited number; then the invitation is bound to that Telegram user, and an inline button opens the Mini App with the invitation.
 - **The Mini App.** Its requests carry Telegram's signed `initData`, which the backend checks and accepts for 1 hour. The person accepts with the public key generated on the phone, or declines; a decline deletes the name and phone. The owner sees the key only after acceptance and then compares its safety code.
 
-The build runs 198 tests. What they check is listed in five reports:
+The person's key (DIP-42) is one for every owner who accepted the person:
+
+- **Key check.** The Mini App signs a single-use challenge with the key from SecureStorage; the server keeps the time of the last success. A failed check emails every owner, at most once a day.
+- **Lost key.** The person reports it in the Mini App: the key is `LOST` for every owner, who get an email, and is never accepted again. A new key is `UNVERIFIED` until each owner compares its safety code.
+- **Giving up a role.** It ends the roles with one owner, deletes the name and phone, and emails that owner.
+
+The build runs 207 tests. What they check is listed in six reports:
 - [`docs/verification/dip36/backend-skeleton.md`](verification/dip36/backend-skeleton.md);
 - [`docs/verification/dip37/hashing.md`](verification/dip37/hashing.md): the crypto formats shared with the browser and the slow hash of the authentication key;
 - [`docs/verification/dip41/invitations.md`](verification/dip41/invitations.md): the bot, `initData` and acceptance in the Mini App;
+- [`docs/verification/dip42/person-key.md`](verification/dip42/person-key.md): key checks, a lost key, a new key and giving up a role;
 - [`docs/verification/dip39/capsules.md`](verification/dip39/capsules.md): capsules, persons, shares and settings;
 - [`docs/verification/dip38/owner-auth.md`](verification/dip38/owner-auth.md): registration, login and sessions. `docker compose up --build` in the repository root starts the backend with PostgreSQL and Mailpit, every port on `127.0.0.1` only ([backend README](../src/backend/README.md#run-with-docker)).
 

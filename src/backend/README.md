@@ -18,7 +18,7 @@ The build generates the Spring interfaces and models from [`prototype/api/openap
 
 The Java extension of VS Code compiles into the same `target/classes`. If a test fails with `NoClassDefFoundError` or a class looks out of date, run `./mvnw clean verify`.
 
-What the 198 tests check: [`docs/verification/dip36/backend-skeleton.md`](../../docs/verification/dip36/backend-skeleton.md); for the crypto formats and the hash of the authentication key [`docs/verification/dip37/hashing.md`](../../docs/verification/dip37/hashing.md); for registration, login and sessions [`docs/verification/dip38/owner-auth.md`](../../docs/verification/dip38/owner-auth.md); for capsules, persons and shares [`docs/verification/dip39/capsules.md`](../../docs/verification/dip39/capsules.md); for invitations through the bot and the Mini App [`docs/verification/dip41/invitations.md`](../../docs/verification/dip41/invitations.md). The compatibility check of TelegramBots is a separate project: [`tests/telegram-compat`](../../tests/telegram-compat/).
+What the 207 tests check: [`docs/verification/dip36/backend-skeleton.md`](../../docs/verification/dip36/backend-skeleton.md); for the crypto formats and the hash of the authentication key [`docs/verification/dip37/hashing.md`](../../docs/verification/dip37/hashing.md); for registration, login and sessions [`docs/verification/dip38/owner-auth.md`](../../docs/verification/dip38/owner-auth.md); for capsules, persons and shares [`docs/verification/dip39/capsules.md`](../../docs/verification/dip39/capsules.md); for invitations through the bot and the Mini App [`docs/verification/dip41/invitations.md`](../../docs/verification/dip41/invitations.md); for key checks, a lost key and giving up a role [`docs/verification/dip42/person-key.md`](../../docs/verification/dip42/person-key.md). The compatibility check of TelegramBots is a separate project: [`tests/telegram-compat`](../../tests/telegram-compat/).
 
 ## Run with Docker
 
@@ -116,6 +116,12 @@ Every error is `application/problem+json` with a `code` (contract, "Conventions"
 - The Mini App opens from the bot only over HTTPS: the button uses the first of `DL_WEB_ORIGINS`, which the stand scripts set to the tunnel's address. Without a tunnel the bot says that the Mini App is not available.
 - A Mini App request is authenticated by `X-Telegram-Init-Data` (`InitDataAuthenticator` of the `telegram` module); read the user with `CurrentTelegramUser.get()` and open the path in `SecurityConfiguration` with `hasRole(TelegramAuthentication.ROLE)`.
 - The bot's texts are in `BotTexts` until the templates of DIP-46.
+
+### The person's key (DIP-42)
+
+- `PersonKeys` of the `trust` module: key checks, a lost key, a new key, giving up a role. One Telegram user has one key for every owner, so a change locks all of the person's owners with `OwnerLock.lockAll` (in the order of their IDs), then the contact row.
+- Emails to owners about their persons are in `PersonNotices`; email is the owner's only channel until the owner's Telegram channel exists.
+- Key-check challenges live in memory (`KeyCheckChallenges`), 5 minutes of the real clock.
 
 ### Demo profile
 
