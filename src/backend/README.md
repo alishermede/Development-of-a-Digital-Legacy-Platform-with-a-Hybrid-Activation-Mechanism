@@ -33,7 +33,7 @@ docker compose down              # add --volumes to delete the database
 
 | Port on the host | Service |
 |---|---|
-| `127.0.0.1:8080` | Backend; the tunnel points here and only here |
+| `127.0.0.1:8080` | Backend. The tunnel does not point here but at the web server of the stand, port 8088, which passes `/api/v1` on ([`scripts/README.md`](../../scripts/README.md)) |
 | `127.0.0.1:8081` | `/api/v1/dev/**`, only with `compose.demo.yaml` |
 | `127.0.0.1:8025` | Mailpit web interface: every email the backend sends stays here |
 
@@ -41,7 +41,7 @@ docker compose down              # add --volumes to delete the database
 - On Linux use Docker Engine 28.3.3 or later. Before 28.0, ports published on `127.0.0.1` could be reached from other hosts on the same network segment, and 28.2.0–28.3.2 could open published ports to the network after a firewalld reload (CVE-2025-54388).
 - If port 8081 cannot be published on some machine, the dev endpoints are still reachable from inside the container: `docker compose exec backend curl -H "X-DL-Demo-Token: ..." http://127.0.0.1:8081/api/v1/dev/clock`.
 - `/api/v1/health` shows the short ID of the commit the image was built from. Built from a source archive without `.git`, it shows the project version.
-- [`tests/docker/smoke.sh`](../../tests/docker/smoke.sh) builds the image, starts the demo profile and checks it over HTTP; CI runs it too. It runs as a separate Compose project and does not touch the database of `docker compose up`; stop that stack first, because the ports are the same.
+- [`tests/docker/smoke.sh`](../../tests/docker/smoke.sh) builds the image and the web server of the stand, starts the demo profile and checks both over HTTP and in Chrome; CI runs it too. It runs as a separate Compose project and does not touch the database of `docker compose up`; stop that stack first, because the ports are the same.
 
 ## Modules
 

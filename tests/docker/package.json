@@ -1,0 +1,9 @@
+{
+  "name": "docker-checks",
+  "private": true,
+  "type": "module",
+  "description": "Browser check of the development stand (csp-check.mjs); it drives the installed Chrome",
+  "devDependencies": {
+    "playwright-core": "1.66.0"
+  }
+}

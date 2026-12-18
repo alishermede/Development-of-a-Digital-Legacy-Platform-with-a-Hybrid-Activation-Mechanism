@@ -133,7 +133,7 @@ Rules that every module follows:
 - **Deny by default.** Spring Security opens only `GET /api/v1/health`. Every other request, including a path that does not exist, gets 401 `UNAUTHENTICATED`, so the answer does not show which paths exist. Each later task opens its own paths with the security scheme the contract gives them.
 - **One error format.** Every error is `application/problem+json` (RFC 9457) with a `code` from the contract. A malformed request gets 422 `INVALID`, never 400. Messages name the wrong fields but never contain submitted values (NFR-SEC-07).
 - **Data** (ADR 0005, proposed). PostgreSQL through `JdbcClient` with explicit SQL; the schema changes only through Flyway migrations. Tokens are stored only as SHA-256 hashes, and times are written by the application from its clocks, not by the database.
-- **Demo clock** (ADR 0003). Only in the `demo` profile: `/api/v1/dev/clock` listens on a second port that is reachable only from this machine and needs the demo token. The tunnels point only to the main port.
+- **Demo clock** (ADR 0003). Only in the `demo` profile: `/api/v1/dev/clock` listens on a second port that is reachable only from this machine and needs the demo token. The tunnels point only to the web server of the development stand (DIP-40), which passes `/api/v1` to the main port and answers `/api/v1/dev/**` with 404 itself.
 
 ## 7.4 Trust boundaries and data protection
 

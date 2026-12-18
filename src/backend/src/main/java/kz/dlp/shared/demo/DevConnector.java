@@ -8,7 +8,7 @@ import org.apache.coyote.AbstractProtocol;
 
 /**
  * A second Tomcat connector that serves only {@code /api/v1/dev/**}. It is reachable only from this machine; the
- * public tunnel points at the main port, where {@code /dev} is denied.
+ * public tunnel reaches only the main port, through the web server of the stand, where {@code /dev} is denied.
  *
  * <p>It listens on 127.0.0.1. In Docker the address is 0.0.0.0, because a port bound to the loopback of a container
  * cannot be published; {@code compose.demo.yaml} publishes it only on 127.0.0.1 of the host. Any other address is

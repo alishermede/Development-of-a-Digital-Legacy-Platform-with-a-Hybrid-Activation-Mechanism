@@ -42,7 +42,7 @@ Updated 14 December 2026. Owner: Alisher Medebaev. Code: [`src/backend`](../../.
 
 ## Docker (14.12.2026)
 
-Docker Desktop 4.65.0 (Engine 29.2.1) on Windows; the same scripts run in GitHub Actions (job `docker` of `backend.yml`).
+Docker Desktop 4.65.0 (Engine 29.2.1) on Windows; the same scripts run in GitHub Actions (job `docker` of `backend.yml`; since DIP-40 the workflow `docker.yml`).
 
 | Check | Result |
 |---|---|
