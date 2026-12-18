@@ -3,7 +3,21 @@ import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { mockPlugin } from "./dev/mock-server.mjs";
 export default defineConfig(({ mode }) => ({
-  plugins: mode === "mock" ? [mockPlugin()] : [],
+  plugins: [
+    ...(mode === "mock" ? [mockPlugin()] : []),
+    {
+      name: "production-owner-entry",
+      apply: "build",
+      transformIndexHtml: {
+        order: "pre",
+        handler(html, context) {
+          return mode !== "mock" && context.path === "/index.html"
+            ? html.replace('src="/src/main.tsx"', 'src="/src/connected.tsx"')
+            : html;
+        },
+      },
+    },
+  ],
   server: {
     host: "127.0.0.1",
     fs: {
@@ -28,6 +42,7 @@ export default defineConfig(({ mode }) => ({
         owner: "index.html",
         mini: "mini.html",
         connected: "connected.html",
+        checkin: "checkin.html",
       },
     },
   },

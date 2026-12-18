@@ -201,7 +201,7 @@ function Mini() {
           ? tr("Ключ хранится в SecureStorage этого устройства.")
           : tr("Прототип. Реальные данные и ключи не используются")}
         <br />
-        <a className="mini-owner-link" href="./">
+        <a className="mini-owner-link" href="./connected.html">
           <span>{tr("Кабинет владельца")}</span>
         </a>
       </footer>

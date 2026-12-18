@@ -1,3 +1,6 @@
+import { confirmationFromFragment } from "./owner-launch";
+if (confirmationFromFragment(location.hash))
+  location.replace(new URL("./connected.html" + location.hash, location.href));
 import { policyReady } from "./domain";
 import { tr } from "./i18n";
 import { useTranslation } from "react-i18next";
@@ -146,16 +149,25 @@ function App() {
     flash(tr("checkinSaved", { days: policy.interval }));
   };
   const transitionDetail = (id: string | null) => {
-    const doc = document as Document & { startViewTransition?: (update: () => void) => { finished: Promise<void> } };
-    if (!doc.startViewTransition || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    const doc = document as Document & {
+      startViewTransition?: (update: () => void) => { finished: Promise<void> };
+    };
+    if (
+      !doc.startViewTransition ||
+      matchMedia("(prefers-reduced-motion: reduce)").matches
+    ) {
       setDetail(id);
       return;
     }
-    doc.startViewTransition(() => flushSync(() => setDetail(id))).finished.catch(() => {});
+    doc
+      .startViewTransition(() => flushSync(() => setDetail(id)))
+      .finished.catch(() => {});
   };
   return (
     <div className="shell">
-      <a className="skip-link" href="#main-content">{tr("Перейти к содержимому")}</a>
+      <a className="skip-link" href="#main-content">
+        {tr("Перейти к содержимому")}
+      </a>
       <aside className={`sidebar ${mobile ? "open" : ""}`}>
         <a
           className="brand"
@@ -165,7 +177,7 @@ function App() {
             navigate("overview");
           }}
         >
-          <BrandMark/>
+          <BrandMark />
         </a>
         <nav>
           {nav.map((n) => (
@@ -229,9 +241,7 @@ function App() {
           <div className="demo-banner">
             <span>
               {" " +
-                tr(
-                  "Демо. Данные не сохраняются после перезагрузки.",
-                ) +
+                tr("Демо. Данные не сохраняются после перезагрузки.") +
                 " "}
             </span>
           </div>
@@ -264,37 +274,44 @@ function App() {
               <section className={`hero ${checked ? "checkin-complete" : ""}`}>
                 <div className="hero-copy">
                   <div className="checkin-emblem" aria-hidden="true">
-                    {checked ? <Check size={28} strokeWidth={2.2} /> : <ShieldCheck size={28} strokeWidth={1.7} />}
-                    <svg className="confirm-ring" viewBox="0 0 64 64"><circle cx="32" cy="32" r="29" /></svg>
+                    {checked ? (
+                      <Check size={28} strokeWidth={2.2} />
+                    ) : (
+                      <ShieldCheck size={28} strokeWidth={1.7} />
+                    )}
+                    <svg className="confirm-ring" viewBox="0 0 64 64">
+                      <circle cx="32" cy="32" r="29" />
+                    </svg>
                   </div>
                   <div className="hero-label">{tr("Проверка активности")}</div>
-                  <h2>{checked ? tr("Ответ записан") : tr("Всё в порядке?")}</h2>
+                  <h2>
+                    {checked ? tr("Ответ записан") : tr("Всё в порядке?")}
+                  </h2>
                   <p>
                     {checked
                       ? tr(
-                          "На сегодня всё. Следующая проверка через {{days}} дней.", { days: policy.interval },
+                          "На сегодня всё. Следующая проверка через {{days}} дней.",
+                          { days: policy.interval },
                         )
-                      : tr(
-                          "Подтвердите, что вы на связи.",
-                        )}
+                      : tr("Подтвердите, что вы на связи.")}
                   </p>
-                <div className="checkin-action">
-                  <button
-                    className="button primary checkin-button"
-                    onClick={checkin}
-                    disabled={checked}
-                  >
-                    {checked ? tr("Вы отметились") : tr("Со мной всё хорошо")}
-                  </button>
-                  <button
-                    className="icon-button checkin-settings"
-                    aria-label={tr("Настройки проверок")}
-                    title={tr("Настройки проверок")}
-                    onClick={() => navigate("settings")}
-                  >
-                    <SlidersHorizontal size={20} aria-hidden="true" />
-                  </button>
-                </div>
+                  <div className="checkin-action">
+                    <button
+                      className="button primary checkin-button"
+                      onClick={checkin}
+                      disabled={checked}
+                    >
+                      {checked ? tr("Вы отметились") : tr("Со мной всё хорошо")}
+                    </button>
+                    <button
+                      className="icon-button checkin-settings"
+                      aria-label={tr("Настройки проверок")}
+                      title={tr("Настройки проверок")}
+                      onClick={() => navigate("settings")}
+                    >
+                      <SlidersHorizontal size={20} aria-hidden="true" />
+                    </button>
+                  </div>
                 </div>
               </section>
             </>
@@ -304,9 +321,7 @@ function App() {
               <div className="section-heading">
                 <div>
                   <h2>
-                    {page === "overview"
-                      ? tr("Ваши капсулы")
-                      : tr("Капсулы")}{" "}
+                    {page === "overview" ? tr("Ваши капсулы") : tr("Капсулы")}{" "}
                     <span>{capsules.length}</span>
                   </h2>
                 </div>
@@ -351,9 +366,18 @@ function App() {
                       key={c.id}
                       onClick={() => transitionDetail(c.id)}
                     >
-                      <div className="capsule-cover" style={{viewTransitionName: detail === c.id ? undefined : `capsule-${c.id}`}} aria-hidden="true">
+                      <div
+                        className="capsule-cover"
+                        style={{
+                          viewTransitionName:
+                            detail === c.id ? undefined : `capsule-${c.id}`,
+                        }}
+                        aria-hidden="true"
+                      >
                         <CapsuleArtwork category={c.category} />
-                        <span className="cover-open"><ArrowUpRight size={22} /></span>
+                        <span className="cover-open">
+                          <ArrowUpRight size={22} />
+                        </span>
                       </div>
                       <span
                         className={`status ${c.phase === "draft" ? "draft" : displayPhase}`}
@@ -551,7 +575,11 @@ function App() {
             setCancelText("");
           }}
         >
-          <div className="detail-cover" style={{viewTransitionName: `capsule-${selected.id}`}} aria-hidden="true">
+          <div
+            className="detail-cover"
+            style={{ viewTransitionName: `capsule-${selected.id}` }}
+            aria-hidden="true"
+          >
             <CapsuleArtwork category={selected.category} />
           </div>
           <span className={`status ${selected.phase}`}>
