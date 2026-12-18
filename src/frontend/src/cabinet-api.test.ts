@@ -54,7 +54,6 @@ const draft = () => ({
     }),
   ],
   recipientIds: [mock.persons[0].id],
-  trustedIds: mock.persons.slice(1).map((p) => p.id),
   releaseDelayDays: 3,
 });
 
@@ -216,3 +215,20 @@ it("uses the complete bundle size, not only a per-file limit", async () => {
   await expect(client.create(tooLarge)).rejects.toThrow();
   expect(mock.capsules.size).toBe(0);
 }, 15000);
+
+it("uses the complete owner-wide verified trustee set, ignoring a per-capsule subset", async () => {
+  await compareAll();
+  const value = { ...draft(), trustedIds: [mock.persons[1].id] };
+  const id = await client.create(value);
+  expect(
+    mock.capsules
+      .get(id)
+      .shares.shares.map((s: any) => s.trustedPersonId)
+      .sort(),
+  ).toEqual(
+    mock.persons
+      .slice(1)
+      .map((p) => p.id)
+      .sort(),
+  );
+});
