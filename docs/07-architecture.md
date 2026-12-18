@@ -4,7 +4,7 @@
 |---|---|
 | 7.1 System context | Alisher Medebaev (DIP-16) |
 | 7.2 Use cases | Aibyn Samat (DIP-17) |
-| 7.3 Components (draft), 7.4 Trust boundaries and data protection, 7.5 Activation state machine | Alisher Medebaev (DIP-18) |
+| 7.3 Components, 7.4 Trust boundaries and data protection, 7.5 Activation state machine | Alisher Medebaev (DIP-18; backend modules in 7.3: DIP-36) |
 
 ## 7.1 System context
 
@@ -90,7 +90,7 @@ The diagrams show what each actor can do in the platform. The actors are the sam
 - Requirements that apply to many use cases are not repeated in the table: FR-TRU-02 and FR-TRU-10 (what a trusted person sees, help screens), FR-NOT-01, FR-NOT-07, FR-NOT-08 (notification catalogue, no sensitive data in messages, language), NFR-SEC, NFR-USE and NFR-L10N. FR-NOT-11 (WhatsApp) is not planned for this version.
 - The owner can cancel (UC-10) in every state before RELEASED.
 
-## 7.3 Components (draft)
+## 7.3 Components
 
 ![Component diagram](../diagrams/export/03-components.png)
 
@@ -109,13 +109,31 @@ The backend is a **modular monolith** on Spring Boot 4.2 (section 5.1): one depl
 | Server | Capsule Service | Stores and returns ciphertext through the `FileStorage` interface; 50 MB limit | FR-OWN-02…05, NFR-CAP-01 |
 | Server | Trust Network Service | Trusted persons, recipients, invitations, consent, public keys, key verification status | FR-INV-01…08, FR-CRY-11, FR-OWN-06 |
 | Server | Share Vault | Encrypted shares; release after the waiting period and the capsule delay | FR-CRY-05, FR-CRY-06, FR-ACT-11, FR-ACT-15 |
-| Server | Activation Engine | State machine (section 7.5) and Quartz timers for check-ins, escalation, waiting period and release | FR-ACT-01…16, NFR-REL-01 |
+| Server | Activation Engine | State machine (section 7.5); check-ins, escalation, waiting period and release are due events processed by one periodic Quartz job (ADR 0003) | FR-ACT-01…16, NFR-REL-01 |
 | Server | Notification Service | Notification catalogue; `SmsGateway`, `EmailGateway`, `TelegramGateway`; retries | FR-NOT-01…10, NFR-REL-02 |
 | Server | Telegram Bot Adapter | Webhook, welcome message, buttons, contact sharing | FR-INV-04, FR-INV-05, CON-01 |
 | Server | Audit Log | History of transitions and notifications without sensitive data | FR-ACT-13, NFR-SEC-07 |
-| Storage | PostgreSQL | All persistent data, including Quartz job tables | section 5.2 |
+| Storage | PostgreSQL | All persistent data, including Quartz job tables; schema managed by Flyway | section 5.2, ADR 0005 |
 
-The draft will be refined when the implementation starts; module boundaries and names may change.
+### Backend implementation (DIP-36)
+
+The server components are packages of one Spring Boot application, [`src/backend`](../src/backend/), with the base package `kz.dlp`; the decisions behind it are recorded in [`docs/adr/`](adr/). Each direct sub-package is a Spring Modulith module. A test fails the build if a module uses classes outside the top-level package of another module or if two modules depend on each other in a cycle.
+
+| Package | Component | State on 11.12.2026 |
+|---|---|---|
+| `contract` | REST API: interfaces and models generated from [`openapi.yaml`](../prototype/api/openapi.yaml) in every build (ADR 0002) | 9 interfaces, 50 models; implemented: `SystemApi`, `DevApi` |
+| `shared` | Shared kernel: the two clocks, error format, security, health check, demo clock | Implemented |
+| `auth` | Identity & Auth | Tables `owner` and `owner_session` (first Flyway migration); endpoints in DIP-38 |
+| `capsules`, `trust`, `shares`, `activation`, `notifications`, `telegram`, `audit` | Components of the same names in the table above | Empty modules |
+
+Rules that every module follows:
+
+- **Contract first** (ADR 0002). A controller implements an interface generated from the contract and adds no paths of its own; a controller that misses an operation does not compile.
+- **Two clocks** (ADR 0003). Activation timing uses `BusinessClock`, which the demo profile runs faster (1 day = 10 seconds). Sessions, tokens, `initData` and signatures use `SecurityClock`, which is never accelerated. A test fails the build if any other class reads the system clock.
+- **Deny by default.** Spring Security opens only `GET /api/v1/health`. Every other request, including a path that does not exist, gets 401 `UNAUTHENTICATED`, so the answer does not show which paths exist. Each later task opens its own paths with the security scheme the contract gives them.
+- **One error format.** Every error is `application/problem+json` (RFC 9457) with a `code` from the contract. A malformed request gets 422 `INVALID`, never 400. Messages name the wrong fields but never contain submitted values (NFR-SEC-07).
+- **Data** (ADR 0005, proposed). PostgreSQL through `JdbcClient` with explicit SQL; the schema changes only through Flyway migrations. Tokens are stored only as SHA-256 hashes, and times are written by the application from its clocks, not by the database.
+- **Demo clock** (ADR 0003). Only in the `demo` profile: `/api/v1/dev/clock` listens on a second port bound to `127.0.0.1` and needs the demo token. The tunnels point only to the main port.
 
 ## 7.4 Trust boundaries and data protection
 
@@ -142,7 +160,7 @@ There are two trusted zones: the owner's browser and the phone of each trusted p
 
 Source: [`diagrams/src/04-activation-state-machine.puml`](../diagrams/src/04-activation-state-machine.puml) (UML state machine)
 
-There is one process per owner (FR-ACT-14). Every transition and the timer that belongs to it are changed in one database transaction (section 5.4b) and recorded in the audit log (FR-ACT-06, FR-ACT-13).
+There is one process per owner (FR-ACT-14). Every transition and the timer that belongs to it (a due event, ADR 0003) are changed in one database transaction (section 5.4b) and recorded in the audit log (FR-ACT-06, FR-ACT-13).
 
 | From | Event | To | Effect | Requirements |
 |---|---|---|---|---|

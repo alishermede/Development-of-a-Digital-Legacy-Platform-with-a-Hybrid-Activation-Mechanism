@@ -20,7 +20,9 @@ The backend is built and tested by two people on Windows and in GitHub Actions, 
 | Maven | 3.9.16 through Maven Wrapper 3.3.4 (`mvnw`, `mvnw.cmd`) | Maven 4 has only release candidates |
 | PostgreSQL | 18 (`postgres:18-alpine`) in tests and Docker Compose | Docker Hub |
 | OpenAPI Generator | 7.28.0 | ADR 0002 |
-| Spring Modulith | 2.2.x, the line released together with Spring Boot 4.2 [2] | Added with the modules (DIP-36, step 3) |
+| Spring Modulith | 2.2.0 through `spring-modulith-bom`, the line released together with Spring Boot 4.2 [2] | Module boundaries (section 7.3) |
+| ArchUnit | 1.5.1, test scope | Rule against reading the system clock (ADR 0003) |
+| openapi-request-validator | 3.0.0, test scope | ADR 0002 |
 
 Rules:
 

@@ -21,7 +21,7 @@ Each key decision compares 2–3 alternatives against criteria derived from the 
 
 **Decision:** Java 21 with Spring Boot 4.2.
 
-**Rationale:** under the zero-knowledge architecture (NFR-SEC-01) all encryption happens in the browser, so the server language does not need cryptographic libraries. The server's main job is to run the activation state machine reliably. Its correctness depends on transactions, persistent timers and security, which are the strengths of Spring (Spring Data JPA, Spring Security, Quartz). The difference in languages between frontend and backend is covered by generating a TypeScript client from the OpenAPI specification.
+**Rationale:** under the zero-knowledge architecture (NFR-SEC-01) all encryption happens in the browser, so the server language does not need cryptographic libraries. The server's main job is to run the activation state machine reliably. Its correctness depends on transactions, persistent timers and security, which are the strengths of Spring (transaction management, Spring Security, Quartz). Data access uses `JdbcClient` with explicit SQL instead of JPA (ADR 0005). The difference in languages between frontend and backend is covered by generating a TypeScript client from the OpenAPI specification.
 
 **Version:** Spring Boot 3.5 reached the end of open-source support on 30 June 2026. The project uses Spring Boot 4.2, released in November 2026: its open-source support lasts until 31 December 2027, while support of 4.1 ends on 31 July 2027 [22]. Spring Boot 4 requires Java 17 or later; Java 21 (LTS) is used. All versions are fixed in ADR 0001 (`docs/adr/`).
 
@@ -121,10 +121,10 @@ Trusted persons and recipients have no account, so their private key cannot be p
 | Per-endpoint rate limiting | NFR-SEC-05 | 5 | 2 | 4 |
 | Binary upload of encrypted files | FR-CRY-01 | 5 | 2 | 3 |
 | Independent of client technology (web application, Telegram bot and Mini App) | FR-INV-01, FR-ACT-02 | 5 | 4 | 1 |
-| Support in Java / Spring | — | 5 (Spring Web, springdoc-openapi) | 4 | 1 |
+| Support in Java / Spring | — | 5 (Spring Web, OpenAPI Generator) | 4 | 1 |
 | **Total** | | **25** | 15 | 11 |
 
-**Decision:** REST API described with OpenAPI (springdoc-openapi); the TypeScript client for the frontend is generated from the specification.
+**Decision:** REST API described with OpenAPI, contract first: the specification `prototype/api/openapi.yaml` is written before the code, the Spring interfaces of the server are generated from it in every build, and the TypeScript types of the frontend are generated from the same file (ADR 0002).
 
 **Rationale:** REST is the easiest to document, secure per endpoint and use from different clients (web application, Telegram bot and Mini App). tRPC is excluded because it requires TypeScript on both sides.
 
@@ -141,7 +141,7 @@ Trusted persons and recipients have no account, so their private key cannot be p
 
 **Decision:** Quartz Scheduler with JDBC JobStore in the same PostgreSQL database.
 
-**Rationale:** when Quartz uses the application's data source, it takes part in Spring-managed transactions. A timer is therefore created or cancelled in the same transaction as the activation state change, and a restart cannot lose or duplicate a step. JobRunr is more convenient for retries, but it does not provide the same transactional coupling.
+**Rationale:** when Quartz uses the application's data source, it takes part in Spring-managed transactions, and its jobs survive a restart. Quartz fires its triggers by real time, while the demo profile runs business time faster (ADR 0003). Business-time events (check-ins, escalation, waiting period, release) are therefore not Quartz triggers but rows with a due time, created or cancelled in the same transaction as the activation state change; one periodic Quartz job processes the events whose time has come. A restart cannot lose or duplicate a step. JobRunr is more convenient for retries, but it does not provide the same transactional coupling.
 
 ### c) Client for trusted persons and recipients (FR-INV-01…05)
 
@@ -163,15 +163,15 @@ Trusted persons and recipients have no account, so their private key cannot be p
 | Decision | Choice |
 |---|---|
 | Server platform | Java 21 + Spring Boot 4.2 |
-| Data storage | PostgreSQL (Spring Data JPA), encrypted files in `bytea` behind a `FileStorage` interface |
+| Data storage | PostgreSQL (`JdbcClient`, Flyway migrations), encrypted files in `bytea` behind a `FileStorage` interface |
 | Capsule encryption | WebCrypto API (AES-256-GCM), in the browser |
 | Key derivation | libsodium.js `libsodium-wrappers-sumo` (Argon2id), in the browser |
 | Share encryption | libsodium.js sealed boxes (X25519), in the browser and Mini App |
 | Secret sharing | `shamir-secret-sharing` (audited by Cure53 and Zellic) for *k* ≥ 2; no splitting for *k* = 1 |
 | Key storage of trusted persons and recipients | Telegram SecureStorage |
 | Client for trusted persons and recipients | Telegram bot + Telegram Mini App |
-| Client–server API | REST + OpenAPI (springdoc-openapi), generated TypeScript client |
-| Background jobs | Quartz Scheduler (JDBC JobStore) |
+| Client–server API | REST + OpenAPI contract first; generated Spring interfaces and TypeScript types |
+| Background jobs | Quartz Scheduler (JDBC JobStore); business-time events processed by one periodic job |
 | Rate limiting | Bucket4j |
 | Frontend framework | React with TypeScript, built with Vite as a single-page application; the Telegram Mini App is a second entry point of the same code base |
 | Notification services | SMS: SMSC.kz (HTTP API); email: Resend (SMTP via Spring Mail); Telegram: Bot API with the TelegramBots library (webhook); WhatsApp not used in this version |

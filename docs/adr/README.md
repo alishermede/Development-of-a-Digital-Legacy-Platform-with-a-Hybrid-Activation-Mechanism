@@ -8,3 +8,4 @@ Each record describes one decision about the backend: the context, the decision,
 | [0002](0002-contract-first-code-generation.md) | Contract-first API with generated Spring interfaces | Proposed |
 | [0003](0003-two-clocks.md) | Two clocks: business time and security time | Proposed |
 | [0004](0004-telegram-integration.md) | Telegram integration without the webhook starter | Accepted |
+| [0005](0005-data-access-jdbc.md) | Data access with JdbcClient instead of JPA | Proposed |

@@ -16,7 +16,12 @@ info:
     - Base64 values in examples are short placeholders, not real keys or ciphertexts. Test fixtures come from the
       crypto core vectors (`src/crypto-core/test/vectors.test.ts`), not from this file.
     - Identifiers are UUIDs. Times are ISO 8601 with offset; the server stores UTC.
-    - Errors use `application/problem+json` (RFC 9457) with a machine-readable `code`.
+    - Errors use `application/problem+json` (RFC 9457) with a machine-readable `code`. Codes that any operation can
+      return: `UNAUTHENTICATED` (401: no or invalid credentials), `FORBIDDEN` (403), `NOT_FOUND` (404: does not exist
+      or is not the caller's, NFR-SEC-10), `METHOD_NOT_ALLOWED` (405), `NOT_ACCEPTABLE` (406),
+      `UNSUPPORTED_MEDIA_TYPE` (415), `TOO_LARGE` (413), `INVALID` (422: malformed JSON, wrong type, explicit `null`,
+      missing or out-of-range value), `RATE_LIMITED` (429), `INTERNAL` (500, no details). Codes of one operation, such
+      as `STALE_VERSION`, are named in its description. `detail` is for people and never contains submitted values.
     - Rate-limited endpoints (NFR-SEC-05) return `429` with `Retry-After`.
     - The server never logs request bodies of the endpoints in this file (NFR-SEC-07).
 
@@ -1062,7 +1067,7 @@ components:
         title: { type: string }
         status: { type: integer }
         detail: { type: string }
-        code: { type: string, example: "KEY_NOT_VERIFIED" }
+        code: { type: string, example: "KEY_NOT_VERIFIED", description: "Generic codes are listed in the API description (Conventions); operation codes in each operation" }
         readinessIssues: { type: array, items: { $ref: '#/components/schemas/ReadinessIssue' }, description: "Only for a refused arm" }
     Health:
       type: object

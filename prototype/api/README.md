@@ -16,7 +16,7 @@ The server receives only ciphertext, sealed shares, public keys, signatures and 
 | Examples | Base64 values are short placeholders; test fixtures come from the crypto core vectors |
 | Time | ISO 8601 with offset; stored in UTC |
 | Two clocks | Business clock (accelerated in the demo): check-ins, answer windows, waiting period, release delay. Real clock (never accelerated): `auth_date`, sessions, CSRF, invitations, challenges, `issuedAt`, uploads, rate limits |
-| Errors | `application/problem+json` (RFC 9457) with a `code` field |
+| Errors | `application/problem+json` (RFC 9457) with a `code` field. Codes any operation can return: `UNAUTHENTICATED` (401), `FORBIDDEN` (403), `NOT_FOUND` (404, also for another owner's object), `METHOD_NOT_ALLOWED` (405), `NOT_ACCEPTABLE` (406), `TOO_LARGE` (413), `UNSUPPORTED_MEDIA_TYPE` (415), `INVALID` (422, never 400), `RATE_LIMITED` (429), `INTERNAL` (500). Codes of one operation are named in its description; `detail` never contains submitted values |
 | Rate limits | `429` with `Retry-After` on login, recovery, check-in and confirmation endpoints (NFR-SEC-05) |
 | Logging | Request bodies of these endpoints are never logged (NFR-SEC-07) |
 
@@ -99,7 +99,7 @@ The server receives only ciphertext, sealed shares, public keys, signatures and 
 
 ## Not yet fixed
 
-- Error codes are listed per endpoint as they are implemented (DIP-31).
+- Many operations do not yet declare the generic 401 and 422 responses; they are added, with the codes of each operation, when the operation is implemented.
 - Pagination exists only for the history; other lists are small (at most 5 persons, a few capsules).
 - How a recipient whose key was lost during an activation gets the share later (`blockedRecipients` in the confirmation task) is decided in DIP-42.
 - `totalSilenceDays` depends on the reminder stages defined in DIP-27 (section 13).

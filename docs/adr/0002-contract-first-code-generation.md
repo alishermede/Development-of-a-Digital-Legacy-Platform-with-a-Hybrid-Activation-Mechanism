@@ -23,7 +23,7 @@
    | `skipDefaultInterface` | true | A controller that implements an interface must implement every operation, or the build fails. Interfaces without a controller are not mapped at all. No example payloads from the contract reach the server |
    | `useBeanValidation` | true | Limits from the contract (`minimum`, `pattern`, `maxLength`) are checked before the controller |
    | `generateJsonIncludeAnnotations`, `optionalNonNullPropertyJsonInclude` | true, `NON_NULL` | The contract has no nullable fields; an absent optional field is left out of the response instead of being sent as `null` |
-   | `generateJsonSetterNullsAnnotations`, `optionalNonNullPropertyJsonSetterNulls` | true, `FAIL` | An explicit `null` in a request is rejected with 400 |
+   | `generateJsonSetterNullsAnnotations`, `optionalNonNullPropertyJsonSetterNulls` | true, `FAIL` | An explicit `null` in a request is rejected with 422 `INVALID` (the error handler turns every 400 into 422, as the contract says) |
    | `useJspecify` | true | `org.springframework.lang.Nullable` is deprecated in Spring Framework 7 |
    | `hideGenerationTimestamp` | true | The same contract gives the same code |
    | `openApiNullable`, `documentationProvider`, `annotationLibrary` | false, none, none | No extra libraries; the contract file itself is the documentation |
@@ -47,6 +47,6 @@ What the generator produces for the less common parts of the contract:
 
 ## Consequences
 
-- The backend compiles only against contract v0.3.1. Contract v0.1.0 in `main` has no `SystemApi`, so the backend is merged after PR #40.
+- The backend compiles only against contract v0.3.1. Contract v0.1.0 had no `SystemApi`, so the backend was merged after PR #40.
 - Because operations are grouped by tag, the tag decides which controller implements an operation. The demo clock endpoints were first tagged `system` together with `/health`; one controller would then have had to implement both in every profile. They now have their own tag `dev` (PR #40), so `DevApi` is implemented by a controller that exists only in the `demo` profile (ADR 0003).
 - The validator 3.0.0 uses Jackson 2 inside (for the OpenAPI parser). It is only on the test class path, next to Jackson 3, and does not reach the application.

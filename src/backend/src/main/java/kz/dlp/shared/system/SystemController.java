@@ -3,6 +3,7 @@ package kz.dlp.shared.system;
 import kz.dlp.contract.api.SystemApi;
 import kz.dlp.contract.model.Health;
 import kz.dlp.contract.model.HealthClock;
+import kz.dlp.shared.clock.BusinessClock;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.RestController;
@@ -11,14 +12,15 @@ import org.springframework.web.bind.annotation.RestController;
 class SystemController implements SystemApi {
 
     private final String version;
+    private final BusinessClock businessClock;
 
-    SystemController(@Value("${dl.version}") String version) {
+    SystemController(@Value("${dl.version}") String version, BusinessClock businessClock) {
         this.version = version;
+        this.businessClock = businessClock;
     }
 
     @Override
     public ResponseEntity<Health> getHealth() {
-        // clock.demo becomes true when the demo business clock exists (ADR 0003).
-        return ResponseEntity.ok(new Health(Health.StatusEnum.UP, version, new HealthClock(false)));
+        return ResponseEntity.ok(new Health(Health.StatusEnum.UP, version, new HealthClock(businessClock.demo())));
     }
 }
