@@ -12,6 +12,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.ThreadLocalRandom;
 import kz.dlp.ClockedTestConfiguration;
 import kz.dlp.OwnerClient;
@@ -264,6 +269,51 @@ class InvitationsTests {
         me.path("roles").forEach(role -> owners.add(role.path("ownerName").asString()));
         assertThat(owners).containsExactlyInAnyOrder("Алексей", "Дана");
         assertThat(me.path("keyStatus").asString()).isEqualTo("UNVERIFIED");
+    }
+
+    @Test
+    void twoOwnersAcceptedAtOnceWithTwoKeysRegisterOneAndRefuseTheOther() throws Exception {
+        for (int round = 0; round < 5; round++) {
+            person = ThreadLocalRandom.current().nextLong(1, Long.MAX_VALUE);
+            phone = "+7704" + ThreadLocalRandom.current().nextInt(1_000_000, 10_000_000);
+            String first = invite("TRUSTED_PERSON");
+            bind(person, first);
+            OwnerClient second = new OwnerClient(port, TestOwners.create(jdbc, clock.now(), "Дана"));
+            String other = token(second.expect(201, "POST", "/api/v1/persons",
+                    "{\"roles\":[\"RECIPIENT\"],\"name\":\"Айгерим\",\"phone\":\"" + phone + "\"}"));
+            bind(person, other);
+            byte[] keyA = TestOwners.bytes(32);
+            byte[] keyB = TestOwners.bytes(32);
+            CountDownLatch start = new CountDownLatch(1);
+            long user = person;
+            Callable<Integer> acceptA = () -> {
+                start.await();
+                return TestHttp.send("POST", "http://127.0.0.1:" + port + "/api/v1/mini/invitations/" + first
+                        + "/accept", accept(keyA), InitDataAuthenticator.HEADER, TestInitData.of(user, clock.now()))
+                        .statusCode();
+            };
+            Callable<Integer> acceptB = () -> {
+                start.await();
+                return TestHttp.send("POST", "http://127.0.0.1:" + port + "/api/v1/mini/invitations/" + other
+                        + "/accept", accept(keyB), InitDataAuthenticator.HEADER, TestInitData.of(user, clock.now()))
+                        .statusCode();
+            };
+            List<Integer> statuses = new ArrayList<>();
+            try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
+                Future<Integer> a = pool.submit(acceptA);
+                Future<Integer> b = pool.submit(acceptB);
+                start.countDown();
+                statuses.add(a.get());
+                statuses.add(b.get());
+            }
+            assertThat(statuses).as("round " + round).containsExactlyInAnyOrder(200, 409);
+            byte[] registered = jdbc.sql("select public_key from contact where telegram_user_id = ?").param(person)
+                    .query(byte[].class).single();
+            assertThat(registered).isEqualTo(statuses.get(0) == 200 ? keyA : keyB);
+            assertThat(jdbc.sql("select count(*) from person p join contact c on c.id = p.contact_id "
+                    + "where c.telegram_user_id = ? and p.invitation = 'ACCEPTED'").param(person)
+                    .query(Integer.class).single()).as("only the winning invitation is accepted").isEqualTo(1);
+        }
     }
 
     @Test
