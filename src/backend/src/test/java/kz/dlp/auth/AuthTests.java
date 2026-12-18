@@ -129,6 +129,9 @@ class AuthTests {
     @Autowired
     JdbcClient jdbc;
 
+    @Autowired
+    Logins logins;
+
     // Registration and confirmation
 
     @Test
@@ -325,6 +328,25 @@ class AuthTests {
         String csrf = cookie(cookies, "DL_CSRF");
         assertThat(session).matches("DL_SESSION=[A-Za-z0-9_-]{43}; Path=/api/v1; Secure; HttpOnly; SameSite=Strict");
         assertThat(csrf).matches("DL_CSRF=[A-Za-z0-9_-]{43}; Path=/; Secure; SameSite=Strict");
+    }
+
+    @Test
+    void aLoginCheckedBeforeARecoveryCreatesNoSession() {
+        Account account = registered();
+        // Between this login's key check and its session, a recovery replaces the key and ends every session.
+        logins.afterKeyCheck(() -> {
+            jdbc.sql("update owner set auth_key_hash = 'replaced-by-recovery' where id = ?").param(account.ownerId())
+                    .update();
+            jdbc.sql("delete from owner_session where owner_id = ?").param(account.ownerId()).update();
+        });
+        try {
+            TestHttp.problem(login(account, account.authKey()), 401, ProblemCodes.UNAUTHENTICATED);
+        } finally {
+            logins.afterKeyCheck(() -> {
+            });
+        }
+        assertThat(jdbc.sql("select count(*) from owner_session where owner_id = ?").param(account.ownerId())
+                .query(Integer.class).single()).as("no session with the replaced key").isZero();
     }
 
     @Test

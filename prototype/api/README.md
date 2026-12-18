@@ -63,6 +63,7 @@ Decided before the code of DIP-43. Three paths and five operations are added for
 | 9 | Recipient capsules | Listed only after the owner's release and only with shares for this recipient; SCHEDULED without a title. `403` `NOT_AVAILABLE` before the date, `404` for another recipient's capsule |
 | 10 | The history had no list of event types | `STATE_CHANGED`, `CHECK_IN_SENT`, `NOTICE_SENT` (with `result`), `CHECK_IN_ANSWERED`, `CONFIRMED`, `WITHDRAWN`, `CANCELLED`, `CAPSULE_AVAILABLE` (with `capsuleId`) |
 | 11 | The SMS check-in link was not defined | `<web origin>/checkin#<token>`: the token stays in the fragment, so it reaches no server log when the page opens |
+| 12 | `Confirmation.issuedAt` had `format: date-time`, so generated servers parse it and lose the exact string that was signed | A string with an RFC 3339 pattern; the server checks the signature over the string as sent |
 
 ## Changes in v0.7.0 (the person's key, 15.12.2026)
 
@@ -179,6 +180,5 @@ Known limitation: `recovery/start` returns the real `ownerId` of an existing add
 ## Not yet fixed
 
 - Many operations do not yet declare the generic 401 and 422 responses; they are added, with the codes of each operation, when the operation is implemented.
-- Pagination exists only for the history; other lists are small (at most 5 persons, a few capsules).
-- How a recipient whose key was lost during an activation gets the share later (`blockedRecipients` in the confirmation task) is decided in DIP-42.
+- Pagination exists only for the history; other lists are small (at most 20 persons and 20 capsules per owner).
 - `totalSilenceDays` depends on the reminder stages defined in DIP-27 (section 13).

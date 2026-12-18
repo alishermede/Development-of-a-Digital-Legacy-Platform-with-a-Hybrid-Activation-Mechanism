@@ -1789,7 +1789,11 @@ components:
           keyVersion of each capsule; an empty list is refused.
       properties:
         activationId: { type: string, format: uuid }
-        issuedAt: { type: string, format: date-time, description: "Real clock of the phone" }
+        issuedAt:
+          type: string
+          pattern: '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,9})?(Z|[+-][0-9]{2}:[0-9]{2})$'
+          example: "2026-12-24T09:00:00.000Z"
+          description: "Real clock of the phone, an RFC 3339 date-time. Signed exactly as sent, so it is a string, not a parsed date: a parser could change its form"
         items:
           type: array
           minItems: 1
