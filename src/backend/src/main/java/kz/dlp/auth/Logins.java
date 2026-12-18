@@ -30,6 +30,9 @@ class Logins {
     private final RateLimiter limiter;
     private final SecurityClock clock;
     private final TransactionTemplate transaction;
+    // Runs between the key check and the session; tests use it to change the key at exactly that point.
+    private Runnable afterKeyCheck = () -> {
+    };
 
     Logins(OwnerRepository owners, SessionRepository sessions, AuthKeyHasher hasher, FakeAnswers fake,
             RateLimiter limiter, SecurityClock clock, TransactionTemplate transaction) {
@@ -40,6 +43,11 @@ class Logins {
         this.limiter = limiter;
         this.clock = clock;
         this.transaction = transaction;
+    }
+
+    /** For tests only: something to run between the key check and the creation of the session. */
+    void afterKeyCheck(Runnable hook) {
+        this.afterKeyCheck = hook;
     }
 
     KdfParams prelogin(String typedEmail, String client) {
@@ -60,9 +68,14 @@ class Logins {
         }
         limiter.refund(AuthLimits.LOGIN_CLIENT, client);
         limiter.refund(AuthLimits.LOGIN_ACCOUNT, email);
+        afterKeyCheck.run();
         Tokens.Issued session = Tokens.issue();
         Tokens.Issued csrf = Tokens.issue();
         transaction.executeWithoutResult(status -> {
+            // The key was checked without a lock; a password change or recovery may have replaced it since.
+            if (!owner.authKeyHash().equals(owners.lockAuthKeyHash(owner.id()))) {
+                throw ApiException.unauthenticated();
+            }
             Instant now = clock.now();
             sessions.deleteExpired(now);
             sessions.create(session.hash(), owner.id(), csrf.hash(), now, OwnerSessionAuthenticator.expiry(now, now));

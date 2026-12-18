@@ -185,7 +185,7 @@ Owner registration and login (DIP-38) implement the `auth` operations of the con
 - **Sessions** (NFR-SEC-12). A session ends after 30 minutes without a request and 12 hours after login, by the real clock. Every change needs the CSRF token of the session, and requests without a session need the `Origin` of the web application.
 - **Rate limits** (NFR-SEC-05). 10 failed attempts a minute block an account or a client address.
 
-The build runs 144 tests. What they check is listed in three reports:
+The build runs 145 tests. What they check is listed in three reports:
 - [`docs/verification/dip36/backend-skeleton.md`](verification/dip36/backend-skeleton.md);
 - [`docs/verification/dip37/hashing.md`](verification/dip37/hashing.md): the crypto formats shared with the browser and the slow hash of the authentication key;
 - [`docs/verification/dip38/owner-auth.md`](verification/dip38/owner-auth.md): registration, login and sessions. `docker compose up --build` in the repository root starts the backend with PostgreSQL and Mailpit, every port on `127.0.0.1` only ([backend README](../src/backend/README.md#run-with-docker)).
