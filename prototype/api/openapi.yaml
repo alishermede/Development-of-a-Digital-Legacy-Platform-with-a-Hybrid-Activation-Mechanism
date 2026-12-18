@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Digital Legacy Platform API
-  version: 0.6.0
+  version: 0.7.0
   description: |
     Contract between the owner web application, the Telegram Mini App and the backend (DIP-35).
     Version 0.6.0 is the working contract for implementation: the backend (DIP-31) and both clients
@@ -80,6 +80,21 @@ info:
     5. After acceptance the owner compares the safety code of the person's key (`verify-key`). Until the person
        accepts, the owner sees no key and `keyStatus` `NONE`, even if the same Telegram user already has a key
        for another owner.
+
+    **The person's key.** One Telegram user has one Ed25519 key for every owner (CON-02).
+    - A key check (`/mini/key-check`, FR-CRY-10, FR-TRU-07) shows that the key is still in SecureStorage: the Mini
+      App signs a single-use challenge, valid for 5 minutes of the real clock, with `signKeyCheck`. The Mini App may
+      run it every time it opens; the server keeps the time of the last success. A signature that does not verify
+      notifies every owner who accepted the person, at most once in 24 hours per person (FR-NOT-05).
+    - A lost key (new phone, reinstalled Telegram, cleared SecureStorage) is reported with `POST /mini/key/lost`.
+      Every owner sees `keyStatus` `LOST` and is notified; their shares need a re-split. `PUT /mini/key` then
+      registers a new key, never the lost one. It is `UNVERIFIED` for every owner, who are notified again, and no
+      share is sealed to it before the owner compares its safety code (FR-CRY-17).
+    - `POST /mini/owners/{ownerId}/decline-role` ends the person's part for one owner, like a declined invitation:
+      the owner's entry becomes `DECLINED`, its name and phone are deleted (FR-INV-08), and the owner is notified
+      (FR-TRU-06). Capsules that list the person as a recipient keep the entry until the owner edits them.
+    - Owners are notified by email until their Telegram channel exists. No notification names a capsule or shows
+      its content (FR-NOT-07).
 
     **Two clocks.** The server uses two `java.time.Clock` instances.
     - The *business clock* drives only the activation process: check-in schedule and stages, answer windows,
@@ -905,17 +920,23 @@ paths:
       operationId: miniDeclineRole
       tags: [mini-app]
       summary: Give up an accepted role at any time (FR-TRU-06)
-      description: The owner is notified and readiness is invalidated as for a removed person.
+      description: |
+        Ends every role of this Telegram user with this owner, like declining the invitation: the owner's entry
+        becomes `DECLINED`, its name and phone are deleted (FR-INV-08), and the owner is notified. Readiness follows
+        as for a removed person: shares that went to this person need a re-split.
       security:
         - telegramInitData: []
       responses:
         '204': { description: Role removed; the owner is notified }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { description: This Telegram user has no accepted role with this owner, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
 
   /mini/key-check:
     get:
       operationId: miniGetKeyCheckChallenge
       tags: [mini-app]
       summary: Get a challenge for the key check (FR-CRY-10, FR-TRU-07)
+      description: A new challenge replaces the previous one of this Telegram user.
       security:
         - telegramInitData: []
       responses:
@@ -925,13 +946,16 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/KeyCheckChallenge' }
               example: { challenge: "c2FsdC1jaGFsbGVuZ2UA", expiresAt: "2026-12-10T12:05:00+05:00" }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { description: "No key to check: none was registered, or it was reported lost (NO_KEY)", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
     post:
       operationId: miniSubmitKeyCheck
       tags: [mini-app]
       summary: Prove that the key is still in SecureStorage by signing the challenge (FR-CRY-10)
       description: |
         Shows only that the phone still holds the registered key. It does not restore a lost key; that needs
-        `POST /mini/key/lost` and `PUT /mini/key`.
+        `POST /mini/key/lost` and `PUT /mini/key`. `challenge` must be the last one issued to this Telegram user;
+        any answer uses it up.
       security:
         - telegramInitData: []
       requestBody:
@@ -940,9 +964,11 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/KeyCheckResponse' }
       responses:
-        '204': { description: Key present }
-        '410': { description: Challenge expired or already used, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
-        '422': { description: Signature does not verify; the owner is notified (FR-NOT-05), content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '204': { description: Key present; the time of the check is kept }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { description: "No key to check: none was registered, or it was reported lost (NO_KEY)", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '410': { description: "Challenge expired, already used, replaced or never issued", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '422': { description: "Signature does not verify (code KEY_CHECK_FAILED); every owner who accepted the person is notified, at most once in 24 hours (FR-NOT-05)", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
 
   /mini/key/lost:
     post:
@@ -953,11 +979,13 @@ paths:
         Sets `keyStatus` LOST on every link of this Telegram user. From now on the old key is not accepted for
         key checks or confirmations and no new shares are sealed to it. Every affected owner is notified and sees
         which capsules need a re-split. Shares already sealed to the old key stay stored until the owner re-splits;
-        without the private key nobody can open them.
+        without the private key nobody can open them. A second report changes nothing and notifies nobody.
       security:
         - telegramInitData: []
       responses:
         '204': { description: Marked as lost; owners notified }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { description: "No key was registered for this Telegram user (NO_KEY)", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
         '429': { $ref: '#/components/responses/RateLimited' }
 
   /mini/key:
@@ -969,7 +997,7 @@ paths:
         Allowed only when the current status is LOST, so a single Telegram login cannot silently swap a working key.
         The new key applies to all links of this Telegram user; every link becomes UNVERIFIED and every owner is asked
         to compare the new safety code. Shares are sealed to the new key only after the owner marks it VERIFIED and
-        re-splits.
+        re-splits. The lost key is never accepted again.
       security:
         - telegramInitData: []
       requestBody:
@@ -979,7 +1007,9 @@ paths:
             schema: { $ref: '#/components/schemas/PublicKeyRequest' }
       responses:
         '200': { description: New key registered as UNVERIFIED, content: { application/json: { schema: { $ref: '#/components/schemas/MiniMe' } } } }
-        '409': { description: The current key was not reported lost, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { description: "The current key was not reported lost, or there is none (KEY_NOT_LOST)", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '422': { description: "Not a 32-byte key, or the lost key again", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
         '429': { $ref: '#/components/responses/RateLimited' }
 
   /mini/confirmations/{ownerId}:

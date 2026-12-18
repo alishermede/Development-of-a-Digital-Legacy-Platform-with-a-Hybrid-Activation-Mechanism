@@ -1,8 +1,8 @@
-# API contract (v0.6.0)
+# API contract (v0.7.0)
 
 Specification: [`openapi.yaml`](openapi.yaml) (OpenAPI 3.0.3, 43 paths, 55 operations, each with an `operationId`; validated with `openapi-spec-validator` and Redocly CLI; TypeScript types generated with `openapi-typescript` without errors). Open it in [Swagger Editor](https://editor.swagger.io) to browse the endpoints, schemas and examples.
 
-Version 0.6.0 (invitation rules of 15.12.2026, on top of v0.5.0 for capsules and persons, v0.4.0 for owner authentication and v0.3.1 after Aibyn's review of 10.12.2026) replaces the pre-defense draft (DIP-20) and is the **working contract** between the backend (DIP-31) and both clients (owner web application, Telegram Mini App). Any change to the API starts with a pull request that edits `openapi.yaml`; the backend and the generated TypeScript client follow it.
+Version 0.7.0 (rules of the person's key of 15.12.2026, on top of v0.6.0 for invitations, v0.5.0 for capsules and persons, v0.4.0 for owner authentication and v0.3.1 after Aibyn's review of 10.12.2026) replaces the pre-defense draft (DIP-20) and is the **working contract** between the backend (DIP-31) and both clients (owner web application, Telegram Mini App). Any change to the API starts with a pull request that edits `openapi.yaml`; the backend and the generated TypeScript client follow it.
 
 The server receives only ciphertext, sealed shares, public keys, signatures and the authentication key (NFR-SEC-01). Byte formats (ciphertext, share packages, safety codes, signatures) are defined in [`src/crypto-core/README.md`](../../src/crypto-core/README.md).
 
@@ -19,7 +19,7 @@ The server receives only ciphertext, sealed shares, public keys, signatures and 
 | Two clocks | Business clock (accelerated in the demo): check-ins, answer windows, waiting period, release delay. Real clock (never accelerated): `auth_date`, sessions, CSRF, invitations, challenges, `issuedAt`, uploads, rate limits |
 | Errors | `application/problem+json` (RFC 9457) with a `code` field. Codes any operation can return: `UNAUTHENTICATED` (401), `FORBIDDEN` (403), `NOT_FOUND` (404, also for another owner's object), `METHOD_NOT_ALLOWED` (405), `NOT_ACCEPTABLE` (406), `TOO_LARGE` (413), `UNSUPPORTED_MEDIA_TYPE` (415), `INVALID` (422, never 400), `RATE_LIMITED` (429), `INTERNAL` (500). Conflicts with the activation process: `ACTIVATION_IN_PROGRESS` and `RELEASED` (409). Codes of one operation are named in its description; `detail` never contains submitted values |
 | Limits | Per owner: 20 capsules, 20 persons, 5 of them trusted persons; beyond them `409 LIMIT_REACHED`. At most 20 invitations (new or resent) per owner in 24 hours |
-| Rate limits | `429` with `Retry-After` on registration, login, recovery, check-in and confirmation endpoints (NFR-SEC-05) |
+| Rate limits | `429` with `Retry-After` on registration, login, recovery, check-in and confirmation endpoints (NFR-SEC-05); key loss reports and new keys: 5 in 24 hours per Telegram user, because each notifies owners |
 | Logging | Request bodies of these endpoints are never logged (NFR-SEC-07) |
 
 ## Authentication
@@ -45,6 +45,19 @@ The server receives only ciphertext, sealed shares, public keys, signatures and 
 | Telegram | `POST /telegram/webhook` | FR-INV-04, FR-INV-05 |
 | System | `GET /health` | — |
 | Dev (demo profile only) | `GET/PUT /dev/clock`, `POST /dev/clock/advance` | — |
+
+## Changes in v0.7.0 (the person's key, 15.12.2026)
+
+Decided before the code of DIP-42. No operation is added; the answers of four Mini App operations are completed, and the rules are in the new "The person's key" part of the description.
+
+| # | Problem | Decision |
+|---|---|---|
+| 1 | Nothing said what a key check does with no key, or how often a failed check notifies owners | `409` `NO_KEY` without a registered key or after a loss report. A new challenge replaces the previous one; any answer uses it up. A failed signature gives `422` `KEY_CHECK_FAILED` and notifies the owners at most once in 24 hours per person, so a broken phone does not flood them. The time of the last success is kept for the 180-day check of FR-CRY-10 |
+| 2 | A loss report without a key, and a repeated report, had no answer | `409` `NO_KEY` without a key; a second report changes nothing and notifies nobody |
+| 3 | `PUT /mini/key` could register the lost key again | The lost key gives `422`; any other state than `LOST` gives `409` `KEY_NOT_LOST` |
+| 4 | What declining a role does was one line | Like a declined invitation: `DECLINED`, name and phone deleted (FR-INV-08), the owner notified (FR-TRU-06); `404` without an accepted role with that owner |
+| 5 | Each loss report and new key notifies every owner, so a Telegram user could flood them | `429` after 5 reports and new keys in 24 hours per Telegram user |
+| 6 | The channel of owner notifications was not named | Email until the owner's Telegram channel exists; no notification names a capsule (FR-NOT-07) |
 
 ## Changes in v0.6.0 (invitations, 15.12.2026)
 
