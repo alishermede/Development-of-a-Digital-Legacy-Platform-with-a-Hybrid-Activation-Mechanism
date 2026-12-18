@@ -145,8 +145,8 @@ class ActivationProcessTests {
         moveTo(scheduled);
         SendMessage first = onlyTelegram();
         assertThat(first.getChatId()).isEqualTo(Long.toString(ownerTelegram));
-        assertThat(first.getText()).startsWith("MURA: вы в порядке?");
-        assertThat(button(first).getText()).isEqualTo("Я в порядке");
+        assertThat(first.getText()).startsWith("MURA: вы на связи?");
+        assertThat(button(first).getText()).isEqualTo("Со мной всё хорошо");
         JsonNode state = owner.expect(200, "GET", "/api/v1/activation", null);
         assertThat(state.path("state").asString()).isEqualTo("CHECK_IN_PENDING");
         assertThat(state.path("stage").asString()).isEqualTo("SCHEDULED");
@@ -154,7 +154,7 @@ class ActivationProcessTests {
 
         moveTo(scheduled.plus(Duration.ofDays(2)));
         SendMessage repeated = onlyTelegram();
-        assertThat(repeated.getText()).startsWith("MURA: напоминание");
+        assertThat(repeated.getText()).startsWith("MURA: напоминаем о проверке");
         assertThat(press(first)).as("the old step's button").isEqualTo("Эта проверка уже не действует.");
 
         moveTo(scheduled.plus(Duration.ofDays(3)));
@@ -211,7 +211,7 @@ class ActivationProcessTests {
         Instant scheduled = atTen(clock.now(), 1);
         moveTo(scheduled);
         SendMessage message = onlySms();
-        assertThat(message.getText()).startsWith("SMS\n\nMURA: вы в порядке?")
+        assertThat(message.getText()).startsWith("SMS\n\nMURA: вы на связи?")
                 .contains(" Ответить: https://stand.example.kz/checkin#");
         String token = message.getText().substring(message.getText().indexOf("#") + 1);
 
