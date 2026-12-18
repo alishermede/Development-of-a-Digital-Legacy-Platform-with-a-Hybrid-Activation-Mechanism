@@ -33,12 +33,15 @@ class AuthController implements AuthApi {
     private final Registrations registrations;
     private final Logins logins;
     private final Credentials credentials;
+    private final OwnerNames names;
     private final HttpServletRequest request;
 
-    AuthController(Registrations registrations, Logins logins, Credentials credentials, HttpServletRequest request) {
+    AuthController(Registrations registrations, Logins logins, Credentials credentials, OwnerNames names,
+            HttpServletRequest request) {
         this.registrations = registrations;
         this.logins = logins;
         this.credentials = credentials;
+        this.names = names;
         this.request = request;
     }
 
@@ -94,6 +97,11 @@ class AuthController implements AuthApi {
     }
 
     @Override
+    public ResponseEntity<OwnerSession> updateAccount(AccountUpdate accountUpdate) {
+        return ResponseEntity.ok(names.rename(CurrentOwner.id(), accountUpdate.getName()).toSession());
+    }
+
+    @Override
     public ResponseEntity<Void> deleteAccount(ReauthRequest reauthRequest) {
         credentials.deleteAccount(CurrentOwner.id(), reauthRequest.getAuthKey());
         return ResponseEntity.noContent()
@@ -112,13 +120,8 @@ class AuthController implements AuthApi {
         return ResponseEntity.noContent().build();
     }
 
-    // Operations of later contract versions: the owner's name comes with DIP-41, the owner's channels with DIP-43.
+    // Operations of a later contract version: the owner's channels come with DIP-43.
     // The security configuration denies their paths until then, so these methods are never called.
-
-    @Override
-    public ResponseEntity<OwnerSession> updateAccount(AccountUpdate accountUpdate) {
-        throw notYet();
-    }
 
     @Override
     public ResponseEntity<OwnerTelegramLink> createOwnerTelegramLink() {

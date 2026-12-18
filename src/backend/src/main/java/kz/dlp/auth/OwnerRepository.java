@@ -19,10 +19,11 @@ class OwnerRepository {
             email, kdf_algorithm, kdf_ops_limit, kdf_mem_limit_bytes, kdf_salt, auth_key_hash,
             recovery_auth_key_hash, public_key, encrypted_account_key, encrypted_account_key_by_recovery_key,
             encrypted_private_key, language, time_zone""";
-    private static final String OWNER_COLUMNS = "id, " + COLUMNS;
+    private static final String OWNER_COLUMNS = "id, name, " + COLUMNS;
     // A pending registration keeps the owner ID that the browser chose in owner_id.
     private static final String REGISTRATION_COLUMNS = "owner_id, " + COLUMNS;
-    private static final String REGISTRATION_AS_OWNER = "owner_id as id, " + COLUMNS;
+    // A registration has no name yet: the owner sets it after confirming (PATCH /account).
+    private static final String REGISTRATION_AS_OWNER = "owner_id as id, null as name, " + COLUMNS;
 
     private final JdbcClient jdbc;
 
@@ -42,7 +43,8 @@ class OwnerRepository {
 
     /** Creates the account of a registration; {@code false} when its address or owner ID already has one. */
     boolean create(Owner owner, Instant now) {
-        return jdbc.sql("insert into owner (" + OWNER_COLUMNS + ", created_at) "
+        // A new account has no name yet: the owner sets it with PATCH /account.
+        return jdbc.sql("insert into owner (id, " + COLUMNS + ", created_at) "
                         + "values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) on conflict do nothing")
                 .params(owner.id(), owner.email(), owner.kdf().algorithm(), owner.kdf().opsLimit(),
                         owner.kdf().memLimitBytes(), owner.kdf().salt(), owner.authKeyHash(),
@@ -138,7 +140,12 @@ class OwnerRepository {
                         rs.getBytes("kdf_salt")),
                 rs.getString("auth_key_hash"), rs.getString("recovery_auth_key_hash"), rs.getBytes("public_key"),
                 rs.getBytes("encrypted_account_key"), rs.getBytes("encrypted_account_key_by_recovery_key"),
-                rs.getBytes("encrypted_private_key"), rs.getString("language"), rs.getString("time_zone"));
+                rs.getBytes("encrypted_private_key"), rs.getString("language"), rs.getString("time_zone"),
+                rs.getString("name"));
+    }
+
+    void updateName(UUID id, String name) {
+        jdbc.sql("update owner set name = ? where id = ?").params(name, id).update();
     }
 
     static OffsetDateTime utc(Instant instant) {
