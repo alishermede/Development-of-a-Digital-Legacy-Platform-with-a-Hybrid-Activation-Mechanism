@@ -1,7 +1,8 @@
 # Static file server and the only entry point that the tunnel reaches (DIP-40, NFR-SEC-08). It serves the owner
 # cabinet and the Mini App from /srv and passes /api/v1 to the backend, so both are on one origin and the
 # session cookie stays SameSite=Strict. The backend never serves these files. Not served here: /api/v1/dev/**
-# (the demo clock has its own port, reachable only from this machine, ADR 0003), Mailpit, the database.
+# (the demo clock has its own port, reachable only from this machine, ADR 0003), except the three paths of the
+# owner's clock, Mailpit, the database.
 {
 	admin off
 	persist_config off
@@ -18,6 +19,17 @@
 :8088 {
 	# The demo clock is never reachable through the tunnel. Path matchers see the cleaned, URL-decoded path in
 	# any case, so /api/v1/DEV/clock, /api/v1//dev/clock and /api/v1/%64ev/clock get the same 404.
+	# The owner's clock (contract v0.9.0): exactly these three paths, with the owner session; the backend has them
+	# only in the demo profile. A single path is more specific than /api/v1/dev/*, so Caddy tries these first.
+	handle /api/v1/dev/owner-clock {
+		reverse_proxy backend:8080
+	}
+	handle /api/v1/dev/owner-clock/advance {
+		reverse_proxy backend:8080
+	}
+	handle /api/v1/dev/owner-clock/next-event {
+		reverse_proxy backend:8080
+	}
 	handle /api/v1/dev {
 		respond 404
 	}

@@ -20,6 +20,8 @@ RUN npm run build
 FROM caddy:2.11.9-alpine
 COPY deploy/web/Caddyfile /etc/caddy/Caddyfile
 COPY --from=build /workspace/src/frontend/dist /srv
+# The owner's clock of a test stand (/clock): a plain page outside the web application, demo profile only.
+COPY deploy/web/clock/ /srv/
 # Port 8088 needs no privileges, so Caddy runs as an unprivileged user. Compose gives it a read-only file system
 # with temporary /data and /config.
 USER nobody

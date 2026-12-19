@@ -2,6 +2,7 @@
 # Caddyfile.
 *
 !deploy/web/Caddyfile
+!deploy/web/clock
 !src/frontend
 !src/crypto-core/package.json
 !src/crypto-core/package-lock.json
