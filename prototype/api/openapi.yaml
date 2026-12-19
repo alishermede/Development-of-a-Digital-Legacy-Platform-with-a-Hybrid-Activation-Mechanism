@@ -1350,6 +1350,7 @@ paths:
       responses:
         '200': { description: The owner's clock, content: { application/json: { schema: { $ref: '#/components/schemas/OwnerClock' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { description: Without the demo profile, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
 
   /dev/owner-clock/advance:
     post:
@@ -1370,6 +1371,7 @@ paths:
       responses:
         '200': { description: The owner's clock after the move, content: { application/json: { schema: { $ref: '#/components/schemas/OwnerClock' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { description: Without the demo profile, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
         '422': { $ref: '#/components/responses/Invalid' }
 
   /dev/owner-clock/next-event:
@@ -1383,6 +1385,7 @@ paths:
       responses:
         '200': { description: The owner's clock after the event, content: { application/json: { schema: { $ref: '#/components/schemas/OwnerClock' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { description: Without the demo profile, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
         '409': { description: "Nothing is scheduled for this owner: not armed, stopped, released or waiting for confirmations (NOTHING_SCHEDULED)", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
 
 components:
