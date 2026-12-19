@@ -202,7 +202,11 @@ class ConfirmationReleaseTests {
         assertThat(status(recipient)).isEqualTo("CAPSULES_AVAILABLE");
         JsonNode keys = mini(recipient, "GET", "/api/v1/mini/capsules/" + capsule, null, 200, null);
         assertThat(keys.path("sealedShares").get(0).asString()).isEqualTo(sealed);
-        HttpResponse<String> content = send(recipient, "GET", "/api/v1/mini/capsules/" + capsule + "/content", null);
+        // The Mini App downloads without an Accept header of its own, so fetch sends */*.
+        HttpResponse<String> content = TestHttp.send("GET",
+                "http://127.0.0.1:" + port + "/api/v1/mini/capsules/" + capsule + "/content", null,
+                InitDataAuthenticator.HEADER, TestInitData.of(recipient.telegramUserId(), clock.now()),
+                "Accept", "*/*");
         assertThat(content.statusCode()).isEqualTo(200);
         assertThat(content.body()).isEqualTo(CONTENT);
         assertThat(content.headers().firstValue("X-DL-Key-Version")).hasValue("1");
