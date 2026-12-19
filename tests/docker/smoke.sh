@@ -77,7 +77,8 @@ registration=$(jq -n -c --arg id "$owner_id" --arg email "$email" --arg auth "$a
   '{ownerId: $id, email: $email, kdf: {algorithm: "argon2id13", opsLimit: 3, memLimitBytes: 67108864, salt: $salt},
     authKey: $auth, recoveryAuthKey: $recovery, publicKey: $public, encryptedAccountKey: $wrapped,
     encryptedAccountKeyByRecoveryKey: $wrapped, encryptedPrivateKey: $private, language: "kk"}')
-post() { curl -s -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' "$@"; }
+# Accept: application/json like the cabinet: an operation without a body must not answer 406.
+post() { curl -s -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -H 'Accept: application/json' "$@"; }
 [[ $(post -d "$registration" $web/api/v1/auth/register) == 403 ]] || fail "register without Origin is not 403"
 [[ $(post -H "Origin: $web" -d "$registration" $web/api/v1/auth/register) == 201 ]] || fail "register is not 201"
 message=""
