@@ -1,8 +1,8 @@
-# API contract (v0.8.0)
+# API contract (v0.9.0)
 
-Specification: [`openapi.yaml`](openapi.yaml) (OpenAPI 3.0.3, 46 paths, 60 operations, each with an `operationId`; validated with `openapi-spec-validator` and Redocly CLI; TypeScript types generated with `openapi-typescript` without errors). Open it in [Swagger Editor](https://editor.swagger.io) to browse the endpoints, schemas and examples.
+Specification: [`openapi.yaml`](openapi.yaml) (OpenAPI 3.0.3, 49 paths, 63 operations, each with an `operationId`; validated with `openapi-spec-validator` and Redocly CLI; TypeScript types generated with `openapi-typescript` without errors). Open it in [Swagger Editor](https://editor.swagger.io) to browse the endpoints, schemas and examples.
 
-Version 0.8.0 (activation rules and the owner's channels of 17.12.2026, on top of v0.7.0 for the person's key, v0.6.0 for invitations, v0.5.0 for capsules and persons, v0.4.0 for owner authentication and v0.3.1 after Aibyn's review of 10.12.2026) replaces the pre-defense draft (DIP-20) and is the **working contract** between the backend (DIP-31) and both clients (owner web application, Telegram Mini App). Any change to the API starts with a pull request that edits `openapi.yaml`; the backend and the generated TypeScript client follow it.
+Version 0.9.0 (the owner's clock on a test stand, 18.12.2026, on top of v0.8.0 for activation rules and the owner's channels, v0.7.0 for the person's key, v0.6.0 for invitations, v0.5.0 for capsules and persons, v0.4.0 for owner authentication and v0.3.1 after Aibyn's review of 10.12.2026) replaces the pre-defense draft (DIP-20) and is the **working contract** between the backend (DIP-31) and both clients (owner web application, Telegram Mini App). Any change to the API starts with a pull request that edits `openapi.yaml`; the backend and the generated TypeScript client follow it.
 
 The server receives only ciphertext, sealed shares, public keys, signatures and the authentication key (NFR-SEC-01). Byte formats (ciphertext, share packages, safety codes, signatures) are defined in [`src/crypto-core/README.md`](../../src/crypto-core/README.md).
 
@@ -44,7 +44,17 @@ The server receives only ciphertext, sealed shares, public keys, signatures and 
 | Mini App | `GET /mini/me`; `GET /mini/invitations/{token}`; `POST …/accept`, `…/decline`; `POST /mini/owners/{id}/decline-role`; `GET/POST /mini/key-check`; `POST /mini/key/lost`; `PUT /mini/key`; `GET/POST/DELETE /mini/confirmations/{ownerId}`; `GET /mini/capsules`, `/mini/capsules/{id}`, `/mini/capsules/{id}/content` | FR-INV-04, 05, 08, FR-TRU-01…09, FR-CRY-03a, 06, 07, 10, 15, 16, FR-ACT-08, 12 |
 | Telegram | `POST /telegram/webhook` | FR-INV-04, FR-INV-05 |
 | System | `GET /health` | — |
-| Dev (demo profile only) | `GET/PUT /dev/clock`, `POST /dev/clock/advance` | — |
+| Dev (demo profile only) | `GET/PUT /dev/clock`, `POST /dev/clock/advance` (localhost); `GET /dev/owner-clock`, `POST /dev/owner-clock/advance`, `POST /dev/owner-clock/next-event` (owner session) | — |
+
+## Changes in v0.9.0 (the owner's clock, 18.12.2026)
+
+Decided before the code of DIP-40. Testers of one stand must be able to run a whole activation by themselves, without the shared clock, which stays on localhost, and without moving each other's processes.
+
+| # | Problem | Decision |
+|---|---|---|
+| 1 | Only the shared business clock could move time, and only on the stand's machine; a jump moved every owner's process at once | `GET /dev/owner-clock`, `POST /dev/owner-clock/advance` (whole days, 1 to 60) and `POST /dev/owner-clock/next-event`, demo profile only, with the owner session and CSRF through the public address. A move shifts the stored business times of this owner's process back; events within the move are processed one by one at their own moments, up to 100 per call |
+| 2 | What a tester sees | `OwnerClock`: the shared business time and speed, the total move of this process, and its next event with its business time. `409` `NOTHING_SCHEDULED` when nothing is scheduled |
+| 3 | What never moves | Real-clock values: sessions, invitations, challenges, `issuedAt` of confirmations, uploads. The shared `/dev/clock` keeps its rules |
 
 ## Changes in v0.8.0 (activation, 17.12.2026)
 
