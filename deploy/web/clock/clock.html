@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Часы процесса — MURA</title>
+  <link rel="stylesheet" href="/clock.css">
+  <script src="/clock.js" defer></script>
+</head>
+<body>
+  <main>
+    <h1>Часы вашего процесса</h1>
+    <p class="note">Тестовый стенд. Кнопки сдвигают время только вашего процесса активации: у других владельцев
+      ничего не меняется. Сессии, приглашения и коды по-прежнему идут по реальному времени.</p>
+
+    <p id="message" class="message" role="status" hidden></p>
+
+    <section id="clock" hidden>
+      <dl>
+        <dt>Время стенда</dt><dd id="now"></dd>
+        <dt>Скорость</dt><dd id="speed"></dd>
+        <dt>Ваш процесс сдвинут на</dt><dd id="moved"></dd>
+        <dt>Следующее событие</dt><dd id="next"></dd>
+      </dl>
+      <div class="buttons">
+        <button type="button" data-days="1">+1 день</button>
+        <button type="button" data-days="7">+7 дней</button>
+        <button type="button" data-days="30">+30 дней</button>
+        <button type="button" id="to-next">До следующего события</button>
+      </div>
+    </section>
+
+    <p><a href="/">← В кабинет</a></p>
+  </main>
+</body>
+</html>

@@ -15,6 +15,8 @@ command -v jq > /dev/null 2>&1 || jq() { docker run --rm -i ghcr.io/jqlang/jq:1.
 compose=(docker compose -p digital-legacy-smoke -f compose.yaml -f compose.demo.yaml -f compose.stand.yaml)
 # No bots: the smoke backend must not take the updates of the stand's bots, and the Mini App answers 401.
 export TELEGRAM_BOT_TOKEN="" SMS_EMULATOR_BOT_TOKEN=""
+# The checks read the emails in Mailpit; a real SMTP server from .env must never get the test addresses.
+export DL_SMTP_HOST=mailpit DL_SMTP_PORT=1025 DL_SMTP_USERNAME="" DL_SMTP_PASSWORD="" DL_DEMO_CLOCK_SPEED=8640
 if [[ -z "${DL_DEMO_TOKEN:-}" && -f .env ]]; then
   DL_DEMO_TOKEN=$(sed -n 's/^DL_DEMO_TOKEN=//p' .env | tr -d '\r')
 fi
@@ -57,6 +59,19 @@ for path in /api/v1/dev/clock /api/v1/dev /api/v1/DEV/clock /api/v1//dev/clock /
 done
 [[ $(status --path-as-is -H "X-DL-Demo-Token: $DL_DEMO_TOKEN" "$web/api/v1/dev;x=1/clock") != 200 ]] \
   || fail "/api/v1/dev;x=1/clock reaches the demo clock"
+# The owner's clock (contract v0.9.0) is passed to the backend, which wants a session; no spelling of it reaches
+# the shared clock.
+[[ $(status $web/api/v1/dev/owner-clock) == 401 ]] || fail "/api/v1/dev/owner-clock is not passed to the backend"
+[[ $(status -X POST $web/api/v1/dev/owner-clock/next-event) == 401 ]] \
+  || fail "/api/v1/dev/owner-clock/next-event is not passed to the backend"
+for path in /api/v1/dev/owner-clock/../clock /api/v1/dev/owner-clock/..%2Fclock /api/v1/dev/owner-clock/x \
+  /api/v1/dev/owner-clock%2F..%2Fclock; do
+  [[ $(status --path-as-is -H "X-DL-Demo-Token: $DL_DEMO_TOKEN" "$web$path") == 404 ]] \
+    || fail "$path is not 404 on the web server"
+done
+[[ $(status $web/clock) == 200 ]] || fail "the page of the owner's clock is not served"
+[[ $(header Content-Security-Policy $web/clock) == *"script-src 'self' 'wasm-unsafe-eval';"* ]] \
+  || fail "/clock has no strict Content-Security-Policy"
 [[ $(status $web/api/other) == 404 && $(status $web/no-such-file) == 404 ]] || fail "unknown paths are not 404"
 for path in / /mini; do
   [[ $(status "$web$path") == 200 ]] || fail "$path is not served"

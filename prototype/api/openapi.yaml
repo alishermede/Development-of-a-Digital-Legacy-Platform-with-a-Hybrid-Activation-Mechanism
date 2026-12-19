@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Digital Legacy Platform API
-  version: 0.8.0
+  version: 0.9.0
   description: |
     Contract between the owner web application, the Telegram Mini App and the backend (DIP-35).
     Version 0.6.0 is the working contract for implementation: the backend (DIP-31) and both clients
@@ -154,6 +154,15 @@ info:
     to compare timings with the Monte Carlo model; that comparison uses `/dev/clock/advance`. The `/dev/clock`
     endpoints exist only in the `demo` profile, are bound to localhost and are never exposed through the
     public tunnel; the demo token is not part of any client bundle.
+
+    **The owner's clock (demo profile only).** So that testers of one stand can move time without the shared
+    clock and without affecting each other, an owner can move only their own process forward with
+    `/dev/owner-clock`. These operations are reachable through the public address with the owner session and CSRF,
+    like the other owner operations, and exist only in the `demo` profile. Moving the process forward by a duration
+    moves its stored business times back by that duration: the schedule and the last answer, the waiting period,
+    the received confirmations, the release times of its capsules and the recipients' notices. The shared business
+    clock does not change, and real-clock values (sessions, invitations, challenges, `issuedAt`, uploads) never
+    move. Trusted persons and recipients of this owner see the owner's process in its moved state.
 servers:
   - url: /api/v1
     description: Same origin as the web application (local Docker Compose or the development tunnel)
@@ -176,6 +185,8 @@ tags:
     description: Health check
   - name: dev
     description: Demo profile only, localhost only. Business clock control
+  - name: owner-clock
+    description: "Demo profile only. The owner's own clock: moves only this owner's process (owner session)"
 
 security:
   - ownerSession: []
@@ -1328,6 +1339,55 @@ paths:
         '200': { description: Clock, content: { application/json: { schema: { $ref: '#/components/schemas/DemoClock' } } } }
         '422': { $ref: '#/components/responses/Invalid' }
 
+  /dev/owner-clock:
+    get:
+      operationId: getOwnerClock
+      tags: [owner-clock]
+      summary: Demo profile only. How far the owner's process was moved and its next event
+      description: |
+        Demo profile only; without it the path does not exist (`404`). Reachable through the public address with the
+        owner session; reads only this owner's process. See "The owner's clock" in the description.
+      responses:
+        '200': { description: The owner's clock, content: { application/json: { schema: { $ref: '#/components/schemas/OwnerClock' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { description: Without the demo profile, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+
+  /dev/owner-clock/advance:
+    post:
+      operationId: advanceOwnerClock
+      tags: [owner-clock]
+      summary: Demo profile only. Move the owner's process forward by whole days and process its due events
+      description: |
+        Demo profile only. The events of this owner that fall due within the duration are processed one by one in
+        order of due time, each at its own moment, as if that time had passed; then the rest of the duration is added.
+        An event that is scheduled by a processed one is processed too when it also falls within the duration.
+        Processing stops after 100 events, and the answer then shows the next one. Other owners' processes are not
+        touched.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OwnerClockAdvance' }
+      responses:
+        '200': { description: The owner's clock after the move, content: { application/json: { schema: { $ref: '#/components/schemas/OwnerClock' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { description: Without the demo profile, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '422': { $ref: '#/components/responses/Invalid' }
+
+  /dev/owner-clock/next-event:
+    post:
+      operationId: advanceOwnerClockToNextEvent
+      tags: [owner-clock]
+      summary: Demo profile only. Move the owner's process to its next event and process it
+      description: |
+        Demo profile only. Moves the process forward exactly to its next event, processes that event and answers with
+        the next one. When the next event is already due, it is processed without a move.
+      responses:
+        '200': { description: The owner's clock after the event, content: { application/json: { schema: { $ref: '#/components/schemas/OwnerClock' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { description: Without the demo profile, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '409': { description: "Nothing is scheduled for this owner: not armed, stopped, released or waiting for confirmations (NOTHING_SCHEDULED)", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+
 components:
   securitySchemes:
     ownerSession:
@@ -1834,6 +1894,30 @@ components:
       required: [speed]
       properties:
         speed: { type: number, minimum: 1, maximum: 86400 }
+    OwnerClock:
+      type: object
+      required: [now, speed, movedBy]
+      properties:
+        now: { type: string, format: date-time, description: "The shared business clock" }
+        speed: { type: number, description: "Speed of the shared business clock" }
+        movedBy: { type: string, example: "P7D", description: "ISO 8601 duration by which this owner's process was moved forward in total; P0D when never" }
+        nextEvent:
+          $ref: '#/components/schemas/OwnerClockEvent'
+    OwnerClockEvent:
+      type: object
+      description: The next event of the owner's process; absent when nothing is scheduled
+      required: [type, at]
+      properties:
+        type:
+          type: string
+          enum: [SCHEDULED_CHECK_IN, REPEATED_CHECK_IN, FINAL_CHECK_IN, CHECK_INS_EXPIRED, WAITING_NOTICE, WAITING_END, CAPSULE_AVAILABLE]
+          description: "CHECK_INS_EXPIRED asks the trusted persons for confirmations; CAPSULE_AVAILABLE releases a capsule or repeats a recipient's notice"
+        at: { type: string, format: date-time, description: "Business time in the moved process" }
+    OwnerClockAdvance:
+      type: object
+      required: [days]
+      properties:
+        days: { type: integer, minimum: 1, maximum: 60 }
     DemoClockAdvance:
       type: object
       required: [duration]

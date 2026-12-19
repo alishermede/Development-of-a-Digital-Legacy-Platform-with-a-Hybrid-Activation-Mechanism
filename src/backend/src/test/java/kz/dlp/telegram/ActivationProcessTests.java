@@ -135,6 +135,12 @@ class ActivationProcessTests {
         assertThat(history.get(0).path("to").asString()).isEqualTo("ACTIVE");
     }
 
+    @Test
+    void theOwnersClockExistsOnlyInTheDemoProfile() {
+        owner.problem(404, "NOT_FOUND", "GET", "/api/v1/dev/owner-clock", null);
+        owner.problem(404, "NOT_FOUND", "POST", "/api/v1/dev/owner-clock/next-event", null);
+    }
+
     // Check-ins and escalation (FR-ACT-03)
 
     @Test

@@ -10,5 +10,8 @@ services:
       SPRING_PROFILES_ACTIVE: demo
       DL_DEMO_TOKEN: ${DL_DEMO_TOKEN:?set DL_DEMO_TOKEN (at least 32 characters) in .env}
       DL_DEMO_DEV_ADDRESS: 0.0.0.0
+      # Business clock speed: 8640 makes 1 day pass in 10 seconds. A stand for testers may set 1 in .env, so that
+      # nothing moves by itself and each owner moves their own process with the owner's clock (/clock).
+      DL_DEMO_CLOCK_SPEED: ${DL_DEMO_CLOCK_SPEED:-8640}
     ports:
       - "127.0.0.1:8081:8081"

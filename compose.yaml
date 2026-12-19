@@ -47,8 +47,14 @@ services:
       DL_SMS_EMULATOR_DROP_RATE: ${SMS_EMULATOR_DROP_RATE:-0}
       # The address of the web application: login and registration accept only its Origin, emails link to it.
       DL_WEB_ORIGINS: ${DL_WEB_ORIGINS:-http://127.0.0.1:8088}
-      DL_SMTP_HOST: mailpit
-      DL_SMTP_PORT: "1025"
+      # Emails go to Mailpit unless .env names a real SMTP server (DL_SMTP_HOST, DL_SMTP_PORT, DL_SMTP_USERNAME,
+      # DL_SMTP_PASSWORD, for example a separate Gmail account of the stand with an app password). With a user name
+      # the backend logs in only over STARTTLS, and the sender is that account.
+      DL_SMTP_HOST: ${DL_SMTP_HOST:-mailpit}
+      DL_SMTP_PORT: ${DL_SMTP_PORT:-1025}
+      DL_SMTP_USERNAME: ${DL_SMTP_USERNAME:-}
+      DL_SMTP_PASSWORD: ${DL_SMTP_PASSWORD:-}
+      DL_MAIL_FROM: MURA <${DL_SMTP_USERNAME:-no-reply@mura.local}>
     ports:
       - "127.0.0.1:8080:8080"
     depends_on:

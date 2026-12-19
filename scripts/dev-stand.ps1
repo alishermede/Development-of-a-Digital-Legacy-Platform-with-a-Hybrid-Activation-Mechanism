@@ -6,7 +6,8 @@ scripts/dev-stand.sh.
   powershell -ExecutionPolicy Bypass -File scripts\dev-stand.ps1 down
 -Tunnel funnel (default): Tailscale Funnel, a permanent https://<machine>.<tailnet>.ts.net; needs the Tailscale
 client. quick: a Cloudflare quick tunnel, a new https://<random>.trycloudflare.com at every start, no account.
-none: only http://127.0.0.1:8088 on this machine. -Demo: the demo clock (1 day = 10 seconds).
+none: only http://127.0.0.1:8088 on this machine. -Demo: the demo clock (1 day = 10 seconds, or DL_DEMO_CLOCK_SPEED from .env)
+and the owner's clock on /clock.
 Values come from the environment or from .env in the repository root (config/.env.example). Guide:
 scripts/README.md.
 #>
@@ -171,6 +172,7 @@ function Start-Stand {
     Write-Host 'The stand is up.'
     Write-Host "  Owner cabinet:  $url/"
     if ($bot) { Write-Host "  Mini App:       $url/mini, the menu button of @$bot" } else { Write-Host "  Mini App:       $url/mini" }
+    if ($Demo) { Write-Host "  Owner's clock:  $url/clock, after logging in to the cabinet" }
     Write-Host 'Only on this machine:'
     Write-Host '  Mailpit:        http://127.0.0.1:8025'
     Write-Host '  Backend:        http://127.0.0.1:8080'

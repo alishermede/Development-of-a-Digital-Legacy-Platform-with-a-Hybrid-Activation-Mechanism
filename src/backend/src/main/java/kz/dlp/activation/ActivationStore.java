@@ -139,6 +139,23 @@ class ActivationStore {
                 .optional();
     }
 
+    /** The next event of one owner, due or not, in the same order as {@link #nextDue} (the owner's clock). */
+    Optional<Due> nextDueOf(UUID ownerId) {
+        return jdbc.sql("""
+                select owner_id, event, due_at, capsule_id from (
+                    select owner_id, due_event as event, due_at, cast(null as uuid) as capsule_id
+                      from activation_process where owner_id = ? and due_at is not null
+                    union all
+                    select owner_id, 'CAPSULE_AVAILABLE', coalesce(next_notice_at, available_at), capsule_id
+                      from released_capsule where owner_id = ? and not notified) due
+                 order by due_at, event, capsule_id limit 1""")
+                .params(ownerId, ownerId)
+                .query((rs, row) -> new Due(rs.getObject("owner_id", UUID.class), rs.getString("event"),
+                        rs.getObject("due_at", OffsetDateTime.class).toInstant(),
+                        rs.getObject("capsule_id", UUID.class)))
+                .optional();
+    }
+
     /** Waits until no other caller processes due events; held until the transaction ends (ADR 0005, point 5). */
     void lockDueEvents() {
         jdbc.sql("select pg_advisory_xact_lock(?)").param(DUE_EVENTS_LOCK).query((rs, row) -> 1).single();
