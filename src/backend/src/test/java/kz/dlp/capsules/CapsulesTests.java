@@ -129,7 +129,9 @@ class CapsulesTests {
         assertThat(owner.expect(200, "GET", "/api/v1/capsules", null)).hasSize(1);
         assertThat(owner.expect(200, "GET", "/api/v1/capsules/" + id, null).path("id").asString())
                 .isEqualTo(id.toString());
-        owner.problem(404, ProblemCodes.NOT_FOUND, "GET", "/api/v1/capsules/" + id + "/content", null);
+        // The cabinet downloads with Accept: application/octet-stream.
+        TestHttp.problem(owner.send("GET", "/api/v1/capsules/" + id + "/content", null,
+                "Accept", "application/octet-stream"), 404, ProblemCodes.NOT_FOUND);
         owner.problem(409, "CAPSULE_EXISTS", "POST", "/api/v1/capsules", create(id, title, List.of(recipient)));
     }
 
@@ -167,7 +169,8 @@ class CapsulesTests {
         other.problem(404, ProblemCodes.NOT_FOUND, "GET", path, null);
         other.problem(404, ProblemCodes.NOT_FOUND, "PATCH", path, "{\"releaseDelayDays\":3}");
         other.problem(404, ProblemCodes.NOT_FOUND, "DELETE", path, null);
-        other.problem(404, ProblemCodes.NOT_FOUND, "GET", path + "/content", null);
+        TestHttp.problem(other.send("GET", path + "/content", null, "Accept", "application/octet-stream"), 404,
+                ProblemCodes.NOT_FOUND);
         TestHttp.problem(upload(other, id, 1, BodyPublishers.ofByteArray(TestOwners.bytes(100))), 404,
                 ProblemCodes.NOT_FOUND);
         assertThat(other.expect(200, "GET", "/api/v1/capsules", null)).isEmpty();

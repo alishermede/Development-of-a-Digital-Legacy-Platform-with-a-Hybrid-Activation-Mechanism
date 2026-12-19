@@ -56,7 +56,7 @@ An attempt is counted before the work and taken back after a success. Parallel w
 
 ### Do the tests catch mistakes?
 
-Four changes were made on purpose and the tests run again:
+Five changes were made on purpose and the tests run again:
 
 | Change | Tests that failed |
 |---|---|
@@ -64,6 +64,7 @@ Four changes were made on purpose and the tests run again:
 | A correct login not taken back from the client's count | `tenFailedLoginsBlockTheClientButCorrectLoginsDoNotCount` |
 | 60 minutes of inactivity instead of 30 | `aSessionEndsAfter30MinutesWithoutARequest` |
 | Login does not check the key's hash again under the owner lock | `aLoginCheckedBeforeARecoveryCreatesNoSession` |
+| Operations without a body check `Accept` again (`NoBodyOperations` off) | 24 of 24 in `AuthTests` (406 instead of 201, 204 or 422), `operationsWithoutABodyDoNotCheckAccept` |
 
 ### In Docker, through the web server
 
@@ -77,6 +78,8 @@ Four changes were made on purpose and the tests run again:
 The run passed.
 
 ## Found and fixed
+
+**The cabinet got 406 on registration (found on the stand, 19.12).** The generated interfaces put every media type of an operation's responses into `produces`. When the success has no body, only `application/problem+json` of the errors is left, and Spring MVC refused a request with `Accept: application/json`, which the cabinet sends, before `register` ran. Tests and the smoke check sent no `Accept` and passed. 19 of the 60 operations of contract v0.8.0 answer without a body. Now an operation without a body drops the `produces` condition (`kz.dlp.shared.web.NoBodyOperations`): RFC 9110, section 12.5.1, lets a server disregard `Accept` instead of answering 406, and with no body there is nothing to choose. Errors are still `application/problem+json`. `TestHttp` and `smoke.sh` now send `Accept: application/json` like the cabinet, so every test goes through this path.
 
 **The `Origin` check could be skipped with an encoded path.** The check first compared the raw request URI with the list of paths without a session. Spring MVC decodes the path before it chooses the method, so `POST /api/v1/auth/%6Cogin` reached login without the check and got 200. The check now uses the decoded path that Spring Security and Spring MVC match. The test sends this request and gets 403.
 
