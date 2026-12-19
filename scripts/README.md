@@ -6,7 +6,7 @@ The stand gives the system one HTTPS address that phones and Telegram can open. 
 
 | Reachable | What | How |
 |---|---|---|
-| From the internet, through the tunnel | Owner cabinet, Mini App, `/api/v1` except `/api/v1/dev/**` | Web server (Caddy) on `127.0.0.1:8088`, the only port the tunnel points at ([`deploy/web/Caddyfile`](../deploy/web/Caddyfile)) |
+| From the internet, through the tunnel | Owner cabinet, Mini App, `/clock`, `/api/v1` except `/api/v1/dev/**` (only the three paths of the owner's clock pass) | Web server (Caddy) on `127.0.0.1:8088`, the only port the tunnel points at ([`deploy/web/Caddyfile`](../deploy/web/Caddyfile)) |
 | Only on this machine | Backend `127.0.0.1:8080`, demo clock `127.0.0.1:8081` (with `-Demo`), Mailpit `127.0.0.1:8025` | Published on `127.0.0.1` only |
 | Nowhere outside Docker | PostgreSQL | Not published |
 
@@ -74,7 +74,23 @@ While the stand runs, its address is public. Stop the stand when you do not need
 
 1. Open the printed cabinet address in the phone's browser.
 2. In Telegram, open your bot and press the menu button **MURA**: the Mini App opens with `initData` from Telegram.
-3. Emails, such as the registration confirmation, arrive only in Mailpit on the laptop: `http://127.0.0.1:8025`.
+3. Emails, such as the registration confirmation, arrive in Mailpit on the laptop (`http://127.0.0.1:8025`), or in the real mailbox when `.env` has `DL_SMTP_*` (see below).
+
+## A stand for testers
+
+Testers go through the whole cycle by themselves; the laptop only has to stay on, awake and online.
+
+1. In `.env`:
+   - `DL_DEMO_CLOCK_SPEED=1`: nothing moves by itself; without it 1 day passes in 10 seconds;
+   - `DL_SMTP_HOST=smtp.gmail.com`, `DL_SMTP_PORT=587`, `DL_SMTP_USERNAME`, `DL_SMTP_PASSWORD`: a separate Gmail account of the stand, never a personal one, with 2-Step Verification and an app password (16 letters without spaces). The backend logs in only over STARTTLS; the account is the sender, so ask testers to look in spam as well.
+2. Start: `scripts/dev-stand.sh up --demo` (or `dev-stand.ps1 up -Demo`).
+3. Give testers the public address and the names of the two bots, never their tokens. Each tester:
+   - subscribes their own number in the SMS emulator bot;
+   - registers in the cabinet and confirms the email from their mailbox;
+   - invites people, creates a capsule, arms the process;
+   - opens `/clock` on the same address and moves their own process: `+1 day`, `+7 days`, `+30 days` or `to the next event`. Other testers' processes do not move.
+
+Smoke checks always use Mailpit, whatever `.env` says, so test addresses never reach the real server.
 
 ## When something does not work
 

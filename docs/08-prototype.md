@@ -167,6 +167,7 @@ The backend ([`src/backend`](../src/backend/)) implements the contract of sectio
 | `GET /api/v1/health` | 200, for example `{"status": "UP", "version": "0beb36d", "clock": {"demo": false}}`: `version` is the commit the backend was built from, `clock.demo` is `true` in the `demo` profile |
 | Any other path, in the contract or not | 401 `UNAUTHENTICATED` until the task that implements the path opens it (deny by default) |
 | `GET/PUT /api/v1/dev/clock`, `POST /api/v1/dev/clock/advance` | Only in the `demo` profile, only on port 8081, which is reachable only from this machine, and only with the header `X-DL-Demo-Token`; on the main port they get the same 401 as above |
+| `GET /api/v1/dev/owner-clock`, `POST /api/v1/dev/owner-clock/advance`, `POST /api/v1/dev/owner-clock/next-event` | Only in the `demo` profile, with the owner session: move only this owner's process (ADR 0003, point 6); without the profile an owner gets 404 |
 
 Every error has the format of the contract, for example:
 
@@ -233,7 +234,8 @@ Telegram opens a Mini App only over HTTPS, and a phone cannot reach the `localho
 |---|---|
 | `/`, `/mini` and the built files | The web server, from the frontend built into its image; the backend serves none of these files (NFR-SEC-08) |
 | `/api/v1/**` | Passed to the backend on the same origin, so the session cookie stays `SameSite=Strict` |
-| `/api/v1/dev/**` | 404 from the web server itself; the demo clock is only on port 8081 of the laptop |
+| `/api/v1/dev/**` | 404 from the web server itself; the demo clock is only on port 8081 of the laptop. The three paths of the owner's clock are passed to the backend, which has them only in the `demo` profile |
+| `/clock` | The page of the owner's clock: the time of the tester's own process, its next event and buttons to move it |
 | Mailpit, PostgreSQL | Not reachable |
 
 The address comes from Tailscale Funnel: it is permanent, `https://<machine>.<tailnet>.ts.net`, so the bot's menu button is set once. The fallback is a Cloudflare quick tunnel, which gives a new address at every start. `scripts/dev-stand.sh up` (or `dev-stand.ps1` on Windows) does four things:
@@ -241,5 +243,7 @@ The address comes from Tailscale Funnel: it is permanent, `https://<machine>.<ta
 - opens the tunnel;
 - checks from the internet side that `/api/v1/dev/clock` is 404;
 - sets the menu button of the developer's own test bot to the Mini App.
+
+A stand for testers runs without the developer. Started with `--demo` and `DL_DEMO_CLOCK_SPEED=1` in `.env`, nothing moves by itself, and every tester moves their own process on `/clock` (one day, seven days, thirty days or to the next event) without affecting others. With `DL_SMTP_*` in `.env` (a separate Gmail account of the stand with an app password) the emails reach the testers' own mailboxes; the backend logs in only over STARTTLS with a checked certificate. Telegram messages come from the stand's bots and SMS from the SMS emulator bot, to which each tester subscribes their own number.
 
 The pages are sent with a strict Content-Security-Policy. CI opens them in headless Chrome under this policy, which found one blocked library: WebAssembly for libsodium, now allowed by `'wasm-unsafe-eval'` only. Guide: [`scripts/README.md`](../scripts/README.md); checks: [`docs/verification/dip40/stand.md`](verification/dip40/stand.md).

@@ -6,7 +6,8 @@
 # --tunnel funnel (default): Tailscale Funnel, a permanent https://<machine>.<tailnet>.ts.net; needs the
 #   Tailscale client. quick: a Cloudflare quick tunnel, a new https://<random>.trycloudflare.com at every start,
 #   no account. none: only http://127.0.0.1:8088 on this machine.
-# --demo: the demo clock (1 day = 10 seconds), compose.demo.yaml.
+# --demo: the demo clock (1 day = 10 seconds, or DL_DEMO_CLOCK_SPEED from .env)
+# and the owner's clock on /clock, compose.demo.yaml.
 # Values come from the environment or from .env in the repository root (config/.env.example). Guide:
 # scripts/README.md.
 set -euo pipefail
@@ -162,6 +163,7 @@ up() {
   else
     echo "  Mini App:       $url/mini"
   fi
+  $demo && echo "  Owner's clock:  $url/clock, after logging in to the cabinet"
   echo "Only on this machine:"
   echo "  Mailpit:        http://127.0.0.1:8025"
   echo "  Backend:        http://127.0.0.1:8080"
