@@ -87,6 +87,12 @@ class SecurityConfiguration {
                         .hasRole(OwnerAuthentication.ROLE)
                         .requestMatchers(HttpMethod.PUT, "/api/v1/account/phone")
                         .hasRole(OwnerAuthentication.ROLE)
+                        // The owner's clock (contract v0.9.0): its controller exists only in the demo profile, so
+                        // without the profile an owner gets 404 and anyone else 401, as for any other path.
+                        .requestMatchers(HttpMethod.GET, "/api/v1/dev/owner-clock").hasRole(OwnerAuthentication.ROLE)
+                        .requestMatchers(HttpMethod.POST, "/api/v1/dev/owner-clock/advance",
+                                "/api/v1/dev/owner-clock/next-event")
+                        .hasRole(OwnerAuthentication.ROLE)
                         // Invitations in the Mini App (DIP-41).
                         .requestMatchers(HttpMethod.GET, "/api/v1/mini/me", "/api/v1/mini/invitations/*")
                         .hasRole(TelegramAuthentication.ROLE)

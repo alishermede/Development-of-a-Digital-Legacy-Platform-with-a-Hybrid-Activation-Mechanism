@@ -14,10 +14,13 @@ spring:
   quartz:
     job-store-type: memory
     auto-startup: ${DL_ACTIVATION_SCHEDULER:true}
-  # Emails go to Mailpit on this machine (compose.yaml sets the host); nothing leaves it.
+  # Emails go to Mailpit on this machine unless .env names a real SMTP server: then compose.yaml passes its host,
+  # port, user and password, and SmtpSettings requires STARTTLS with a checked certificate. Never put a value here.
   mail:
     host: ${DL_SMTP_HOST:localhost}
     port: ${DL_SMTP_PORT:1025}
+    username: ${DL_SMTP_USERNAME:}
+    password: ${DL_SMTP_PASSWORD:}
 
 # The long polling starter of TelegramBots (ADR 0004) runs only when the bot polls.
 telegrambots:
@@ -40,7 +43,8 @@ dl:
     # (prelogin, recovery). Changing it changes those answers. Never put a value in this file.
     server-secret: ${DL_SERVER_SECRET:}
   mail:
-    from: "MURA <no-reply@mura.local>"
+    # The sender; with a real SMTP server compose.yaml sets it to that account, which Gmail requires.
+    from: ${DL_MAIL_FROM:MURA <no-reply@mura.local>}
   telegram:
     # From DL_TELEGRAM_BOT_USERNAME in .env, without @: the test bot of this stand, for invitation links. Every stand
     # has its own bot, so there is no default and the backend does not start without it.
@@ -63,8 +67,9 @@ dl:
     tick: 1s
   # Read only with the Spring profile "demo" (ADR 0003, contract "Demo mode").
   demo:
-    # Business clock speed: 8640 makes 1 day pass in 10 seconds.
-    clock-speed: 8640
+    # Business clock speed: 8640 makes 1 day pass in 10 seconds. A stand for testers may run at 1 and let each owner
+    # move their own process with the owner's clock (DL_DEMO_CLOCK_SPEED in .env, compose.demo.yaml).
+    clock-speed: ${DL_DEMO_CLOCK_SPEED:8640}
     # Second connector for /api/v1/dev/**, reachable only from this machine. Never point a tunnel at it.
     dev-port: 8081
     # 127.0.0.1, or 0.0.0.0 inside a container whose port is published only on 127.0.0.1 (compose.demo.yaml).
