@@ -95,6 +95,26 @@ it("preserves corrupt storage and never silently creates a replacement", async (
   await expect(vault.create()).rejects.toThrow("KEY_CORRUPT");
   expect(memory.get("mura_identity_v1")).toBe("bad");
 });
+it("loads a fresh launch when native SecureStorage omits the pending-key value", async () => {
+  storage.getItem = async (key) => ({
+    value: memory.get(key),
+    canRestore: false,
+  });
+  expect(await client.reconcileKey(me)).toBe(false);
+  expect(await vault.read()).toBeUndefined();
+  await client.accept("token", true, "ru");
+  expect(memory.has("mura_identity_v1")).toBe(true);
+  expect(calls.filter((call) => call.path.endsWith("/accept"))).toHaveLength(1);
+  const saved = await vault.read();
+  expect(saved).toBeDefined();
+  if (saved) wipe(saved.secretKey);
+});
+it("does not replace an absent but restorable native key", async () => {
+  storage.getItem = async () => ({ canRestore: true });
+  await expect(vault.create()).rejects.toThrow("KEY_RESTORE_REQUIRED");
+  expect(memory.size).toBe(0);
+  expect(calls).toHaveLength(0);
+});
 it("does not accept an invitation if SecureStorage cannot confirm the key", async () => {
   storage.setItem = async () => {};
   await expect(client.accept("token", true, "ru")).rejects.toThrow(
