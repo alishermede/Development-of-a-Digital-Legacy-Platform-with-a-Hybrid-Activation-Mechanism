@@ -15,8 +15,9 @@ import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandl
  * <p>The generated interfaces put every media type of an operation's responses into {@code produces}. When the
  * success of an operation has no body, only {@code application/problem+json} of its errors is left, and Spring MVC
  * refuses with 406, before the operation runs, a request that accepts only {@code application/json}: what the cabinet
- * and the Mini App send. RFC 9110, section 12.5.1, lets a server disregard {@code Accept} instead of answering 406;
- * with no body there is nothing to choose, so these operations drop the condition. Errors are still problem details.
+ * sends (the Mini App sends no {@code Accept} header, so fetch asks for any type). RFC 9110, section 12.5.1, lets a
+ * server disregard {@code Accept} instead of answering 406; with no body there is nothing to choose, so these
+ * operations drop the condition. Errors are still problem details.
  */
 @Configuration(proxyBeanMethods = false)
 class NoBodyOperations implements WebMvcRegistrations {

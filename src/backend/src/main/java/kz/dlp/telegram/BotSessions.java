@@ -26,7 +26,11 @@ import org.telegram.telegrambots.meta.exceptions.TelegramApiException;
  * <p>The starter's own initializer registers the bots while the context starts, and one failed call to Telegram
  * stopped the whole backend (found on the stand, 19.12). This bean takes its place, because the starter creates its
  * initializer only when there is none. A bot that cannot start is tried again after 5, 10, 20 and 40 seconds, then
- * every 60 seconds, until it starts.
+ * every 60 seconds, until it starts. A start that finishes while the application shuts down is undone at once, so no
+ * bot keeps polling after the context is closed.
+ *
+ * <p>Unlike the starter's initializer, this one does not read a {@code TelegramUrl} bean and does not call
+ * {@code @AfterBotRegistration} methods: the project uses neither.
  */
 @Component
 @ConditionalOnProperty(prefix = "telegrambots", name = "enabled", havingValue = "true", matchIfMissing = true)
@@ -39,6 +43,7 @@ class BotSessions extends TelegramBotInitializer implements DisposableBean {
     private final ScheduledExecutorService starts;
     private final Duration firstRetry;
     private final Duration lastRetry;
+    private volatile boolean closed;
 
     @Autowired
     BotSessions(TelegramBotsLongPollingApplication application, ObjectProvider<SpringLongPollingBot> bots) {
@@ -68,28 +73,43 @@ class BotSessions extends TelegramBotInitializer implements DisposableBean {
         String name = bot.getClass().getSimpleName();
         try {
             application.registerBot(bot.getBotToken(), bot.getUpdatesConsumer());
+            if (closed) {
+                // The start finished while the application was shutting down: nobody would stop this session.
+                stop(bot);
+                return;
+            }
             log.info("The Telegram bot {} started", name);
         } catch (TelegramApiException | RuntimeException e) {
             // The library keeps the session whose start failed, and a second registration of the same token is
             // refused, so it goes first. Only the class of the cause is logged: a Bot API URL holds the token.
-            try {
-                application.unregisterBot(bot.getBotToken());
-            } catch (TelegramApiException | RuntimeException ignored) {
-                // Nothing was registered.
-            }
-            log.warn("The Telegram bot {} did not start ({}); trying again in {} s", name,
-                    NestedExceptionUtils.getMostSpecificCause(e).getClass().getSimpleName(), retry.toSeconds());
+            stop(bot);
             Duration next = retry.multipliedBy(2).compareTo(lastRetry) > 0 ? lastRetry : retry.multipliedBy(2);
             try {
                 starts.schedule(() -> start(bot, next), retry.toMillis(), TimeUnit.MILLISECONDS);
             } catch (RejectedExecutionException stopped) {
-                // The application is shutting down.
+                return; // The application is shutting down: there is no next try to announce.
             }
+            log.warn("The Telegram bot {} did not start ({}); trying again in {} s", name,
+                    NestedExceptionUtils.getMostSpecificCause(e).getClass().getSimpleName(), retry.toSeconds());
+        }
+    }
+
+    private void stop(SpringLongPollingBot bot) {
+        try {
+            application.unregisterBot(bot.getBotToken());
+        } catch (TelegramApiException | RuntimeException ignored) {
+            // Nothing was registered.
         }
     }
 
     @Override
     public void destroy() {
+        closed = true;
         starts.shutdownNow();
+    }
+
+    /** For tests: waits until the last task of the start thread has finished after {@link #destroy()}. */
+    boolean awaitStopped(Duration timeout) throws InterruptedException {
+        return starts.awaitTermination(timeout.toMillis(), TimeUnit.MILLISECONDS);
     }
 }
