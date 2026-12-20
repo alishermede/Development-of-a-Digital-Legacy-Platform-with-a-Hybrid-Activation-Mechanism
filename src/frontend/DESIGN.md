@@ -26,3 +26,11 @@ Use visible keyboard focus, native controls and meaningful labels. Do not imply 
 Before delivering a change, inspect the actual overview, capsule flow, empty/error states and settings at desktop and phone widths. Check keyboard navigation, long text and reduced-motion rules. Run existing tests and production build. Screenshots and a self-review do not replace participant usability testing.
 
 Changes must extend `src/frontend`; backend integration must reuse this interface and the reviewed OpenAPI contract. Preserve the account and Mini App entry points and existing readiness guards.
+
+## Owner interface refinement
+
+The account entry has a green editorial panel with an original vector letter illustration and a separate form column. On narrow screens the illustration is hidden so the form comes first. The illustration is decorative and contains no private content or security status. Login and registration share an explicit mode selector and a persistent password visibility control.
+
+The connected cabinet separates Capsules, People, Transfer and Settings. Transfer contains readiness details, arming, cancellation and history; Capsules retains the current state, check-in action and a route to Transfer. Missing account names produce a short prompt that opens Settings, rather than putting every channel setting above the capsule list. Empty capsule and people screens offer the relevant action directly.
+
+Keep the established palette, local Golos font, leaf mark and existing Lucide icons. The new illustration is inline SVG with no remote asset request. Changes to the illustration on hover respect reduced motion. At phone widths, all four navigation destinations and logout remain available. These layout changes do not alter the API contract, client cryptography or channel implementations.
