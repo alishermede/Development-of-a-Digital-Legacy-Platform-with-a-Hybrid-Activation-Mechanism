@@ -62,6 +62,10 @@ The tests are in [`InvitationsTests`](../../../src/backend/src/test/java/kz/dlp/
 
 [`tests/docker/smoke.sh`](../../../tests/docker/smoke.sh) sets the owner's name before the invitation and checks that `/api/v1/mini/me` without `initData` gets 401 through the web server. The smoke backend runs without a bot token, so it never takes the updates of a stand's bot.
 
+## Found and fixed
+
+**The backend did not start while Telegram was out of reach (found on the stand, 19.12).** The long polling starter registers the bots while the Spring context starts; its first call to `api.telegram.org` failed with `ConnectException`, and the whole backend stopped, the cabinet and the API with it. `BotSessions` now takes the place of the starter's initializer, which the starter creates only when there is none. The bots start on their own thread; a bot that cannot start is tried again after 5, 10, 20 and 40 seconds, then every 60 seconds. The session the library keeps after a failed start is removed before the next try, otherwise the token counts as registered. The log names only the class of the cause, because a Bot API URL holds the token. `BotSessionsTests` checks three failed starts and a fourth that works, the log without the token, and a context that starts with the starter while Telegram never answers.
+
 ## Decisions made in the code
 
 - **The data-check-string includes `signature`.** Telegram's text says "all received fields" for the check with the bot token and excludes `signature` only for the check by third parties. The tests sign the same way. If a real phone shows otherwise, only `InitDataVerifier` changes.
