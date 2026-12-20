@@ -16,6 +16,9 @@ WORKDIR /workspace/src/backend
 # ./mvnw verify, not here.
 RUN --mount=type=cache,target=/root/.m2 \
     sed -i 's/\r$//' mvnw \
+    # A linked Windows worktree has a .git text file pointing outside the Docker context. Keep it aside so
+    # failOnNoGitDirectory=false uses the project version instead of trying to resolve the host path.
+    && if [ -f /workspace/.git ]; then mv /workspace/.git /workspace/worktree-git-reference; fi \
     && sh mvnw -B -ntp -DskipTests package \
     && cp target/backend-*.jar /workspace/app.jar
 
