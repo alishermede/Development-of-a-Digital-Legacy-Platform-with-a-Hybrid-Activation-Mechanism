@@ -1362,7 +1362,8 @@ paths:
         order of due time, each at its own moment, as if that time had passed; then the rest of the duration is added.
         An event that is scheduled by a processed one is processed too when it also falls within the duration.
         Processing stops after 100 events, and the answer then shows the next one. Other owners' processes are not
-        touched.
+        touched. When nothing is scheduled for this owner (no next event, as for `next-event`), the answer is `409`
+        `NOTHING_SCHEDULED` and no move is recorded: `movedBy` does not change.
       requestBody:
         required: true
         content:
@@ -1372,6 +1373,7 @@ paths:
         '200': { description: The owner's clock after the move, content: { application/json: { schema: { $ref: '#/components/schemas/OwnerClock' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { description: Without the demo profile, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '409': { description: "Nothing is scheduled for this owner: not armed, stopped, released or waiting for confirmations (NOTHING_SCHEDULED); no move is recorded", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
         '422': { $ref: '#/components/responses/Invalid' }
 
   /dev/owner-clock/next-event:
