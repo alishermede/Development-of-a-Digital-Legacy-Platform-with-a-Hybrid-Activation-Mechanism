@@ -32,7 +32,8 @@ public final class TestHttp {
 
     /**
      * Sends a request; a JSON body gets {@code Content-Type: application/json} and every request gets
-     * {@code Accept: application/json}, like the cabinet and the Mini App, unless a header says otherwise.
+     * {@code Accept: application/json}, like the cabinet, unless a header says otherwise. The Mini App sends no
+     * {@code Accept} header (fetch then sends any type), which every operation accepts anyway.
      */
     public static HttpResponse<String> send(String method, String url, @Nullable String json, String... headers) {
         HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(url))
