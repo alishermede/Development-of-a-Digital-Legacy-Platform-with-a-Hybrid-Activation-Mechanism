@@ -1,6 +1,7 @@
 package kz.dlp.capsules;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.atlassian.oai.validator.model.Request.Method;
 import java.io.IOException;
@@ -43,6 +44,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.context.annotation.Import;
 import org.springframework.core.io.Resource;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.MediaType;
 import org.springframework.http.converter.HttpMessageConverter;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -425,6 +427,27 @@ class CapsulesTests {
             assertThat(jdbc.sql("select count(*) from " + table + " where capsule_id = ?").param(id)
                     .query(Integer.class).single()).as(table).isZero();
         }
+    }
+
+    @Test
+    void deletingTheOwnerDeletesCapsulesAndPersonsButAListedRecipientStaysGuarded() {
+        Setup setup = readyOwner(1, 1);
+        UUID id = capsule(setup.recipient());
+        String uploadId = TestHttp.json(expect(201, upload(owner, id, 1, BodyPublishers.ofByteArray(
+                TestOwners.bytes(100))))).path("uploadId").asString();
+        owner.expect(204, "PUT", "/api/v1/capsules/" + id + "/shares",
+                shares(1, uploadId, 1, TestOwners.bytes(50), setup.trusted()));
+        // The database still refuses to delete a listed recipient on its own.
+        assertThatThrownBy(() -> jdbc.sql("delete from person where id = ?").param(setup.recipient()).update())
+                .isInstanceOf(DataIntegrityViolationException.class);
+        // What DELETE /account does after the key check (FR-OWN-11).
+        jdbc.sql("delete from owner where id = ?").param(owner.owner().id()).update();
+        for (String table : List.of("capsule", "person", "activation_settings")) {
+            assertThat(jdbc.sql("select count(*) from " + table + " where owner_id = ?").param(owner.owner().id())
+                    .query(Integer.class).single()).as(table).isZero();
+        }
+        assertThat(jdbc.sql("select count(*) from capsule_recipient where capsule_id = ?").param(id)
+                .query(Integer.class).single()).isZero();
     }
 
     // Helpers

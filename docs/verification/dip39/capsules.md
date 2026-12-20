@@ -57,6 +57,7 @@ Accepting an invitation needs the bot and the Mini App (DIP-41, DIP-42). Until t
 | `sharesReady` follows the owner's settings and persons. It becomes false after a new k, a changed key (even once it is verified again, since the share was sealed to the old key) and a new verified trusted person. A person who has not accepted does not count. Taking the role away deletes the person's shares | FR-CRY-08, FR-CRY-17 | `readinessFollowsKKeysAndRoles` |
 | The title changes only with the current version and while no upload is pending | Contract | `theTitleChangesOnlyWithTheCurrentVersionAndNoPendingUpload` |
 | Deleting a capsule deletes its content, recipients and shares | FR-OWN-11 | `deletingACapsuleDeletesItsContentAndShares` |
+| Deleting the account deletes its capsules (with content and shares) and persons, also a person listed as recipient. On its own, the database still refuses to delete a listed recipient | FR-OWN-11 | `deletingTheOwnerDeletesCapsulesAndPersonsButAListedRecipientStaysGuarded` |
 
 ### Activation settings ([`ActivationSettingsTests`](../../../src/backend/src/test/java/kz/dlp/activation/ActivationSettingsTests.java))
 
@@ -92,6 +93,7 @@ Accepting an invitation needs the bot and the Mini App (DIP-41, DIP-42). Until t
 | Change | Tests that failed |
 |---|---|
 | The streaming reader of uploads turned off, so the default reader takes the body | `uploadBodiesAreNotReadIntoMemory`; `contentUpToTheLimitIsStreamedBothWays` (103,435,952 bytes allocated instead of less than 16 MiB) |
+| The key from `capsule_recipient` to `person` checked at once instead of at commit | `deletingTheOwnerDeletesCapsulesAndPersonsButAListedRecipientStaysGuarded` (`delete from owner` fails on `capsule_recipient_person_id_fkey`) |
 
 ### In Docker, through the web server
 
@@ -117,7 +119,12 @@ A spike test wrote and read 50,000,029 bytes in PostgreSQL 18 in several ways an
 
 The driver reads a whole `bytea` value into memory even through `getBinaryStream`. So the backend writes from a stream and reads in slices of 1 MiB, each in its own short query. The column is stored outside the row without compression, so a slice fetches only its own chunks.
 
-## Decisions made in the code
+## Found and fixed
+
+**Deleting an account with a capsule gave 500 (found by API testing on the stand, 20.12).** Deleting the owner deletes persons and capsules by cascade in one statement. The key from `capsule_recipient` to `person` was checked as soon as a person was deleted, before the cascade from the capsule had deleted the recipient rows, so `DELETE /account` failed and nothing was deleted. The key is now checked at commit (`deferrable initially deferred`, V3). When the owner is deleted, the recipient rows are gone by then; a listed recipient deleted on its own is still refused by the database, and by the code first (`RECIPIENT_IN_USE`).
+
+| The streaming reader of uploads turned off, so the default reader takes the body | `uploadBodiesAreNotReadIntoMemory`; `contentUpToTheLimitIsStreamedBothWays` (103,435,952 bytes allocated instead of less than 16 MiB) |
+| The key from `capsule_recipient` to `person` checked at once instead of at commit | `deletingTheOwnerDeletesCapsulesAndPersonsButAListedRecipientStaysGuarded` (`delete from owner` fails on `capsule_recipient_person_id_fkey`) |
 
 - **The owner lock.** Every change of an owner's configuration first locks the owner's row (`select ... for update`). Limits, the check of recipients and the commit of shares therefore see a stable state, and two tabs cannot pass a limit or mix two share sets.
 - **The upload goes to a temporary file first.** The server checks the capsule and the version before it reads the body. It counts the bytes while it writes the file, then writes the file to the database in one short transaction. A slow client keeps no database connection, and a body above the limit is refused before anything is written to the database.
