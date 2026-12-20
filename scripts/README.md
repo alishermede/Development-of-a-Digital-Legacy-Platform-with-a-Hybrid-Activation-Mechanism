@@ -88,7 +88,7 @@ Testers go through the whole cycle by themselves; the laptop only has to stay on
    - subscribes their own number in the SMS emulator bot;
    - registers in the cabinet and confirms the email from their mailbox;
    - invites people, creates a capsule, arms the process;
-   - opens `/clock` on the same address and moves their own process: `+1 day`, `+7 days`, `+30 days` or `to the next event`. Other testers' processes do not move.
+   - opens `/clock` on the same address and moves their own process: `+1 day`, `+7 days`, `+30 days` or `to the next event`. Other testers' processes do not move. The buttons work only while something is scheduled. Before the process is armed and while it waits for the trusted persons' confirmations, the page says that nothing is scheduled and the buttons are off.
 
 Smoke checks always use Mailpit, whatever `.env` says, so test addresses never reach the real server.
 

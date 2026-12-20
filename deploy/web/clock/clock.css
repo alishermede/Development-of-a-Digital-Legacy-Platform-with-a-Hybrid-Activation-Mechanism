@@ -1,15 +1,59 @@
-body { margin: 0; font: 16px/1.5 system-ui, sans-serif; color: #1d1d1f; background: #f5f5f7; }
-main { max-width: 36rem; margin: 0 auto; padding: 1.5rem 1rem; }
-h1 { font-size: 1.5rem; margin: 0 0 .5rem; }
-.note { color: #555; }
-dl { display: grid; grid-template-columns: max-content 1fr; gap: .4rem 1rem; background: #fff; padding: 1rem;
-  border-radius: .75rem; }
-dt { color: #555; }
-dd { margin: 0; font-weight: 600; }
-.buttons { display: flex; flex-wrap: wrap; gap: .5rem; margin: 1rem 0; }
-button { font: inherit; padding: .6rem 1rem; border: 0; border-radius: .6rem; background: #0a63c9; color: #fff;
-  cursor: pointer; }
-button:disabled { opacity: .5; cursor: default; }
-.message { padding: .75rem 1rem; border-radius: .6rem; background: #fff4d6; }
-.message.error { background: #fde2e1; }
-a { color: #0a63c9; }
+/* The owner's clock; the common look is in stand.css. */
+dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 12px 20px;
+  margin: 0;
+}
+dt {
+  color: var(--muted);
+  font-size: 14px;
+}
+dd {
+  margin: 0;
+  font-weight: 600;
+}
+.buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 24px;
+  padding-top: 24px;
+  border-top: 1px solid var(--line);
+}
+.idle {
+  margin: 20px 0 0;
+  padding: 14px 16px;
+  border-radius: 7px;
+  background: var(--soft);
+  color: var(--ink);
+}
+.message {
+  margin: 24px 0 0;
+  padding: 14px 16px;
+  border: 1px solid #d6e2cf;
+  border-radius: 7px;
+  background: #edf1e4;
+  color: #3b5240;
+}
+.message.error {
+  border-color: #ead1c9;
+  background: #f8ece8;
+  color: #8e4234;
+}
+.back {
+  margin-top: 32px;
+  font-size: 14px;
+}
+@media (max-width: 480px) {
+  dl {
+    grid-template-columns: 1fr;
+    gap: 2px;
+  }
+  dd {
+    margin-bottom: 10px;
+  }
+  .buttons button {
+    flex: 1 1 100%;
+  }
+}

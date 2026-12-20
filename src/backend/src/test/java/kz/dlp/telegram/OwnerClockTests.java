@@ -102,21 +102,30 @@ class OwnerClockTests {
         assertThat(states).containsExactly("CHECK_IN_PENDING", "CHECK_IN_PENDING", "CHECK_IN_PENDING",
                 "AWAITING_CONFIRMATION");
         a.owner.problem(409, "NOTHING_SCHEDULED", "POST", CLOCK + "/next-event", null);
+        String movedBy = a.owner.expect(200, "GET", CLOCK, null).path("movedBy").asString();
+        a.owner.problem(409, "NOTHING_SCHEDULED", "POST", CLOCK + "/advance", "{\"days\":7}");
+        assertThat(a.owner.expect(200, "GET", CLOCK, null).path("movedBy").asString()).isEqualTo(movedBy);
         for (JsonNode event : a.owner.expect(200, "GET", "/api/v1/activation/history", null)) {
             assertThat(instant(event, "at")).as("history moved with the process").isBeforeOrEqualTo(clock.now());
         }
     }
 
     @Test
-    void onlyTheOwnerMovesTheProcessAndOnlyByOneToSixtyDays() {
+    void onlyTheOwnerMovesTheProcessByOneToSixtyDaysAndOnlyWhenSomethingIsScheduled() {
         OwnerClient owner = new OwnerClient(port, TestOwners.create(jdbc, clock.now(), "Алексей"));
         TestHttp.problem(TestHttp.send("GET", url(CLOCK), null), 401, "UNAUTHENTICATED");
         TestHttp.problem(TestHttp.send("POST", url(CLOCK + "/advance"), "{\"days\":1}", "Cookie",
                 "DL_SESSION=" + owner.owner().session()), 403, "CSRF");
         owner.problem(422, "INVALID", "POST", CLOCK + "/advance", "{\"days\":0}");
         owner.problem(422, "INVALID", "POST", CLOCK + "/advance", "{\"days\":61}");
-        assertThat(owner.expect(200, "POST", CLOCK + "/advance", "{\"days\":2}").path("movedBy").asString())
-                .as("nothing scheduled: the time still moves").isEqualTo("P2D");
+        for (int days : new int[] {1, 7, 30}) {
+            owner.problem(409, "NOTHING_SCHEDULED", "POST", CLOCK + "/advance", "{\"days\":" + days + "}");
+        }
+        JsonNode still = owner.expect(200, "GET", CLOCK, null);
+        assertThat(still.path("movedBy").asString()).as("a refused move is not recorded").isEqualTo("P0D");
+        assertThat(still.has("nextEvent")).isFalse();
+        assertThat(jdbc.sql("select count(*) from owner_clock where owner_id = ?").param(owner.owner().id())
+                .query(Long.class).single()).isZero();
     }
 
     private record Armed(OwnerClient owner, long telegram) {

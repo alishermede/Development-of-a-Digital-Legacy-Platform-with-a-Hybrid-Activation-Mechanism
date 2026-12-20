@@ -11,7 +11,7 @@ The design is in [ADR 0003, point 6](../../adr/0003-two-clocks.md). The contract
 
 Testers go through the whole cycle by themselves, from registration to the release, without the developer and without waiting for real days.
 
-- **Time.** An owner moves only their own process: by 1–60 days, or to its next event. Other owners' processes do not move.
+- **Time.** An owner moves only their own process: by 1–60 days, or to its next event. Other owners' processes do not move. With nothing scheduled both operations answer 409 `NOTHING_SCHEDULED` and record no move.
 - **Who may move it.** Only an owner with a session and the CSRF token. The operations exist only in the `demo` profile; without it an owner gets 404.
 - **What stays closed.** The shared demo clock stays reachable only from the stand's machine (ADR 0003, point 5).
 - **Email.** It reaches the testers' own mailboxes, and the SMTP password never travels in the clear.
@@ -35,6 +35,14 @@ For the process, this looks as if the time had passed.
 
 A move processes at most 100 events. Values of the security clock (sessions, invitations, codes, `created_at`) never move.
 
+**Nothing scheduled (found by QA, 20.12).** `advance` used to add the days even when the owner had no next event, for example before arming or while the process waits for confirmations. On `/clock` every "+N days" answered "Готово" and `movedBy` grew from 0 to 1, 8 and 38 days while nothing happened. Now `advance` checks the next event under the same two locks before anything else and answers 409 `NOTHING_SCHEDULED`, like `next-event` (contract v0.9.0); the move counter does not change. A move that starts with an event and processes the last one still adds the rest of its days, as before.
+
+## The web server's pages
+
+- **`/clock`** follows the look of the cabinet (`src/frontend` on the client branch: colors, card, buttons, the MURA wordmark with the leaf). The font is the cabinet's when the browser has it, otherwise the cabinet's own fallbacks: the page loads nothing from other origins. When nothing is scheduled the page says "Нет запланированных событий: запустите проверки в кабинете." and turns the four buttons off; a 409 `NOTHING_SCHEDULED` from either button shows its message and reloads the clock.
+- **`/favicon.ico`.** Browsers ask for it on every page, and it was a 404 in every console. The web server now has its own icon, `deploy/web/static/favicon.ico` (32×32, the leaf on the cabinet's green).
+- **404 page.** A path that is not a file was an empty 404, and the browser showed its own error page. Caddy's `handle_errors 404` now answers with `404.html` (status 404, the same Content-Security-Policy and headers as the other pages). Only errors of the file server come there: the backend's answers, also its problem+json 404s, and the 404s that the Caddyfile writes for `/api/*` and `/api/v1/dev/*` are responses, not errors.
+
 ## Results
 
 | # | Check | How | Result |
@@ -43,17 +51,18 @@ A move processes at most 100 events. Values of the security clock (sessions, inv
 | 2 | A move shifts one owner's times only | `OwnerClockStoreTests.aMoveShiftsTheBusinessTimesOfOneOwnerOnly` | Passed |
 | 3 | Two owners stay independent | `OwnerClockTests.movingOneOwnersProcessLeavesAnotherOwnerAsItWas`: A moves 31 days | Passed: for A `movedBy` is `P31D`, the next event is the repeated check-in, the state is `CHECK_IN_PENDING` and one Telegram message went out; B is unchanged |
 | 4 | The next event walks the process up to the trusted persons | `OwnerClockTests.theNextEventWalksTheCheckInsUpToTheTrustedPersons` | Passed: repeated, final, expired, then `AWAITING_CONFIRMATION`, then 409 `NOTHING_SCHEDULED`; every history time is not later than the owner's now |
-| 5 | Only the owner, only 1–60 days | `OwnerClockTests.onlyTheOwnerMovesTheProcessAndOnlyByOneToSixtyDays` | Passed: 401 without a session, 403 without CSRF, 422 `INVALID` for 0 and 61, `P2D` for 2 |
+| 5 | Only the owner, only 1–60 days, only with something scheduled | `OwnerClockTests.onlyTheOwnerMovesTheProcessByOneToSixtyDaysAndOnlyWhenSomethingIsScheduled`; `theNextEventWalksTheCheckInsUpToTheTrustedPersons` | Passed: 401 without a session, 403 without CSRF, 422 `INVALID` for 0 and 61; with nothing scheduled 409 `NOTHING_SCHEDULED` for 1, 7 and 30 days, `movedBy` stays `P0D` and no row is written; in `AWAITING_CONFIRMATION` 409 for 7 days and `movedBy` unchanged |
 | 6 | No owner's clock without the demo profile | `ActivationProcessTests.theOwnersClockExistsOnlyInTheDemoProfile` | Passed: 404 `NOT_FOUND` |
 | 7 | SMTP: a real server only over STARTTLS with a checked certificate; Mailpit gets no credentials | `SmtpSettingsTests` (2 tests) | Passed. Every connection has 10-second timeouts |
 | 8 | The web server passes exactly three paths | `smoke.sh` | Passed: the owner's clock without a session is 401 (it reached the backend). `/owner-clock/../clock`, `/owner-clock/..%2Fclock`, `/owner-clock/x` and `/owner-clock/%2F..%2Fclock` are 404. The shared clock stays 404 in every spelling |
 | 9 | The page `/clock` | `smoke.sh`, curl | Passed: 200 with the strict Content-Security-Policy of the other pages |
+| 9a | `/clock` with nothing scheduled, its new look, the icon and the 404 page | A throwaway Caddy 2.11.9 container on another port with the Caddyfile and the static files (`caddy validate`, curl); headless Chrome with the owner's clock answered by a stub | Passed: "Valid configuration". `/favicon.ico` 200 `image/vnd.microsoft.icon`; `/no-such-file` and `/deep/x/y` 404 `text/html` with the 404 page and the CSP; `/api/other` and `/api/v1/dev/clock` stay empty 404s. With no next event the line is shown and all four buttons are off; a 409 shows its message. No console errors except the 409 and 404 answers themselves. `smoke.sh` now checks these against the real backend (`/api/v1/not-in-contract` with a session stays a problem+json 404; `advance` with nothing scheduled is 409 and `movedBy` stays `P0D`), and `csp-check.mjs` opens `/clock`; it runs in CI, not locally, because the stand was running on the same ports |
 | 10 | Smoke checks never use the real mail server | `smoke.sh` with Gmail in `.env` | Passed: the confirmation email of the check arrived in Mailpit |
 | 11 | The tester stand, live | `DL_DEMO_CLOCK_SPEED=1 scripts/dev-stand.sh up --demo --tunnel funnel` with the stand's Gmail in `.env` | Passed. From the internet, `/`, `/clock`, `/mini`, `/checkin` and `/api/v1/health` are 200, and health reports the demo clock. `/api/v1/dev/owner-clock` is 401, `/api/v1/dev/clock` is 404 |
 | 12 | Email through Gmail, live | A registration with the stand's own address through the public address | Passed: 201. Mailpit stayed empty, and the backend logged no "An email was not sent" |
 | 13 | Scripts | shellcheck, PowerShell parser | Passed. With `--demo` they print the address of `/clock` |
 
-The full backend build: 248 tests, 8 of them new.
+The full backend build: 248 tests, 8 of them new. After the fixes of 20.12 (nothing scheduled, the shutdown of the bots): 254 tests, all green.
 
 ## Mutations
 
@@ -63,6 +72,7 @@ Each change was made, the tests were run, and the change was undone.
 |---|---|
 | `move` shifts `activation_process` of every owner | `aMoveShiftsTheBusinessTimesOfOneOwnerOnly`, `movingOneOwnersProcessLeavesAnotherOwnerAsItWas` |
 | `step` shifts the times but does not call the engine | `theNextEventWalksTheCheckInsUpToTheTrustedPersons`, `movingOneOwnersProcessLeavesAnotherOwnerAsItWas` |
+| `advance` skips the check for nothing scheduled | `onlyTheOwnerMovesTheProcessByOneToSixtyDaysAndOnlyWhenSomethingIsScheduled` (200 with `P1D`), `theNextEventWalksTheCheckInsUpToTheTrustedPersons` |
 
 ## Not checked
 

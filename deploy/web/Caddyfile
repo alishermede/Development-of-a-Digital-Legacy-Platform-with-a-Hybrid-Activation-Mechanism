@@ -65,4 +65,20 @@
 		try_files {path} {path}.html
 		file_server
 	}
+
+	# A path that is not a file: file_server fails with 404, and the browser gets a page of this origin instead of
+	# its own error page. Answers of the backend, also its problem+json 404s, are responses, not errors, so they
+	# never come here; nor do the 404s that "respond" writes above. The headers of the web application are set
+	# again, because an error starts a new route.
+	handle_errors 404 {
+		root * /srv
+		header Content-Security-Policy "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+		header X-Content-Type-Options nosniff
+		header Referrer-Policy no-referrer
+		header Cache-Control no-cache
+		rewrite * /404.html
+		file_server {
+			status 404
+		}
+	}
 }

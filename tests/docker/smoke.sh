@@ -2,8 +2,9 @@
 # Starts the development stand in Docker with the demo profile and checks it over real HTTP from the host.
 # Backend: /health with the commit, deny by default on the main port, /dev/clock only on 8081 and only with the
 # token, and no files of the web application. Web server on 8088, the address a tunnel points at: the pages with
-# their security headers, /api/v1 passed to the backend, /dev/clock never passed in any spelling. Then headless
-# Chrome opens the pages and fails on a CSP violation or a script error (csp-check.mjs).
+# their security headers, /api/v1 passed to the backend, /dev/clock never passed in any spelling, the page of the
+# owner's clock, the icon and the 404 page. Then headless Chrome opens the pages and fails on a CSP violation or a
+# script error (csp-check.mjs).
 # Run from the repository root with a .env that has DL_DB_PASSWORD, DL_SERVER_SECRET, DL_DEMO_TOKEN and
 # DL_TELEGRAM_BOT_USERNAME, or with
 # them exported, after `npm ci --prefix tests/docker`; needs Chrome. It is a separate Compose project, so the
@@ -70,9 +71,23 @@ for path in /api/v1/dev/owner-clock/../clock /api/v1/dev/owner-clock/..%2Fclock 
     || fail "$path is not 404 on the web server"
 done
 [[ $(status $web/clock) == 200 ]] || fail "the page of the owner's clock is not served"
+for file in /clock.js /clock.css /stand.css; do
+  [[ $(status "$web$file") == 200 ]] || fail "$file of the owner's clock is not served"
+done
+grep -q 'Нет запланированных событий' <(curl -s $web/clock) || fail "/clock has no line for nothing scheduled"
 [[ $(header Content-Security-Policy $web/clock) == *"script-src 'self' 'wasm-unsafe-eval';"* ]] \
   || fail "/clock has no strict Content-Security-Policy"
 [[ $(status $web/api/other) == 404 && $(status $web/no-such-file) == 404 ]] || fail "unknown paths are not 404"
+# Browsers ask for /favicon.ico on every page; it is a file of this origin, not a 404.
+[[ $(status $web/favicon.ico) == 200 ]] || fail "/favicon.ico is not served"
+[[ $(header Content-Type $web/favicon.ico) == image/* ]] || fail "/favicon.ico is not an image"
+# A page that does not exist gets the 404 page of this origin under the same CSP; /api/v1 keeps its problem details.
+[[ $(header Content-Type $web/no/such/page) == text/html* ]] || fail "an unknown page has no 404 page"
+grep -q 'Страница не найдена' <(curl -s $web/no/such/page) || fail "the 404 page does not say what happened"
+[[ $(header Content-Security-Policy $web/no/such/page) == *"frame-ancestors 'none'"* ]] \
+  || fail "the 404 page has no strict Content-Security-Policy"
+[[ $(header Content-Type $web/api/v1/not-in-contract) == application/problem+json* ]] \
+  || fail "/api/v1/not-in-contract does not answer with problem details"
 for path in / /mini; do
   [[ $(status "$web$path") == 200 ]] || fail "$path is not served"
   [[ $(header Content-Security-Policy "$web$path") == *"script-src 'self' 'wasm-unsafe-eval';"* ]] \
@@ -142,10 +157,18 @@ created=$(owner_curl -o /dev/null -w '%{http_code}' -H 'Content-Type: applicatio
   $web/api/v1/capsules)
 [[ $created == 201 ]] || fail "creating a capsule is $created"
 [[ $(status $web/api/v1/mini/me) == 401 ]] || fail "the Mini App is open without initData"
+# With a session an API path outside the contract is still the backend's 404 with problem details, not the 404 page.
+[[ $(owner_curl -o /dev/null -w '%{http_code} %{content_type}' $web/api/v1/not-in-contract) \
+  == "404 application/problem+json"* ]] || fail "/api/v1/not-in-contract with a session is not a problem 404"
+# The owner's clock does not move a process that waits for nothing (contract v0.9.0): 409, and no move recorded.
+[[ $(owner_curl -X POST -H 'Content-Type: application/json' -d '{"days":7}' $web/api/v1/dev/owner-clock/advance \
+  | jq -r .code) == NOTHING_SCHEDULED ]] || fail "the owner's clock moves a process with nothing scheduled"
+[[ $(owner_curl $web/api/v1/dev/owner-clock | jq -r .movedBy) == P0D ]] || fail "a refused move was recorded"
 upload=$(openssl rand 5000000 | owner_curl -X PUT -H 'Content-Type: application/octet-stream' -H 'X-DL-Key-Version: 1' \
   --data-binary @- "$web/api/v1/capsules/$capsule/content")
 [[ $(jq -r .sizeBytes <<< "$upload") == 5000000 ]] || fail "5 MB of content do not pass the web server: $upload"
 
-node tests/docker/csp-check.mjs "$web" || fail "the pages do not work under their Content-Security-Policy"
+node tests/docker/csp-check.mjs "$web" / /mini /clock \
+  || fail "the pages do not work under their Content-Security-Policy"
 
 echo "OK: backend $version, owner login, persons, capsules, the closed Mini App and the web server in Docker"

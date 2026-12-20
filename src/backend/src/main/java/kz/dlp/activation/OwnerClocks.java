@@ -57,8 +57,20 @@ class OwnerClocks {
                 next.map(due -> new Next(type(due.event()), due.dueAt())).orElse(null));
     }
 
-    /** Moves the process forward by whole days; the events within them are processed in order. */
+    /**
+     * Moves the process forward by whole days; the events within them are processed in order. With nothing scheduled
+     * it refuses before recording any move: the time of a process that waits for nothing would only grow
+     * {@code movedBy}.
+     */
     View advance(UUID ownerId, int days) {
+        Boolean scheduled = transaction.execute(status -> {
+            store.lockDueEvents();
+            ownerLock.lock(ownerId);
+            return store.nextDueOf(ownerId).isPresent();
+        });
+        if (!Boolean.TRUE.equals(scheduled)) {
+            throw ApiException.conflict(NOTHING_SCHEDULED, null);
+        }
         Duration remaining = Duration.ofDays(days);
         int processed = 0;
         while (processed < MAX_EVENTS) {

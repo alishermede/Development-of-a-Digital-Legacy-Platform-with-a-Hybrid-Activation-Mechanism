@@ -13,13 +13,16 @@ const EVENTS = {
 };
 
 const CODES = {
-  NOTHING_SCHEDULED: "Ничего не запланировано: процесс не запущен, остановлен, завершён или ждёт подтверждений "
-    + "доверенных лиц.",
+  NOTHING_SCHEDULED: "Нет запланированных событий: процесс не запущен, остановлен, завершён или ждёт "
+    + "подтверждений доверенных лиц. Время не сдвинуто.",
   CSRF: "Сессия устарела. Войдите в кабинет снова и вернитесь сюда.",
 };
 
 const $ = (id) => document.getElementById(id);
 const buttons = () => document.querySelectorAll("button");
+
+// The last answer of GET or of a move: the buttons move time only while something is scheduled.
+let current = null;
 
 function csrf() {
   const match = document.cookie.match(/(?:^|;\s*)DL_CSRF=([^;]+)/);
@@ -31,6 +34,13 @@ function show(text, error) {
   message.textContent = text;
   message.classList.toggle("error", Boolean(error));
   message.hidden = !text;
+}
+
+class ClockError extends Error {
+  constructor(message, code) {
+    super(message);
+    this.code = code;
+  }
 }
 
 async function call(method, path, body) {
@@ -57,7 +67,8 @@ async function call(method, path, body) {
     throw new Error("Часы процесса есть только на тестовом стенде в демо-режиме.");
   }
   const code = json && json.code;
-  throw new Error(CODES[code] || (json && json.detail) || "Ошибка " + response.status + (code ? " " + code : ""));
+  throw new ClockError(CODES[code] || (json && json.detail) || "Ошибка " + response.status + (code ? " " + code : ""),
+    code);
 }
 
 function days(isoDuration) {
@@ -91,14 +102,20 @@ function speed(value) {
   return "1 день = " + (secondsPerDay >= 1 ? Math.round(secondsPerDay) + " с" : secondsPerDay.toFixed(2) + " с");
 }
 
+function enable() {
+  const scheduled = Boolean(current && current.nextEvent);
+  buttons().forEach((button) => { button.disabled = !scheduled; });
+}
+
 function render(clock) {
+  current = clock;
   $("now").textContent = new Date(clock.now).toLocaleString("ru-RU");
   $("speed").textContent = speed(clock.speed);
   $("moved").textContent = days(clock.movedBy);
   $("next").textContent = clock.nextEvent
     ? (EVENTS[clock.nextEvent.type] || clock.nextEvent.type) + ", " + until(clock.now, clock.nextEvent.at)
-    : "ничего не запланировано";
-  $("to-next").disabled = !clock.nextEvent;
+    : "нет";
+  $("idle").hidden = Boolean(clock.nextEvent);
   $("clock").hidden = false;
 }
 
@@ -106,13 +123,19 @@ async function run(method, path, body) {
   buttons().forEach((button) => { button.disabled = true; });
   try {
     render(await call(method, path, body));
-    if (method !== "GET") {
-      show("Готово. Откройте кабинет или Telegram, чтобы увидеть, что произошло.");
-    }
+    show(method === "GET" ? "" : "Готово. Откройте кабинет или Telegram, чтобы увидеть, что произошло.");
   } catch (error) {
     show(error.message, true);
+    if (error.code === "NOTHING_SCHEDULED") {
+      // The process changed since the page was loaded: show what is scheduled now and keep the message.
+      try {
+        render(await call("GET", ""));
+      } catch (ignored) {
+        // The message above already says what is wrong.
+      }
+    }
   } finally {
-    buttons().forEach((button) => { button.disabled = false; });
+    enable();
   }
 }
 

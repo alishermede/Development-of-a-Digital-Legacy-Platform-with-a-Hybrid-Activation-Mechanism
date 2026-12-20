@@ -4,14 +4,27 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Часы процесса — MURA</title>
+  <link rel="icon" href="/favicon.ico">
+  <link rel="stylesheet" href="/stand.css">
   <link rel="stylesheet" href="/clock.css">
   <script src="/clock.js" defer></script>
 </head>
 <body>
   <main>
+    <header>
+      <a class="mura-wordmark" href="/">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"
+          stroke-linejoin="round" aria-hidden="true">
+          <path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10Z"/>
+          <path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12"/>
+        </svg>
+        <span>MURA</span>
+      </a>
+    </header>
+
     <h1>Часы вашего процесса</h1>
-    <p class="note">Тестовый стенд. Кнопки сдвигают время только вашего процесса активации: у других владельцев
-      ничего не меняется. Сессии, приглашения и коды по-прежнему идут по реальному времени.</p>
+    <p>Тестовый стенд. Кнопки сдвигают время только вашего процесса активации: у других владельцев ничего не
+      меняется. Сессии, приглашения и коды по-прежнему идут по реальному времени.</p>
 
     <p id="message" class="message" role="status" hidden></p>
 
@@ -22,15 +35,16 @@
         <dt>Ваш процесс сдвинут на</dt><dd id="moved"></dd>
         <dt>Следующее событие</dt><dd id="next"></dd>
       </dl>
+      <p id="idle" class="idle" hidden>Нет запланированных событий: запустите проверки в кабинете.</p>
       <div class="buttons">
-        <button type="button" data-days="1">+1 день</button>
-        <button type="button" data-days="7">+7 дней</button>
-        <button type="button" data-days="30">+30 дней</button>
+        <button type="button" class="secondary" data-days="1">+1 день</button>
+        <button type="button" class="secondary" data-days="7">+7 дней</button>
+        <button type="button" class="secondary" data-days="30">+30 дней</button>
         <button type="button" id="to-next">До следующего события</button>
       </div>
     </section>
 
-    <p><a href="/">← В кабинет</a></p>
+    <p class="back"><a href="/">← В кабинет</a></p>
   </main>
 </body>
 </html>
