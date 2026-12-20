@@ -6,6 +6,8 @@ import java.net.ConnectException;
 import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -51,6 +53,38 @@ class BotSessionsTests {
     }
 
     @Test
+    void aStartThatFinishesDuringShutdownIsUndone(CapturedOutput output) throws Exception {
+        SlowTelegram telegram = new SlowTelegram(false);
+        BotSessions sessions = new BotSessions(telegram, List.of(new TestBot()), Duration.ofMillis(10),
+                Duration.ofMillis(40));
+        sessions.afterPropertiesSet();
+        assertThat(telegram.entered.await(10, TimeUnit.SECONDS)).isTrue();
+
+        sessions.destroy();
+        telegram.release.countDown();
+
+        assertThat(sessions.awaitStopped(Duration.ofSeconds(10))).isTrue();
+        assertThat(telegram.calls).containsExactly("register", "unregister");
+        assertThat(output).doesNotContain("The Telegram bot TestBot started");
+    }
+
+    @Test
+    void aStartThatFailsDuringShutdownIsNotTriedAgain(CapturedOutput output) throws Exception {
+        SlowTelegram telegram = new SlowTelegram(true);
+        BotSessions sessions = new BotSessions(telegram, List.of(new TestBot()), Duration.ofMillis(10),
+                Duration.ofMillis(40));
+        sessions.afterPropertiesSet();
+        assertThat(telegram.entered.await(10, TimeUnit.SECONDS)).isTrue();
+
+        sessions.destroy();
+        telegram.release.countDown();
+
+        assertThat(sessions.awaitStopped(Duration.ofSeconds(10))).isTrue();
+        assertThat(telegram.calls).containsExactly("register", "unregister");
+        assertThat(output).doesNotContain("trying again");
+    }
+
+    @Test
     void theStarterUsesThisInitializerAndTheContextStartsWithoutTelegram() {
         new ApplicationContextRunner()
                 .withConfiguration(AutoConfigurations.of(TelegramBotStarterConfiguration.class))
@@ -74,6 +108,51 @@ class BotSessionsTests {
         @Override
         public LongPollingUpdateConsumer getUpdatesConsumer() {
             return updates -> { };
+        }
+    }
+
+    /**
+     * Holds the start until the test releases it, ignoring the interrupt of the shutdown, then lets it succeed or
+     * fail.
+     */
+    static final class SlowTelegram extends TelegramBotsLongPollingApplication {
+
+        final List<String> calls = new CopyOnWriteArrayList<>();
+        final CountDownLatch entered = new CountDownLatch(1);
+        final CountDownLatch release = new CountDownLatch(1);
+        private final boolean fail;
+
+        SlowTelegram(boolean fail) {
+            this.fail = fail;
+        }
+
+        @Override
+        public BotSession registerBot(String botToken, LongPollingUpdateConsumer updatesConsumer)
+                throws TelegramApiException {
+            calls.add("register");
+            entered.countDown();
+            boolean interrupted = false;
+            while (true) {
+                try {
+                    release.await();
+                    break;
+                } catch (InterruptedException e) {
+                    interrupted = true;
+                }
+            }
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
+            if (fail) {
+                throw new TelegramApiException("Unable to execute deleteWebhook method",
+                        new ConnectException("Failed to connect to api.telegram.org"));
+            }
+            return null;
+        }
+
+        @Override
+        public void unregisterBot(String botToken) {
+            calls.add("unregister");
         }
     }
 
