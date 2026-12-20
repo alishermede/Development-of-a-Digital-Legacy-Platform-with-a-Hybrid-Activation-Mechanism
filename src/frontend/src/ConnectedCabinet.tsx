@@ -14,6 +14,7 @@ import {
   Send,
 } from "lucide-react";
 import { Dialog } from "./components/Dialog";
+import { DecryptedFile } from "./components/DecryptedFile";
 import { BrandMark } from "./components/BrandMark";
 import { CapsuleArtwork } from "./components/CapsuleArtwork";
 import {
@@ -96,6 +97,16 @@ export function ConnectedCabinet({
   const [remove, setRemove] = useState<CapsuleView>();
   const [link, setLink] = useState("");
   const [fixtures, setFixtures] = useState<Record<string, string>>();
+  function openInvite() {
+    if (!owner.session.name?.trim()) {
+      setPage("settings");
+      setMessage(
+        "Сначала сохраните своё имя. Так близкие узнают, кто прислал приглашение.",
+      );
+      return;
+    }
+    setInvite(true);
+  }
   async function reload() {
     setLoading(true);
     setMessage("");
@@ -224,7 +235,7 @@ export function ConnectedCabinet({
                 <button
                   className="button primary"
                   disabled={busy}
-                  onClick={() => setInvite(true)}
+                  onClick={openInvite}
                 >
                   <Plus size={18} />
                   Пригласить
@@ -399,7 +410,7 @@ export function ConnectedCabinet({
                       <button
                         className="button primary"
                         disabled={busy}
-                        onClick={() => setInvite(true)}
+                        onClick={openInvite}
                       >
                         Создать приглашение
                       </button>
@@ -556,22 +567,7 @@ export function ConnectedCabinet({
         >
           <p className="opened-text">{opened.bundle.text}</p>
           {opened.bundle.files.map((f, i) => (
-            <button
-              className="button secondary"
-              key={i}
-              onClick={() => {
-                const url = URL.createObjectURL(
-                  new Blob([f.data], { type: "application/octet-stream" }),
-                );
-                const a = document.createElement("a");
-                a.href = url;
-                a.download = f.name.replace(/[\\/]/g, "_");
-                a.click();
-                setTimeout(() => URL.revokeObjectURL(url), 1000);
-              }}
-            >
-              {f.name}
-            </button>
+            <DecryptedFile key={i} file={f} />
           ))}
         </Dialog>
       )}
