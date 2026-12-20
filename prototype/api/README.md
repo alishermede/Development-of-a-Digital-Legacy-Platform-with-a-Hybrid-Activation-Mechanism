@@ -53,7 +53,7 @@ Decided before the code of DIP-40. Testers of one stand must be able to run a wh
 | # | Problem | Decision |
 |---|---|---|
 | 1 | Only the shared business clock could move time, and only on the stand's machine; a jump moved every owner's process at once | `GET /dev/owner-clock`, `POST /dev/owner-clock/advance` (whole days, 1 to 60) and `POST /dev/owner-clock/next-event`, demo profile only, with the owner session and CSRF through the public address. A move shifts the stored business times of this owner's process back; events within the move are processed one by one at their own moments, up to 100 per call |
-| 2 | What a tester sees | `OwnerClock`: the shared business time and speed, the total move of this process, and its next event with its business time. `409` `NOTHING_SCHEDULED` when nothing is scheduled |
+| 2 | What a tester sees | `OwnerClock`: the shared business time and speed, the total move of this process, and its next event with its business time. `409` `NOTHING_SCHEDULED` from both `advance` and `next-event` when nothing is scheduled; a refused `advance` records no move, so `movedBy` does not grow while nothing happens |
 | 3 | What never moves | Real-clock values: sessions, invitations, challenges, `issuedAt` of confirmations, uploads. The shared `/dev/clock` keeps its rules |
 
 ## Changes in v0.8.0 (activation, 17.12.2026)
