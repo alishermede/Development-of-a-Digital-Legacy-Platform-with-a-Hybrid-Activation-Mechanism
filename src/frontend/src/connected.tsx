@@ -12,6 +12,7 @@ import "./connected.css";
 import "@fontsource-variable/golos-text";
 import { ConnectedCabinet } from "./ConnectedCabinet";
 import { BrandMark } from "./components/BrandMark";
+import { PasswordInput } from "./components/PasswordInput";
 const api = new OwnerApi();
 const emailConfirmation = confirmationFromFragment(location.hash);
 if (location.hash.startsWith("#confirm-email="))
@@ -148,8 +149,7 @@ function App() {
             </label>
             <label>
               Мастер-пароль
-              <input
-                type="password"
+              <PasswordInput
                 autoComplete={register ? "new-password" : "current-password"}
                 minLength={register ? 12 : 1}
                 required

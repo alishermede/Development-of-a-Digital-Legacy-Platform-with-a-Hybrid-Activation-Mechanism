@@ -8,6 +8,7 @@ import {
 import type { Activation } from "./cabinet-api";
 import { cabinetMessage } from "./cabinet-api";
 import { Dialog } from "./components/Dialog";
+import { PasswordInput } from "./components/PasswordInput";
 import type { components } from "./api.generated";
 const eventNames: Record<string, string> = {
   STATE_CHANGED: "Состояние изменилось",
@@ -171,8 +172,7 @@ export function ActivationActions({
           >
             <label>
               Мастер-пароль
-              <input
-                type="password"
+              <PasswordInput
                 autoComplete="current-password"
                 required
                 value={password}
