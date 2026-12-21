@@ -9,10 +9,12 @@ import {
   LogOut,
   RefreshCw,
   Check,
-  ArrowUpRight,
+  FolderOpen,
   ShieldCheck,
+  Send,
 } from "lucide-react";
 import { Dialog } from "./components/Dialog";
+import { DecryptedFile } from "./components/DecryptedFile";
 import { BrandMark } from "./components/BrandMark";
 import { CapsuleArtwork } from "./components/CapsuleArtwork";
 import {
@@ -31,10 +33,23 @@ import "./styles.css";
 import "./motion.css";
 import "./visual.css";
 import "./workspace.css";
+import "./workspace-refinement.css";
 
 const mock = import.meta.env.MODE === "mock";
+const pageTitles: Record<string, string> = {
+  capsules: "Капсулы",
+  people: "Близкие люди",
+  activation: "Передача",
+  settings: "Настройки",
+};
+const pageDescriptions: Record<string, string> = {
+  capsules: "Сообщения и файлы для выбранных получателей.",
+  people: "Приглашения, роли и сверка ключей.",
+  activation: "Проверки связи, подтверждения и история передачи.",
+  settings: "Ваш аккаунт и условия передачи данных.",
+};
 const stateNames: Record<string, string> = {
-  NOT_ARMED: "Не готова к передаче",
+  NOT_ARMED: "Передача не запущена",
   ACTIVE: "На связи",
   CHECK_IN_PENDING: "Ждём вашего ответа",
   AWAITING_CONFIRMATION: "Ожидаются подтверждения",
@@ -82,6 +97,16 @@ export function ConnectedCabinet({
   const [remove, setRemove] = useState<CapsuleView>();
   const [link, setLink] = useState("");
   const [fixtures, setFixtures] = useState<Record<string, string>>();
+  function openInvite() {
+    if (!owner.session.name?.trim()) {
+      setPage("settings");
+      setMessage(
+        "Сначала сохраните своё имя. Так близкие узнают, кто прислал приглашение.",
+      );
+      return;
+    }
+    setInvite(true);
+  }
   async function reload() {
     setLoading(true);
     setMessage("");
@@ -129,6 +154,9 @@ export function ConnectedCabinet({
   }
   return (
     <div className="shell connected-shell">
+      <a className="workspace-skip" href="#workspace-content">
+        К содержимому
+      </a>
       <aside className="sidebar">
         <a className="brand" href="./">
           <BrandMark />
@@ -137,6 +165,7 @@ export function ConnectedCabinet({
           {[
             ["capsules", "Капсулы", FolderLock],
             ["people", "Близкие люди", Users],
+            ["activation", "Передача", Send],
             ["settings", "Настройки", Settings2],
           ].map(([id, label, Icon]) => {
             const Glyph = Icon as typeof FolderLock;
@@ -147,13 +176,16 @@ export function ConnectedCabinet({
                 aria-current={page === id ? "page" : undefined}
                 onClick={() => setPage(String(id))}
               >
-                <Glyph size={19} />
+                <Glyph size={19} aria-hidden="true" />
                 {String(label)}
               </button>
             );
           })}
         </nav>
         <div className="sidebar-bottom">
+          <span className="workspace-account-name">
+            {owner.session.name || "Ваш аккаунт"}
+          </span>
           <p className="workspace-email">{owner.session.email}</p>
           <button className="help-link" onClick={onLogout}>
             <LogOut size={18} />
@@ -162,7 +194,11 @@ export function ConnectedCabinet({
         </div>
       </aside>
       <div className="main-shell">
-        <main>
+        <div className="workspace-topbar">
+          <span>Личный кабинет</span>
+          <span>MURA</span>
+        </div>
+        <main id="workspace-content" tabIndex={-1}>
           {mock && (
             <p className="test-server-banner">
               Тестовый сервер. Данные хранятся только до его перезапуска.
@@ -170,13 +206,12 @@ export function ConnectedCabinet({
             </p>
           )}
           <div className="page-heading">
-            <h1>
-              {page === "capsules"
-                ? "Капсулы"
-                : page === "people"
-                  ? "Близкие люди"
-                  : "Настройки"}
-            </h1>
+            <div>
+              <h1>{pageTitles[page]}</h1>
+              <p className="workspace-page-description">
+                {pageDescriptions[page]}
+              </p>
+            </div>
             <div className="workspace-actions">
               <button
                 className="icon-button"
@@ -200,7 +235,7 @@ export function ConnectedCabinet({
                 <button
                   className="button primary"
                   disabled={busy}
-                  onClick={() => setInvite(true)}
+                  onClick={openInvite}
                 >
                   <Plus size={18} />
                   Пригласить
@@ -213,7 +248,18 @@ export function ConnectedCabinet({
               {message}
             </p>
           )}
-          {(page === "settings" || !owner.session.name) && (
+          {page !== "settings" && !owner.session.name && (
+            <div className="workspace-name-prompt">
+              <p>Укажите имя, чтобы близкие узнали ваше приглашение.</p>
+              <button
+                className="button secondary"
+                onClick={() => setPage("settings")}
+              >
+                Добавить имя
+              </button>
+            </div>
+          )}
+          {page === "settings" && (
             <OwnerAccountPanel api={api} owner={owner} changed={reload} />
           )}
           {loading && <p role="status">Загружаем данные…</p>}
@@ -227,7 +273,7 @@ export function ConnectedCabinet({
           )}
           {data && (
             <>
-              {page === "capsules" && (
+              {(page === "capsules" || page === "activation") && (
                 <>
                   <section className="workspace-activation">
                     <ShieldCheck size={24} />
@@ -273,111 +319,148 @@ export function ConnectedCabinet({
                     >
                       Со мной всё хорошо
                     </button>
+                    {page === "capsules" && (
+                      <button
+                        className="button secondary"
+                        onClick={() => setPage("activation")}
+                      >
+                        Управление передачей
+                      </button>
+                    )}
                   </section>
-                  <ActivationActions
-                    api={api}
-                    owner={owner}
-                    state={data.activation}
-                    changed={reload}
-                  />
-                  {data.capsules.length === 0 && (
+                  {page === "activation" && (
+                    <ActivationActions
+                      api={api}
+                      owner={owner}
+                      state={data.activation}
+                      changed={reload}
+                    />
+                  )}
+                  {page === "capsules" && data.capsules.length === 0 && (
                     <section className="empty">
-                      <FolderLock size={32} />
-                      <h2>Пока нет капсул</h2>
-                      <p>Добавьте сообщение или файлы для получателя.</p>
+                      <CapsuleArtwork category="Личное сообщение" />
+                      <h2>Что вы хотите передать?</h2>
+                      <p>Начните с письма или добавьте нужные файлы.</p>
+                      <button
+                        className="button primary"
+                        disabled={busy}
+                        onClick={() => setCreate(true)}
+                      >
+                        Создать первую капсулу
+                      </button>
                     </section>
                   )}
-                  <div className="capsule-grid">
-                    {data.capsules.map((c) => (
-                      <article className="capsule-card" key={c.id}>
-                        <button
-                          className="workspace-card-open"
-                          disabled={busy || c.keyVersion === 0 || c.unreadable}
-                          onClick={() => open(c)}
-                        >
-                          <div className="capsule-cover">
-                            <CapsuleArtwork category="Инструкции" />
-                            <span className="cover-open">
-                              <ArrowUpRight size={22} />
-                            </span>
-                          </div>
-                          <span
-                            className={`status ${c.keyVersion === 0 ? "draft" : ""}`}
+                  {page === "capsules" && (
+                    <div className="capsule-grid">
+                      {data.capsules.map((c) => (
+                        <article className="capsule-card" key={c.id}>
+                          <button
+                            className="workspace-card-open"
+                            disabled={
+                              busy || c.keyVersion === 0 || c.unreadable
+                            }
+                            onClick={() => open(c)}
                           >
-                            {c.keyVersion === 0
-                              ? "Сохранение не завершено"
-                              : c.sharesReady
-                                ? "Данные сохранены"
-                                : "Нужны доли ключа"}
+                            <div className="capsule-cover">
+                              <CapsuleArtwork category="Инструкции" />
+                              <span className="cover-open">
+                                <FolderOpen size={22} aria-hidden="true" />
+                              </span>
+                            </div>
+                            <span
+                              className={`status ${c.keyVersion === 0 ? "draft" : ""}`}
+                            >
+                              {c.keyVersion === 0
+                                ? "Сохранение не завершено"
+                                : c.sharesReady
+                                  ? "Данные сохранены"
+                                  : "Нужны доли ключа"}
+                            </span>
+                            <h3>{c.title}</h3>
+                            <p>
+                              {c.recipientIds
+                                .map(
+                                  (id) =>
+                                    data.persons.find((p) => p.id === id)
+                                      ?.name || "Получатель недоступен",
+                                )
+                                .join(", ")}
+                            </p>
+                          </button>
+                          <button
+                            className="text-button"
+                            disabled={busy}
+                            onClick={() => setRemove(c)}
+                          >
+                            Удалить
+                          </button>
+                        </article>
+                      ))}
+                    </div>
+                  )}
+                </>
+              )}
+              {page === "people" && (
+                <>
+                  {data.persons.length === 0 && (
+                    <section className="empty">
+                      <Users size={36} aria-hidden="true" />
+                      <h2>Пригласите близкого человека</h2>
+                      <p>Назначьте доверенное лицо или получателя капсулы.</p>
+                      <button
+                        className="button primary"
+                        disabled={busy}
+                        onClick={openInvite}
+                      >
+                        Создать приглашение
+                      </button>
+                    </section>
+                  )}
+                  <div className="people-grid">
+                    {data.persons.map((p) => (
+                      <article className="person-card" key={p.id}>
+                        <span className="avatar large">
+                          {initials(p.name ?? "")}
+                        </span>
+                        <h3>{p.name}</h3>
+                        <p>
+                          {p.roles
+                            .map((r) =>
+                              r === "RECIPIENT"
+                                ? "Получатель"
+                                : "Доверенное лицо",
+                            )
+                            .join(", ")}
+                        </p>
+                        <p>
+                          {p.invitation === "ACCEPTED"
+                            ? "Приглашение принято"
+                            : p.invitation === "EXPIRED"
+                              ? "Приглашение истекло"
+                              : "Ожидает ответа"}
+                        </p>
+                        {client.isCompared(p) ? (
+                          <span>
+                            <Check size={16} /> Код сверен
                           </span>
-                          <h3>{c.title}</h3>
-                          <p>
-                            {c.recipientIds
-                              .map(
-                                (id) =>
-                                  data.persons.find((p) => p.id === id)?.name ||
-                                  "Получатель недоступен",
-                              )
-                              .join(", ")}
-                          </p>
-                        </button>
-                        <button
-                          className="text-button"
-                          disabled={busy}
-                          onClick={() => setRemove(c)}
-                        >
-                          Удалить
-                        </button>
+                        ) : (
+                          <button
+                            className="button secondary"
+                            disabled={
+                              busy ||
+                              p.invitation !== "ACCEPTED" ||
+                              !p.publicKey ||
+                              p.keyStatus === "LOST"
+                            }
+                            onClick={() => setCompare(p)}
+                          >
+                            Сверить код
+                          </button>
+                        )}
                       </article>
                     ))}
                   </div>
                 </>
-              )}
-              {page === "people" && (
-                <div className="people-grid">
-                  {data.persons.map((p) => (
-                    <article className="person-card" key={p.id}>
-                      <span className="avatar large">
-                        {initials(p.name ?? "")}
-                      </span>
-                      <h3>{p.name}</h3>
-                      <p>
-                        {p.roles
-                          .map((r) =>
-                            r === "RECIPIENT"
-                              ? "Получатель"
-                              : "Доверенное лицо",
-                          )
-                          .join(", ")}
-                      </p>
-                      <p>
-                        {p.invitation === "ACCEPTED"
-                          ? "Приглашение принято"
-                          : p.invitation === "EXPIRED"
-                            ? "Приглашение истекло"
-                            : "Ожидает ответа"}
-                      </p>
-                      {client.isCompared(p) ? (
-                        <span>
-                          <Check size={16} /> Код сверен
-                        </span>
-                      ) : (
-                        <button
-                          className="button secondary"
-                          disabled={
-                            busy ||
-                            p.invitation !== "ACCEPTED" ||
-                            !p.publicKey ||
-                            p.keyStatus === "LOST"
-                          }
-                          onClick={() => setCompare(p)}
-                        >
-                          Сверить код
-                        </button>
-                      )}
-                    </article>
-                  ))}
-                </div>
               )}
               {page === "settings" && (
                 <SettingsForm
@@ -484,22 +567,7 @@ export function ConnectedCabinet({
         >
           <p className="opened-text">{opened.bundle.text}</p>
           {opened.bundle.files.map((f, i) => (
-            <button
-              className="button secondary"
-              key={i}
-              onClick={() => {
-                const url = URL.createObjectURL(
-                  new Blob([f.data], { type: "application/octet-stream" }),
-                );
-                const a = document.createElement("a");
-                a.href = url;
-                a.download = f.name.replace(/[\\/]/g, "_");
-                a.click();
-                setTimeout(() => URL.revokeObjectURL(url), 1000);
-              }}
-            >
-              {f.name}
-            </button>
+            <DecryptedFile key={i} file={f} />
           ))}
         </Dialog>
       )}

@@ -13,6 +13,8 @@ import "@fontsource-variable/golos-text";
 import { ConnectedCabinet } from "./ConnectedCabinet";
 import { BrandMark } from "./components/BrandMark";
 import { PasswordInput } from "./components/PasswordInput";
+import { LegacyLetter } from "./components/LegacyLetter";
+import "./auth-layout.css";
 const api = new OwnerApi();
 const emailConfirmation = confirmationFromFragment(location.hash);
 if (location.hash.startsWith("#confirm-email="))
@@ -63,11 +65,15 @@ function App() {
         error instanceof ApiError
           ? error.status === 401
             ? "Проверьте почту и мастер-пароль."
-            : error.status === 403
-              ? "Действие недоступно. Проверьте данные."
-              : error.status === 429
-                ? "Слишком много попыток. Попробуйте позже."
-                : "Не удалось выполнить действие. Попробуйте ещё раз."
+            : error.status === 422
+              ? error.fields.includes("email")
+                ? "Проверьте адрес почты: сервер не принял его формат."
+                : `Сервер отклонил данные (${error.status}, ${error.code}${error.fields.length ? ": " + error.fields.join(", ") : ""}). Сообщите этот код при проверке стенда.`
+              : error.status === 403
+                ? "Действие недоступно. Проверьте данные."
+                : error.status === 429
+                  ? "Слишком много попыток. Попробуйте позже."
+                  : `Не удалось выполнить действие (${error.status}, ${error.code}). Сообщите этот код при проверке стенда.`
           : "Не удалось войти. Проверьте пароль или попробуйте позже.",
       );
     } finally {
@@ -94,12 +100,27 @@ function App() {
     return <ConnectedCabinet api={api} owner={owner} onLogout={logout} />;
   return (
     <div className="account-gate">
-      <main>
+      <aside className="auth-story">
+        <BrandMark />
+        <div className="auth-story__content">
+          <h2>
+            Письма и файлы
+            <br />
+            для близких
+          </h2>
+          <p>Подготовьте то, что хотите передать выбранным людям.</p>
+          <LegacyLetter />
+        </div>
+        <p className="auth-story__note">
+          Вы выбираете получателей и условия передачи.
+        </p>
+      </aside>
+      <main id="account-content">
         <header>
           <a href="./">
             <BrandMark />
           </a>
-          <span>Аккаунт</span>
+          <span>Личный кабинет</span>
         </header>
         {import.meta.env.MODE === "mock" && (
           <p role="note">
@@ -133,13 +154,37 @@ function App() {
             </button>
           </section>
         )}
-        <section>
+        <section className="auth-panel">
+          <div className="auth-switch" aria-label="Действие с аккаунтом">
+            {[false, true].map((mode) => (
+              <button
+                key={String(mode)}
+                type="button"
+                aria-pressed={register === mode}
+                disabled={busy || !!recovery}
+                onClick={() => {
+                  setRegister(mode);
+                  setPassword("");
+                  setMessage("");
+                }}
+              >
+                {mode ? "Регистрация" : "Вход"}
+              </button>
+            ))}
+          </div>
           <h1>{register ? "Создать аккаунт" : "Вход в MURA"}</h1>
+          <p className="auth-intro">
+            {register
+              ? "Используйте почту, к которой у вас есть доступ."
+              : "Откройте свои капсулы и настройки передачи."}
+          </p>
           <form onSubmit={submit}>
             <label>
               Почта
               <input
                 type="email"
+                name="email"
+                spellCheck={false}
                 autoComplete="email"
                 required
                 value={email}
@@ -150,6 +195,7 @@ function App() {
             <label>
               Мастер-пароль
               <PasswordInput
+                name="password"
                 autoComplete={register ? "new-password" : "current-password"}
                 minLength={register ? 12 : 1}
                 required
@@ -182,17 +228,6 @@ function App() {
             }}
           >
             Отправить письмо подтверждения повторно
-          </button>
-          <button
-            className="secondary"
-            disabled={busy || !!recovery}
-            onClick={() => {
-              setRegister(!register);
-              setPassword("");
-              setMessage("");
-            }}
-          >
-            {register ? "У меня уже есть аккаунт" : "Создать аккаунт"}
           </button>
         </section>
         {recovery && (

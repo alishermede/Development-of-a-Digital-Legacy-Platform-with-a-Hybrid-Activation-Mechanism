@@ -5,6 +5,7 @@ import {
   MiniApi,
   MiniClient,
   MiniKeyStore,
+  MiniError,
   miniMessage,
   type MiniMe,
   type Invitation,
@@ -22,9 +23,9 @@ import {
   CircleHelp,
   Check,
   X,
-  Download,
 } from "lucide-react";
 import { CapsuleArtwork } from "./components/CapsuleArtwork";
+import { DecryptedFile } from "./components/DecryptedFile";
 export function MiniConnected({
   initData,
   storage,
@@ -77,6 +78,8 @@ export function MiniConnected({
   const [token, setToken] = useState(invitationToken);
   const [refreshFailed, setRefreshFailed] = useState(false);
   const [blockedCount, setBlockedCount] = useState(0);
+  const [storageDiagnostic, setStorageDiagnostic] = useState<string>();
+  const [storageBlocked, setStorageBlocked] = useState(false);
   useEffect(() => {
     api.onExpired = () => {
       visibilityEpoch.current++;
@@ -114,10 +117,10 @@ export function MiniConnected({
     };
   }, []);
   async function load(inviteToken = token) {
+    setStorageBlocked(false);
     const current = await api.me();
     setRefreshFailed(false);
     setMe(current);
-    await client.reconcileKey(current);
     let invitationError: unknown;
     if (inviteToken) {
       try {
@@ -130,6 +133,7 @@ export function MiniConnected({
         invitationError = error;
       }
     }
+    await client.reconcileKey(current);
     setCapsules(
       current.roles.some((r) => r.roles.includes("RECIPIENT"))
         ? await api.capsules()
@@ -140,11 +144,20 @@ export function MiniConnected({
   async function run(action: () => Promise<void>, success?: string) {
     setBusy(true);
     setMessage("");
+    setStorageDiagnostic(undefined);
     try {
       await action();
       if (success) setMessage(success);
     } catch (error) {
       setMessage(miniMessage(error));
+      setStorageDiagnostic(
+        error instanceof MiniError ? error.diagnostic : undefined,
+      );
+      if (
+        error instanceof MiniError &&
+        ["KEY_CORRUPT", "KEY_RESTORE_REQUIRED"].includes(error.message)
+      )
+        setStorageBlocked(true);
     } finally {
       setBusy(false);
     }
@@ -152,16 +165,6 @@ export function MiniConnected({
   useEffect(() => {
     void run(load);
   }, []);
-  function download(file: CapsuleBundle["files"][number]) {
-    const url = URL.createObjectURL(
-      new Blob([file.data], { type: "application/octet-stream" }),
-    );
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = file.name.replace(/[\\/]/g, "_");
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-  }
   return (
     <section className="mini-connected">
       <div className="mini-actions">
@@ -183,7 +186,10 @@ export function MiniConnected({
         {message && (
           <>
             <Info size={18} aria-hidden="true" />
-            <p>{tr(message)}</p>
+            <div>
+              <p>{tr(message)}</p>
+              {storageDiagnostic && <small>Код: {storageDiagnostic}</small>}
+            </div>
           </>
         )}
       </div>
@@ -242,7 +248,12 @@ export function MiniConnected({
                     )}
                   </label>
                   <button
-                    disabled={busy || !consent || !invitation.phoneVerified}
+                    disabled={
+                      busy ||
+                      storageBlocked ||
+                      !consent ||
+                      !invitation.phoneVerified
+                    }
                     onClick={() =>
                       run(async () => {
                         const epoch = visibilityEpoch.current;
@@ -621,10 +632,7 @@ export function MiniConnected({
                   <h2>{opened.title}</h2>
                   <p className="mini-plaintext">{opened.bundle.text}</p>
                   {opened.bundle.files.map((f, i) => (
-                    <button key={i} onClick={() => download(f)}>
-                      <Download size={18} aria-hidden="true" />
-                      {f.name}
-                    </button>
+                    <DecryptedFile key={i} file={f} />
                   ))}
                   {opened.invalidShares > 0 && (
                     <p>
