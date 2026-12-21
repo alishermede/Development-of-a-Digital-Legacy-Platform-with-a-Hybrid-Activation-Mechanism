@@ -38,7 +38,7 @@ The tests are in [`InvitationsTests`](../../../src/backend/src/test/java/kz/dlp/
 | Two invitations of different owners accepted at the same moment with two keys: one key is registered, its invitation is accepted, the other gets 409 `KEY_MISMATCH` and stays open; acceptance locks the shared contact after the owner (review of #56) | CON-02 | `twoOwnersAcceptedAtOnceWithTwoKeysRegisterOneAndRefuseTheOther` |
 | A key reported lost shows `LOST` without the key, and is not accepted for a new invitation | Contract | `aKeyReportedLostIsNotAcceptedAgain` |
 | The Mini App needs `initData`: none, 2 hours old or signed for another bot gets 401. An owner's session cookie does not open it and does not turn a POST into a CSRF refusal | NFR-SEC-09 | `theMiniAppNeedsFreshInitDataSignedForThisBot` |
-| An owner without a name gets 409 `NAME_REQUIRED` for an invitation. Names with digits, links, spaces at the ends, a leading hyphen, a colon, more than 60 or no characters get 422; Cyrillic, Kazakh and Latin names with spaces, hyphens, apostrophes and dots are kept as typed | FR-INV-04, contract | `theOwnerNeedsANameToInvite` |
+| An owner without a name gets 409 `NAME_REQUIRED` for an invitation. Names with digits, links, spaces at the ends, a leading hyphen, a colon, more than 60 or no characters get 422, and so do control characters (Cc) and bidirectional controls between letters, with the detail `Invalid value: name.`; Cyrillic, Kazakh and Latin names with spaces, hyphens, apostrophes and dots are kept as typed | FR-INV-04, contract | `theOwnerNeedsANameToInvite` |
 
 ### `initData`
 
@@ -57,6 +57,7 @@ The tests are in [`InvitationsTests`](../../../src/backend/src/test/java/kz/dlp/
 | The bot does not compare `contact.user_id` with the sender | `aContactCountsOnlyIfItIsTheSendersOwnWithTheInvitedNumber` |
 | The owner sees the contact's key before the person accepted | `oneTelegramUserHasOneKeyForEveryOwner` |
 | Acceptance reads the contact without a lock | `twoOwnersAcceptedAtOnceWithTwoKeysRegisterOneAndRefuseTheOther` |
+| `BotSessions.destroy()` returns right after `shutdownNow()`, without waiting | `theShutdownWaitsForAStartInFlight` (the shutdown returned while the start still ran) |
 
 ### In Docker, through the web server
 
@@ -65,6 +66,10 @@ The tests are in [`InvitationsTests`](../../../src/backend/src/test/java/kz/dlp/
 ## Found and fixed
 
 **The backend did not start while Telegram was out of reach (found on the stand, 19.12).** The long polling starter registers the bots while the Spring context starts; its first call to `api.telegram.org` failed with `ConnectException`, and the whole backend stopped, the cabinet and the API with it. `BotSessions` now takes the place of the starter's initializer, which the starter creates only when there is none. The bots start on their own thread; a bot that cannot start is tried again after 5, 10, 20 and 40 seconds, then every 60 seconds. The session the library keeps after a failed start is removed before the next try, otherwise the token counts as registered. The log names only the class of the cause, because a Bot API URL holds the token. `BotSessionsTests` checks three failed starts and a fourth that works, the log without the token, and a context that starts with the starter while Telegram never answers. A start that finishes while the backend shuts down is unregistered at once, so no bot keeps polling after the context is closed, and a start that fails then is not announced as "trying again": the retry is scheduled first and logged only when the scheduler took it. `BotSessionsTests` holds a start until `destroy()` has run and checks both cases. Unlike the starter's initializer, `BotSessions` does not read a `TelegramUrl` bean and does not call `@AfterBotRegistration` methods; the project uses neither.
+
+**The shutdown did not wait for a start in flight (review of batch 1, 20.12).** `destroy()` stopped the start thread and returned at once. Spring then closed the library's application, which `BotSessions` depends on, while the start thread could still be registering a session, so the close and the registration ran at the same time. `destroy()` now waits up to 5 seconds for the start thread to end after `shutdownNow()`; a start that hangs longer is logged and left to the daemon thread. `theShutdownWaitsForAStartInFlight` holds a start that ignores the interrupt and checks that `destroy()` returns only after the start has ended and undone itself.
+
+**Owner names and control characters (API testing, 20.12).** Testers asked for the owner's name the same rule as for a person's name (DIP-39): no control characters and no bidirectional controls. The letter rule of `OwnerNames` already refused them, so nothing reached a message; `theOwnerNeedsANameToInvite` now checks them, and `OwnerNames` also applies the shared rule (`shared.text.Names`), so a wider letter rule would not let them in.
 
 ## Decisions made in the code
 

@@ -13,6 +13,8 @@ import kz.dlp.contract.model.CapsuleCreate;
 import kz.dlp.contract.model.CapsuleUpdate;
 import kz.dlp.contract.model.PendingUpload;
 import kz.dlp.contract.model.ShareSet;
+import kz.dlp.shared.error.ApiException;
+import kz.dlp.shared.error.ProblemCodes;
 import kz.dlp.shared.security.CurrentOwner;
 import org.springframework.core.io.InputStreamResource;
 import org.springframework.core.io.Resource;
@@ -67,6 +69,13 @@ class CapsulesController implements CapsulesApi {
 
     @Override
     public ResponseEntity<PendingUpload> uploadCapsuleContent(UUID capsuleId, Integer keyVersion, Resource body) {
+        if (request.getContentType() == null) {
+            // Spring takes a body without a type for application/octet-stream; the contract asks for the type.
+            ApiException unsupported = new ApiException(HttpStatus.UNSUPPORTED_MEDIA_TYPE,
+                    ProblemCodes.UNSUPPORTED_MEDIA_TYPE, null);
+            unsupported.getHeaders().setAccept(List.of(MediaType.APPLICATION_OCTET_STREAM));
+            throw unsupported;
+        }
         FileStorage.ContentRow upload;
         try {
             upload = capsules.upload(CurrentOwner.id(), capsuleId, keyVersion, request.getContentLengthLong(),
