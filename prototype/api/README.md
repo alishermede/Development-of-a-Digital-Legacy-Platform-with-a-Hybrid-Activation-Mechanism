@@ -17,9 +17,11 @@ The server receives only ciphertext, sealed shares, public keys, signatures and 
 | Time | ISO 8601 with offset; stored in UTC |
 | Email | Schema `Email`: ASCII, exactly one `@`, at most 254 characters. The server removes spaces around the address and lower-cases the domain; the part before `@` keeps its case, so `Owner@` and `owner@` are two accounts |
 | Two clocks | Business clock (accelerated in the demo): check-ins, answer windows, waiting period, release delay. Real clock (never accelerated): `auth_date`, sessions, CSRF, invitations, challenges, `issuedAt`, uploads, rate limits |
-| Errors | `application/problem+json` (RFC 9457) with a `code` field. Codes any operation can return: `UNAUTHENTICATED` (401), `FORBIDDEN` (403), `NOT_FOUND` (404, also for another owner's object), `METHOD_NOT_ALLOWED` (405), `NOT_ACCEPTABLE` (406), `TOO_LARGE` (413), `UNSUPPORTED_MEDIA_TYPE` (415), `INVALID` (422, never 400), `RATE_LIMITED` (429), `INTERNAL` (500). Conflicts with the activation process: `ACTIVATION_IN_PROGRESS` and `RELEASED` (409). Codes of one operation are named in its description; `detail` never contains submitted values |
+| Errors | `application/problem+json` (RFC 9457) with a `code` field. Codes any operation can return: `UNAUTHENTICATED` (401), `FORBIDDEN` (403), `NOT_FOUND` (404, also for another owner's object), `NOT_ACCEPTABLE` (406), `TOO_LARGE` (413), `UNSUPPORTED_MEDIA_TYPE` (415), `INVALID` (422, never 400), `RATE_LIMITED` (429), `INTERNAL` (500). Conflicts with the activation process: `ACTIVATION_IN_PROGRESS` and `RELEASED` (409). Codes of one operation are named in its description; `detail` never contains submitted values |
+| Unknown paths and methods | A path or a method that the contract does not define answers `404 NOT_FOUND` (problem+json), with or without a session; never `405`, `401` or `403` |
+| Strict values | A value of another JSON type is `422 INVALID`, never converted; a repeated value in an array with `uniqueItems`, or more items than `maxItems`, is `422 INVALID`. No string may contain NUL (U+0000); names sent to other people (the owner's and persons' names) also may not contain control characters or bidirectional controls |
 | Limits | Per owner: 20 capsules, 20 persons, 5 of them trusted persons; beyond them `409 LIMIT_REACHED`. At most 20 invitations (new or resent) per owner in 24 hours |
-| Rate limits | `429` with `Retry-After` on registration, login, recovery, check-in and confirmation endpoints (NFR-SEC-05); key loss reports and new keys: 5 in 24 hours per Telegram user, because each notifies owners; the owner's Telegram links and phone codes: 5 in 24 hours each, because a code costs an SMS |
+| Rate limits | `429` with `Retry-After` on registration, login, recovery, check-in and confirmation endpoints (NFR-SEC-05); key loss reports and new keys: 5 in 24 hours per Telegram user, because each notifies owners; the owner's Telegram links and phone codes: each at most one a minute and 10 in 24 hours, because a code costs an SMS |
 | Logging | Request bodies of these endpoints are never logged (NFR-SEC-07) |
 
 ## Authentication
@@ -55,6 +57,18 @@ Decided before the code of DIP-40. Testers of one stand must be able to run a wh
 | 1 | Only the shared business clock could move time, and only on the stand's machine; a jump moved every owner's process at once | `GET /dev/owner-clock`, `POST /dev/owner-clock/advance` (whole days, 1 to 60) and `POST /dev/owner-clock/next-event`, demo profile only, with the owner session and CSRF through the public address. A move shifts the stored business times of this owner's process back; events within the move are processed one by one at their own moments, up to 100 per call |
 | 2 | What a tester sees | `OwnerClock`: the shared business time and speed, the total move of this process, and its next event with its business time. `409` `NOTHING_SCHEDULED` from both `advance` and `next-event` when nothing is scheduled; a refused `advance` records no move, so `movedBy` does not grow while nothing happens |
 | 3 | What never moves | Real-clock values: sessions, invitations, challenges, `issuedAt` of confirmations, uploads. The shared `/dev/clock` keeps its rules |
+
+Corrections of 21.12.2026, after the API tests of the stand (no new operations):
+
+| # | Problem | Decision |
+|---|---|---|
+| 4 | A wrong method or an unknown path answered `403` with a session | `404 NOT_FOUND` for every path or method the contract does not define, with or without a session; `405` `METHOD_NOT_ALLOWED` is removed from the generic codes |
+| 5 | Numbers were accepted for strings and strings for integers; repeated roles and recipients were merged; NUL and invisible direction marks were stored in names | Types are strict (`422 INVALID`, nothing converted); `uniqueItems` and `maxItems` refuse with `422`; NUL is refused in every string, control and bidirectional characters in names (a `pattern` on the name schemas); `channels` at most 2, each once |
+| 6 | The upload did not say what a wrong `Content-Type` or `X-DL-Key-Version` gives | `415` for a missing or other `Content-Type`; `422 INVALID` naming the header for a bad key version |
+| 7 | `activationId` changed on every read in NOT_ARMED | It is the same on every read in every state and changes only with a cancellation |
+| 8 | Phone codes: 5 in 24 hours, so a few typos locked the owner out for a day; the contract did not say | One code a minute and 10 in 24 hours per owner (also for Telegram links), because each code is a paid SMS; stated in "The owner's channels" and `PUT /account/phone` |
+| 9 | `NOT_READY` reasons about persons were not explained | `INVITATION_NOT_ACCEPTED`, `KEY_NOT_VERIFIED` and `KEY_LOST` are reported for recipients only; trusted persons are counted in `NOT_ENOUGH_TRUSTED_PERSONS` |
+| 10 | Behaviour that stays as it is was not written down | "Known limits" in the API description: name lengths in UTF-16 code units, global capsule IDs (`CAPSULE_EXISTS` for another owner's ID), a recovery key that stays valid, a plain-text `400` for `%00` in a path |
 
 ## Changes in v0.8.0 (activation, 17.12.2026)
 

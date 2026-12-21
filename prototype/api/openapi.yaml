@@ -22,11 +22,23 @@ info:
       recovery with another case before `@` does not find the account (known limitation).
     - Errors use `application/problem+json` (RFC 9457) with a machine-readable `code`. Codes that any operation can
       return: `UNAUTHENTICATED` (401: no or invalid credentials), `FORBIDDEN` (403), `NOT_FOUND` (404: does not exist
-      or is not the caller's, NFR-SEC-10), `METHOD_NOT_ALLOWED` (405), `NOT_ACCEPTABLE` (406),
-      `UNSUPPORTED_MEDIA_TYPE` (415), `TOO_LARGE` (413), `GONE` (410: a token or link that is used, expired or
-      replaced), `INVALID` (422: malformed JSON, wrong type, explicit `null`, missing or out-of-range value),
-      `RATE_LIMITED` (429), `INTERNAL` (500, no details). Codes of one operation, such
-      as `STALE_VERSION`, are named in its description. `detail` is for people and never contains submitted values.
+      or is not the caller's, NFR-SEC-10), `NOT_ACCEPTABLE` (406), `UNSUPPORTED_MEDIA_TYPE` (415), `TOO_LARGE`
+      (413), `GONE` (410: a token or link that is used, expired or replaced), `INVALID` (422: malformed JSON, wrong
+      type, explicit `null`, missing or out-of-range value), `RATE_LIMITED` (429), `INTERNAL` (500, no details).
+      Codes of one operation, such as `STALE_VERSION`, are named in its description. `detail` is for people and
+      never contains submitted values.
+    - Unknown paths and methods: a path under `/api/v1` that this file does not define, or a method that this file
+      does not define for a path, answers `404` `NOT_FOUND` (problem+json), with or without a session. The API
+      never answers `405`, and never `401` or `403` for such a request. The operations of this file keep their
+      authentication as described for each of them.
+    - Types are strict. A value of another JSON type than the schema says (a number for a string, a string or a
+      fraction for an integer, a string for a boolean) is `422` `INVALID`; the server never converts it. An array
+      with `uniqueItems` that holds a value twice, or with more items than `maxItems`, is `422` `INVALID`; it is never
+      shortened or merged.
+    - Strings: no JSON string may contain NUL (U+0000); one that does is `422` `INVALID`. Names that the server sends
+      to other people in Telegram or SMS messages (the owner's name and a person's name) also may not contain control
+      characters (Unicode category Cc) or the bidirectional controls U+202A to U+202E and U+2066 to U+2069
+      (`422` `INVALID`), so a name cannot change how the message around it is shown.
     - Conflicts with the activation process: operations that change capsules, persons or settings answer `409`
       `ACTIVATION_IN_PROGRESS` in CHECK_IN_PENDING, AWAITING_CONFIRMATION and WAITING_PERIOD (the owner first
       answers the check-in or cancels), and `409` `RELEASED` after the release.
@@ -103,6 +115,11 @@ info:
     - SMS: `PUT /account/phone` sends a 6-digit code to the number by SMS, valid for 10 minutes of the real clock and
       for 5 attempts; `POST /account/phone/verify` with the code makes it the owner's SMS number.
       `DELETE /account/phone` removes it.
+    - Limits of the real clock, per owner: at most one code a minute and at most 10 codes in 24 hours
+      (`PUT /account/phone`), and the same for Telegram links (`POST /account/telegram-link`). Every code is a paid
+      SMS to a number the owner typed, so the limits keep the cost bounded and keep the endpoint from sending SMS to
+      strangers; a mistyped number costs one minute, not a day. A refused request answers `429` with `Retry-After`
+      in seconds and sends nothing.
     - A channel of `ActivationSettings.channels` that is not linked is the readiness issue `CHANNEL_NOT_LINKED`.
     - Once Telegram is linked, notices to the owner go by Telegram as well as by email.
 
@@ -163,6 +180,17 @@ info:
     the received confirmations, the release times of its capsules and the recipients' notices. The shared business
     clock does not change, and real-clock values (sessions, invitations, challenges, `issuedAt`, uploads) never
     move. Trusted persons and recipients of this owner see the owner's process in its moved state.
+
+    **Known limits.** Accepted for the prototype:
+    - Name lengths (`maxLength` of the owner's and persons' names) count UTF-16 code units, like the HTML
+      `maxlength` attribute, not characters: an emoji takes two, so 80 emoji are refused.
+    - Capsule IDs are UUID v4 chosen by the browser and unique over all owners. Creating a capsule with the ID of
+      another owner's capsule answers `409` `CAPSULE_EXISTS`; this tells nothing useful, because a v4 ID cannot be
+      guessed.
+    - The recovery key stays valid after a recovery and can be used again; the prototype does not rotate it. The
+      owner keeps it offline.
+    - A path with an encoded NUL (`%00`) is refused by the servlet container before the application with a
+      plain-text `400`, not problem+json.
 servers:
   - url: /api/v1
     description: Same origin as the web application (local Docker Compose or the development tunnel)
@@ -470,6 +498,9 @@ paths:
       description: |
         The code has 6 digits and is valid for 10 minutes of the real clock and for 5 attempts; a new request replaces
         it. The number becomes the owner's SMS number only after `POST /account/phone/verify`.
+
+        At most one code a minute and 10 codes in 24 hours of the real clock per owner (SMS cost, see "The owner's
+        channels"); beyond that `429` with `Retry-After`, and no SMS is sent.
       requestBody:
         required: true
         content:
@@ -644,7 +675,9 @@ paths:
         24 hours of the real clock is deleted.
 
         The server checks the capsule, the header and the process before it reads the body, and stores the body
-        without holding it in memory.
+        without holding it in memory. A body without `Content-Type: application/octet-stream` (missing or another
+        type) gets `415` `UNSUPPORTED_MEDIA_TYPE`. A missing `X-DL-Key-Version`, or one that is not a whole number of
+        at least 1, gets `422` `INVALID`; the problem names the header `X-DL-Key-Version`.
       parameters:
         - { name: X-DL-Key-Version, in: header, required: true, schema: { type: integer, minimum: 1 }, description: "Must be the current key version + 1" }
       requestBody:
@@ -661,6 +694,7 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { description: "X-DL-Key-Version is not current + 1 (STALE_VERSION), ACTIVATION_IN_PROGRESS or RELEASED", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
         '413': { description: "Ciphertext larger than 50,000,029 bytes (TOO_LARGE)", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '415': { description: "Content-Type missing or not application/octet-stream (UNSUPPORTED_MEDIA_TYPE)", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
         '422': { $ref: '#/components/responses/Invalid' }
     get:
       operationId: downloadCapsuleContent
@@ -880,6 +914,10 @@ paths:
         VERIFIED keys; every recipient of every capsule has accepted with a VERIFIED key; every chosen check-in
         channel is linked. Accepted invitations alone are not enough. Arming counts as an answer: the first check-in
         is due `checkInIntervalDays` later. In ACTIVE it changes nothing.
+
+        Reasons about persons: `INVITATION_NOT_ACCEPTED`, `KEY_NOT_VERIFIED` and `KEY_LOST` name one recipient each
+        (`personId`) and are reported for recipients only. Trusted persons are counted instead: fewer than k trusted
+        persons who accepted with VERIFIED keys is one `NOT_ENOUGH_TRUSTED_PERSONS` without `personId`.
       responses:
         '200': { description: ACTIVE, content: { application/json: { schema: { $ref: '#/components/schemas/ActivationState' } } } }
         '409': { description: "Configuration not ready (code NOT_READY, with `readinessIssues`), ACTIVATION_IN_PROGRESS or RELEASED", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
@@ -1636,12 +1674,12 @@ components:
       required: [roles, name, phone]
       properties:
         roles: { type: array, items: { $ref: '#/components/schemas/Role' }, minItems: 1, maxItems: 2, uniqueItems: true }
-        name: { type: string, minLength: 1, maxLength: 80, description: "Spaces around the name are removed" }
+        name: { type: string, minLength: 1, maxLength: 80, pattern: '^[^\u0000-\u001F\u007F-\u009F\u202A-\u202E\u2066-\u2069]*$', description: "Spaces around the name are removed. No control characters and no bidirectional controls (see Conventions); the name is sent in messages to the person" }
         phone: { type: string, pattern: '^\+7[0-9]{10}$' }
     PersonUpdate:
       type: object
       properties:
-        name: { type: string, minLength: 1, maxLength: 80 }
+        name: { type: string, minLength: 1, maxLength: 80, pattern: '^[^\u0000-\u001F\u007F-\u009F\u202A-\u202E\u2066-\u2069]*$', description: "As in PersonCreate" }
         roles: { type: array, items: { $ref: '#/components/schemas/Role' }, minItems: 1, maxItems: 2, uniqueItems: true }
     PublicKeyRequest:
       type: object
@@ -1660,11 +1698,13 @@ components:
       type: string
       minLength: 1
       maxLength: 60
+      pattern: '^[^\u0000-\u001F\u007F-\u009F\u202A-\u202E\u2066-\u2069]*$'
       description: |
         Letters of any alphabet, spaces, dots, hyphens and apostrophes; starts with a letter and ends with a letter or a
-        dot. No digits and no links, because the name goes into messages to invited persons. The server checks this
-        (`422` otherwise); the rule is not a `pattern` here, because Unicode letter classes are not portable between
-        the validators. Absent until the owner sets it.
+        dot. No digits, no links, no control characters and no bidirectional controls, because the name goes into
+        messages to invited persons. The server checks this (`422` otherwise). The `pattern` here covers only the
+        control characters; the letter rule is not a `pattern`, because Unicode letter classes are not portable
+        between the validators. Absent until the owner sets it.
     OwnerTelegramLink:
       type: object
       required: [botLink, expiresAt]
@@ -1714,7 +1754,7 @@ components:
         checkInIntervalDays: { type: integer, minimum: 1, maximum: 180, default: 30 }
         checkInTime: { type: string, pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$', default: "10:00" }
         timeZone: { type: string, default: Asia/Almaty }
-        channels: { type: array, items: { type: string, enum: [SMS, TELEGRAM] }, minItems: 1 }
+        channels: { type: array, items: { type: string, enum: [SMS, TELEGRAM] }, minItems: 1, maxItems: 2, description: "Each channel at most once; a repeated channel is 422 INVALID" }
         k: { type: integer, minimum: 1, maximum: 5, default: 2 }
         waitingPeriodDays: { type: integer, minimum: 1, maximum: 60, default: 7 }
     ActivationSettingsResult:
@@ -1737,7 +1777,7 @@ components:
       properties:
         state: { type: string, enum: [NOT_ARMED, ACTIVE, CHECK_IN_PENDING, AWAITING_CONFIRMATION, WAITING_PERIOD, RELEASED, CANCELLED] }
         stage: { type: string, enum: [SCHEDULED, REPEATED, FINAL], description: "Only in CHECK_IN_PENDING" }
-        activationId: { type: string, format: uuid, description: "Current activation episode; changes after cancellation" }
+        activationId: { type: string, format: uuid, description: "Current activation episode. Every read returns the same value in every state, NOT_ARMED included, and arming keeps it; only a cancellation starts a new episode with a new value" }
         k: { type: integer }
         confirmations: { type: integer }
         lastCheckInAnsweredAt: { type: string, format: date-time }
