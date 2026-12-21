@@ -8,6 +8,7 @@ import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import kz.dlp.shared.data.OwnerLock;
 import org.jspecify.annotations.Nullable;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
@@ -90,21 +91,36 @@ class ActivationStore {
             rekey_required, due_event, due_at, waiting_ends_at, waiting_paused""";
 
     private final JdbcClient jdbc;
+    private final OwnerLock ownerLock;
 
-    ActivationStore(JdbcClient jdbc) {
+    ActivationStore(JdbcClient jdbc, OwnerLock ownerLock) {
         this.jdbc = jdbc;
+        this.ownerLock = ownerLock;
     }
 
     Process find(UUID ownerId) {
+        return stored(ownerId).orElseGet(() -> Process.notArmed(ownerId));
+    }
+
+    private Optional<Process> stored(UUID ownerId) {
         return jdbc.sql("select " + COLUMNS + " from activation_process where owner_id = ?").param(ownerId)
-                .query(ActivationStore::process).optional().orElseGet(() -> Process.notArmed(ownerId));
+                .query(ActivationStore::process).optional();
     }
 
     /**
      * Like {@link #find}, but an owner without a row gets a NOT_ARMED row, so every read returns the same
-     * {@code activationId} until a cancellation (contract, ActivationState).
+     * {@code activationId} until a cancellation (contract, ActivationState). A stored row is only read: the plain
+     * select never waits for other transactions. Only the first read writes, and it takes the owner lock first, in
+     * the same order as every other writer of the row; an insert without the lock deadlocks with a concurrent first
+     * arm (its foreign-key check waits for the owner row that arm holds, while arm waits for the inserted row).
+     * Needs a transaction; 401 if the account was deleted in the meantime.
      */
     Process findOrCreate(UUID ownerId, Instant realNow) {
+        Optional<Process> existing = stored(ownerId);
+        if (existing.isPresent()) {
+            return existing.get();
+        }
+        ownerLock.lock(ownerId);
         jdbc.sql("""
                 insert into activation_process (owner_id, state, activation_id, updated_at)
                 values (?, 'NOT_ARMED', ?, ?) on conflict (owner_id) do nothing""")

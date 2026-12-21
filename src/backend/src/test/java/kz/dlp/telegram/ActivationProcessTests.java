@@ -8,6 +8,8 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -21,7 +23,10 @@ import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.TimeUnit;
+import javax.sql.DataSource;
 import kz.dlp.ClockedTestConfiguration;
 import kz.dlp.OwnerClient;
 import kz.dlp.TestHttp;
@@ -68,6 +73,9 @@ class ActivationProcessTests {
 
     @Autowired
     JdbcClient jdbc;
+
+    @Autowired
+    DataSource dataSource;
 
     @Autowired
     BotUpdates bot;
@@ -151,6 +159,73 @@ class ActivationProcessTests {
                 .as("arming keeps the episode").isEqualTo(first);
         assertThat(owner.expect(200, "GET", "/api/v1/activation", null).path("activationId").asString())
                 .isEqualTo(first);
+    }
+
+    @Test
+    void theFirstReadAndTheFirstArmAtOnceBothSucceedWithOneActivationId() throws Exception {
+        for (int round = 0; round < 3; round++) {
+            if (round > 0) {
+                owner = new OwnerClient(port, TestOwners.create(jdbc, clock.now(), "Алексей"));
+                ownerTelegram = ThreadLocalRandom.current().nextLong(1, Long.MAX_VALUE);
+            }
+            ready(30, "TELEGRAM");
+            // A fresh owner: no row yet, as before the first read.
+            jdbc.sql("delete from activation_process where owner_id = ?").param(id()).update();
+            List<HttpResponse<String>> responses = new ArrayList<>();
+            try (ExecutorService pool = Executors.newFixedThreadPool(2);
+                    Connection holder = dataSource.getConnection()) {
+                // Arm waits for the owner lock first, then the read starts; both run when the lock is released.
+                holder.setAutoCommit(false);
+                try (PreparedStatement lock = holder.prepareStatement("select id from owner where id = ? for update")) {
+                    lock.setObject(1, id());
+                    lock.executeQuery().close();
+                }
+                Future<HttpResponse<String>> arm =
+                        pool.submit(() -> owner.send("POST", "/api/v1/activation/arm", null));
+                waitForBlockedSessions(1);
+                Future<HttpResponse<String>> read = pool.submit(() -> owner.send("GET", "/api/v1/activation", null));
+                waitForBlockedSessions(2);
+                holder.rollback();
+                responses.add(arm.get(30, TimeUnit.SECONDS));
+                responses.add(read.get(30, TimeUnit.SECONDS));
+            }
+            for (HttpResponse<String> response : responses) {
+                assertThat(response.statusCode()).as("round " + round + ": " + response.body()).isEqualTo(200);
+            }
+            assertThat(TestHttp.json(responses.get(1)).path("activationId").asString()).as("round " + round)
+                    .isEqualTo(TestHttp.json(responses.get(0)).path("activationId").asString());
+        }
+    }
+
+    @Test
+    void aReadOfAStoredProcessDoesNotWaitForAnOwnerTransaction() throws Exception {
+        JsonNode first = owner.expect(200, "GET", "/api/v1/activation", null);
+        Instant updatedAt = jdbc.sql("select updated_at from activation_process where owner_id = ?").param(id())
+                .query(OffsetDateTime.class).single().toInstant();
+        try (ExecutorService pool = Executors.newSingleThreadExecutor();
+                Connection holder = dataSource.getConnection()) {
+            // Like a move of the owner's clock: the owner and the process row changed, not yet committed.
+            holder.setAutoCommit(false);
+            try (PreparedStatement lock = holder.prepareStatement("select id from owner where id = ? for update");
+                    PreparedStatement update = holder.prepareStatement(
+                            "update activation_process set updated_at = now() where owner_id = ?")) {
+                lock.setObject(1, id());
+                lock.executeQuery().close();
+                update.setObject(1, id());
+                update.executeUpdate();
+            }
+            try {
+                HttpResponse<String> read = pool.submit(() -> owner.send("GET", "/api/v1/activation", null))
+                        .get(5, TimeUnit.SECONDS);
+                assertThat(read.statusCode()).isEqualTo(200);
+                assertThat(TestHttp.json(read).path("activationId").asString())
+                        .isEqualTo(first.path("activationId").asString());
+            } finally {
+                holder.rollback();
+            }
+        }
+        assertThat(jdbc.sql("select updated_at from activation_process where owner_id = ?").param(id())
+                .query(OffsetDateTime.class).single().toInstant()).as("the read wrote nothing").isEqualTo(updatedAt);
     }
 
     // Check-ins and escalation (FR-ACT-03)
@@ -428,6 +503,21 @@ class ActivationProcessTests {
     }
 
     /** Moves the clock and processes due events; a new session, because the old one ended with the time. */
+    /** Waits until this many other sessions of the test database wait for a lock. */
+    private void waitForBlockedSessions(int count) throws InterruptedException {
+        for (int i = 0; i < 300; i++) {
+            int blocked = jdbc.sql("""
+                    select count(*) from pg_stat_activity
+                     where datname = current_database() and pid <> pg_backend_pid() and wait_event_type = 'Lock'""")
+                    .query(Integer.class).single();
+            if (blocked >= count) {
+                return;
+            }
+            Thread.sleep(50);
+        }
+        throw new IllegalStateException("Fewer than " + count + " sessions wait for a lock");
+    }
+
     private void moveTo(Instant time) {
         if (time.isAfter(clock.now())) {
             clock.tick(Duration.between(clock.now(), time));

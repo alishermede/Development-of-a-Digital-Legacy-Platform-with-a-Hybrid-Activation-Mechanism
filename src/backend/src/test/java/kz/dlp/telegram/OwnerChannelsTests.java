@@ -198,6 +198,13 @@ class OwnerChannelsTests {
         // Ten in 24 hours: the first one, 10 minutes ago, leaves the window first.
         expectRefused("PUT", "/api/v1/account/phone", body, Duration.ofHours(24).minusMinutes(10));
         expectRefused("POST", "/api/v1/account/telegram-link", null, Duration.ofHours(24).minusMinutes(10));
+        // Exactly 24 hours after the first one, it has left the window: one more of each goes out.
+        clock.tick(Duration.ofHours(24).minusMinutes(10));
+        owner = new OwnerClient(port, TestOwners.login(jdbc, owner.owner().id(), clock.now()));
+        owner.expect(202, "PUT", "/api/v1/account/phone", body);
+        owner.expect(201, "POST", "/api/v1/account/telegram-link", null);
+        // Both limits refuse now; the requests are a minute apart, so both waits are one minute.
+        expectRefused("PUT", "/api/v1/account/phone", body, Duration.ofMinutes(1));
         owner.problem(422, ProblemCodes.INVALID, "PUT", "/api/v1/account/phone", "{\"phone\":\"87011234567\"}");
     }
 
