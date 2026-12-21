@@ -365,6 +365,13 @@ class InvitationsTests {
             unnamed.problem(422, ProblemCodes.INVALID, "PATCH", "/api/v1/account",
                     "{\"name\":\"" + invalid + "\"}");
         }
+        // Control characters (Cc) and bidirectional controls, between letters too: the name goes into messages.
+        for (String invalid : List.of("Ann\\na", "Ann\\ta", "Ann\\u0085a", "Ann\\u007fa", "Ann\\u202Ea",
+                "Ann\\u202Aa", "Ann\\u2066a", "Ann\\u2069a")) {
+            JsonNode problem = unnamed.problem(422, ProblemCodes.INVALID, "PATCH", "/api/v1/account",
+                    "{\"name\":\"" + invalid + "\"}");
+            assertThat(problem.path("detail").asString()).isEqualTo("Invalid value: name.");
+        }
         for (String valid : List.of("A", "Алексей Иванов", "Әлия Нұрланқызы", "O'Neil", "Anna-Maria", "Ж.")) {
             assertThat(unnamed.expect(200, "PATCH", "/api/v1/account", "{\"name\":\"" + valid + "\"}")
                     .path("name").asString()).isEqualTo(valid);
