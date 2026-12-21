@@ -1,5 +1,7 @@
 # MURA: manual device verification, 21 December 2026
 
+[Download the five-page PDF](report.pdf). Publication: [frontend and evidence PR #73](https://github.com/alishermede/Development-of-a-Digital-Legacy-Platform-with-a-Hybrid-Activation-Mechanism/pull/73); [separate Docker build fix PR #74](https://github.com/alishermede/Development-of-a-Digital-Legacy-Platform-with-a-Hybrid-Activation-Mechanism/pull/74).
+
 The session began on the evening of 20 December and continued after midnight. Aibyn Samat performed the owner and trusted-person steps; a second participant used a separate Telegram account as recipient. This report records their manual results, supplied screenshots, selected history excerpts, and local build checks. It is not an independently automated end-to-end test.
 
 ## Environment and scope
@@ -35,9 +37,11 @@ History timestamps are supplied as evidence of event order. The stand changes mo
 2. **Invitation error presented as a write conflict.** `NAME_REQUIRED` now asks the owner to save their name. Opening the invitation form without a name routes to settings. Other conflict codes have separate messages. The user saved their name and created invitations.
 3. **First Mini App launch reported a corrupt key.** Missing storage values now cover null, omitted and empty responses. Recoverable or nonempty corrupt records still block key creation; they are not erased. Invitation details load before key reconciliation. The actual native storage response was not captured, so the exact device-level cause is unconfirmed. The user accepted invitations after the update. Figure 1 records the earlier failure.
 4. **iPhone showed PNG bytes as text.** Decrypted attachments now have raster image previews and a native share/save path when supported, with a download fallback. PNG/JPEG/GIF/WebP are recognised from bytes. HTML/SVG are not previewed. Object URLs live until the decrypted panel closes. The user confirmed preview and saving on iPhone.
-5. **Windows linked-worktree Docker build failed.** The backend image build now sets aside a `.git` pointer file inside the build container when it points outside the context. A normal `.git` directory is retained. Maven uses the existing project-version fallback when commit metadata is unavailable. The backend package and image built successfully; Java tests were not run by this Docker build.
+5. **Windows linked-worktree Docker build failed.** The separate fix in PR #74 sets aside a `.git` pointer file inside the backend build container when it points outside the context. A normal `.git` directory is retained. Maven uses the existing project-version fallback when commit metadata is unavailable. The backend package and image built successfully; Java tests were not run by this local Docker build.
 
 Validation of the publication branch: **95 frontend tests passed in 16 files; TypeScript and production build passed**. Regression tests cover response negotiation, safe field diagnostics, invitation errors, storage states and attachment identification/names. Existing build warnings about the Telegram SDK client directive and shared chunk size remain. The native iOS save flow was checked manually; these unit tests do not automate the phone interface.
+
+After publication, GitHub Actions passed: PR #73 `frontend`; PR #74 `verify` (Maven verify, including backend tests) and `stand`. Alisher approved both PRs. These remote checks are separate from the local Docker package build, which skips tests. Frontend/code commit: `27422df`; original evidence commit: `17dc57e`; Docker fix: `916a067`. Non-blocking review notes remain for more precise limit copy, demo wording, the translated diagnostic label and attachment memory use.
 
 ## Evidence
 
@@ -79,4 +83,4 @@ The user subsequently checked the key, closed the Mini App and opened it again s
 - Full release and file saving on Redmi; another independent run on each device with recorded OS/Telegram versions.
 - Rehearsal on the final merged stand, accessibility and Kazakh copy checks with real data states.
 
-One release and one cancellation cannot establish a probability of failure, a cryptographic security guarantee, or statistical reliability. The 30-day check used model time. Evidence assets are cropped copies; the original user screenshots remain local and are not committed. No backend unit/integration suite was rerun for this report.
+One release and one cancellation cannot establish a probability of failure, a cryptographic security guarantee, or statistical reliability. The 30-day check used model time. Evidence assets are cropped copies; the original user screenshots remain local and are not committed. No backend unit/integration suite was rerun locally; the later successful GitHub backend check is recorded above.
