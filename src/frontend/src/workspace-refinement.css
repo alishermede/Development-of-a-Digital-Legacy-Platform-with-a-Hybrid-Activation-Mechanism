@@ -1153,3 +1153,19 @@
     transform: none;
   }
 }
+
+/* Keep the native iOS time editor within its grid cell. */
+.connected-shell .activation-settings > label {
+  min-width: 0;
+}
+.connected-shell input[type="time"] {
+  -webkit-appearance: none;
+  appearance: none;
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+}
+.connected-shell input[type="time"]::-webkit-date-and-time-value {
+  min-width: 0;
+  text-align: left;
+}
