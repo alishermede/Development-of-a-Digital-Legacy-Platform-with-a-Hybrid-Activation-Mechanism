@@ -1,17 +1,24 @@
 package kz.dlp.shared.security;
 
 import jakarta.servlet.DispatcherType;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import java.util.List;
+import java.util.Set;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpMethod;
+import org.springframework.security.authorization.AuthorizationManager;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.web.DefaultSecurityFilterChain;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.access.intercept.AuthorizationFilter;
+import org.springframework.security.web.firewall.RequestRejectedHandler;
 import org.springframework.web.servlet.HandlerExceptionResolver;
+import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 
 /**
  * Deny by default: a path is open only if it is listed here, with the security scheme the contract gives it. Each
@@ -25,8 +32,11 @@ import org.springframework.web.servlet.HandlerExceptionResolver;
  *       checked by a {@link RequestAuthenticator} of the auth module.</li>
  *   <li>Telegram {@code initData} ({@code telegramInitData}): the Mini App operations. The signature and age of
  *       {@code initData} are checked by a {@link RequestAuthenticator} of the telegram module.</li>
- *   <li>Anything else, including a path that does not exist, is refused: 401 {@code UNAUTHENTICATED} without a
- *       session, 403 {@code FORBIDDEN} with one, so the answer does not show which paths exist.</li>
+ *   <li>The business clock of the demo profile ({@code /dev/clock}) is never served on this port: 401 or 403,
+ *       with or without the profile, so the public address does not tell whether the profile is on.</li>
+ *   <li>Everything else is decided by {@link UnmappedRequests}: a path or method that no operation has goes on to
+ *       the 404 of Spring MVC, HEAD and OPTIONS follow the rules of the path, and an operation that no rule lists
+ *       is refused: 401 {@code UNAUTHENTICATED} without a session, 403 {@code FORBIDDEN} with one.</li>
  * </ul>
  *
  * The error dispatch is allowed because it only writes the status and code of an error that has already happened
@@ -35,11 +45,17 @@ import org.springframework.web.servlet.HandlerExceptionResolver;
 @Configuration(proxyBeanMethods = false)
 class SecurityConfiguration {
 
+    /** The methods that {@code StrictHttpFirewall} lets through by default. */
+    private static final Set<String> FIREWALL_METHODS =
+            Set.of("GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH", "DELETE");
+
     @Bean
     @Order(Ordered.LOWEST_PRECEDENCE)
     SecurityFilterChain apiFilterChain(HttpSecurity http, ApiSecurity api, List<RequestAuthenticator> authenticators,
-            @Qualifier("handlerExceptionResolver") HandlerExceptionResolver resolver) throws Exception {
-        return api.defaults(http)
+            @Qualifier("handlerExceptionResolver") HandlerExceptionResolver resolver,
+            @Qualifier("requestMappingHandlerMapping") RequestMappingHandlerMapping operations) throws Exception {
+        UnmappedRequests unmapped = new UnmappedRequests(operations);
+        DefaultSecurityFilterChain chain = api.defaults(http)
                 .addFilterBefore(new AuthenticatorFilter(authenticators, resolver), AuthorizationFilter.class)
                 .authorizeHttpRequests(requests -> requests
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
@@ -77,7 +93,29 @@ class SecurityConfiguration {
                         .requestMatchers(HttpMethod.POST, "/api/v1/mini/invitations/*/accept",
                                 "/api/v1/mini/invitations/*/decline")
                         .hasRole(TelegramAuthentication.ROLE)
-                        .anyRequest().denyAll())
+                        .requestMatchers("/api/v1/dev/clock", "/api/v1/dev/clock/**").denyAll()
+                        .anyRequest().access(unmapped))
                 .build();
+        unmapped.useRules(rules(chain));
+        return chain;
+    }
+
+    /**
+     * The firewall of Spring Security refuses a method outside GET, HEAD, OPTIONS, POST, PUT, PATCH and DELETE
+     * before any rule. Such a method is not in the contract, so it is 404 like any other; a request refused for
+     * another reason (for example a semicolon in the path) stays 400, which the error page turns into 422.
+     */
+    @Bean
+    RequestRejectedHandler requestRejectedHandler() {
+        return (request, response, rejected) -> response.sendError(FIREWALL_METHODS.contains(request.getMethod())
+                ? HttpServletResponse.SC_BAD_REQUEST
+                : HttpServletResponse.SC_NOT_FOUND);
+    }
+
+    private static AuthorizationManager<HttpServletRequest> rules(DefaultSecurityFilterChain chain) {
+        return chain.getFilters().stream()
+                .filter(AuthorizationFilter.class::isInstance)
+                .map(filter -> ((AuthorizationFilter) filter).getAuthorizationManager())
+                .findFirst().orElseThrow();
     }
 }
