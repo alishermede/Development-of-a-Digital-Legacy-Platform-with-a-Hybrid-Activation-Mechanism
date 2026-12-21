@@ -6,6 +6,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -89,7 +90,9 @@ class ApiExceptionHandlerTests {
 
     @Test
     void protocolErrorsHaveGenericCodes() throws Exception {
-        problem(mvc.perform(delete("/fail")), 405, ProblemCodes.METHOD_NOT_ALLOWED);
+        // The contract has no 405: a method that the path does not have is a path that does not exist.
+        problem(mvc.perform(delete("/fail")), 404, ProblemCodes.NOT_FOUND)
+                .andExpect(header().doesNotExist("Allow"));
         problem(mvc.perform(post("/body").contentType(MediaType.TEXT_PLAIN).content("x")),
                 415, ProblemCodes.UNSUPPORTED_MEDIA_TYPE);
         problem(mvc.perform(get("/json").accept(MediaType.APPLICATION_XML)), 406, ProblemCodes.NOT_ACCEPTABLE);
