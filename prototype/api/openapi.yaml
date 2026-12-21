@@ -27,10 +27,13 @@ info:
       type, explicit `null`, missing or out-of-range value), `RATE_LIMITED` (429), `INTERNAL` (500, no details).
       Codes of one operation, such as `STALE_VERSION`, are named in its description. `detail` is for people and
       never contains submitted values.
-    - Unknown paths and methods: a path under `/api/v1` that this file does not define, or a method that this file
-      does not define for a path, answers `404` `NOT_FOUND` (problem+json), with or without a session. The API
-      never answers `405`, and never `401` or `403` for such a request. The operations of this file keep their
-      authentication as described for each of them.
+    - Unknown paths and methods: a path under `/api/v1` that this file does not define, or a method other than
+      HEAD and OPTIONS that this file does not define for a path, answers `404` `NOT_FOUND` (problem+json), with or
+      without a session. The API never answers `405`, and never `401` or `403` for such a request. HEAD and OPTIONS
+      on a defined path are answered by the framework: HEAD like GET without a body, OPTIONS with an `Allow` header.
+      The operations of this file keep their authentication as described for each of them.
+    - Request bodies defined by this file follow the next two rules. The one exception is `POST /telegram/webhook`:
+      its body is Telegram's own, and a `422` would make Telegram deliver the update again.
     - Types are strict. A value of another JSON type than the schema says (a number for a string, a string or a
       fraction for an integer, a string for a boolean) is `422` `INVALID`; the server never converts it. An array
       with `uniqueItems` that holds a value twice, or with more items than `maxItems`, is `422` `INVALID`; it is never
@@ -189,8 +192,8 @@ info:
       guessed.
     - The recovery key stays valid after a recovery and can be used again; the prototype does not rotate it. The
       owner keeps it offline.
-    - A path with an encoded NUL (`%00`) is refused by the servlet container before the application with a
-      plain-text `400`, not problem+json.
+    - A path with an encoded NUL (`%00`) is refused by the servlet container before the application, with the
+      container's own HTML `400` page, not problem+json.
 servers:
   - url: /api/v1
     description: Same origin as the web application (local Docker Compose or the development tunnel)
@@ -258,6 +261,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/KdfParams' }
               example: { algorithm: argon2id13, opsLimit: 3, memLimitBytes: 67108864, salt: "8f1cXq0yU2Fh3kLmN5pQ7w==" }
+        '422': { $ref: '#/components/responses/Invalid' }
         '429': { $ref: '#/components/responses/RateLimited' }
 
   /auth/register:
@@ -327,6 +331,7 @@ paths:
       responses:
         '204': { description: Account created }
         '410': { $ref: '#/components/responses/Gone' }
+        '422': { $ref: '#/components/responses/Invalid' }
         '429': { $ref: '#/components/responses/RateLimited' }
 
   /auth/confirm-email/resend:
@@ -375,6 +380,7 @@ paths:
               schema: { $ref: '#/components/schemas/OwnerSession' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { description: "TOTP is enabled and `totp` is missing (code TOTP_REQUIRED)", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '422': { $ref: '#/components/responses/Invalid' }
         '429': { $ref: '#/components/responses/RateLimited' }
 
   /auth/logout:
@@ -415,6 +421,7 @@ paths:
       responses:
         '204': { description: Changed; other sessions are ended and the CSRF token is replaced }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '422': { $ref: '#/components/responses/Invalid' }
 
   /auth/recovery/start:
     post:
@@ -441,6 +448,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/RecoveryStartResponse' }
               example: { ownerId: "3d6f0a51-7c2e-4b8a-9f13-5e7d2c4b1a90", encryptedAccountKeyByRecoveryKey: "AX7kLpAA" }
+        '422': { $ref: '#/components/responses/Invalid' }
         '429': { $ref: '#/components/responses/RateLimited' }
 
   /auth/recovery/complete:
@@ -460,6 +468,7 @@ paths:
       responses:
         '204': { description: New password set; all sessions ended }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '422': { $ref: '#/components/responses/Invalid' }
         '429': { $ref: '#/components/responses/RateLimited' }
 
   /account/telegram-link:
@@ -578,6 +587,7 @@ paths:
       responses:
         '204': { description: Deleted }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '422': { $ref: '#/components/responses/Invalid' }
 
   /capsules:
     get:
@@ -950,6 +960,7 @@ paths:
         '200': { description: ACTIVE, content: { application/json: { schema: { $ref: '#/components/schemas/ActivationState' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '409': { description: "Trusted persons were not asked yet: NOT_ARMED, ACTIVE or CHECK_IN_PENDING (code NOTHING_TO_CANCEL; answer the check-in instead); RELEASED", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '422': { $ref: '#/components/responses/Invalid' }
         '429': { $ref: '#/components/responses/RateLimited' }
 
   /activation/history:
@@ -1356,6 +1367,7 @@ paths:
             schema: { $ref: '#/components/schemas/DemoClockSpeed' }
       responses:
         '200': { description: Clock, content: { application/json: { schema: { $ref: '#/components/schemas/DemoClock' } } } }
+        '422': { $ref: '#/components/responses/Invalid' }
 
   /dev/clock/advance:
     post:
