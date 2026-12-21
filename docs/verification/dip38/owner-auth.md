@@ -40,6 +40,10 @@ The tests are in [`AuthTests`](../../../src/backend/src/test/java/kz/dlp/auth/Au
 | A database error names the constraint but has no value of the row, so an unexpected error writes no address into the log | NFR-SEC-07 | `DatabaseMigrationTests.emailIsUnique` (the driver option `logServerErrorDetail=false`; with the option on, the test fails) |
 | `pending_registration` has the same checks as `owner`, one registration per address, a unique 32-byte token hash and a valid lifetime | V2 | `DatabaseMigrationTests` (16 new cases) |
 | A login checked with a key that a recovery or password change replaced before its session is created gets 401 and creates no session: login, password change and recovery lock the owner's row, and login checks the key's hash again under the lock (review of #52) | FR-CRY-09, NFR-SEC-12 | `aLoginCheckedBeforeARecoveryCreatesNoSession` |
+| A JSON value of another type than the schema says is 422 `INVALID`, never converted: a number for a string or a token, a string, fraction or boolean for an integer, an array for a Base64 value, a number for an enum | Contract, "Conventions" | `valuesOfAWrongJsonTypeAreInvalid`; every Java type of the generated models in `StrictJsonTests` |
+| A JSON string with NUL (U+0000) is 422 `INVALID`, not 500 | Contract, "Conventions" | `aStringWithNulIsInvalid`, `StrictJsonTests` |
+| A path under `/api/v1` that the contract does not have, or a method that a path does not have, is 404 `NOT_FOUND` with or without a session, never 401, 403 or 405, and without an `Allow` header. Methods that the firewall refuses (`PROPFIND`) and TRACE, which Tomcat refuses, are 404 too | Contract, "Conventions" | `SecurityTests.unknownPathsAndMethodsAreNotFound`, `withASessionAnUnknownPathOrMethodIsNotFound` |
+| HEAD is answered where GET is, with the authentication of GET; OPTIONS on a path answers with `Allow` and needs what every operation of the path needs. The operations themselves keep their authentication, and an operation that no rule lists is still refused | Contract, "Conventions" | `SecurityTests.headIsAnsweredWhereGetIs`, `SecurityTests.optionsOnAnOpenPathListsItsMethods`, `headAndOptionsNeedTheSessionOfThePath`, `SecurityTests.operationsWithASessionAndEverythingUnlistedAreUnauthenticated` |
 
 ### Rate limits
 
@@ -56,7 +60,7 @@ An attempt is counted before the work and taken back after a success. Parallel w
 
 ### Do the tests catch mistakes?
 
-Five changes were made on purpose and the tests run again:
+Eight changes were made on purpose and the tests run again:
 
 | Change | Tests that failed |
 |---|---|
@@ -65,6 +69,9 @@ Five changes were made on purpose and the tests run again:
 | 60 minutes of inactivity instead of 30 | `aSessionEndsAfter30MinutesWithoutARequest` |
 | Login does not check the key's hash again under the owner lock | `aLoginCheckedBeforeARecoveryCreatesNoSession` |
 | Operations without a body check `Accept` again (`NoBodyOperations` off) | 24 of 24 in `AuthTests` (406 instead of 201, 204 or 422), `operationsWithoutABodyDoNotCheckAccept` |
+| Jackson's own conversions (`StrictJson` off) | `valuesOfAWrongJsonTypeAreInvalid` (201 instead of 422), `aStringWithNulIsInvalid` (410 instead of 422) |
+| Every request that no rule lists refused again (`anyRequest().denyAll()`) and 405 written as Spring writes it | `SecurityTests`: 13 cases (401 instead of 404, HEAD and OPTIONS refused), `withASessionAnUnknownPathOrMethodIsNotFound`, `headAndOptionsNeedTheSessionOfThePath`, `ApiExceptionHandlerTests.protocolErrorsHaveGenericCodes` |
+| Methods refused by the firewall answered with its 400 (no `RequestRejectedHandler`) | `SecurityTests.unknownPathsAndMethodsAreNotFound` for `PROPFIND` and `FOO` (422 instead of 404) |
 
 ### In Docker, through the web server
 
@@ -78,6 +85,10 @@ Five changes were made on purpose and the tests run again:
 The run passed.
 
 ## Found and fixed
+
+**Wrong JSON types were converted, and NUL ended in 500 (API testers, 20.12).** Jackson turned `5` into `"5"` for a string, `"3"` into 3 and cut `3.5` to 3 for an integer, read an array of numbers as Base64 bytes and a number as a date-time. A string with U+0000 reached PostgreSQL, which cannot store it in `text`, and the answer was 500. Now `kz.dlp.shared.web.StrictJson` sets the request mapper: no scalar conversions, a Base64 value and a date-time only from a JSON string, and a string with U+0000 is refused. All of these are 422 `INVALID` without the value. What the cabinet, the Mini App and the check-in page send (typed by the contract) does not change.
+
+**A path outside the contract got 401 or 403, a wrong method 405 (API testers, 20.12).** Deny by default refused every request that no rule listed, so a missing path looked like a closed one, and HEAD and OPTIONS were refused even on open paths. Now the last rule of the chain (`kz.dlp.shared.security.UnmappedRequests`) asks Spring MVC whether an operation has the path and method. If none has, the request goes on to the 404 of Spring MVC, with or without a session; a 405 is written as 404 `NOT_FOUND` without `Allow`, and `METHOD_NOT_ALLOWED` is gone. HEAD follows the rule for GET, OPTIONS the rules of every operation of its path. An operation that exists but that no rule lists is still refused, and `/dev/clock` stays 401 on the main port with or without the demo profile. A POST, PUT, PATCH or DELETE with a session but without its CSRF token still gets 403 `CSRF` first, also on a path outside the contract.
 
 **The cabinet got 406 on registration (found on the stand, 19.12).** The generated interfaces put every media type of an operation's responses into `produces`. When the success has no body, only `application/problem+json` of the errors is left, and Spring MVC refused a request with `Accept: application/json`, which the cabinet sends, before `register` ran. Tests and the smoke check sent no `Accept` and passed. 19 of the 60 operations of contract v0.8.0 answer without a body. Now an operation without a body drops the `produces` condition (`kz.dlp.shared.web.NoBodyOperations`): RFC 9110, section 12.5.1, lets a server disregard `Accept` instead of answering 406, and with no body there is nothing to choose. Errors are still `application/problem+json`. `TestHttp` and `smoke.sh` now send `Accept: application/json` like the cabinet, so every test goes through this path.
 
