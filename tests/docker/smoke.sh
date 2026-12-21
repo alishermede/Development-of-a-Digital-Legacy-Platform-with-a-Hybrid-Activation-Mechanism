@@ -86,8 +86,9 @@ grep -q 'Нет запланированных событий' <(curl -s $web/cl
 grep -q 'Страница не найдена' <(curl -s $web/no/such/page) || fail "the 404 page does not say what happened"
 [[ $(header Content-Security-Policy $web/no/such/page) == *"frame-ancestors 'none'"* ]] \
   || fail "the 404 page has no strict Content-Security-Policy"
-[[ $(header Content-Type $web/api/v1/not-in-contract) == application/problem+json* ]] \
-  || fail "/api/v1/not-in-contract does not answer with problem details"
+# A path outside the contract is the backend's 404 with problem details, also without a session (not 401 or 403).
+[[ $(curl -s -o /dev/null -w '%{http_code} %{content_type}' $web/api/v1/not-in-contract) \
+  == "404 application/problem+json"* ]] || fail "/api/v1/not-in-contract without a session is not a problem 404"
 for path in / /mini; do
   [[ $(status "$web$path") == 200 ]] || fail "$path is not served"
   [[ $(header Content-Security-Policy "$web$path") == *"script-src 'self' 'wasm-unsafe-eval';"* ]] \

@@ -39,6 +39,9 @@ class OwnerClocks {
     private final OwnerLock ownerLock;
     private final TransactionTemplate transaction;
     private final BusinessClock business;
+    // Runs before each step takes its locks; tests use it to change the process at exactly that point.
+    private Runnable beforeStep = () -> {
+    };
 
     OwnerClocks(ActivationStore store, OwnerClockStore moves, ActivationEngine engine, OwnerLock ownerLock,
             TransactionTemplate transaction, BusinessClock business) {
@@ -60,70 +63,82 @@ class OwnerClocks {
     /**
      * Moves the process forward by whole days; the events within them are processed in order. With nothing scheduled
      * it refuses before recording any move: the time of a process that waits for nothing would only grow
-     * {@code movedBy}.
+     * {@code movedBy}. The refusal and the first move are one step, so nothing can unschedule the process between them.
      */
     View advance(UUID ownerId, int days) {
-        Boolean scheduled = transaction.execute(status -> {
-            store.lockDueEvents();
-            ownerLock.lock(ownerId);
-            return store.nextDueOf(ownerId).isPresent();
-        });
-        if (!Boolean.TRUE.equals(scheduled)) {
-            throw ApiException.conflict(NOTHING_SCHEDULED, null);
-        }
         Duration remaining = Duration.ofDays(days);
-        int processed = 0;
-        while (processed < MAX_EVENTS) {
-            Duration moved = step(ownerId, remaining);
-            if (moved == null) {
-                Duration rest = remaining;
-                inTransaction(ownerId, () -> moves.move(ownerId, rest));
+        for (int processed = 0; processed < MAX_EVENTS; processed++) {
+            Step step = step(ownerId, remaining, processed == 0);
+            if (step instanceof Step.NothingScheduled) {
+                throw ApiException.conflict(NOTHING_SCHEDULED, null);
+            }
+            if (step instanceof Step.MovedToLimit) {
                 break;
             }
-            remaining = remaining.minus(moved);
-            processed++;
+            remaining = remaining.minus(((Step.Processed) step).moved());
         }
         return view(ownerId);
     }
 
     /** Moves the process exactly to its next event and processes it. */
     View toNextEvent(UUID ownerId) {
-        if (step(ownerId, null) == null) {
+        if (step(ownerId, null, true) instanceof Step.NothingScheduled) {
             throw ApiException.conflict(NOTHING_SCHEDULED, null);
         }
         return view(ownerId);
     }
 
+    /** What one step did. */
+    sealed interface Step {
+
+        /** Nothing is scheduled and the step was told to refuse then; nothing moved. */
+        record NothingScheduled() implements Step {
+        }
+
+        /** No event falls within the limit: the process moved by the whole limit, and no event was processed. */
+        record MovedToLimit() implements Step {
+        }
+
+        /** The process moved to its next event, which was processed. */
+        record Processed(Duration moved) implements Step {
+        }
+    }
+
     /**
-     * One event: under the lock of due events and the owner lock, in this order as in {@link DueEvents}, moves the
-     * process to the next event and processes it. Returns the move, or null when no event falls within the limit.
+     * One step under the lock of due events and the owner lock, in this order as in {@link DueEvents}, in one
+     * transaction: moves the process to the next event and processes it. When no event falls within the limit, it
+     * moves the process by the whole limit instead; when nothing is scheduled at all, it does the same, unless
+     * {@code refuseIdle} is set or there is no limit, and then it moves nothing.
      */
-    private @Nullable Duration step(UUID ownerId, @Nullable Duration limit) {
+    private Step step(UUID ownerId, @Nullable Duration limit, boolean refuseIdle) {
+        beforeStep.run();
         return transaction.execute(status -> {
             store.lockDueEvents();
             ownerLock.lock(ownerId);
             Optional<ActivationStore.Due> next = store.nextDueOf(ownerId);
             if (next.isEmpty()) {
-                return null;
+                if (refuseIdle || limit == null) {
+                    return new Step.NothingScheduled();
+                }
+                moves.move(ownerId, limit);
+                return new Step.MovedToLimit();
             }
             ActivationStore.Due due = next.get();
             Instant now = business.now();
             Duration until = due.dueAt().isAfter(now) ? Duration.between(now, due.dueAt()) : Duration.ZERO;
             if (limit != null && until.compareTo(limit) > 0) {
-                return null;
+                moves.move(ownerId, limit);
+                return new Step.MovedToLimit();
             }
             moves.move(ownerId, until);
             engine.process(new ActivationStore.Due(ownerId, due.event(), due.dueAt().minus(until), due.capsuleId()));
-            return until;
+            return new Step.Processed(until);
         });
     }
 
-    private void inTransaction(UUID ownerId, Runnable work) {
-        transaction.executeWithoutResult(status -> {
-            store.lockDueEvents();
-            ownerLock.lock(ownerId);
-            work.run();
-        });
+    /** For tests only: something to run before each step takes its locks. */
+    void beforeStep(Runnable hook) {
+        this.beforeStep = hook;
     }
 
     /** Event types of the engine as the contract names them. */
