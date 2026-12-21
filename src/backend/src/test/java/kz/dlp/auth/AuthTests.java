@@ -41,6 +41,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
+import tools.jackson.databind.util.RawValue;
 
 /**
  * Registration, login, sessions, password change, recovery and account deletion over real HTTP, against the contract
@@ -252,6 +253,92 @@ class AuthTests {
         ObjectNode cyrillic = registerBody(account, account.ownerId()).put("email", "владелец@example.kz");
         problem(post("/api/v1/auth/register", cyrillic, account), 422, ProblemCodes.INVALID);
         assertThat(emails.to(account.stored())).isEmpty();
+    }
+
+    // Strict JSON (contract, "Conventions")
+
+    @Test
+    void valuesOfAWrongJsonTypeAreInvalid() {
+        Account account = newAccount();
+        for (String opsLimit : List.of("\"3\"", "3.5", "true")) {
+            ObjectNode body = registerBody(account, account.ownerId());
+            ((ObjectNode) body.get("kdf")).putRawValue("opsLimit", new RawValue(opsLimit));
+            problem(post("/api/v1/auth/register", body, account), 422, ProblemCodes.INVALID);
+        }
+        problem(post("/api/v1/auth/register", registerBody(account, account.ownerId()).put("email", 5), account),
+                422, ProblemCodes.INVALID);
+        problem(post("/api/v1/auth/register", registerBody(account, account.ownerId()).put("language", 5), account),
+                422, ProblemCodes.INVALID);
+        problem(post("/api/v1/auth/register", registerBody(account, account.ownerId())
+                .putRawValue("authKey", new RawValue("[1, 2, 3]")), account), 422, ProblemCodes.INVALID);
+        assertThat(emails.to(account.stored())).isEmpty();
+
+        Account registered = registered();
+        problem(post("/api/v1/auth/confirm-email", JSON.createObjectNode().put("token", 5), registered),
+                422, ProblemCodes.INVALID);
+        problem(post("/api/v1/auth/login", loginBody(registered, registered.authKey()).put("email", 5), registered),
+                422, ProblemCodes.INVALID);
+        problem(post("/api/v1/auth/login", loginBody(registered, registered.authKey()).put("authKey", 5), registered),
+                422, ProblemCodes.INVALID);
+    }
+
+    @Test
+    void aStringWithNulIsInvalid() {
+        Account account = newAccount();
+        problem(post("/api/v1/auth/register", registerBody(account, account.ownerId())
+                .put("timeZone", "Asia/Almaty\u0000"), account), 422, ProblemCodes.INVALID);
+        problem(post("/api/v1/auth/register", registerBody(account, account.ownerId())
+                .put("email", "a\u0000" + account.email()), account), 422, ProblemCodes.INVALID);
+        assertThat(emails.to(account.stored())).isEmpty();
+        problem(post("/api/v1/auth/confirm-email", tokenBody("a\u0000b"), account), 422, ProblemCodes.INVALID);
+        problem(post("/api/v1/auth/prelogin", emailBody("a\u0000b@example.kz"), account), 422, ProblemCodes.INVALID);
+    }
+
+    // Paths and methods outside the contract, with a session (contract, "Conventions")
+
+    @Test
+    void withASessionAnUnknownPathOrMethodIsNotFound() {
+        Account account = registered();
+        Session session = session(login(account, account.authKey()));
+
+        problem(TestHttp.send("GET", url("/api/v1/not-in-contract"), null, session.withoutCsrf()),
+                404, ProblemCodes.NOT_FOUND);
+        problem(TestHttp.send("POST", url("/api/v1/not-in-contract"), "{}", session.headers()),
+                404, ProblemCodes.NOT_FOUND);
+        problem(TestHttp.send("DELETE", url("/api/v1/auth/session"), null, session.headers()),
+                404, ProblemCodes.NOT_FOUND);
+        problem(TestHttp.send("GET", url("/api/v1/auth/password"), null, session.withoutCsrf()),
+                404, ProblemCodes.NOT_FOUND);
+        problem(TestHttp.send("OPTIONS", url("/api/v1/not-in-contract"), null, session.withoutCsrf()),
+                404, ProblemCodes.NOT_FOUND);
+        HttpResponse<String> head = TestHttp.send("HEAD", url("/api/v1/auth/login"), null, session.withoutCsrf());
+        assertThat(head.statusCode()).isEqualTo(404);
+        assertThat(head.body()).isEmpty();
+        // An operation that exists but no rule lists is still refused (deny by default).
+        problem(TestHttp.send("GET", url("/error"), null, session.withoutCsrf()), 403, ProblemCodes.FORBIDDEN);
+        // The session still works.
+        assertThat(getSession(session).statusCode()).isEqualTo(200);
+    }
+
+    @Test
+    void headAndOptionsNeedTheSessionOfThePath() {
+        Account account = registered();
+        Session session = session(login(account, account.authKey()));
+
+        HttpResponse<String> head = TestHttp.send("HEAD", url("/api/v1/auth/session"), null, session.withoutCsrf());
+        assertThat(head.statusCode()).isEqualTo(200);
+        assertThat(head.body()).isEmpty();
+        assertThat(TestHttp.send("HEAD", url("/api/v1/auth/session"), null).statusCode()).isEqualTo(401);
+
+        HttpResponse<String> options = TestHttp.send("OPTIONS", url("/api/v1/auth/session"), null,
+                session.withoutCsrf());
+        assertThat(options.statusCode()).isEqualTo(200);
+        assertThat(options.headers().firstValue("Allow")).hasValueSatisfying(
+                allow -> assertThat(allow).contains("GET").doesNotContain("POST"));
+        problem(TestHttp.send("OPTIONS", url("/api/v1/auth/session"), null), 401, ProblemCodes.UNAUTHENTICATED);
+        problem(TestHttp.send("OPTIONS", url("/api/v1/auth/password"), null), 401, ProblemCodes.UNAUTHENTICATED);
+        assertThat(TestHttp.send("OPTIONS", url("/api/v1/auth/password"), null, session.withoutCsrf()).statusCode())
+                .isEqualTo(200);
     }
 
     // Answers for addresses without an account (NFR-SEC-13)

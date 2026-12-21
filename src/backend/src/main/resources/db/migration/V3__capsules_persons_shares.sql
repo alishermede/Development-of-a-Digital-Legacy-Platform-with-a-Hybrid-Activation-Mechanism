@@ -79,10 +79,12 @@ create table capsule (
 
 create index capsule_owner_id_idx on capsule (owner_id);
 
--- Recipients of a capsule (FR-OWN-03); a person with the role RECIPIENT of the same owner.
+-- Recipients of a capsule (FR-OWN-03); a person with the role RECIPIENT of the same owner. A listed person cannot be
+-- deleted (RECIPIENT_IN_USE in code, this key in the database). The key is checked at commit, because deleting the
+-- owner deletes persons and capsules in one statement and the order of those cascades is not defined.
 create table capsule_recipient (
     capsule_id  uuid not null references capsule (id) on delete cascade,
-    person_id   uuid not null references person (id),
+    person_id   uuid not null references person (id) deferrable initially deferred,
     primary key (capsule_id, person_id)
 );
 
