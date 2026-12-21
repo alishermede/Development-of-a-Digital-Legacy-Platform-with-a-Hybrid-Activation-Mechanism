@@ -83,6 +83,15 @@ class ApiExceptionHandlerTests {
     }
 
     @Test
+    void outOfRangeParametersAreNamedAsTheClientSendsThem() throws Exception {
+        // The name of the header or path variable, never the name of the Java parameter behind it.
+        problem(mvc.perform(get("/range").header("X-Count", "0")), 422, ProblemCodes.INVALID)
+                .andExpect(jsonPath("$.detail").value("Invalid value: X-Count."));
+        problem(mvc.perform(get("/pages/0")), 422, ProblemCodes.INVALID)
+                .andExpect(jsonPath("$.detail").value("Invalid value: number."));
+    }
+
+    @Test
     void constraintViolationNamesTheFields() throws Exception {
         problem(mvc.perform(get("/violation")), 422, ProblemCodes.INVALID)
                 .andExpect(jsonPath("$.detail").value("Invalid value: count, name."));
@@ -152,6 +161,14 @@ class ApiExceptionHandlerTests {
 
         @GetMapping("/header")
         void header(@RequestHeader("X-Test") String value) {
+        }
+
+        @GetMapping("/range")
+        void range(@Min(1) @RequestHeader(value = "X-Count") Integer javaCount) {
+        }
+
+        @GetMapping("/pages/{number}")
+        void page(@Min(1) @PathVariable("number") int javaNumber) {
         }
 
         @GetMapping(path = "/json", produces = MediaType.APPLICATION_JSON_VALUE)

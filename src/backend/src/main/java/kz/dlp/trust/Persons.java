@@ -10,6 +10,7 @@ import kz.dlp.shared.crypto.Tokens;
 import kz.dlp.shared.data.ActivationPhase;
 import kz.dlp.shared.data.OwnerLock;
 import kz.dlp.shared.error.ApiException;
+import kz.dlp.shared.text.Names;
 import kz.dlp.shares.ShareVault;
 import org.jspecify.annotations.Nullable;
 import org.springframework.context.ApplicationEventPublisher;
@@ -188,9 +189,10 @@ class Persons {
         persons.recordInvitation(ownerId, now);
     }
 
+    /** Spaces around the name are removed; control characters anywhere in it are refused (contract). */
     private static String cleanName(String name) {
         String clean = name.strip();
-        if (clean.isEmpty()) {
+        if (clean.isEmpty() || Names.hasControlCharacters(name)) {
             throw ApiException.invalid("Invalid value: name.");
         }
         return clean;

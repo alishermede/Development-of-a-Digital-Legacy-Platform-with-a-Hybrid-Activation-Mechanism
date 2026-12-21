@@ -77,6 +77,11 @@ class ActivationSettingsTests {
         owner.problem(422, ProblemCodes.INVALID, "PUT", SETTINGS, settings(30, "10:00", "Asia/Almaty", "\"EMAIL\"", 2, 7));
         owner.problem(422, ProblemCodes.INVALID, "PUT", SETTINGS, settings(30, "10:00", "Asia/Almaty", "\"SMS\"", 6, 7));
         owner.problem(422, ProblemCodes.INVALID, "PUT", SETTINGS, settings(30, "10:00", "Asia/Almaty", "\"SMS\"", 2, 61));
+        // Each channel at most once: a repeated one is refused, not merged.
+        owner.problem(422, ProblemCodes.INVALID, "PUT", SETTINGS,
+                settings(30, "10:00", "Asia/Almaty", "\"SMS\",\"SMS\"", 2, 7));
+        owner.problem(422, ProblemCodes.INVALID, "PUT", SETTINGS,
+                settings(30, "10:00", "Asia/Almaty", "\"SMS\",\"TELEGRAM\",\"SMS\"", 2, 7));
         assertThat(owner.expect(200, "GET", SETTINGS, null).path("checkInIntervalDays").asInt()).isEqualTo(30);
     }
 
