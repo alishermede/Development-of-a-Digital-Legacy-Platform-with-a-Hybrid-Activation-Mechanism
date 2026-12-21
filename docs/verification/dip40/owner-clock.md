@@ -61,6 +61,7 @@ A move processes at most 100 events. Values of the security clock (sessions, inv
 | 11 | The tester stand, live | `DL_DEMO_CLOCK_SPEED=1 scripts/dev-stand.sh up --demo --tunnel funnel` with the stand's Gmail in `.env` | Passed. From the internet, `/`, `/clock`, `/mini`, `/checkin` and `/api/v1/health` are 200, and health reports the demo clock. `/api/v1/dev/owner-clock` is 401, `/api/v1/dev/clock` is 404 |
 | 12 | Email through Gmail, live | A registration with the stand's own address through the public address | Passed: 201. Mailpit stayed empty, and the backend logged no "An email was not sent" |
 | 13 | Scripts | shellcheck, PowerShell parser | Passed. With `--demo` they print the address of `/clock` |
+| 14 | Deleting the account leaves no row of the owner (FR-OWN-11; API testing of 20.12, B6) | `ConfirmationReleaseTests.deletingTheAccountDeletesEveryRowOfTheOwner`: a RELEASED owner with a person of both roles still invited, trusted persons and two recipients with keys, a capsule with content, shares, a confirmation and a release notice still due, owner channels, a phone code, the owner's clock and a re-key baseline; the tables come from `information_schema` (every column `owner_id`, `person_id`, `recipient_id`, `capsule_id`, and `id` of `owner`, `person`, `capsule`) | Passed: 204, and none of these tables keeps a row of the owner, its persons or its capsules. Before the deletion each of them held one, except `pending_registration`. Every foreign key of V5–V10 already deletes by cascade, so no migration changed; `contact` and its rows (`lost_key`, `key_change`) belong to the Telegram user, not to the owner, and stay |
 
 The full backend build: 248 tests, 8 of them new. After the fixes of 20.12 (nothing scheduled, the shutdown of the bots): 254 tests, all green.
 
@@ -73,6 +74,8 @@ Each change was made, the tests were run, and the change was undone.
 | `move` shifts `activation_process` of every owner | `aMoveShiftsTheBusinessTimesOfOneOwnerOnly`, `movingOneOwnersProcessLeavesAnotherOwnerAsItWas` |
 | `step` shifts the times but does not call the engine | `theNextEventWalksTheCheckInsUpToTheTrustedPersons`, `movingOneOwnersProcessLeavesAnotherOwnerAsItWas` |
 | `advance` skips the check for nothing scheduled | `onlyTheOwnerMovesTheProcessByOneToSixtyDaysAndOnlyWhenSomethingIsScheduled` (200 with `P1D`), `theNextEventWalksTheCheckInsUpToTheTrustedPersons` |
+| The key from `capsule_recipient` to `person` checked at once (V3, before 57868da) | `deletingTheAccountDeletesEveryRowOfTheOwner` (`DELETE /account` is 500 on `capsule_recipient_person_id_fkey`) |
+| The key from `released_recipient` to `person` without `on delete cascade` (V9) | `deletingTheAccountDeletesEveryRowOfTheOwner` (500 on `released_recipient_person_id_fkey`) |
 
 ## Not checked
 
