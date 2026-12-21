@@ -42,6 +42,7 @@ The tests are in [`OwnerChannelsTests`](../../../src/backend/src/test/java/kz/dl
 | A code replaced by a newer one fails and the newer one still works: counting the attempt, comparing and binding the number are one transaction under the owner lock that a new code request takes too (review of #62) | Contract | `aCodeReplacedByANewerOneFailsAndTheNewerOneStillWorks` |
 | An upload during the process is refused with `ACTIVATION_IN_PROGRESS` before its body is read (review of #54) | Contract | `CapsulesTests.anUploadDuringACheckInIsRefusedBeforeItsBodyIsRead` |
 | `activationId` is the same on every read in NOT_ARMED, from the first one, and arming keeps it | Contract v0.9.0, `ActivationState` | `theActivationIdStaysTheSameFromTheFirstReadThroughArming` |
+| The first read and the first arm at once both succeed with one `activationId` (no deadlock); a read of a stored process writes nothing and does not wait for an owner transaction (review of the fix above) | Contract, `OwnerLock` | `theFirstReadAndTheFirstArmAtOnceBothSucceedWithOneActivationId`, `aReadOfAStoredProcessDoesNotWaitForAnOwnerTransaction` |
 | Arming needs a ready configuration (`NOT_READY` with the readiness issues, among them `CHANNEL_NOT_LINKED`); arming counts as an answer, the first check-in is due at 10:00 after the interval; arming again changes nothing | FR-INV-07, FR-ACT-01, FR-NOT-09 | `armingNeedsAReadyConfiguration` |
 | Silence: scheduled, repeated after 2 days, final after 1 more day, AWAITING_CONFIRMATION exactly one hour after the final one; an old step's button no longer works; the dashboard answer is refused with `CANCEL_REQUIRED` there | FR-ACT-03, FR-ACT-07 | `silenceEscalatesThroughThreeCheckInsToAwaitingConfirmation` |
 | The button of the owner's linked account answers, another account's press does not; the dashboard answers too; the next check-in is scheduled from the answer | FR-NOT-02 | `theOwnersButtonOrTheDashboardAnswersAndSchedulesTheNextCheckIn` |
@@ -72,10 +73,13 @@ The tests are in [`OwnerChannelsTests`](../../../src/backend/src/test/java/kz/dl
 | A recipient's notice that no channel accepted is not tried again | `aRecipientsNoticeIsTriedAgainUntilAChannelTakesIt` |
 | `GET /activation` of an owner without a process row reads without creating one | `theActivationIdStaysTheSameFromTheFirstReadThroughArming` (a second read gives another ID) |
 | The limit of codes and links back to 5 in 24 hours without the minute | `codesAndLinksAreLimitedToOneAMinuteAndTenADayBecauseEachCostsAMessage` (the second code at once is accepted) |
+| `findOrCreate` inserts the NOT_ARMED row on every read, without the owner lock (the first version of the fix) | `theFirstReadAndTheFirstArmAtOnceBothSucceedWithOneActivationId` (deadlock, arm or read gets 500), `aReadOfAStoredProcessDoesNotWaitForAnOwnerTransaction` (the read waits until the owner transaction ends) |
 
 ## Found and fixed
 
 **`activationId` changed on every read in NOT_ARMED (found by API testing on the stand, 20.12).** An owner who had never armed had no row in `activation_process`, and each read made up a new random ID. The first `GET /activation` now stores a NOT_ARMED row with its ID (`ActivationStore.findOrCreate`); arming keeps it, and only a cancellation starts a new one.
+
+**The first version of that fix deadlocked with the first arm (found in review, 21.12).** `findOrCreate` ran `insert … on conflict do nothing` on every read and without the owner lock. Its foreign-key check waited for the owner row that a concurrent arm held, while the arm waited for the inserted row: PostgreSQL broke the cycle with "deadlock detected", a 500. Later reads also waited behind any uncommitted change of the row, such as a move of the owner's clock that sends messages. Now a stored row is read with a plain select; only an owner without a row takes the owner lock, inserts and reads again.
 
 **One typo locked the owner out of codes for a day (found by API testing on the stand, 20.12).** Codes and links were limited to 5 in a rolling 24 hours, so five quick tries at a mistyped number refused the next code for about 24 hours. Contract v0.9.0 sets, per owner and kind, at most one a minute and 10 in 24 hours; `OwnerChannels` now checks both, and `Retry-After` is the longer of the two waits.
 
