@@ -103,6 +103,38 @@ class PersonsTests {
     }
 
     @Test
+    void aNameWithControlCharactersIsRefused() {
+        // The name goes into messages to the person: no control characters (Cc) and no bidirectional controls.
+        UUID person = add("RECIPIENT");
+        for (String name : List.of("a\\nb", "a\\tb", "ab\\n", "\\u0085ab", "a\\u007fb", "\\u202Eabc", "a\\u202Ab",
+                "a\\u2066b", "a\\u2069b")) {
+            JsonNode problem = owner.problem(422, ProblemCodes.INVALID, "POST", "/api/v1/persons",
+                    "{\"roles\":[\"RECIPIENT\"],\"name\":\"" + name + "\",\"phone\":\"" + phone() + "\"}");
+            assertThat(problem.path("detail").asString()).isEqualTo("Invalid value: name.");
+            owner.problem(422, ProblemCodes.INVALID, "PATCH", "/api/v1/persons/" + person,
+                    "{\"name\":\"" + name + "\"}");
+        }
+        assertThat(only(owner.expect(200, "GET", "/api/v1/persons", null)).path("name").asString())
+                .isEqualTo("Person");
+        // Letters of any alphabet, marks, punctuation and a zero-width joiner of an emoji stay allowed.
+        owner.expect(200, "PATCH", "/api/v1/persons/" + person,
+                "{\"name\":\"Әлия O’Neil-Ким \\uD83D\\uDC69\\u200D\\uD83D\\uDCBB\"}");
+    }
+
+    @Test
+    void repeatedOrTooManyRolesAreRefused() {
+        owner.problem(422, ProblemCodes.INVALID, "POST", "/api/v1/persons",
+                person("RECIPIENT\",\"RECIPIENT", phone()));
+        owner.problem(422, ProblemCodes.INVALID, "POST", "/api/v1/persons",
+                person("RECIPIENT\",\"TRUSTED_PERSON\",\"RECIPIENT", phone()));
+        UUID person = add("RECIPIENT");
+        owner.problem(422, ProblemCodes.INVALID, "PATCH", "/api/v1/persons/" + person,
+                "{\"roles\":[\"TRUSTED_PERSON\",\"TRUSTED_PERSON\"]}");
+        assertThat(only(owner.expect(200, "GET", "/api/v1/persons", null)).path("roles").toString())
+                .isEqualTo("[\"RECIPIENT\"]");
+    }
+
+    @Test
     void fiveTrustedPersonsAndTwentyPersonsAtMost() {
         for (int i = 0; i < 5; i++) {
             add("TRUSTED_PERSON");
