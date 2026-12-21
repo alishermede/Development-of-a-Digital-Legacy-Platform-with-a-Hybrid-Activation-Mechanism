@@ -1,6 +1,6 @@
 import { OwnerAccountPanel } from "./OwnerAccountPanel";
 import { ActivationActions } from "./ActivationActions";
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Plus,
   FolderLock,
@@ -8,7 +8,6 @@ import {
   Settings2,
   LogOut,
   RefreshCw,
-  Check,
   FolderOpen,
   ShieldCheck,
   Send,
@@ -16,6 +15,8 @@ import {
 import { Dialog } from "./components/Dialog";
 import { DecryptedFile } from "./components/DecryptedFile";
 import { BrandMark } from "./components/BrandMark";
+import { Feedback } from "./components/Feedback";
+import { loadWorkspace, type AuditEvent } from "./workspace-loader";
 import { CapsuleArtwork } from "./components/CapsuleArtwork";
 import {
   CabinetApi,
@@ -83,10 +84,29 @@ export function ConnectedCabinet({
 }) {
   const [client] = useState(() => new CabinetApi(api, owner));
   const [data, setData] = useState<Workspace>();
-  const [page, setPage] = useState("capsules");
+  const [page, setPage] = useState(() => {
+    const requested = location.hash.slice(1);
+    return Object.prototype.hasOwnProperty.call(pageTitles, requested)
+      ? requested
+      : "capsules";
+  });
+  function navigate(next: string) {
+    setMessage("");
+    setMessageError(false);
+    setPage(next);
+    history.replaceState(
+      history.state,
+      "",
+      `${location.pathname}${location.search}#${next}`,
+    );
+  }
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [message, setMessage] = useState("");
+  const [messageError, setMessageError] = useState(false);
+  const [events, setEvents] = useState<AuditEvent[]>();
+  const requestVersion = useRef(0);
+  const [refreshedAt, setRefreshedAt] = useState<Date>();
   const [create, setCreate] = useState(false);
   const [invite, setInvite] = useState(false);
   const [compare, setCompare] = useState<Person>();
@@ -99,7 +119,8 @@ export function ConnectedCabinet({
   const [fixtures, setFixtures] = useState<Record<string, string>>();
   function openInvite() {
     if (!owner.session.name?.trim()) {
-      setPage("settings");
+      navigate("settings");
+      setMessageError(true);
       setMessage(
         "Сначала сохраните своё имя. Так близкие узнают, кто прислал приглашение.",
       );
@@ -107,20 +128,44 @@ export function ConnectedCabinet({
     }
     setInvite(true);
   }
-  async function reload() {
+  const reload = useCallback(async () => {
+    const version = ++requestVersion.current;
     setLoading(true);
-    setMessage("");
     try {
-      setData(await client.load());
+      const result = await loadWorkspace(client, page === "activation");
+      if (version !== requestVersion.current) return false;
+      setData(result.workspace);
+      setEvents(result.events);
+      setRefreshedAt(new Date());
+      return true;
     } catch (e) {
+      if (version !== requestVersion.current) return false;
+      setMessageError(true);
       setMessage(cabinetMessage(e));
+      return false;
     } finally {
-      setLoading(false);
+      if (version === requestVersion.current) setLoading(false);
     }
-  }
+  }, [client, page]);
   useEffect(() => {
     void reload();
-  }, [client]);
+    return () => {
+      requestVersion.current++;
+    };
+  }, [reload]);
+  useEffect(() => {
+    if (page !== "activation") return;
+    const refresh = () => {
+      if (!busy && !loading && document.visibilityState === "visible")
+        void reload();
+    };
+    const timer = window.setInterval(refresh, 10000);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [page, busy, loading, reload]);
   useEffect(
     () => () => {
       opened?.bundle.files.forEach((f) => wipe(f.data));
@@ -130,11 +175,13 @@ export function ConnectedCabinet({
   async function run(action: () => Promise<unknown>, success?: string) {
     setBusy(true);
     setMessage("");
+    setMessageError(false);
     try {
       await action();
-      await reload();
-      if (success) setMessage(success);
+      const refreshed = await reload();
+      if (success && refreshed) setMessage(success);
     } catch (e) {
+      setMessageError(true);
       setMessage(cabinetMessage(e));
     } finally {
       setBusy(false);
@@ -143,10 +190,12 @@ export function ConnectedCabinet({
   async function open(capsule: CapsuleView) {
     setBusy(true);
     setMessage("");
+    setMessageError(false);
     try {
       const result = await client.open(capsule.id);
       setOpened({ capsule, bundle: result.bundle });
     } catch (e) {
+      setMessageError(true);
       setMessage(cabinetMessage(e));
     } finally {
       setBusy(false);
@@ -174,7 +223,7 @@ export function ConnectedCabinet({
                 key={String(id)}
                 className={page === id ? "selected" : ""}
                 aria-current={page === id ? "page" : undefined}
-                onClick={() => setPage(String(id))}
+                onClick={() => navigate(String(id))}
               >
                 <Glyph size={19} aria-hidden="true" />
                 {String(label)}
@@ -216,11 +265,21 @@ export function ConnectedCabinet({
               <button
                 className="icon-button"
                 aria-label="Обновить данные"
-                onClick={reload}
+                onClick={() => {
+                  setMessage("");
+                  void reload();
+                }}
                 disabled={loading || busy}
               >
                 <RefreshCw size={19} />
               </button>
+              <span className="workspace-sync" role="status">
+                {loading
+                  ? "Обновляем…"
+                  : refreshedAt
+                    ? `Обновлено в ${refreshedAt.toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit", second: "2-digit" })}`
+                    : ""}
+              </span>
               {page === "capsules" && (
                 <button
                   className="button primary"
@@ -243,26 +302,30 @@ export function ConnectedCabinet({
               )}
             </div>
           </div>
-          {message && (
-            <p className="workspace-message" role="status">
-              {message}
-            </p>
-          )}
+          {message && <Feedback error={messageError}>{message}</Feedback>}
           {page !== "settings" && !owner.session.name && (
             <div className="workspace-name-prompt">
               <p>Укажите имя, чтобы близкие узнали ваше приглашение.</p>
               <button
                 className="button secondary"
-                onClick={() => setPage("settings")}
+                onClick={() => navigate("settings")}
               >
                 Добавить имя
               </button>
             </div>
           )}
           {page === "settings" && (
-            <OwnerAccountPanel api={api} owner={owner} changed={reload} />
+            <OwnerAccountPanel
+              api={api}
+              owner={owner}
+              changed={async () => {
+                setMessage("");
+                setMessageError(false);
+                await reload();
+              }}
+            />
           )}
-          {loading && <p role="status">Загружаем данные…</p>}
+          {loading && !data && <p role="status">Загружаем данные…</p>}
           {!loading && !data && (
             <section className="empty">
               <h2>Данные недоступны</h2>
@@ -322,7 +385,7 @@ export function ConnectedCabinet({
                     {page === "capsules" && (
                       <button
                         className="button secondary"
-                        onClick={() => setPage("activation")}
+                        onClick={() => navigate("activation")}
                       >
                         Управление передачей
                       </button>
@@ -333,7 +396,11 @@ export function ConnectedCabinet({
                       api={api}
                       owner={owner}
                       state={data.activation}
-                      changed={reload}
+                      changed={async () => {
+                        await reload();
+                      }}
+                      history={events}
+                      refreshing={loading}
                     />
                   )}
                   {page === "capsules" && data.capsules.length === 0 && (
@@ -423,27 +490,36 @@ export function ConnectedCabinet({
                           {initials(p.name ?? "")}
                         </span>
                         <h3>{p.name}</h3>
-                        <p>
-                          {p.roles
-                            .map((r) =>
-                              r === "RECIPIENT"
+                        <div className="person-roles" aria-label="Роли">
+                          {p.roles.map((r) => (
+                            <span key={r}>
+                              {r === "RECIPIENT"
                                 ? "Получатель"
-                                : "Доверенное лицо",
-                            )
-                            .join(", ")}
-                        </p>
-                        <p>
+                                : "Доверенное лицо"}
+                            </span>
+                          ))}
+                        </div>
+                        <p
+                          className={`person-invitation ${p.invitation === "ACCEPTED" ? "is-accepted" : ""}`}
+                        >
                           {p.invitation === "ACCEPTED"
                             ? "Приглашение принято"
                             : p.invitation === "EXPIRED"
                               ? "Приглашение истекло"
                               : "Ожидает ответа"}
                         </p>
-                        {client.isCompared(p) ? (
-                          <span>
-                            <Check size={16} /> Код сверен
-                          </span>
-                        ) : (
+                        {p.keyStatus === "VERIFIED" && (
+                          <p className="person-key-status">
+                            Код сверен
+                            {!client.isCompared(p) && (
+                              <small>
+                                После обновления страницы сверка нужна ещё раз
+                                перед записью новых данных.
+                              </small>
+                            )}
+                          </p>
+                        )}
+                        {!client.isCompared(p) && (
                           <button
                             className="button secondary"
                             disabled={
@@ -454,7 +530,9 @@ export function ConnectedCabinet({
                             }
                             onClick={() => setCompare(p)}
                           >
-                            Сверить код
+                            {p.keyStatus === "VERIFIED"
+                              ? "Повторить сверку"
+                              : "Сверить код"}
                           </button>
                         )}
                       </article>
@@ -765,15 +843,8 @@ function CompareForm({
   saved: () => Promise<void>;
 }) {
   const [code, setCode] = useState(""),
-    [expected, setExpected] = useState(""),
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
-  useEffect(() => {
-    client
-      .codeFor(person)
-      .then(setExpected)
-      .catch((e) => setError(cabinetMessage(e)));
-  }, [person]);
   return (
     <Dialog
       title={`Код безопасности: ${person.name}`}
@@ -783,7 +854,10 @@ function CompareForm({
         Попросите человека прочитать код со своего устройства по телефону или
         лично. Не используйте код из присланной ссылки.
       </p>
-      <p className="safety-code">{expected}</p>
+      <p>
+        В Mini App человек нажимает «Проверить ключ» и читает вам 12 цифр. Это
+        отпечаток его ключа, а не одноразовый пароль.
+      </p>
       <form
         onSubmit={async (e) => {
           e.preventDefault();
@@ -810,7 +884,10 @@ function CompareForm({
           />
         </label>
         {error && <p role="alert">{error}</p>}
-        <button className="button primary" disabled={busy || !expected}>
+        <button
+          className="button primary"
+          disabled={busy || code.replace(/[\s-]/g, "").length !== 12}
+        >
           Подтвердить совпадение
         </button>
       </form>
