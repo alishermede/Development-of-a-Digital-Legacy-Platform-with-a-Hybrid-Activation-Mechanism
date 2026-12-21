@@ -30,4 +30,4 @@ Paper motion is limited to hover interaction on the letter/address book, with tr
 - Checked Mini App consent, Russian/Kazakh rendering and accepted a fixture invitation; the key-code screen remained available.
 - Checked invalid SMS-link feedback and its focus. The valid fixture link displayed an enabled answer button; after clicking it, the UI showed a saved response and next-check timestamp.
 
-The local Docker web image is updated from this branch. API paths, encrypted-data handling, session-unlock rules, backend activation code and notification ownership are unchanged. Native phone repetition remains necessary after review.
+The local Docker web image is updated from this branch. API paths, encrypted-data handling, session-unlock rules, backend activation code and notification ownership are unchanged. The subsequent [Android cabinet check](android-layout-2026-12-21/README.md) records a user-operated POCO F6 and Redmi 10C check with 14 current screenshots. It does not repeat activation or verify the redesigned Mini App on native clients.
