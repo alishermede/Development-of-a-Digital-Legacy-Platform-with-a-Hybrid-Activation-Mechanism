@@ -60,12 +60,38 @@ class BotSessionsTests {
         sessions.afterPropertiesSet();
         assertThat(telegram.entered.await(10, TimeUnit.SECONDS)).isTrue();
 
-        sessions.destroy();
+        Thread shutdown = Thread.ofPlatform().start(destroy(sessions));
+        assertThat(telegram.interrupted.await(10, TimeUnit.SECONDS)).isTrue();
         telegram.release.countDown();
+        shutdown.join(10_000);
 
         assertThat(sessions.awaitStopped(Duration.ofSeconds(10))).isTrue();
         assertThat(telegram.calls).containsExactly("register", "unregister");
         assertThat(output).doesNotContain("The Telegram bot TestBot started");
+    }
+
+    @Test
+    void theShutdownWaitsForAStartInFlight() throws Exception {
+        SlowTelegram telegram = new SlowTelegram(false);
+        BotSessions sessions = new BotSessions(telegram, List.of(new TestBot()), Duration.ofMillis(10),
+                Duration.ofMillis(40));
+        sessions.afterPropertiesSet();
+        assertThat(telegram.entered.await(10, TimeUnit.SECONDS)).isTrue();
+
+        Thread shutdown = Thread.ofPlatform().start(() -> {
+            destroy(sessions).run();
+            telegram.calls.add("destroyed");
+        });
+        // The start ignores the interrupt and holds on: the shutdown must not return, or Spring would close the
+        // library while the session is still being registered.
+        assertThat(telegram.interrupted.await(10, TimeUnit.SECONDS)).isTrue();
+        shutdown.join(300);
+        assertThat(shutdown.isAlive()).isTrue();
+        telegram.release.countDown();
+        shutdown.join(10_000);
+
+        assertThat(shutdown.isAlive()).isFalse();
+        assertThat(telegram.calls).containsExactly("register", "unregister", "destroyed");
     }
 
     @Test
@@ -76,8 +102,10 @@ class BotSessionsTests {
         sessions.afterPropertiesSet();
         assertThat(telegram.entered.await(10, TimeUnit.SECONDS)).isTrue();
 
-        sessions.destroy();
+        Thread shutdown = Thread.ofPlatform().start(destroy(sessions));
+        assertThat(telegram.interrupted.await(10, TimeUnit.SECONDS)).isTrue();
         telegram.release.countDown();
+        shutdown.join(10_000);
 
         assertThat(sessions.awaitStopped(Duration.ofSeconds(10))).isTrue();
         assertThat(telegram.calls).containsExactly("register", "unregister");
@@ -96,6 +124,17 @@ class BotSessionsTests {
                     assertThat(context).getBeans(TelegramBotInitializer.class).hasSize(1)
                             .allSatisfy((name, bean) -> assertThat(bean).isInstanceOf(BotSessions.class));
                 });
+    }
+
+    /** Spring's shutdown of the bean, for another thread: it waits for a start in flight. */
+    private static Runnable destroy(BotSessions sessions) {
+        return () -> {
+            try {
+                sessions.destroy();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        };
     }
 
     static final class TestBot implements SpringLongPollingBot {
@@ -120,6 +159,7 @@ class BotSessionsTests {
         final List<String> calls = new CopyOnWriteArrayList<>();
         final CountDownLatch entered = new CountDownLatch(1);
         final CountDownLatch release = new CountDownLatch(1);
+        final CountDownLatch interrupted = new CountDownLatch(1);
         private final boolean fail;
 
         SlowTelegram(boolean fail) {
@@ -131,16 +171,17 @@ class BotSessionsTests {
                 throws TelegramApiException {
             calls.add("register");
             entered.countDown();
-            boolean interrupted = false;
+            boolean wasInterrupted = false;
             while (true) {
                 try {
                     release.await();
                     break;
                 } catch (InterruptedException e) {
-                    interrupted = true;
+                    wasInterrupted = true;
+                    interrupted.countDown();
                 }
             }
-            if (interrupted) {
+            if (wasInterrupted) {
                 Thread.currentThread().interrupt();
             }
             if (fail) {

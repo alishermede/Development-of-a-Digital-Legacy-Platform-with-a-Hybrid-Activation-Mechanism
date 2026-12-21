@@ -27,6 +27,8 @@ Accepting an invitation needs the bot and the Mini App (DIP-41, DIP-42). Until t
 | A new person gets a single-use link to the stand's bot, valid for 14 days. The database keeps only the SHA-256 of its token. The list shows the name and a masked phone (`+7 701 *** ** 00`), never the full number | FR-INV-02, FR-INV-06 | `anInvitationHasASingleUseBotLinkAndTheListShowsThePerson` |
 | One phone is one person of the owner; the person may have both roles. A second person with the same phone gets 409 `PERSON_EXISTS` | FR-OWN-06 | `onePhoneIsOnePersonWithBothRoles` |
 | A wrong phone, no role, an empty name or a name over 80 characters gets 422 | Contract | `invalidPersonsAreRefused` |
+| A name with a control character or a bidirectional control gets 422 with the detail `Invalid value: name.`; letters of any alphabet, apostrophes, hyphens and emoji stay allowed | Contract, "Conventions" | `aNameWithControlCharactersIsRefused` |
+| A repeated role or more than two roles get 422, never merged | Contract, "Conventions" | `repeatedOrTooManyRolesAreRefused` |
 | At most 5 trusted persons and 20 persons; a role change that passes the limit also gets 409 `LIMIT_REACHED` | FR-ACT-04, contract | `fiveTrustedPersonsAndTwentyPersonsAtMost` |
 | Two tabs cannot pass the limit together: of four parallel requests for the fifth trusted person, one gets 201 | Contract | `twoTabsCannotPassTheLimitTogether` |
 | At most 20 invitations, new or resent, in 24 hours. Then 429 with `Retry-After` until the oldest of them is 24 hours old | Contract | `twentyInvitationsInTwentyFourHours` |
@@ -44,6 +46,8 @@ Accepting an invitation needs the bot and the Mini App (DIP-41, DIP-42). Until t
 | A new capsule has the ID the browser chose, key version 0, no content and no shares. The same ID again gets 409 `CAPSULE_EXISTS` | Contract | `aNewCapsuleHasNoContentAndNoShares` |
 | Recipients must be persons of this owner with the role of recipient, at least one | FR-ACT-14 | `recipientsMustBeTheOwnersRecipients` |
 | At most 20 capsules | Contract | `twentyCapsulesAtMost` |
+| The same recipient twice (also in another letter case) or more than 20 recipients get 422, never merged | Contract, "Conventions" | `repeatedOrTooManyRecipientsAreRefused` |
+| An upload without `Content-Type` or with another type gets 415. A missing `X-DL-Key-Version`, or one that is not a whole number of at least 1, gets 422 with the detail `Invalid value: X-DL-Key-Version.` | Contract | `anUploadNeedsOctetStreamAndAValidKeyVersionHeader` |
 | A capsule of another owner is not found (404) for every operation, the upload included | Contract | `anotherOwnersCapsuleIsNotFound` |
 | Recipients and the release delay can be changed. A person who is a recipient of a capsule cannot be deleted or lose the role: 409 `RECIPIENT_IN_USE` | FR-OWN-04, contract | `recipientsAndDelayChangeAndAListedRecipientStays` |
 | The content of version 1 becomes current only when its shares are committed, together with the new title and wrapped key. The download gives the same bytes with `X-DL-Key-Version` and `Content-Length`. A committed upload cannot be committed again; the same version can be re-split without an upload | Contract, FR-CRY-08 | `contentAndSharesOfVersionOneAreCommittedTogether` |
@@ -65,7 +69,7 @@ Accepting an invitation needs the bot and the Mini App (DIP-41, DIP-42). Until t
 |---|---|---|
 | Before the first save: 30 days, `"10:00"`, `Asia/Almaty`, Telegram, k = 2 (k = 1 while the owner has exactly one trusted person), waiting period 7 days | FR-ACT-04, FR-NOT-09 | `defaultsBeforeTheFirstSave` |
 | A save returns the total silence before trusted persons are asked: the interval + 3 days | FR-ACT-03 | `savedSettingsComeBackWithTheTotalSilence` |
-| Values out of range and unknown time zones get 422 and change nothing | Contract | `valuesOutOfRangeAreRefused` |
+| Values out of range, unknown time zones and a repeated channel get 422 and change nothing | Contract | `valuesOutOfRangeAreRefused` |
 
 ### Database ([`DatabaseMigrationTests`](../../../src/backend/src/test/java/kz/dlp/DatabaseMigrationTests.java))
 
@@ -94,6 +98,11 @@ Accepting an invitation needs the bot and the Mini App (DIP-41, DIP-42). Until t
 |---|---|
 | The streaming reader of uploads turned off, so the default reader takes the body | `uploadBodiesAreNotReadIntoMemory`; `contentUpToTheLimitIsStreamedBothWays` (103,435,952 bytes allocated instead of less than 16 MiB) |
 | The key from `capsule_recipient` to `person` checked at once instead of at commit | `deletingTheOwnerDeletesCapsulesAndPersonsButAListedRecipientStaysGuarded` (`delete from owner` fails on `capsule_recipient_person_id_fkey`) |
+| The check of control characters in `Persons` removed | `aNameWithControlCharactersIsRefused` (201 for `a\nb`) |
+| `UniqueItems` removed | `repeatedOrTooManyRolesAreRefused`, `repeatedOrTooManyRecipientsAreRefused` (201) |
+| The check of repeated channels removed | `valuesOutOfRangeAreRefused` (200) |
+| The check of a missing `Content-Type` removed | `anUploadNeedsOctetStreamAndAValidKeyVersionHeader` (201) |
+| Header names in `ApiExceptionHandler` replaced by the Java parameter names again | `anUploadNeedsOctetStreamAndAValidKeyVersionHeader` (`xDLKeyVersion`), `ApiExceptionHandlerTests.outOfRangeParametersAreNamedAsTheClientSendsThem` (`javaCount`) |
 
 ### In Docker, through the web server
 
@@ -123,8 +132,13 @@ The driver reads a whole `bytea` value into memory even through `getBinaryStream
 
 **Deleting an account with a capsule gave 500 (found by API testing on the stand, 20.12).** Deleting the owner deletes persons and capsules by cascade in one statement. The key from `capsule_recipient` to `person` was checked as soon as a person was deleted, before the cascade from the capsule had deleted the recipient rows, so `DELETE /account` failed and nothing was deleted. The key is now checked at commit (`deferrable initially deferred`, V3). When the owner is deleted, the recipient rows are gone by then; a listed recipient deleted on its own is still refused by the database, and by the code first (`RECIPIENT_IN_USE`).
 
-| The streaming reader of uploads turned off, so the default reader takes the body | `uploadBodiesAreNotReadIntoMemory`; `contentUpToTheLimitIsStreamedBothWays` (103,435,952 bytes allocated instead of less than 16 MiB) |
-| The key from `capsule_recipient` to `person` checked at once instead of at commit | `deletingTheOwnerDeletesCapsulesAndPersonsButAListedRecipientStaysGuarded` (`delete from owner` fails on `capsule_recipient_person_id_fkey`) |
+**Names with control characters were stored (API testing, 20.12).** A person's name such as `a\nb` or one with the right-to-left override U+202E was accepted. The name goes into messages to the person, where a new line or a change of direction can make the text say something else. A name with a control character (Unicode category Cc) or a bidirectional control (U+202A to U+202E, U+2066 to U+2069) anywhere in it, also at its ends before the spaces are removed, now gets 422 `INVALID` (`shared.text.Names`). The owner's name (DIP-41) already allowed only letters and a few signs.
+
+**Repeated values in arrays were merged (API testing, 20.12).** `roles: ["RECIPIENT", "RECIPIENT"]` and the same recipient twice in `recipientIds` were accepted as one value, and three roles passed `maxItems: 2` the same way. The generator turns arrays with `uniqueItems` into a Java `Set`, which drops a repeated value before the validation sees the array. Every JSON array read into a `Set` is now counted first, and a set smaller than the array gets 422 `INVALID` (`shared.web.UniqueItems`); the same UUID in upper and lower case counts as a repeat. `channels` is a list in the generated model, so the controller refuses a repeated channel itself.
+
+**Uploads without `Content-Type` were stored, and a bad `X-DL-Key-Version` named a Java parameter (API testing, 20.12).** Spring takes a body without a type for `application/octet-stream`, so an upload without the header got 201. It now gets 415 `UNSUPPORTED_MEDIA_TYPE` with `Accept: application/octet-stream`. `X-DL-Key-Version: 0` gave the detail `Invalid value: xDLKeyVersion.`, the name of the parameter in the generated interface. A failed check of a header, path variable or query parameter is now named as the client sends it: `Invalid value: X-DL-Key-Version.`
+
+## Decisions made in the code
 
 - **The owner lock.** Every change of an owner's configuration first locks the owner's row (`select ... for update`). Limits, the check of recipients and the commit of shares therefore see a stable state, and two tabs cannot pass a limit or mix two share sets.
 - **The upload goes to a temporary file first.** The server checks the capsule and the version before it reads the body. It counts the bytes while it writes the file, then writes the file to the database in one short transaction. A slow client keeps no database connection, and a body above the limit is refused before anything is written to the database.

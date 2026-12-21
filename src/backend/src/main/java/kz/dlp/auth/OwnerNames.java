@@ -3,6 +3,7 @@ package kz.dlp.auth;
 import java.util.UUID;
 import java.util.regex.Pattern;
 import kz.dlp.shared.error.ApiException;
+import kz.dlp.shared.text.Names;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -25,7 +26,8 @@ class OwnerNames {
 
     @Transactional
     Owner rename(UUID ownerId, String name) {
-        if (!NAME.matcher(name).matches()) {
+        // The letter rule already excludes control characters; the shared rule keeps them out if it ever widens.
+        if (!NAME.matcher(name).matches() || Names.hasControlCharacters(name)) {
             throw ApiException.invalid("Invalid value: name.");
         }
         owners.updateName(ownerId, name);

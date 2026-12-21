@@ -37,6 +37,7 @@ import org.telegram.telegrambots.meta.exceptions.TelegramApiException;
 class BotSessions extends TelegramBotInitializer implements DisposableBean {
 
     private static final Logger log = LoggerFactory.getLogger(BotSessions.class);
+    private static final Duration STOP_TIMEOUT = Duration.ofSeconds(5);
 
     private final TelegramBotsLongPollingApplication application;
     private final List<SpringLongPollingBot> bots;
@@ -102,10 +103,18 @@ class BotSessions extends TelegramBotInitializer implements DisposableBean {
         }
     }
 
+    /**
+     * Stops the start thread and waits up to 5 seconds for a start in flight to end and undo itself. Spring closes the
+     * library's application after this bean (it depends on it), and that close must not run while a start is still
+     * registering a session. A start that hangs longer is left to the daemon thread.
+     */
     @Override
-    public void destroy() {
+    public void destroy() throws InterruptedException {
         closed = true;
         starts.shutdownNow();
+        if (!starts.awaitTermination(STOP_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS)) {
+            log.warn("A Telegram bot start did not end within {} s of the shutdown", STOP_TIMEOUT.toSeconds());
+        }
     }
 
     /** For tests: waits until the last task of the start thread has finished after {@link #destroy()}. */
