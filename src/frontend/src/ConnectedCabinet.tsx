@@ -8,16 +8,19 @@ import {
   Settings2,
   LogOut,
   RefreshCw,
-  FolderOpen,
+  FileText,
+  Upload,
   ShieldCheck,
   Send,
 } from "lucide-react";
 import { Dialog } from "./components/Dialog";
 import { DecryptedFile } from "./components/DecryptedFile";
 import { BrandMark } from "./components/BrandMark";
+import { LegacyLetter } from "./components/LegacyLetter";
+import { AddressBook } from "./components/AddressBook";
+import { ActivationJourney } from "./components/ActivationJourney";
 import { Feedback } from "./components/Feedback";
 import { loadWorkspace, type AuditEvent } from "./workspace-loader";
-import { CapsuleArtwork } from "./components/CapsuleArtwork";
 import {
   CabinetApi,
   cabinetMessage,
@@ -94,6 +97,7 @@ export function ConnectedCabinet({
     setMessage("");
     setMessageError(false);
     setPage(next);
+    window.scrollTo({ top: 0, behavior: "auto" });
     history.replaceState(
       history.state,
       "",
@@ -244,10 +248,17 @@ export function ConnectedCabinet({
       </aside>
       <div className="main-shell">
         <div className="workspace-topbar">
+          <span>
+            Ваше пространство{" "}
+            <span className="workspace-breadcrumb">/ {pageTitles[page]}</span>
+          </span>
           <span>Личный кабинет</span>
-          <span>MURA</span>
         </div>
-        <main id="workspace-content" tabIndex={-1}>
+        <main
+          id="workspace-content"
+          className={`workspace-page page-${page}`}
+          tabIndex={-1}
+        >
           {mock && (
             <p className="test-server-banner">
               Тестовый сервер. Данные хранятся только до его перезапуска.
@@ -280,7 +291,7 @@ export function ConnectedCabinet({
                     ? `Обновлено в ${refreshedAt.toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit", second: "2-digit" })}`
                     : ""}
               </span>
-              {page === "capsules" && (
+              {page === "capsules" && !!data?.capsules.length && (
                 <button
                   className="button primary"
                   disabled={!data || busy}
@@ -336,9 +347,63 @@ export function ConnectedCabinet({
           )}
           {data && (
             <>
+              {page === "capsules" && (
+                <section className="workspace-story">
+                  <div className="workspace-story__copy">
+                    <span className="workspace-eyebrow">Письма и файлы</span>
+                    <h2>
+                      {data.capsules.length
+                        ? "Ваши письма и документы"
+                        : "Подготовьте письмо близким"}
+                    </h2>
+                    <p>Добавьте сообщение или файлы и выберите получателей.</p>
+                    {!data.capsules.length && (
+                      <button
+                        className="button primary"
+                        disabled={busy}
+                        onClick={() => setCreate(true)}
+                      >
+                        Создать первую капсулу
+                      </button>
+                    )}
+                    {!!data.capsules.length && (
+                      <span className="workspace-story__count">
+                        Капсул в хранилище{" "}
+                        <strong>{data.capsules.length}</strong>
+                      </span>
+                    )}
+                  </div>
+                  <div className="workspace-story__art">
+                    <LegacyLetter />
+                  </div>
+                </section>
+              )}
+              {page === "people" && (
+                <section className="workspace-story workspace-story--people">
+                  <div className="workspace-story__copy">
+                    <span className="workspace-eyebrow">Люди рядом</span>
+                    <h2>Доверенные лица и получатели</h2>
+                    <p>
+                      Доверенные лица подтверждают событие. Получатели открывают
+                      переданные им капсулы.
+                    </p>
+                    <span className="workspace-story__count">
+                      Добавлено людей <strong>{data.persons.length}</strong>
+                    </span>
+                  </div>
+                  <div className="workspace-story__art">
+                    <AddressBook />
+                  </div>
+                </section>
+              )}
               {(page === "capsules" || page === "activation") && (
                 <>
-                  <section className="workspace-activation">
+                  {page === "activation" && (
+                    <ActivationJourney state={data.activation.state} />
+                  )}
+                  <section
+                    className={`workspace-activation ${page === "capsules" ? "is-compact" : ""}`}
+                  >
                     <ShieldCheck size={24} />
                     <div>
                       <strong>
@@ -403,21 +468,7 @@ export function ConnectedCabinet({
                       refreshing={loading}
                     />
                   )}
-                  {page === "capsules" && data.capsules.length === 0 && (
-                    <section className="empty">
-                      <CapsuleArtwork category="Личное сообщение" />
-                      <h2>Что вы хотите передать?</h2>
-                      <p>Начните с письма или добавьте нужные файлы.</p>
-                      <button
-                        className="button primary"
-                        disabled={busy}
-                        onClick={() => setCreate(true)}
-                      >
-                        Создать первую капсулу
-                      </button>
-                    </section>
-                  )}
-                  {page === "capsules" && (
+                  {page === "capsules" && data.capsules.length > 0 && (
                     <div className="capsule-grid">
                       {data.capsules.map((c) => (
                         <article className="capsule-card" key={c.id}>
@@ -428,12 +479,13 @@ export function ConnectedCabinet({
                             }
                             onClick={() => open(c)}
                           >
-                            <div className="capsule-cover">
-                              <CapsuleArtwork category="Инструкции" />
-                              <span className="cover-open">
-                                <FolderOpen size={22} aria-hidden="true" />
-                              </span>
-                            </div>
+                            <span className="capsule-file-mark">
+                              <FileText
+                                size={26}
+                                strokeWidth={1.4}
+                                aria-hidden="true"
+                              />
+                            </span>
                             <span
                               className={`status ${c.keyVersion === 0 ? "draft" : ""}`}
                             >
@@ -471,7 +523,6 @@ export function ConnectedCabinet({
                 <>
                   {data.persons.length === 0 && (
                     <section className="empty">
-                      <Users size={36} aria-hidden="true" />
                       <h2>Пригласите близкого человека</h2>
                       <p>Назначьте доверенное лицо или получателя капсулы.</p>
                       <button
@@ -486,10 +537,12 @@ export function ConnectedCabinet({
                   <div className="people-grid">
                     {data.persons.map((p) => (
                       <article className="person-card" key={p.id}>
-                        <span className="avatar large">
-                          {initials(p.name ?? "")}
-                        </span>
-                        <h3>{p.name}</h3>
+                        <div className="person-card__heading">
+                          <span className="avatar large">
+                            {initials(p.name ?? "")}
+                          </span>
+                          <h3>{p.name}</h3>
+                        </div>
                         <div className="person-roles" aria-label="Роли">
                           {p.roles.map((r) => (
                             <span key={r}>
@@ -782,24 +835,45 @@ function CreateForm({
             onChange={(e) => setText(e.target.value)}
           />
         </label>
-        <label>
-          Файлы
+        <label className="file-picker">
+          <Upload size={23} strokeWidth={1.5} aria-hidden="true" />
+          <span>
+            <strong>Добавить файлы</strong>
+            <small>Сообщение и вложения — до 50 МБ</small>
+          </span>
           <input
             type="file"
+            aria-label="Файлы"
             multiple
             disabled={busy}
             onChange={(e) => setFiles(Array.from(e.target.files || []))}
           />
         </label>
+        {files.length > 0 && (
+          <ul className="selected-files">
+            {files.map((file, i) => (
+              <li key={i}>
+                <FileText size={16} aria-hidden="true" />
+                <span>{file.name}</span>
+                <small>{(file.size / 1024).toFixed(0)} КБ</small>
+              </li>
+            ))}
+          </ul>
+        )}
         <fieldset>
           <legend>Получатели</legend>
           {people("RECIPIENT", recipients, setRecipients)}
         </fieldset>
-        <p>
-          Доверенные лица общие для владельца. Доли получат все{" "}
-          {trustees.length} доверенных лиц со сверенными ключами. Порог
-          подтверждений: {k}.
-        </p>
+        <details className="capsule-details">
+          <summary>
+            Доверенных лиц: {trustees.length} · Подтверждений нужно: {k}
+          </summary>
+          <p>
+            Доверенные лица общие для владельца. Доли получат все{" "}
+            {trustees.length} доверенных лиц со сверенными ключами. Порог
+            подтверждений: {k}.
+          </p>
+        </details>
         <label>
           Дополнительная задержка, дней
           <input
@@ -815,6 +889,18 @@ function CreateForm({
         </label>
         {error && <p role="alert">{error}</p>}
         {busy && stage && <p role="status">{stages[stage]}…</p>}
+        {!busy &&
+          (!recipients.length ||
+            trustees.length < k ||
+            trustees.some((p) => !client.isCompared(p))) && (
+            <div className="capsule-save-hint" role="note">
+              {!recipients.length
+                ? "Выберите хотя бы одного получателя."
+                : trustees.length < k
+                  ? `Для сохранения нужны доверенные лица со сверенными ключами: ${trustees.length} из ${k}.`
+                  : "Перед сохранением повторите сверку кодов доверенных лиц в разделе «Близкие люди»."}
+            </div>
+          )}
         <button
           className="button primary"
           disabled={
@@ -999,12 +1085,14 @@ function SettingsForm({
   useEffect(() => setDraft(value), [value]);
   return (
     <form
-      className="settings-panel"
+      className="workspace-form activation-settings"
       onSubmit={(e) => {
         e.preventDefault();
         void save(draft);
       }}
     >
+      <h2>Условия передачи</h2>
+      <p>Когда проверять связь и сколько подтверждений ждать.</p>
       <label>
         Проверять раз в, дней
         <input
@@ -1064,24 +1152,27 @@ function SettingsForm({
           onChange={(e) => setDraft({ ...draft, k: Number(e.target.value) })}
         />
       </label>
-      {(["TELEGRAM", "SMS"] as const).map((channel) => (
-        <label className="checkbox" key={channel}>
-          <input
-            type="checkbox"
-            disabled={busy}
-            checked={draft.channels.includes(channel)}
-            onChange={(e) =>
-              setDraft({
-                ...draft,
-                channels: e.target.checked
-                  ? [...draft.channels, channel]
-                  : draft.channels.filter((c) => c !== channel),
-              })
-            }
-          />
-          {channel === "TELEGRAM" ? "Telegram" : "SMS"}
-        </label>
-      ))}
+      <fieldset>
+        <legend>Каналы проверки связи</legend>
+        {(["TELEGRAM", "SMS"] as const).map((channel) => (
+          <label className="checkbox" key={channel}>
+            <input
+              type="checkbox"
+              disabled={busy}
+              checked={draft.channels.includes(channel)}
+              onChange={(e) =>
+                setDraft({
+                  ...draft,
+                  channels: e.target.checked
+                    ? [...draft.channels, channel]
+                    : draft.channels.filter((c) => c !== channel),
+                })
+              }
+            />
+            {channel === "TELEGRAM" ? "Telegram" : "SMS"}
+          </label>
+        ))}
+      </fieldset>
       <button
         className="button primary"
         disabled={busy || !draft.channels.length}

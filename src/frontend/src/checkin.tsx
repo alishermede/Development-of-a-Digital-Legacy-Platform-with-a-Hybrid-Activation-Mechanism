@@ -4,6 +4,8 @@ import { createRoot } from "react-dom/client";
 import { OwnerApi, ApiError } from "./owner-api";
 import type { components } from "./api.generated";
 import { BrandMark } from "./components/BrandMark";
+import { LegacyLetter } from "./components/LegacyLetter";
+import { Feedback } from "./components/Feedback";
 import { LanguagePicker } from "./components/LanguagePicker";
 import { useTranslation } from "react-i18next";
 import { tr } from "./i18n";
@@ -11,6 +13,7 @@ import "@fontsource-variable/golos-text";
 import "./styles.css";
 import "./visual.css";
 import "./mini.css";
+import "./mini-design.css";
 const raw = location.hash.slice(1);
 const token = /^[A-Za-z0-9_-]{1,256}$/.test(raw) ? raw : "";
 if (location.hash)
@@ -48,16 +51,21 @@ function CheckIn() {
     void load();
   }, []);
   return (
-    <main className="mini-shell">
+    <main className="mini-shell checkin-shell">
       <header className="mini-brand">
-        <BrandMark />
+        <a className="mini-home" href="./">
+          <BrandMark />
+        </a>
         <LanguagePicker />
       </header>
-      <section className="mini-card">
+      <section className="mini-card checkin-card">
+        <div className="checkin-art" aria-hidden="true">
+          <LegacyLetter />
+        </div>
         <h1>{tr("Вы на связи?")}</h1>
         {page && (
           <>
-            <p>{page.ownerName}</p>
+            <p className="checkin-owner">{page.ownerName}</p>
             <p>
               {tr(
                 "Нажмите кнопку, чтобы подтвердить, что передавать капсулы пока не нужно.",
@@ -96,9 +104,7 @@ function CheckIn() {
             {tr("Обновить")}
           </button>
         )}
-        <p role="status" aria-live="polite">
-          {tr(message)}
-        </p>
+        {message && <Feedback error={!answered}>{tr(message)}</Feedback>}
         {next && (
           <p>
             {tr("Следующая проверка:")}{" "}

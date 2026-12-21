@@ -16,12 +16,13 @@ import { useTranslation } from "react-i18next";
 import { LanguagePicker } from "./components/LanguagePicker";
 import React, { useState } from "react";
 import { createRoot } from "react-dom/client";
-import { ShieldCheck, Smartphone, LockKeyhole } from "lucide-react";
+import { ShieldCheck, LockKeyhole } from "lucide-react";
 import { probe, supported } from "./telegram";
 import "./styles.css";
 import "@fontsource-variable/golos-text";
 import "./visual.css";
 import "./mini.css";
+import "./mini-design.css";
 import { BrandMark } from "./components/BrandMark";
 import { MiniConnected } from "./MiniConnected";
 import type { SdkStorage } from "./telegram-sdk";
@@ -154,26 +155,24 @@ function Mini() {
               <ShieldCheck size={48} strokeWidth={1.2} />
             </section>
             <section className="mini-card">
-              <LockKeyhole />
-              <h2>{tr("Подключение аккаунта")}</h2>
+              <div className="mini-card-heading">
+                <span className="mini-icon">
+                  <LockKeyhole size={20} aria-hidden="true" />
+                </span>
+                <h2>{tr("Запуск через Telegram")}</h2>
+              </div>
               <p>
                 {sdkReady && app?.initData
                   ? tr(
-                      "Вход из Telegram обнаружен. Серверная проверка аккаунта ещё не подключена.",
+                      "Для работы с капсулами нужен Telegram для Android или iOS с поддержкой хранилища ключей.",
                     )
                   : tr(
                       "Откройте приложение через бота Telegram. В браузере доступен предварительный просмотр.",
                     )}
               </p>
-              <p>
-                {tr(
-                  "Приглашения, подтверждения события и получение капсул появятся после подключения сервера.",
-                )}
-              </p>
             </section>
-            <section className="mini-card">
-              <Smartphone />
-              <h2>{tr("Хранилище на телефоне")}</h2>
+            <details className="mini-card mini-compat">
+              <summary>{tr("Проверка совместимости")}</summary>
               <p>
                 {supported(app)
                   ? tr("Можно проверить работу с безвредным тестовым маркером.")
@@ -192,7 +191,7 @@ function Mini() {
               <p role="status" aria-live="polite">
                 {tr(status)}
               </p>
-            </section>
+            </details>
           </>
         )}
       </div>
