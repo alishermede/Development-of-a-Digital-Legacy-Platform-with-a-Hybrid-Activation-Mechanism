@@ -30,7 +30,7 @@ The tests are in [`OwnerChannelsTests`](../../../src/backend/src/test/java/kz/dl
 |---|---|---|
 | A single-use bot link of 15 minutes binds the owner's Telegram account; a used, replaced or expired link is refused; a Telegram account belongs to one owner; unbinding works | Contract | `aSingleUseLinkBindsTheOwnersTelegram`, `aLinkExpiresAfterFifteenMinutesAndANewOneReplacesIt`, `aTelegramAccountBelongsToOneOwner` |
 | A 6-digit SMS code verifies the number: a wrong code is 422 and counted, 5 attempts and 10 minutes, then 410; the session shows the masked number | FR-ACT-02, contract | `theCodeFromTheSmsVerifiesTheNumber`, `aCodeHasFiveAttemptsAndTenMinutes` |
-| Links and codes: 5 each in 24 hours, then 429; a number that never subscribed to the SMS emulator gets no code | Contract | `codesAndLinksAreLimitedBecauseEachCostsAMessage`, `aNumberThatNeverSubscribedGetsNoCode` |
+| Links and codes: each at most one a minute and 10 in 24 hours, then 429 with the wait of the limit that refuses in `Retry-After`; a number that never subscribed to the SMS emulator gets no code | Contract v0.9.0 | `codesAndLinksAreLimitedToOneAMinuteAndTenADayBecauseEachCostsAMessage`, `aNumberThatNeverSubscribedGetsNoCode` |
 | A code replaced by a newer one fails and the newer one still works: counting the attempt, comparing and binding the number are one transaction under the owner lock that a new code request takes too (review of #62) | Contract | `aCodeReplacedByANewerOneFailsAndTheNewerOneStillWorks` |
 | An upload during the process is refused with `ACTIVATION_IN_PROGRESS` before its body is read (review of #54) | Contract | `CapsulesTests.anUploadDuringACheckInIsRefusedBeforeItsBodyIsRead` |
 | `activationId` is the same on every read in NOT_ARMED, from the first one, and arming keeps it | Contract v0.9.0, `ActivationState` | `theActivationIdStaysTheSameFromTheFirstReadThroughArming` |
@@ -52,10 +52,13 @@ The tests are in [`OwnerChannelsTests`](../../../src/backend/src/test/java/kz/dl
 | Any Telegram account may press the check-in button | `theOwnersButtonOrTheDashboardAnswersAndSchedulesTheNextCheckIn` |
 | An upload checks the phase only after reading its body | `anUploadDuringACheckInIsRefusedBeforeItsBodyIsRead` |
 | `GET /activation` of an owner without a process row reads without creating one | `theActivationIdStaysTheSameFromTheFirstReadThroughArming` (a second read gives another ID) |
+| The limit of codes and links back to 5 in 24 hours without the minute | `codesAndLinksAreLimitedToOneAMinuteAndTenADayBecauseEachCostsAMessage` (the second code at once is accepted) |
 
 ## Found and fixed
 
 **`activationId` changed on every read in NOT_ARMED (found by API testing on the stand, 20.12).** An owner who had never armed had no row in `activation_process`, and each read made up a new random ID. The first `GET /activation` now stores a NOT_ARMED row with its ID (`ActivationStore.findOrCreate`); arming keeps it, and only a cancellation starts a new one.
+
+**One typo locked the owner out of codes for a day (found by API testing on the stand, 20.12).** Codes and links were limited to 5 in a rolling 24 hours, so five quick tries at a mistyped number refused the next code for about 24 hours. Contract v0.9.0 sets, per owner and kind, at most one a minute and 10 in 24 hours; `OwnerChannels` now checks both, and `Retry-After` is the longer of the two waits.
 
 ## Decisions made in the code
 

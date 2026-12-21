@@ -105,6 +105,7 @@ class OwnerChannelsTests {
     @Test
     void aLinkExpiresAfterFifteenMinutesAndANewOneReplacesIt() {
         String first = token(owner.expect(201, "POST", "/api/v1/account/telegram-link", null));
+        clock.tick(Duration.ofMinutes(1));
         String second = token(owner.expect(201, "POST", "/api/v1/account/telegram-link", null));
         start(telegramUser, first);
         assertThat(onlyBotMessage()).startsWith("Ссылка для привязки недействительна");
@@ -150,6 +151,7 @@ class OwnerChannelsTests {
         subscribe(phone);
         owner.expect(202, "PUT", "/api/v1/account/phone", "{\"phone\":\"" + phone + "\"}");
         String older = codeFromSms();
+        clock.tick(Duration.ofMinutes(1));
         owner.expect(202, "PUT", "/api/v1/account/phone", "{\"phone\":\"" + phone + "\"}");
         String newer = codeFromSms();
         if (!older.equals(newer)) {
@@ -169,6 +171,7 @@ class OwnerChannelsTests {
         }
         owner.problem(410, ProblemCodes.GONE, "POST", "/api/v1/account/phone/verify", code(code));
 
+        clock.tick(Duration.ofMinutes(1));
         owner.expect(202, "PUT", "/api/v1/account/phone", "{\"phone\":\"" + phone + "\"}");
         String fresh = codeFromSms();
         clock.tick(Duration.ofMinutes(10));
@@ -177,16 +180,31 @@ class OwnerChannelsTests {
     }
 
     @Test
-    void codesAndLinksAreLimitedBecauseEachCostsAMessage() {
-        for (int request = 1; request <= 5; request++) {
-            owner.expect(202, "PUT", "/api/v1/account/phone", "{\"phone\":\"" + phone + "\"}");
+    void codesAndLinksAreLimitedToOneAMinuteAndTenADayBecauseEachCostsAMessage() {
+        String body = "{\"phone\":\"" + phone + "\"}";
+        owner.expect(202, "PUT", "/api/v1/account/phone", body);
+        owner.expect(201, "POST", "/api/v1/account/telegram-link", null);
+        expectRefused("PUT", "/api/v1/account/phone", body, Duration.ofMinutes(1));
+        expectRefused("POST", "/api/v1/account/telegram-link", null, Duration.ofMinutes(1));
+        clock.tick(Duration.ofSeconds(30));
+        expectRefused("PUT", "/api/v1/account/phone", body, Duration.ofSeconds(30));
+        clock.tick(Duration.ofSeconds(30));
+        // A mistyped number costs a minute, not a day: the next code goes out.
+        for (int request = 2; request <= 10; request++) {
+            owner.expect(202, "PUT", "/api/v1/account/phone", body);
             owner.expect(201, "POST", "/api/v1/account/telegram-link", null);
+            clock.tick(Duration.ofMinutes(1));
         }
-        HttpResponse<String> codes = owner.send("PUT", "/api/v1/account/phone", "{\"phone\":\"" + phone + "\"}");
-        TestHttp.problem(codes, 429, ProblemCodes.RATE_LIMITED);
-        assertThat(codes.headers().firstValue("Retry-After")).hasValue(Long.toString(Duration.ofHours(24).toSeconds()));
-        owner.problem(429, ProblemCodes.RATE_LIMITED, "POST", "/api/v1/account/telegram-link", null);
+        // Ten in 24 hours: the first one, 10 minutes ago, leaves the window first.
+        expectRefused("PUT", "/api/v1/account/phone", body, Duration.ofHours(24).minusMinutes(10));
+        expectRefused("POST", "/api/v1/account/telegram-link", null, Duration.ofHours(24).minusMinutes(10));
         owner.problem(422, ProblemCodes.INVALID, "PUT", "/api/v1/account/phone", "{\"phone\":\"87011234567\"}");
+    }
+
+    private void expectRefused(String method, String path, String body, Duration retryAfter) {
+        HttpResponse<String> refused = owner.send(method, path, body);
+        TestHttp.problem(refused, 429, ProblemCodes.RATE_LIMITED);
+        assertThat(refused.headers().firstValue("Retry-After")).hasValue(Long.toString(retryAfter.toSeconds()));
     }
 
     @Test
