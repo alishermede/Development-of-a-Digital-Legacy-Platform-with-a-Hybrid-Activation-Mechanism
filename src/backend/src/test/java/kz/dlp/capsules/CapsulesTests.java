@@ -136,6 +136,49 @@ class CapsulesTests {
     }
 
     @Test
+    void repeatedOrTooManyRecipientsAreRefused() {
+        UUID recipient = person("RECIPIENT");
+        // The same ID twice, also in another letter case, is refused and never merged.
+        owner.problem(422, ProblemCodes.INVALID, "POST", "/api/v1/capsules",
+                create(UUID.randomUUID(), TestOwners.bytes(45), List.of(recipient, recipient)));
+        owner.problem(422, ProblemCodes.INVALID, "POST", "/api/v1/capsules", create(UUID.randomUUID(),
+                TestOwners.bytes(45), List.of(recipient)).replace("\"]}", "\",\"" + recipient.toString()
+                .toUpperCase() + "\"]}"));
+        List<UUID> many = new ArrayList<>();
+        for (int i = 0; i < 21; i++) {
+            many.add(UUID.randomUUID());
+        }
+        owner.problem(422, ProblemCodes.INVALID, "POST", "/api/v1/capsules",
+                create(UUID.randomUUID(), TestOwners.bytes(45), many));
+        UUID id = capsule(recipient);
+        owner.problem(422, ProblemCodes.INVALID, "PATCH", "/api/v1/capsules/" + id,
+                "{\"recipientIds\":[\"" + recipient + "\",\"" + recipient + "\"]}");
+        assertThat(owner.expect(200, "GET", "/api/v1/capsules", null)).hasSize(1);
+    }
+
+    @Test
+    void anUploadNeedsOctetStreamAndAValidKeyVersionHeader() {
+        UUID id = capsule(person("RECIPIENT"));
+        String path = "/api/v1/capsules/" + id + "/content";
+        byte[] content = TestOwners.bytes(100);
+        // Without a Content-Type Spring would take the body for application/octet-stream.
+        TestHttp.problem(rawUpload(path, content, "X-DL-Key-Version", "1"), 415, ProblemCodes.UNSUPPORTED_MEDIA_TYPE);
+        TestHttp.problem(rawUpload(path, content, "Content-Type", "text/plain", "X-DL-Key-Version", "1"), 415,
+                ProblemCodes.UNSUPPORTED_MEDIA_TYPE);
+        for (String version : List.of("0", "-1", "one", "1.5", "")) {
+            JsonNode problem = TestHttp.problem(version.isEmpty()
+                    ? rawUpload(path, content, "Content-Type", "application/octet-stream")
+                    : rawUpload(path, content, "Content-Type", "application/octet-stream", "X-DL-Key-Version",
+                            version), 422, ProblemCodes.INVALID);
+            // The problem names the header, never the Java parameter behind it.
+            assertThat(problem.path("detail").asString()).as(version)
+                    .isEqualTo("Invalid value: X-DL-Key-Version.");
+        }
+        assertThat(owner.expect(200, "GET", "/api/v1/capsules/" + id, null).path("uploadPending").asBoolean())
+                .isFalse();
+    }
+
+    @Test
     void anotherOwnersCapsuleIsNotFound() {
         UUID id = capsule(person("RECIPIENT"));
         OwnerClient other = new OwnerClient(port, TestOwners.create(jdbc, clock.now()));
@@ -505,6 +548,23 @@ class CapsulesTests {
             HttpResponse<String> response = CLIENT.send(request, BodyHandlers.ofString());
             TestHttp.assertMatchesContract(Method.PUT, path, response);
             return response;
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /**
+     * An upload with exactly the given headers besides the session. The answer is not checked against the contract:
+     * v0.8.0 does not list 415 for this operation yet.
+     */
+    private HttpResponse<String> rawUpload(String path, byte[] body, String... headers) {
+        HttpRequest request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
+                .headers(owner.owner().headers(headers)).PUT(BodyPublishers.ofByteArray(body)).build();
+        try {
+            return CLIENT.send(request, BodyHandlers.ofString());
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         } catch (InterruptedException e) {
