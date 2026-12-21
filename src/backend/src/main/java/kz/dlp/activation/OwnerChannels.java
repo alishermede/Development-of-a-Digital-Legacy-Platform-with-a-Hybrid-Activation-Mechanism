@@ -25,7 +25,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 /**
  * The owner's channels for check-ins and notices (contract, "The owner's channels"; FR-ACT-02). Telegram is bound with
  * a single-use bot link that the owner opens in their own Telegram; the SMS number is verified with a 6-digit code.
- * Links and codes use the real clock, and each costs a message, so at most 5 of each in 24 hours.
+ * Links and codes use the real clock, and each costs a message, so at most one of each a minute and 10 of each in
+ * 24 hours: a mistyped number costs a minute, not a day.
  */
 @Service
 public class OwnerChannels {
@@ -36,7 +37,8 @@ public class OwnerChannels {
     static final Duration LINK_LIFETIME = Duration.ofMinutes(15);
     static final Duration CODE_LIFETIME = Duration.ofMinutes(10);
     static final int CODE_ATTEMPTS = 5;
-    static final int MAX_REQUESTS = 5;
+    static final Duration REQUEST_INTERVAL = Duration.ofMinutes(1);
+    static final int MAX_REQUESTS = 10;
     static final Duration REQUEST_WINDOW = Duration.ofHours(24);
     static final String WRONG_CODE = "WRONG_CODE";
 
@@ -202,12 +204,25 @@ public class OwnerChannels {
         return store.phone(ownerId);
     }
 
+    // Refused when either limit is reached; Retry-After is the longer of the two waits.
     private void limit(UUID ownerId, String kind, Instant now) {
         List<Instant> recent = store.requestsSince(ownerId, kind, now.minus(REQUEST_WINDOW));
+        Duration wait = Duration.ZERO;
+        if (!recent.isEmpty()) {
+            wait = Duration.between(now, recent.getLast().plus(REQUEST_INTERVAL));
+        }
         if (recent.size() >= MAX_REQUESTS) {
-            throw ApiException.rateLimited(Duration.between(now, recent.getFirst().plus(REQUEST_WINDOW)));
+            Instant leaves = recent.get(recent.size() - MAX_REQUESTS).plus(REQUEST_WINDOW);
+            wait = max(wait, Duration.between(now, leaves));
+        }
+        if (wait.isPositive()) {
+            throw ApiException.rateLimited(wait);
         }
         store.recordRequest(ownerId, kind, now);
+    }
+
+    private static Duration max(Duration a, Duration b) {
+        return a.compareTo(b) >= 0 ? a : b;
     }
 
     // SHA-256 of the owner ID and the code: a code of one owner never fits another.
