@@ -110,9 +110,9 @@ public class ActivationEngine {
         this.security = security;
     }
 
-    @Transactional(readOnly = true)
+    @Transactional
     View view(UUID ownerId) {
-        return view(store.find(ownerId));
+        return view(store.findOrCreate(ownerId, security.now()));
     }
 
     /** {@code POST /activation/arm}: from NOT_ARMED when ready; arming counts as an answer. */

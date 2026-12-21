@@ -141,6 +141,18 @@ class ActivationProcessTests {
         owner.problem(404, "NOT_FOUND", "POST", "/api/v1/dev/owner-clock/next-event", null);
     }
 
+    @Test
+    void theActivationIdStaysTheSameFromTheFirstReadThroughArming() {
+        String first = owner.expect(200, "GET", "/api/v1/activation", null).path("activationId").asString();
+        assertThat(owner.expect(200, "GET", "/api/v1/activation", null).path("activationId").asString())
+                .as("a second read in NOT_ARMED").isEqualTo(first);
+        ready(30, "TELEGRAM");
+        assertThat(owner.expect(200, "POST", "/api/v1/activation/arm", null).path("activationId").asString())
+                .as("arming keeps the episode").isEqualTo(first);
+        assertThat(owner.expect(200, "GET", "/api/v1/activation", null).path("activationId").asString())
+                .isEqualTo(first);
+    }
+
     // Check-ins and escalation (FR-ACT-03)
 
     @Test

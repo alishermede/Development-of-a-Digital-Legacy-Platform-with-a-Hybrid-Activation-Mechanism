@@ -100,6 +100,18 @@ class ActivationStore {
                 .query(ActivationStore::process).optional().orElseGet(() -> Process.notArmed(ownerId));
     }
 
+    /**
+     * Like {@link #find}, but an owner without a row gets a NOT_ARMED row, so every read returns the same
+     * {@code activationId} until a cancellation (contract, ActivationState).
+     */
+    Process findOrCreate(UUID ownerId, Instant realNow) {
+        jdbc.sql("""
+                insert into activation_process (owner_id, state, activation_id, updated_at)
+                values (?, 'NOT_ARMED', ?, ?) on conflict (owner_id) do nothing""")
+                .params(ownerId, UUID.randomUUID(), utc(realNow)).update();
+        return find(ownerId);
+    }
+
     Optional<Process> findByToken(byte[] tokenHash) {
         return jdbc.sql("select " + COLUMNS + " from activation_process where check_in_token_hash = ?")
                 .param(tokenHash).query(ActivationStore::process).optional();
