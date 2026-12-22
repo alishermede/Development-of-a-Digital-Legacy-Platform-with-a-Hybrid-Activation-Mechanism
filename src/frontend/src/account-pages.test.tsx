@@ -96,6 +96,7 @@ it("puts the recovery key first and the email step after it is saved", async () 
 
 it("refuses a password of spaces and an address without a full domain", async () => {
   expect(registrationProblem("a@b.kz", "several words with spaces")).toBe("");
+  expect(registrationProblem("a@b.kz", " ".repeat(14))).toContain("пробел");
   for (const bad of ["abc", "a@b", "name@gmail", "a@b.", "a@.kz", "a b@c.kz"])
     expect(emailProblem(bad), bad).toBeTruthy();
   for (const good of ["a@b.kz", " x+1@mail.example.org "])
