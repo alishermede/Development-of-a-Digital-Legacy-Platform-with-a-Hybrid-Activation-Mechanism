@@ -56,8 +56,14 @@ export class MiniKeyStore {
     }
   }
   async read(): Promise<Identity | undefined> {
-    const value = (await this.storage.getItem(this.recordKey)).value;
-    if (value === null) return undefined;
+    const result = await this.storage.getItem(this.recordKey);
+    const value = result.value;
+    // Native clients may omit value for an absent key. Do not parse undefined as a saved record.
+    if (value == null) {
+      // A recoverable key is not a fresh installation: never silently replace it.
+      if (result.canRestore) throw new MiniError("KEY_RESTORE_REQUIRED");
+      return undefined;
+    }
     let secret: Uint8Array | undefined;
     try {
       const record = JSON.parse(value);
@@ -518,6 +524,8 @@ export function miniMessage(error: unknown): string {
           KEY_MISSING:
             "На устройстве нет ключа. Не создавайте новый без восстановления доступа.",
           KEY_CORRUPT: "Сохранённый ключ повреждён. Действие остановлено.",
+          KEY_RESTORE_REQUIRED:
+            "Telegram сообщает, что ключ можно восстановить. Создание нового ключа остановлено.",
           KEY_MISMATCH:
             "Ключ устройства отличается от зарегистрированного. Действие остановлено.",
           KEY_LOST:
