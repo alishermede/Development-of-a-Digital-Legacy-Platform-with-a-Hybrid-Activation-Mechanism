@@ -12,6 +12,7 @@ import {
   compareBlocker,
   initials,
   invitationText,
+  trustChangeNotes,
 } from "./person-view";
 
 const base: Person = {
@@ -60,6 +61,34 @@ describe("person card texts", () => {
     expect(compareBlocker({ ...accepted, keyStatus: "LOST" })).toContain(
       "Ключ потерян",
     );
+  });
+});
+
+describe("what a change of trusted persons means", () => {
+  const trustee = (id: string, keyStatus: Person["keyStatus"] = "VERIFIED") =>
+    ({
+      ...base,
+      id,
+      roles: ["TRUSTED_PERSON"],
+      invitation: "ACCEPTED",
+      keyStatus,
+      publicKey: "AAAA",
+    }) as Person;
+  it("warns when fewer than k share holders remain", () => {
+    const [a, b, c] = [trustee("a"), trustee("b"), trustee("c", "UNVERIFIED")];
+    const text = trustChangeNotes([a, b, c], a, 2, true, "lost").join(" ");
+    expect(text).toContain("останется 1, а подтверждений нужно 2");
+    expect(text).toContain("кабинет разошлёт новые доли сам");
+    expect(trustChangeNotes([a, b, c], a, 1, true, "lost").join()).not.toMatch(
+      /останется/,
+    );
+    // Someone without a share changes nothing for the capsules or the checks.
+    expect(trustChangeNotes([a, b, c], c, 2, true, "lost")).toEqual([]);
+  });
+  it("says when a new trusted person gets a share", () => {
+    const a = trustee("a", "UNVERIFIED");
+    expect(trustChangeNotes([a], a, 1, true, "gained")).toHaveLength(1);
+    expect(trustChangeNotes([a], a, 1, false, "gained")).toEqual([]);
   });
 });
 

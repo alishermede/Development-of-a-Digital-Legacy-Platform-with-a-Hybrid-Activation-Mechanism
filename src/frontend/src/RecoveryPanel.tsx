@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { MIN_PASSWORD_LENGTH, OwnerApi, recoverAccount } from "./owner-api";
-import { accountMessage } from "./owner-messages";
+import { recoveryMessage } from "./owner-messages";
 import { Feedback } from "./components/Feedback";
 import { PasswordInput } from "./components/PasswordInput";
 
@@ -20,11 +20,17 @@ export function RecoveryPanel({
 }) {
   const [recoveryKey, setRecoveryKey] = useState("");
   const [password, setPassword] = useState("");
+  const [repeat, setRepeat] = useState("");
+  const mismatch = !!repeat && password !== repeat;
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => heading.current?.focus(), []);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   return (
     <section className="auth-panel">
-      <h1>Восстановление доступа</h1>
+      <h1 ref={heading} tabIndex={-1}>
+        Восстановление доступа
+      </h1>
       <p className="auth-intro">
         Введите ключ восстановления, который вы сохранили при регистрации, и
         задайте новый мастер-пароль. Капсулы и ключи останутся прежними.
@@ -36,11 +42,12 @@ export function RecoveryPanel({
           setError("");
           const value = password;
           setPassword("");
+          setRepeat("");
           try {
             await recoverAccount(api, email.trim(), recoveryKey, value);
             onRecovered();
           } catch (e) {
-            setError(accountMessage(e));
+            setError(recoveryMessage(e));
             setBusy(false);
           }
         }}
@@ -93,8 +100,29 @@ export function RecoveryPanel({
         <p id="recovery-password-hint" className="auth-password-hint">
           Не менее {MIN_PASSWORD_LENGTH} символов.
         </p>
+        <label>
+          Повторите новый мастер-пароль
+          <PasswordInput
+            name="repeat-password"
+            autoCapitalize="none"
+            spellCheck={false}
+            autoComplete="new-password"
+            minLength={MIN_PASSWORD_LENGTH}
+            required
+            aria-invalid={mismatch || undefined}
+            aria-describedby={mismatch ? "recovery-repeat-error" : undefined}
+            value={repeat}
+            onChange={(e) => setRepeat(e.target.value)}
+            disabled={busy}
+          />
+        </label>
+        {mismatch && (
+          <p id="recovery-repeat-error" className="auth-password-hint">
+            Пароли не совпадают.
+          </p>
+        )}
         {error && <Feedback error>{error}</Feedback>}
-        <button disabled={busy}>
+        <button disabled={busy || password !== repeat}>
           {busy ? "Подождите…" : "Сохранить новый пароль"}
         </button>
       </form>

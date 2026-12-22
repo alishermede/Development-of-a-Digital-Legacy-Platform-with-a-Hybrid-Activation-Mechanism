@@ -1,5 +1,6 @@
 import { useState } from "react";
 import {
+  AccountError,
   MIN_PASSWORD_LENGTH,
   OwnerApi,
   changePassword,
@@ -16,10 +17,16 @@ export function AccountSecurity({
   api,
   owner,
   onDeleted,
+  onLoginAgain,
+  onBusy,
 }: {
   api: OwnerApi;
   owner: UnlockedOwner;
   onDeleted: () => void;
+  /** Drops the unlocked keys and shows the login form with this explanation. */
+  onLoginAgain: (message: string, error?: boolean) => void;
+  /** Leaving the page would hide the result of a running change. */
+  onBusy: (busy: boolean) => void;
 }) {
   const [current, setCurrent] = useState(""),
     [next, setNext] = useState(""),
@@ -45,17 +52,34 @@ export function AccountSecurity({
             setNext("");
             setRepeat("");
             setBusy(true);
+            onBusy(true);
             setNote(undefined);
             try {
               await changePassword(api, owner, oldValue, newValue);
               setNote({ text: "Мастер-пароль изменён." });
             } catch (error) {
-              setNote({ text: accountMessage(error), error: true });
+              const code = error instanceof AccountError ? error.code : "";
+              if (code === "PASSWORD_CHANGED_LOGIN_AGAIN")
+                onLoginAgain(accountMessage(error));
+              else if (code === "PASSWORD_UNKNOWN")
+                onLoginAgain(accountMessage(error), true);
+              else setNote({ text: accountMessage(error), error: true });
             } finally {
               setBusy(false);
+              onBusy(false);
             }
           }}
         >
+          {/* Lets a password manager update the entry of this account. */}
+          <input
+            className="sr-only"
+            type="text"
+            autoComplete="username"
+            aria-hidden="true"
+            tabIndex={-1}
+            readOnly
+            value={owner.session.email}
+          />
           <label>
             Текущий мастер-пароль
             <PasswordInput
@@ -133,6 +157,7 @@ export function AccountSecurity({
           owner={owner}
           close={() => setRemove(false)}
           onDeleted={onDeleted}
+          onLoginAgain={onLoginAgain}
         />
       )}
     </>
@@ -144,11 +169,13 @@ function DeleteAccountDialog({
   owner,
   close,
   onDeleted,
+  onLoginAgain,
 }: {
   api: OwnerApi;
   owner: UnlockedOwner;
   close: () => void;
   onDeleted: () => void;
+  onLoginAgain: (message: string, error?: boolean) => void;
 }) {
   const [email, setEmail] = useState(""),
     [password, setPassword] = useState(""),
@@ -172,6 +199,10 @@ function DeleteAccountDialog({
             await deleteAccount(api, owner, value);
             onDeleted();
           } catch (e) {
+            if (e instanceof AccountError && e.code === "DELETION_UNKNOWN") {
+              onLoginAgain(accountMessage(e), true);
+              return;
+            }
             setError(accountMessage(e));
             setBusy(false);
           }
@@ -180,8 +211,13 @@ function DeleteAccountDialog({
         <label>
           Введите свою почту:{" "}
           <span className="person-name">{owner.session.email}</span>
+          {/* Not an email field: the browser must not fill this safeguard in. */}
           <input
-            type="email"
+            type="text"
+            name="deletion-check"
+            inputMode="email"
+            autoCapitalize="none"
+            spellCheck={false}
             autoComplete="off"
             required
             value={email}

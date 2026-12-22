@@ -339,7 +339,7 @@ export class MockServer {
       (headers.get("X-DL-CSRF") !== session.csrf ||
         cookieValue(cookies, "DL_CSRF") !== session.csrf)
     )
-      return problem(403, "CSRF_INVALID");
+      return problem(403, "CSRF");
     if (path === "/auth/logout" && method === "POST") {
       this.sessions.delete(sid);
       return new Response(null, { status: 204 });
@@ -502,6 +502,11 @@ export class MockServer {
         });
       this.activation.state = "ACTIVE";
       return json(this.activation);
+    }
+    if (path === "/activation/cancel" && method === "POST") {
+      if (body?.authKey !== session.owner.authKey)
+        return problem(401, "UNAUTHENTICATED");
+      return problem(409, "NOTHING_TO_CANCEL");
     }
     if (path === "/account/phone" && method === "PUT") {
       if (!/^\+7\d{10}$/.test(body?.phone ?? ""))

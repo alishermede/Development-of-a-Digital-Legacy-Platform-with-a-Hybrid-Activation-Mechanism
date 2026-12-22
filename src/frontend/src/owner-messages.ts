@@ -1,11 +1,12 @@
-import { AccountError, ApiError, MIN_PASSWORD_LENGTH } from "./owner-api";
+import {
+  AccountError,
+  ApiError,
+  MIN_PASSWORD_LENGTH,
+  isConnectionError,
+} from "./owner-api";
 
 const connectionMessage =
   "Не удалось связаться с сервером. Проверьте интернет и попробуйте снова.";
-const isConnectionError = (error: unknown) =>
-  error instanceof TypeError ||
-  (error instanceof Error &&
-    ["TimeoutError", "AbortError"].includes(error.name));
 
 export function ownerMessage(error: unknown): string {
   if (error instanceof ApiError) {
@@ -27,6 +28,13 @@ export function ownerMessage(error: unknown): string {
   return "Не удалось открыть аккаунт. Проверьте мастер-пароль и попробуйте снова.";
 }
 
+/** Recovery has no session, so a 403 is a refused site address, as at login. */
+export function recoveryMessage(error: unknown): string {
+  return error instanceof ApiError && error.status === 403
+    ? ownerMessage(error)
+    : accountMessage(error);
+}
+
 /** Password change, recovery and account deletion: the owner entered the current password or the recovery key. */
 export function accountMessage(error: unknown): string {
   if (error instanceof AccountError)
@@ -36,6 +44,16 @@ export function accountMessage(error: unknown): string {
         "Ключ восстановления введён не полностью или с ошибкой: в нём 52 буквы и цифры.",
       RECOVERY_FAILED:
         "Почта или ключ восстановления не подходят. Проверьте их и попробуйте снова.",
+      PASSWORD_CHANGED_LOGIN_AGAIN:
+        "Мастер-пароль изменён, но ответ сервера не дошёл. Войдите снова с новым паролем.",
+      PASSWORD_NOT_CONFIRMED:
+        "Сервер не подтвердил смену пароля. Пока действует прежний мастер-пароль. Подождите минуту и повторите. Если прежний пароль не подойдёт, войдите с новым.",
+      PASSWORD_UNKNOWN:
+        "Ответ сервера не получен. Новый пароль мог уже вступить в силу. Войдите заново: сначала с новым паролем, затем с прежним.",
+      DELETION_NOT_CONFIRMED:
+        "Сервер не подтвердил удаление, аккаунт пока существует. Подождите минуту, обновите страницу и, если аккаунт на месте, повторите удаление.",
+      DELETION_UNKNOWN:
+        "Ответ сервера не получен. Аккаунт мог уже быть удалён, поэтому ключи убраны из памяти страницы. Чтобы проверить, войдите с прежним паролем: если аккаунт существует, повторите удаление.",
     }[error.code];
   if (error instanceof ApiError) {
     if (error.status === 401)

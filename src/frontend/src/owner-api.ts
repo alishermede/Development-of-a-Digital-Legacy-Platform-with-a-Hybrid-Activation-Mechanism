@@ -40,6 +40,17 @@ export class ApiError extends Error {
   }
 }
 
+export const isConnectionError = (error: unknown) =>
+  error instanceof TypeError ||
+  (error instanceof Error &&
+    ["TimeoutError", "AbortError"].includes(error.name));
+/**
+ * The request may have been carried out although no success came back: a timeout, a lost
+ * connection or a 5xx, also one of a proxy. Errors raised before sending have status 0.
+ */
+export const isResultUnknown = (error: unknown) =>
+  error instanceof ApiError ? error.status >= 500 : isConnectionError(error);
+
 /** Same-origin only. Passwords and unwrapped keys never enter this transport. */
 export class OwnerApi {
   onSessionExpired?: () => void;
@@ -315,7 +326,17 @@ export const MIN_PASSWORD_LENGTH = 12;
 export class AccountError extends Error {
   constructor(
     public code:
-      "PASSWORD_TOO_SHORT" | "RECOVERY_KEY_INVALID" | "RECOVERY_FAILED",
+      | "PASSWORD_TOO_SHORT"
+      | "RECOVERY_KEY_INVALID"
+      | "RECOVERY_FAILED"
+      /** The new password is valid, but the CSRF cookie was lost with the response. */
+      | "PASSWORD_CHANGED_LOGIN_AGAIN"
+      /** The server did not confirm the change; the old password was valid a moment later. */
+      | "PASSWORD_NOT_CONFIRMED"
+      | "PASSWORD_UNKNOWN"
+      | "DELETION_NOT_CONFIRMED"
+      /** The account may be gone: the caller drops the unlocked keys. */
+      | "DELETION_UNKNOWN",
   ) {
     super(code);
   }
@@ -368,7 +389,8 @@ async function currentAuthKey(owner: UnlockedOwner, password: string) {
 /**
  * Re-wraps the account key in memory with a key from the new password (FR-CRY-03).
  * On success the server ends other sessions and replaces the CSRF cookie; the unlocked
- * session keeps working with the new KDF parameters.
+ * session keeps working with the new KDF parameters. When no answer comes, the salt that
+ * the server returns tells which password is valid.
  */
 export async function changePassword(
   api: OwnerApi,
@@ -382,12 +404,27 @@ export async function changePassword(
   const wrap = await owner.withAccountKey((account) =>
     newPasswordWrap(next, account, owner.session.ownerId),
   );
-  await api.request<void>(
-    "/auth/password",
-    "PUT",
-    { currentAuthKey: currentKey, ...wrap } satisfies Schema["PasswordChange"],
-    true,
-  );
+  try {
+    await api.request<void>(
+      "/auth/password",
+      "PUT",
+      {
+        currentAuthKey: currentKey,
+        ...wrap,
+      } satisfies Schema["PasswordChange"],
+      true,
+    );
+  } catch (error) {
+    if (!isResultUnknown(error)) throw error;
+    const now = await api.session().catch(() => undefined);
+    throw new AccountError(
+      !now
+        ? "PASSWORD_UNKNOWN"
+        : now.kdf.salt === wrap.kdf.salt
+          ? "PASSWORD_CHANGED_LOGIN_AGAIN"
+          : "PASSWORD_NOT_CONFIRMED",
+    );
+  }
   owner.session.kdf = wrap.kdf;
   owner.session.encryptedAccountKey = wrap.encryptedAccountKey;
 }
@@ -453,10 +490,16 @@ export async function deleteAccount(
   password: string,
 ) {
   const authKey = await currentAuthKey(owner, password);
-  await api.request<void>(
-    "/account",
-    "DELETE",
-    { authKey } satisfies Schema["ReauthRequest"],
-    true,
-  );
+  try {
+    await api.request<void>(
+      "/account",
+      "DELETE",
+      { authKey } satisfies Schema["ReauthRequest"],
+      true,
+    );
+  } catch (error) {
+    if (!isResultUnknown(error)) throw error;
+    const now = await api.session().catch(() => undefined);
+    throw new AccountError(now ? "DELETION_NOT_CONFIRMED" : "DELETION_UNKNOWN");
+  }
 }

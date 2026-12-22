@@ -28,6 +28,7 @@ import {
   compareBlocker,
   initials,
   invitationText,
+  trustChangeNotes,
 } from "./person-view";
 import { loadWorkspace, type AuditEvent } from "./workspace-loader";
 import {
@@ -85,11 +86,13 @@ export function ConnectedCabinet({
   owner,
   onLogout,
   onDeleted,
+  onLoginAgain,
 }: {
   api: OwnerApi;
   owner: UnlockedOwner;
   onLogout: () => void;
   onDeleted: () => void;
+  onLoginAgain: (message: string, error?: boolean) => void;
 }) {
   const [client] = useState(() => new CabinetApi(api, owner));
   const [data, setData] = useState<Workspace>();
@@ -102,6 +105,7 @@ export function ConnectedCabinet({
   function navigate(next: string) {
     setMessage("");
     setMessageError(false);
+    setPersonError(undefined);
     setPage(next);
     window.scrollTo({ top: 0, behavior: "auto" });
     history.replaceState(
@@ -111,6 +115,8 @@ export function ConnectedCabinet({
     );
   }
   const [busy, setBusy] = useState(false);
+  // A password change is running: leaving the page would lose its result.
+  const [stay, setStay] = useState(false);
   const [loading, setLoading] = useState(true);
   const [message, setMessage] = useState("");
   const [messageError, setMessageError] = useState(false);
@@ -195,6 +201,7 @@ export function ConnectedCabinet({
   );
   async function run(action: () => Promise<unknown>, success?: string) {
     setBusy(true);
+    setPersonError(undefined);
     setMessage("");
     setMessageError(false);
     try {
@@ -208,9 +215,14 @@ export function ConnectedCabinet({
       setBusy(false);
     }
   }
+  // The button that opened the dialog may be gone, so focus would fall to the page.
+  async function finishPersonChange(success: string) {
+    await run(async () => {}, success);
+    if (document.activeElement === document.body)
+      document.getElementById("workspace-content")?.focus();
+  }
   // A refusal is shown on the person's card; the list is refreshed either way.
   async function resend(person: Person) {
-    setPersonError(undefined);
     await run(async () => {
       try {
         const created = await client.resendInvitation(person.id);
@@ -259,6 +271,7 @@ export function ConnectedCabinet({
                 key={String(id)}
                 className={page === id ? "selected" : ""}
                 aria-current={page === id ? "page" : undefined}
+                disabled={stay}
                 onClick={() => navigate(String(id))}
               >
                 <Glyph size={19} aria-hidden="true" />
@@ -657,6 +670,7 @@ export function ConnectedCabinet({
               {page === "settings" && (
                 <SettingsForm
                   value={data.settings}
+                  holders={shareHolders(data.persons).length}
                   busy={busy}
                   save={async (value) => {
                     await client.updateSettings(value);
@@ -667,7 +681,13 @@ export function ConnectedCabinet({
             </>
           )}
           {page === "settings" && (
-            <AccountSecurity api={api} owner={owner} onDeleted={onDeleted} />
+            <AccountSecurity
+              api={api}
+              owner={owner}
+              onDeleted={onDeleted}
+              onLoginAgain={onLoginAgain}
+              onBusy={setStay}
+            />
           )}
           {mock && (
             <details className="mock-tools">
@@ -759,25 +779,27 @@ export function ConnectedCabinet({
           <p>Отправка ссылки не означает, что человек принял приглашение.</p>
         </Dialog>
       )}
-      {editPerson && (
+      {editPerson && data && (
         <EditPersonForm
           client={client}
           person={editPerson}
+          data={data}
           close={() => setEditPerson(undefined)}
           saved={async () => {
             setEditPerson(undefined);
-            await run(async () => {}, "Данные человека сохранены.");
+            await finishPersonChange("Данные человека сохранены.");
           }}
         />
       )}
-      {removePerson && (
+      {removePerson && data && (
         <RemovePersonDialog
           client={client}
           person={removePerson}
+          data={data}
           close={() => setRemovePerson(undefined)}
           removed={async () => {
             setRemovePerson(undefined);
-            await run(async () => {}, "Человек удалён из списка.");
+            await finishPersonChange("Человек удалён из списка.");
           }}
         />
       )}
@@ -1193,11 +1215,13 @@ function RoleFields({
 function EditPersonForm({
   client,
   person,
+  data,
   close,
   saved,
 }: {
   client: CabinetApi;
   person: Person;
+  data: Workspace;
   close: () => void;
   saved: () => Promise<void>;
 }) {
@@ -1213,6 +1237,17 @@ function EditPersonForm({
   const rolesChanged =
     roles.length !== person.roles.length ||
     roles.some((r) => !person.roles.includes(r));
+  const wasTrustee = person.roles.includes("TRUSTED_PERSON");
+  const notes =
+    trustee === wasTrustee
+      ? []
+      : trustChangeNotes(
+          data.persons,
+          person,
+          data.settings.k,
+          data.capsules.length > 0,
+          trustee ? "gained" : "lost",
+        );
   return (
     <Dialog title="Изменить данные человека" onClose={() => !busy && close()}>
       <form
@@ -1227,7 +1262,7 @@ function EditPersonForm({
             });
             await saved();
           } catch (e) {
-            setError(cabinetMessage(e, "personName"));
+            setError(cabinetMessage(e, "personEdit"));
           } finally {
             setBusy(false);
           }
@@ -1250,12 +1285,9 @@ function EditPersonForm({
           setTrustee={setTrustee}
           busy={busy}
         />
-        {rolesChanged && (
-          <p>
-            После смены ролей капсулы нужно снова подготовить к передаче, а
-            проверки запустить заново.
-          </p>
-        )}
+        {notes.map((note) => (
+          <p key={note}>{note}</p>
+        ))}
         {error && <Feedback error>{error}</Feedback>}
         <button
           className="button primary"
@@ -1276,11 +1308,13 @@ function EditPersonForm({
 function RemovePersonDialog({
   client,
   person,
+  data,
   close,
   removed,
 }: {
   client: CabinetApi;
   person: Person;
+  data: Workspace;
   close: () => void;
   removed: () => Promise<void>;
 }) {
@@ -1292,12 +1326,18 @@ function RemovePersonDialog({
         <strong>{person.name ?? "Имя удалено"}</strong>
         {person.phoneMasked ? `, ${person.phoneMasked}` : ""}
       </p>
-      <p>
-        Ссылка приглашения перестанет действовать.
-        {person.roles.includes("TRUSTED_PERSON")
-          ? " Доли ключа, выданные этому доверенному лицу, удалятся сразу, и капсулы нужно будет снова подготовить к передаче."
-          : ""}
-      </p>
+      {person.invitation === "SENT" && (
+        <p>Ссылка приглашения перестанет действовать.</p>
+      )}
+      {trustChangeNotes(
+        data.persons,
+        person,
+        data.settings.k,
+        data.capsules.length > 0,
+        "lost",
+      ).map((note) => (
+        <p key={note}>{note}</p>
+      ))}
       {person.roles.includes("RECIPIENT") && (
         <p>
           Если человек указан получателем капсулы, удалить его нельзя, пока эта
@@ -1334,10 +1374,13 @@ function RemovePersonDialog({
 
 function SettingsForm({
   value,
+  holders,
   busy: pageBusy,
   save,
 }: {
   value: Settings;
+  /** Trusted persons with VERIFIED keys: the process needs at least k of them. */
+  holders: number;
   busy: boolean;
   save: (v: Settings) => Promise<void>;
 }) {
@@ -1444,8 +1487,15 @@ function SettingsForm({
           required
           value={draft.k}
           disabled={busy}
+          aria-describedby={draft.k > holders ? "k-note" : undefined}
           onChange={(e) => edit({ ...draft, k: Number(e.target.value) })}
         />
+        {draft.k > holders && (
+          <small id="k-note">
+            Доверенных лиц со сверенными ключами сейчас {holders}. Пока их
+            меньше, проверки связи не работают.
+          </small>
+        )}
       </label>
       <fieldset>
         <legend>Каналы проверки связи</legend>

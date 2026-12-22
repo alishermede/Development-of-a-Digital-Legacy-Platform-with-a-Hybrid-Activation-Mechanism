@@ -137,6 +137,14 @@ function App() {
         api={api}
         owner={owner}
         onLogout={logout}
+        onLoginAgain={(text, error = false) => {
+          owner.lock();
+          setOwner(undefined);
+          setLocked(undefined);
+          setPassword("");
+          setMessageError(error);
+          setMessage(text);
+        }}
         onDeleted={() => {
           owner.lock();
           setOwner(undefined);
@@ -205,6 +213,9 @@ function App() {
             </button>
           </section>
         )}
+        {recovering && message && (
+          <Feedback error={messageError}>{message}</Feedback>
+        )}
         {recovering ? (
           <RecoveryPanel
             api={api}
@@ -214,6 +225,7 @@ function App() {
               // The server ended every session, this browser's one included.
               setLocked(undefined);
               setRecovering(false);
+              setMessageError(false);
               setMessage(
                 "Новый мастер-пароль сохранён, другие входы завершены. Войдите с новым паролем.",
               );

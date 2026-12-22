@@ -482,6 +482,7 @@ export type MessageContext =
   | "default"
   | "accountName"
   | "personName"
+  | "personEdit"
   | "phone"
   | "phoneCode"
   | "telegramLink"
@@ -532,6 +533,8 @@ function invalidMessage(context: MessageContext, detail = "") {
     return "Имя может содержать только буквы, пробелы, точки, дефисы и апострофы, начинаться с буквы, заканчиваться буквой или точкой и быть не длиннее 60 символов. Цифры и ссылки нельзя.";
   if (context === "personName")
     return "Проверьте имя (не длиннее 80 символов) и номер в формате +7XXXXXXXXXX.";
+  if (context === "personEdit")
+    return "Проверьте имя: не длиннее 80 символов, без служебных символов.";
   if (context === "phone") return "Проверьте номер: формат +7XXXXXXXXXX.";
   if (context === "phoneCode") return "Код состоит из 6 цифр.";
   return "Проверьте заполненные поля.";
@@ -570,6 +573,12 @@ export function cabinetMessage(
     if (error.status === 429) return tooManyMessage(context);
     if (error.status === 422)
       return invalidMessage(context, error.problem.detail);
+    if (error.status === 404)
+      return "Запись уже удалена. Обновите данные раздела.";
+    if (error.status === 403)
+      return "Сервер отклонил запрос с этого адреса сайта. Откройте актуальную ссылку и войдите снова.";
+    if (error.status >= 500)
+      return "Сервис временно недоступен. Обновите данные и проверьте результат, прежде чем повторять.";
   }
   if (error instanceof CabinetError)
     return (
