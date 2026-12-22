@@ -61,10 +61,16 @@ const onSaved = vi.fn(async () => {});
 const refresh = vi.fn(async () => {});
 const form = (list: Person[]) => (
   <CapsuleForm
-    client={{ create, isCompared: () => true }}
+    client={{
+      create,
+      isCompared: () => true,
+      needsApproval: () => false,
+      approveSplit: () => {},
+    }}
     paused={false}
     persons={list}
     k={1}
+    capsules={[]}
     refresh={refresh}
     onClose={onClose}
     onSaved={onSaved}

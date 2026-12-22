@@ -1176,6 +1176,15 @@
   overflow-wrap: anywhere;
   min-width: 0;
 }
+.capsule-save-hint p {
+  margin: 8px 0 12px;
+}
+.capsule-save-hint .button {
+  max-width: 100%;
+  height: auto;
+  min-height: 44px;
+  white-space: normal;
+}
 .capsule-save-hint ul {
   margin: 8px 0 0;
   padding-left: 18px;

@@ -4,6 +4,7 @@ import {
   OwnerApi,
   UnlockedOwner,
   fromBase64,
+  isResultUnknown,
   toBase64,
 } from "./owner-api";
 import {
@@ -99,6 +100,40 @@ export class CabinetApi {
   }
   approveSplit(token: string) {
     this.approvedToken = token;
+  }
+  /**
+   * Whether a new capsule needs the owner's answer about k and the holders first. Without a
+   * remembered approval it does when saved capsules exist: then k and the holders were chosen
+   * before, and this browser cannot tell whether they are still the same. A new owner has none
+   * and sees both in the form. `ownId`: the capsule that the form itself tries to save.
+   */
+  needsApproval(
+    persons: Person[],
+    k: number,
+    capsules: Pick<CapsuleMeta, "id" | "keyVersion">[],
+    ownId?: string,
+  ) {
+    return (
+      !this.isApproved(persons, k) &&
+      (!!this.memory.approved() ||
+        capsules.some((c) => c.keyVersion > 0 && c.id !== ownId))
+    );
+  }
+  /** After a removal; a refused request has changed nothing. */
+  private async withoutShares<T>(id: string, change: () => Promise<T>) {
+    const forget = () => {
+      this.madeTrusted.delete(id);
+      this.approvedToken = undefined;
+      this.memory.disapprove(id);
+    };
+    try {
+      const result = await change();
+      forget();
+      return result;
+    } catch (error) {
+      if (isResultUnknown(error)) forget();
+      throw error;
+    }
   }
   /**
    * Whether new shares of the same key are enough. Only when everyone who ever had a share of
@@ -287,6 +322,16 @@ export class CabinetApi {
       // Saving approves the holders and k, so they must be the ones on the screen.
       if (draft.split && draft.split !== splitToken(persons, settings.k))
         throw new CabinetError("SPLIT_CHANGED");
+      if (
+        !this.isApproved(persons, settings.k) &&
+        this.needsApproval(
+          persons,
+          settings.k,
+          await this.api.request<CapsuleMeta[]>("/capsules"),
+          id,
+        )
+      )
+        throw new CabinetError("SPLIT_NOT_APPROVED");
       progress(stage);
       const files = [];
       for (const file of draft.files) {
@@ -434,16 +479,13 @@ export class CabinetApi {
   async updatePerson(id: string, change: S["PersonUpdate"]) {
     this.owner.assertOpen();
     const before = this.shown.get(id);
-    const updated = await this.api.request<Person>(
-      personPath(id),
-      "PATCH",
-      change,
-      true,
-    );
-    const name = change.name ?? before?.name;
+    const send = () =>
+      this.api.request<Person>(personPath(id), "PATCH", change, true);
     if (change.roles && !change.roles.includes("TRUSTED_PERSON"))
-      this.madeTrusted.delete(id);
-    else if (
+      return this.withoutShares(id, send);
+    const updated = await send();
+    const name = change.name ?? before?.name;
+    if (
       name &&
       (this.madeTrusted.has(id) ||
         (change.roles && before && !before.roles.includes("TRUSTED_PERSON")))
@@ -453,7 +495,9 @@ export class CabinetApi {
   }
   deletePerson(id: string) {
     this.owner.assertOpen();
-    return this.api.request<void>(personPath(id), "DELETE", undefined, true);
+    return this.withoutShares(id, () =>
+      this.api.request<void>(personPath(id), "DELETE", undefined, true),
+    );
   }
   /** A new single-use link; the previous one stops working (FR-INV-06). */
   resendInvitation(id: string) {
@@ -602,7 +646,7 @@ const readinessTexts: Record<string, string> = {
     "Сохранение капсулы не завершено. Удалите её и создайте заново",
   SHARES_OUTDATED: "Нужны новые доли ключа, кабинет обновит их сам",
   NOT_ENOUGH_TRUSTED_PERSONS:
-    "Недостаточно доверенных лиц со сверенными ключами",
+    "Доверенных лиц, которые могут подтвердить передачу, меньше, чем нужно подтверждений. Считаются те, чей код сверен и у кого есть доли всех капсул",
   INVITATION_NOT_ACCEPTED: "Приглашение ещё не принято",
   KEY_NOT_VERIFIED: "Сверьте код безопасности",
   KEY_LOST: "Один из ключей потерян",
@@ -741,6 +785,8 @@ export function cabinetMessage(
             "Недостаточно выбранных доверенных лиц для этого порога.",
           SPLIT_CHANGED:
             "Доверенные лица или число подтверждений изменились. Проверьте их в этой форме и сохраните снова.",
+          SPLIT_NOT_APPROVED:
+            "Проверьте в этой форме, сколько подтверждений нужно и кто получит доли, и подтвердите это.",
           INVALID_PEOPLE:
             "Проверьте получателей и доверенных лиц: кто-то из них больше не участвует.",
           INVALID_DRAFT: "Проверьте название и задержку капсулы.",

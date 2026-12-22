@@ -851,10 +851,11 @@ export function ConnectedCabinet({
           paused={updating}
           persons={data.persons}
           k={data.settings.k}
+          capsules={data.capsules}
           refresh={reload}
-          onClose={(failed) => {
+          onClose={(changed) => {
             setCreate(false);
-            if (failed) void reload();
+            if (changed) void reload();
           }}
           onSaved={async () => {
             setCreate(false);

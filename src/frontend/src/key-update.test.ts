@@ -724,6 +724,31 @@ describe("a new key instead of new shares (FR-CRY-08)", () => {
     expect(versions()).toEqual([2]);
   }, 30000);
 
+  it("records the holders that were sealed, also when one is removed while the state is read", async () => {
+    const id = await withK1();
+    // The owner adds a person: the present holders stay, so new shares are enough.
+    const third = await addTrustee("Доверенное лицо 3");
+    await compareAll();
+    const otherTab = browser.tab();
+    let committed = false;
+    browser.hook = async (path, method, when) => {
+      if (when === "after" && method === "PUT" && path.endsWith("/shares"))
+        committed = true;
+      if (!committed || when !== "before" || path !== "/persons") return;
+      committed = false;
+      // The capsules were already answered with sharesReady.
+      await new Promise((done) => setTimeout(done, 20));
+      await otherTab.request(`/persons/${third.id}`, "DELETE", undefined, true);
+    };
+    await refresh();
+    browser.hook = undefined;
+    const old = { ...mock.capsules.get(id) };
+    expect(old.shares.n).toBe(3);
+    await refresh();
+    expect(updater.getState()).toMatchObject({ phase: "done", mode: "rotate" });
+    await revoked(old, 2, id);
+  }, 30000);
+
   it("rotates a capsule that failed before, although another one was saved meanwhile", async () => {
     const id = await withK1();
     const old = { ...mock.capsules.get(id) };
@@ -895,6 +920,49 @@ describe("the owner approves who can open the capsules", () => {
     await compareAll();
     await refresh();
     expect(updater.getState()).toMatchObject({ phase: "done", updated: 1 });
+  }, 30000);
+
+  it.each([
+    [
+      "removed",
+      () => client.deletePerson(mock.persons[2].id),
+      (p: Person) => mock.persons.push(p),
+    ],
+    [
+      "without the role",
+      () => client.updatePerson(mock.persons[2].id, { roles: ["RECIPIENT"] }),
+      (p: Person) => (p.roles = ["TRUSTED_PERSON"]),
+    ],
+  ])(
+    "asks when the server ignores that a person was %s",
+    async (_, remove, restore) => {
+      const { settings } = await client.load();
+      await client.updateSettings({ ...settings, k: 1 });
+      await create("A");
+      await client.load();
+      const [, , person] = mock.persons;
+      await remove();
+      restore(person);
+      const start = mock.calls.length;
+      await refresh();
+      expect(waitingSplit()).toMatchObject({ k: 1, names: { length: 2 } });
+      expect(sealed(start)).toEqual([]);
+    },
+    30000,
+  );
+
+  it("keeps the approval when the removal was refused", async () => {
+    await create("A");
+    await client.load();
+    browser.hook = (path, method, when) => {
+      if (when === "before" && method === "DELETE")
+        return Response.json(
+          { status: 409, code: "RECIPIENT_IN_USE" },
+          { status: 409 },
+        );
+    };
+    await client.deletePerson(mock.persons[2].id).catch(() => {});
+    expect(client.memory.approved()!.holders).toHaveLength(2);
   }, 30000);
 
   it("approves only what the notice showed", async () => {

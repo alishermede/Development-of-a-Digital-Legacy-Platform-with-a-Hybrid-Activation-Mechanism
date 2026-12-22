@@ -21,6 +21,10 @@ function consequence({ cause, running }: Pending) {
 export const whoConfirms = ({ k, names }: SplitView) =>
   `Для передачи нужны подтверждения ${splitText(k, names)}.`;
 
+/** The question of the notice and of the capsule form. */
+export const splitQuestion = ({ k, names }: SplitView) =>
+  `Проверьте, сколько подтверждений нужно и кто получит доли: ${splitText(k, names)}. Если вы этого не меняли, не подтверждайте.`;
+
 export type KeyUpdateText = { title: string; text?: string };
 
 /** What the cabinet says about the automatic key update; undefined when there is nothing to say. */
@@ -65,10 +69,7 @@ export function keyUpdateText(
         const parts = [];
         if (state.people.length)
           parts.push(`Нужна сверка в этом входе: ${names(state.people)}.`);
-        if (state.split)
-          parts.push(
-            `Проверьте, сколько подтверждений нужно и кто получит доли: ${splitText(state.split.k, state.split.names)}. Если вы этого не меняли, не подтверждайте.`,
-          );
+        if (state.split) parts.push(splitQuestion(state.split));
         parts.push("После этого кабинет обновит капсулы сам.", why);
         return {
           title: state.people.length

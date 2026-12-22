@@ -21,6 +21,7 @@ import {
   type Person,
   type Settings,
 } from "./cabinet-api";
+import type { Split } from "./split-memory";
 import {
   decryptField,
   encryptField,
@@ -252,6 +253,8 @@ export class KeyUpdater {
   private checkedForRearm = false;
   /** The owner pressed the button that starts the checks. */
   private armRequested = false;
+  /** The last shares that this run sealed, whether or not their commit was answered. */
+  private sealed?: Split & { capsuleId: string };
   /** The state of the process that a result describes. */
   private resultOf = "";
 
@@ -515,6 +518,7 @@ export class KeyUpdater {
           total,
         });
         attempts.set(id, inputs);
+        this.sealed = undefined;
         let error: unknown;
         try {
           if (next.mode === "rotate") await this.rotate(next.meta);
@@ -598,7 +602,24 @@ export class KeyUpdater {
     if (!meta.sharesReady || !this.client.isApproved(persons, settings.k))
       return;
     const split = splitOf(persons, settings.k);
-    this.client.memory.rememberShares(meta.id, split, meta);
+    // The capsules and the persons are two answers: somebody who got a share may be missing
+    // from the second one. Everyone who can have a share is recorded, so that a missing person
+    // leads to a new key (FR-CRY-08).
+    const sealed = this.sealed?.capsuleId === meta.id ? this.sealed : split;
+    this.client.memory.rememberShares(
+      meta.id,
+      {
+        k: Math.min(split.k, sealed.k),
+        holders: [
+          ...sealed.holders,
+          ...split.holders.filter(
+            ([id, key]) =>
+              !sealed.holders.some((h) => h[0] === id && h[1] === key),
+          ),
+        ],
+      },
+      meta,
+    );
     this.client.memory.approve(split);
     return splitView(snapshot);
   }
@@ -632,6 +653,7 @@ export class KeyUpdater {
    * holders and k the approved ones, and new shares of the old key must still be enough.
    */
   private async sealFor(
+    capsuleId: string,
     key: Uint8Array,
     resplitOf?: CapsuleMeta,
   ): Promise<Pick<S["ShareSet"], "k" | "n" | "scheme" | "shares">> {
@@ -650,6 +672,7 @@ export class KeyUpdater {
       settings.k,
       trustees.map((p) => fromBase64(p.publicKey!)),
     );
+    this.sealed = { capsuleId, ...splitOf(trustees, settings.k) };
     return {
       k: settings.k,
       n: trustees.length,
@@ -673,7 +696,7 @@ export class KeyUpdater {
           fromBase64(meta.encryptedTitle),
         ),
       );
-      return this.sealFor(key, meta);
+      return this.sealFor(meta.id, key, meta);
     });
     await this.put(`${capsulePath(meta.id)}/shares`, {
       keyVersion: meta.keyVersion,
@@ -755,7 +778,7 @@ export class KeyUpdater {
         pending.sizeBytes !== content.length
       )
         throw new CabinetError("INVALID_PENDING_UPLOAD");
-      const set = await this.sealFor(newKey);
+      const set = await this.sealFor(meta.id, newKey);
       await this.put(`${path}/shares`, {
         keyVersion,
         uploadId: pending.uploadId,

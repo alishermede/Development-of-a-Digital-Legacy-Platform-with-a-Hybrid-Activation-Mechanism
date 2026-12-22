@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { FileText, Upload, X } from "lucide-react";
 import {
   CabinetApi,
@@ -12,6 +12,7 @@ import {
   splitText,
   splitToken,
   type CapsuleDraft,
+  type CapsuleMeta,
   type Person,
   type SaveStage,
 } from "./cabinet-api";
@@ -27,6 +28,8 @@ import {
 } from "./capsule-form";
 import { Dialog } from "./components/Dialog";
 import { Feedback } from "./components/Feedback";
+import { splitQuestion } from "./key-update-messages";
+import { ApiError } from "./owner-api";
 
 const stages: Record<SaveStage, string> = {
   encrypting: "Шифруем на устройстве",
@@ -35,25 +38,48 @@ const stages: Record<SaveStage, string> = {
   committing: "Подтверждаем сохранение",
 };
 
+/** The persons, their keys or k are not what the form shows. */
+const STALE_PEOPLE = [
+  "SPLIT_CHANGED",
+  "SPLIT_NOT_APPROVED",
+  "KEY_NOT_COMPARED",
+  "NOT_ENOUGH_TRUSTED_PERSONS",
+  "INVALID_PEOPLE",
+  "SHARES_MISMATCH",
+  "KEY_NOT_VERIFIED",
+];
+const showsStalePeople = (error: unknown) => {
+  const cause = error instanceof IncompleteSave ? error.cause : error;
+  return (
+    (cause instanceof CabinetError || cause instanceof ApiError) &&
+    STALE_PEOPLE.includes(cause.code)
+  );
+};
+
 /** The form keeps everything typed until the server confirms the capsule or the owner discards it. */
 export function CapsuleForm({
   client,
   paused,
   persons,
   k,
+  capsules,
   refresh,
   onClose,
   onSaved,
 }: {
-  client: Pick<CabinetApi, "create" | "isCompared">;
+  client: Pick<
+    CabinetApi,
+    "create" | "isCompared" | "needsApproval" | "approveSplit"
+  >;
   /** The capsule keys are being updated: nothing can be saved. */
   paused: boolean;
   persons: Person[];
   k: number;
+  capsules: Pick<CapsuleMeta, "id" | "keyVersion">[];
   /** Reads the persons and k again after they changed on the server. */
   refresh: () => Promise<unknown>;
-  /** `failed`: the list and the state may differ from what the page shows. */
-  onClose: (failed: boolean) => void;
+  /** `changed`: the page has to read the state again, after a failure or an approval. */
+  onClose: (changed: boolean) => void;
   onSaved: () => Promise<void>;
 }) {
   const [title, setTitle] = useState(""),
@@ -70,6 +96,14 @@ export function CapsuleForm({
     draft: CapsuleDraft;
   }>();
   const picker = useRef<HTMLInputElement>(null);
+  const saveButton = useRef<HTMLButtonElement>(null);
+  const hint = useRef<HTMLDivElement>(null);
+  /** How often the owner answered the question about k and the holders here. */
+  const [approvals, setApprovals] = useState(0);
+  // The answered question disappears together with its button.
+  useEffect(() => {
+    if (approvals) (hint.current ?? saveButton.current)?.focus();
+  }, [approvals]);
   const trustees = shareHolders(persons);
   const candidates = recipientCandidates(persons);
   const hiddenCount =
@@ -86,6 +120,9 @@ export function CapsuleForm({
     releaseDelayDays: delay,
     split: splitToken(persons, k),
   };
+  const asking =
+    trustees.length >= k &&
+    client.needsApproval(persons, k, capsules, attempt?.capsuleId);
   const blockers = capsuleSaveBlockers(persons, k, draft.recipientIds, (p) =>
     client.isCompared(p),
   );
@@ -106,11 +143,15 @@ export function CapsuleForm({
         },
       );
     } catch (e) {
-      if (e instanceof IncompleteSave)
+      // Before the commit the server may still hold the capsule of an earlier attempt, so
+      // that attempt stays the one to compare with.
+      if (
+        e instanceof IncompleteSave &&
+        (!attempt || e.stage === "committing")
+      )
         setAttempt({ capsuleId: e.capsuleId, draft });
       setError(`${cabinetMessage(e)} Текст и файлы остались в форме.`);
-      if (e instanceof CabinetError && e.code === "SPLIT_CHANGED")
-        await refresh();
+      if (showsStalePeople(e)) await refresh();
       setBusy(false);
       return;
     }
@@ -125,10 +166,10 @@ export function CapsuleForm({
         isDraftEmpty(draft)
           ? undefined
           : attempt
-            ? "Введённый текст и выбранные файлы будут потеряны. В списке может остаться незавершённая капсула, её можно удалить."
+            ? "Введённый текст и выбранные файлы будут потеряны. В списке может остаться сохранённая или незавершённая капсула, её можно удалить."
             : "Введённый текст и выбранные файлы будут потеряны."
       }
-      onClose={() => onClose(!!attempt || !!error)}
+      onClose={() => onClose(!!attempt || !!error || approvals > 0)}
     >
       <form
         className="workspace-form"
@@ -266,8 +307,36 @@ export function CapsuleForm({
         </label>
         {error && <Feedback error>{error}</Feedback>}
         {busy && stage && <p role="status">{stages[stage]}…</p>}
+        {!busy && asking && (
+          <div
+            className="capsule-save-hint"
+            id="capsule-split-question"
+            role="group"
+            aria-label="Кто подтверждает"
+          >
+            <strong>Подтвердите доверенных лиц</strong>
+            <p>{splitQuestion({ k, names: holderNames(persons) })}</p>
+            <button
+              type="button"
+              className="button secondary"
+              disabled={paused}
+              onClick={() => {
+                client.approveSplit(draft.split!);
+                setApprovals((n) => n + 1);
+              }}
+            >
+              Подтвердить: {k} из {trustees.length}
+            </button>
+          </div>
+        )}
         {!busy && blockers.length > 0 && (
-          <div className="capsule-save-hint" id="capsule-save-hint" role="note">
+          <div
+            className="capsule-save-hint"
+            id="capsule-save-hint"
+            role="note"
+            tabIndex={-1}
+            ref={hint}
+          >
             <strong>Сохранить пока нельзя:</strong>
             <ul>
               {blockers.map((reason) => (
@@ -277,9 +346,17 @@ export function CapsuleForm({
           </div>
         )}
         <button
+          ref={saveButton}
           className="button primary"
-          aria-describedby={blockers.length ? "capsule-save-hint" : undefined}
-          disabled={busy || paused || blockers.length > 0}
+          aria-describedby={
+            [
+              asking && "capsule-split-question",
+              blockers.length > 0 && "capsule-save-hint",
+            ]
+              .filter(Boolean)
+              .join(" ") || undefined
+          }
+          disabled={busy || paused || asking || blockers.length > 0}
         >
           {error ? "Повторить сохранение" : "Сохранить капсулу"}
         </button>

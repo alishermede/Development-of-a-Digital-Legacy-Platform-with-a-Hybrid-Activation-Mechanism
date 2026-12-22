@@ -1,3 +1,5 @@
+import { localStore } from "./web-storage";
+
 /** One holder of a key share: the ID of the person and the public key the share is sealed to. */
 export type Holder = readonly [personId: string, publicKey: string];
 export type Split = { k: number; holders: Holder[] };
@@ -10,13 +12,6 @@ type Stored = {
 };
 export type TextStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
-const browserStorage = (): TextStorage | undefined => {
-  try {
-    return globalThis.localStorage;
-  } catch {
-    return undefined; // blocked by the browser settings
-  }
-};
 const storageKey = (ownerId: string) => `mura-key-shares:${ownerId}`;
 
 const isSplit = (value: unknown): value is Split => {
@@ -49,7 +44,7 @@ export class SplitMemory {
   private local?: Stored;
   constructor(
     private ownerId: string,
-    private storage: TextStorage | undefined = browserStorage(),
+    private storage: TextStorage | undefined = localStore(),
   ) {}
 
   private read(): Stored {
@@ -80,6 +75,16 @@ export class SplitMemory {
   /** The owner approved this split, and at least one capsule has it now. */
   approve(split: Split) {
     this.write({ approved: split });
+  }
+
+  /** The owner took the shares away from this person: a new share for them is a question again. */
+  disapprove(personId: string) {
+    const known = this.approved();
+    if (known?.holders.some(([id]) => id === personId))
+      this.approve({
+        ...known,
+        holders: known.holders.filter(([id]) => id !== personId),
+      });
   }
 
   /** The shares of a capsule, if nothing changed it since this browser stored them. */
