@@ -160,12 +160,13 @@ The examples follow the scenarios above: registration (S1) sends only the authen
 
 ## 8.3 Backend skeleton
 
-The backend ([`src/backend`](../src/backend/)) implements the contract of section 8.2 one task at a time; its modules and rules are described in section 7.3 and in the [architecture decision records](adr/). On 11.12.2026 it answers as follows:
+The backend ([`src/backend`](../src/backend/)) implements the contract of section 8.2 one task at a time; its modules and rules are described in section 7.3 and in the [architecture decision records](adr/). It answers as follows:
 
 | Request | Answer |
 |---|---|
 | `GET /api/v1/health` | 200, for example `{"status": "UP", "version": "0beb36d", "clock": {"demo": false}}`: `version` is the commit the backend was built from, `clock.demo` is `true` in the `demo` profile |
-| Any other path, in the contract or not | 401 `UNAUTHENTICATED` until the task that implements the path opens it (deny by default) |
+| An operation that needs a session, without a valid one | 401 `UNAUTHENTICATED` (deny by default) |
+| A path or method outside the contract, or an operation that is not implemented yet | 404 `NOT_FOUND`, with or without a session; a change with a session but without its CSRF token gets 403 `CSRF` first |
 | `GET/PUT /api/v1/dev/clock`, `POST /api/v1/dev/clock/advance` | Only in the `demo` profile, only on port 8081, which is reachable only from this machine, and only with the header `X-DL-Demo-Token`; on the main port they get the same 401 as above |
 
 Every error has the format of the contract, for example:
@@ -203,7 +204,7 @@ The person's key (DIP-42) is one for every owner who accepted the person:
 - **Lost key.** The person reports it in the Mini App: the key is `LOST` for every owner, who get an email, and is never accepted again. A new key is `UNVERIFIED` until each owner compares its safety code.
 - **Giving up a role.** It ends the roles with one owner, deletes the name and phone, and emails that owner.
 
-The build runs 207 tests. What they check is listed in six reports:
+The build runs 281 tests. What they check is listed in six reports:
 - [`docs/verification/dip36/backend-skeleton.md`](verification/dip36/backend-skeleton.md);
 - [`docs/verification/dip37/hashing.md`](verification/dip37/hashing.md): the crypto formats shared with the browser and the slow hash of the authentication key;
 - [`docs/verification/dip41/invitations.md`](verification/dip41/invitations.md): the bot, `initData` and acceptance in the Mini App;
