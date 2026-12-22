@@ -14,6 +14,7 @@ import "./styles.css";
 import "./visual.css";
 import "./mini.css";
 import "./mini-design.css";
+import "./editorial-design.css";
 const raw = location.hash.slice(1);
 const token = /^[A-Za-z0-9_-]{1,256}$/.test(raw) ? raw : "";
 if (location.hash)
