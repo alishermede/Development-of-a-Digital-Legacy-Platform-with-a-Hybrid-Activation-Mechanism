@@ -5,6 +5,7 @@ import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -162,10 +163,6 @@ public class Confirmations {
             throw new ApiException(HttpStatus.UNPROCESSABLE_CONTENT, SIGNATURE_INVALID, null);
         }
         boolean counted = readiness.canConfirm(ownerId, me.personId());
-        if (!counted && releases.counted(ownerId, process.activationId(), me.personId())) {
-            // The key changed after a confirmation that counts: that one and its shares stay.
-            return;
-        }
         Instant now = business.now();
         releases.confirm(ownerId, process.activationId(), me.personId(), issuedAt, signature,
                 items.stream().map(item -> new ReleaseStore.Item(item.capsuleId(), item.keyVersion(),
@@ -177,7 +174,10 @@ public class Confirmations {
         }
     }
 
-    /** {@code DELETE /mini/confirmations/{ownerId}?activationId=}: only before the waiting period (FR-ACT-12). */
+    /**
+     * {@code DELETE /mini/confirmations/{ownerId}?activationId=}: only before the waiting period (FR-ACT-12). After
+     * the release the recipients open the capsules with the shares of the confirmations, so they must stay.
+     */
     @Transactional
     public void withdraw(UUID ownerId, long telegramUserId, UUID activationId) {
         lockOwner(ownerId);
@@ -186,8 +186,12 @@ public class Confirmations {
         if (!process.activationId().equals(activationId)) {
             throw ApiException.conflict(STALE_ACTIVATION, null);
         }
-        if ("WAITING_PERIOD".equals(process.state())) {
+        if ("WAITING_PERIOD".equals(process.state()) || "RELEASED".equals(process.state())) {
             throw ApiException.conflict(WAITING_PERIOD, null);
+        }
+        if (!"AWAITING_CONFIRMATION".equals(process.state())) {
+            // Nobody was asked in this episode yet, so there is nothing to withdraw.
+            return;
         }
         if (releases.withdraw(ownerId, activationId, me.personId())) {
             store.auditAbout(ownerId, business.now(), "WITHDRAWN", null, null, me.personId(), null);
@@ -214,7 +218,9 @@ public class Confirmations {
         committed.sort(Comparator.comparing(CapsuleCatalog.Committed::id));
         for (CapsuleCatalog.Committed capsule : committed) {
             ShareVault.Held share = held.get(capsule.id());
-            if (share == null || share.keyVersion() != capsule.keyVersion()) {
+            // A share sealed to an earlier key of this person cannot be opened on the phone any more.
+            if (share == null || share.keyVersion() != capsule.keyVersion()
+                    || !Arrays.equals(share.sealedToKey(), me.currentKey())) {
                 continue;
             }
             List<TaskRecipient> listed = new ArrayList<>();
@@ -231,7 +237,8 @@ public class Confirmations {
             }
         }
         if (tasks.isEmpty()) {
-            // Nothing this person could re-seal: no share of a current version for a recipient with a VERIFIED key.
+            // Nothing this person could re-seal: no current share sealed to their key for a recipient
+            // with a VERIFIED key.
             throw ApiException.notFound();
         }
         return new Task(ownerId, process.activationId(), me.personId(), tasks, blocked);

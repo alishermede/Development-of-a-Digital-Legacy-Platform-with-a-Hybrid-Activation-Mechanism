@@ -64,14 +64,6 @@ class ReleaseStore {
                 .params(ownerId, activationId, personId).query(Boolean.class).single();
     }
 
-    /** Whether the person's stored confirmation counts towards the start of the waiting period. */
-    boolean counted(UUID ownerId, UUID activationId, UUID personId) {
-        return jdbc.sql("""
-                select exists (select 1 from confirmation
-                                where owner_id = ? and activation_id = ? and person_id = ? and counted)""")
-                .params(ownerId, activationId, personId).query(Boolean.class).single();
-    }
-
     /** The confirmations that count towards the start of the waiting period. */
     int count(UUID ownerId, UUID activationId) {
         return jdbc.sql("select count(*) from confirmation where owner_id = ? and activation_id = ? and counted")
