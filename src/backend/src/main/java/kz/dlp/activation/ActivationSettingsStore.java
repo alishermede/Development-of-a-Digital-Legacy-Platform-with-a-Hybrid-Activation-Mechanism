@@ -8,7 +8,7 @@ import java.util.UUID;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
-/** The table {@code activation_settings}: one row per owner who saved settings. */
+/** The table {@code activation_settings}: one row per owner who saved settings or committed shares. */
 @Repository
 class ActivationSettingsStore {
 

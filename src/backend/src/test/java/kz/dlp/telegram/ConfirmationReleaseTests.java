@@ -178,6 +178,66 @@ class ConfirmationReleaseTests {
                 .isEqualTo("WAITING_PERIOD");
     }
 
+    // Confirmations follow the k of the stored shares
+
+    @Test
+    void aLowerKWithoutNewSharesStillNeedsTheConfirmationsThatOpenTheCapsule() {
+        ready(3, 0);
+        owner.expect(200, "POST", "/api/v1/activation/arm", null);
+        settings(2);
+        escalate();
+        assertThat(owner.expect(200, "GET", "/api/v1/activation", null).path("k").asInt()).isEqualTo(3);
+        confirmNow(trusted.get(0));
+        confirmNow(trusted.get(1));
+        JsonNode state = owner.expect(200, "GET", "/api/v1/activation", null);
+        assertThat(state.path("confirmations").asInt()).isEqualTo(2);
+        assertThat(state.path("state").asString()).as("two shares cannot open a capsule split with k = 3")
+                .isEqualTo("AWAITING_CONFIRMATION");
+        confirmNow(trusted.get(2));
+        state = owner.expect(200, "GET", "/api/v1/activation", null);
+        assertThat(state.path("state").asString()).isEqualTo("WAITING_PERIOD");
+        moveTo(instant(state, "waitingPeriodEndsAt"));
+        assertThat(mini(recipient, "GET", "/api/v1/mini/capsules/" + capsule, null, 200, null).path("sealedShares"))
+                .as("enough shares to rebuild the key").hasSize(3);
+    }
+
+    @Test
+    void aCapsuleSplitWithALargerKIsNotReleasedToARecipientWithFewerShares() {
+        ready(3, 0, true);
+        owner.expect(200, "POST", "/api/v1/activation/arm", null);
+        settings(2);
+        assertThat(releaseWithTwoSharesForTheSecondRecipient()).as("two shares, k = 3 of the capsule, 2 of the owner")
+                .isEmpty();
+        assertThat(mini(recipient, "GET", "/api/v1/mini/capsules", null, 200, null)).hasSize(1);
+    }
+
+    @Test
+    void aCapsuleSplitWithASmallerKIsReleasedToARecipientWithEnoughShares() {
+        ready(3, 0, true);
+        settings(2);
+        commit(2, 2);
+        owner.expect(200, "POST", "/api/v1/activation/arm", null);
+        settings(3);
+        assertThat(releaseWithTwoSharesForTheSecondRecipient()).as("two shares, k = 2 of the capsule, 3 of the owner")
+                .hasSize(1);
+        assertThat(mini(secondRecipient, "GET", "/api/v1/mini/capsules/" + capsule, null, 200, null)
+                .path("sealedShares")).hasSize(2);
+    }
+
+    @Test
+    void anOwnerWhoNoLongerExistsIsNotFound() {
+        ready(1, 0);
+        armAndEscalate();
+        Holder holder = trusted.get(0);
+        String path = "/api/v1/mini/confirmations/" + id();
+        JsonNode task = mini(holder, "GET", path, null, 200, null);
+        String body = confirmation(holder, task, clock.now().toString(), holder.key(), true);
+        jdbc.sql("delete from owner where id = ?").param(id()).update();
+        mini(holder, "GET", path, null, 404, "NOT_FOUND");
+        mini(holder, "POST", path, body, 404, "NOT_FOUND");
+        mini(holder, "DELETE", path + "?activationId=" + task.path("activationId").asString(), null, 404, "NOT_FOUND");
+    }
+
     // The waiting period and the release (FR-ACT-09, FR-ACT-11, FR-ACT-15, FR-NOT-06)
 
     @Test
@@ -318,7 +378,9 @@ class ConfirmationReleaseTests {
                 .as("no new activation with the old capsule keys").isEqualTo("CHECK_IN_PENDING");
 
         owner.expect(200, "POST", "/api/v1/activation/check-in", null);
+        owner.problem(409, "REKEY_REQUIRED", "PUT", "/api/v1/capsules/" + capsule + "/shares", shareSet(1, null, 1));
         commit(2);
+        owner.expect(204, "PUT", "/api/v1/capsules/" + capsule + "/shares", shareSet(2, null, 1));
         state = owner.expect(200, "GET", "/api/v1/activation", null);
         assertThat(state.path("rekeyRequired").asBoolean()).as("every capsule has a new key version").isFalse();
     }
@@ -374,6 +436,30 @@ class ConfirmationReleaseTests {
 
     // Helpers
 
+    /** All three confirm; the second recipient loses the key before the third. What that recipient sees at the end. */
+    private JsonNode releaseWithTwoSharesForTheSecondRecipient() {
+        escalate();
+        confirmNow(trusted.get(0));
+        confirmNow(trusted.get(1));
+        jdbc.sql("update contact set key_lost = true where id = (select contact_id from person where id = ?)")
+                .param(secondRecipient.personId()).update();
+        confirmNow(trusted.get(2));
+        moveTo(instant(owner.expect(200, "GET", "/api/v1/activation", null), "waitingPeriodEndsAt"));
+        assertThat(owner.expect(200, "GET", "/api/v1/activation", null).path("state").asString()).isEqualTo("RELEASED");
+        return mini(secondRecipient, "GET", "/api/v1/mini/capsules", null, 200, null);
+    }
+
+    private void confirmNow(Holder holder) {
+        confirm(holder, mini(holder, "GET", "/api/v1/mini/confirmations/" + id(), null, 200, null),
+                clock.now().toString(), 202, null);
+    }
+
+    private void settings(int k) {
+        owner.expect(200, "PUT", "/api/v1/activation/settings", "{\"checkInIntervalDays\":1,\"checkInTime\":\"10:00\","
+                + "\"timeZone\":\"Asia/Almaty\",\"channels\":[\"TELEGRAM\"],\"k\":" + k
+                + ",\"waitingPeriodDays\":7}");
+    }
+
     /** k trusted persons and a recipient with real VERIFIED keys, one capsule with this release delay. */
     private void ready(int trustedPersons, int releaseDelayDays) {
         ready(trustedPersons, releaseDelayDays, false);
@@ -389,9 +475,7 @@ class ConfirmationReleaseTests {
         }
         recipient = person("RECIPIENT");
         secondRecipient = twoRecipients ? person("RECIPIENT") : null;
-        owner.expect(200, "PUT", "/api/v1/activation/settings", "{\"checkInIntervalDays\":1,\"checkInTime\":\"10:00\","
-                + "\"timeZone\":\"Asia/Almaty\",\"channels\":[\"TELEGRAM\"],\"k\":" + trustedPersons
-                + ",\"waitingPeriodDays\":7}");
+        settings(trustedPersons);
         capsule = UUID.randomUUID();
         owner.expect(201, "POST", "/api/v1/capsules", "{\"id\":\"" + capsule + "\",\"encryptedTitle\":\""
                 + b64(TestOwners.bytes(45)) + "\",\"ownerWrappedKey\":\"" + b64(TestOwners.bytes(61))
@@ -402,6 +486,10 @@ class ConfirmationReleaseTests {
 
     /** Uploads the content of this key version and commits shares to every trusted person. */
     private void commit(int keyVersion) {
+        commit(keyVersion, trusted.size());
+    }
+
+    private void commit(int keyVersion, int k) {
         String path = "/api/v1/capsules/" + capsule + "/content";
         HttpRequest request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
                 .headers(owner.owner().headers("Content-Type", "application/octet-stream", "X-DL-Key-Version",
@@ -415,16 +503,20 @@ class ConfirmationReleaseTests {
         } catch (IOException | InterruptedException e) {
             throw new IllegalStateException(e);
         }
+        owner.expect(204, "PUT", "/api/v1/capsules/" + capsule + "/shares", shareSet(keyVersion, uploadId, k));
+    }
+
+    /** Shares of k for every trusted person; without {@code uploadId} a re-split of the current key. */
+    private String shareSet(int keyVersion, @Nullable String uploadId, int k) {
         StringBuilder shares = new StringBuilder();
         for (Holder holder : trusted) {
             shares.append(shares.isEmpty() ? "" : ",").append("{\"trustedPersonId\":\"").append(holder.personId())
                     .append("\",\"sealedShare\":\"").append(b64(TestOwners.bytes(85))).append("\"}");
         }
-        int k = trusted.size();
-        owner.expect(204, "PUT", "/api/v1/capsules/" + capsule + "/shares", "{\"keyVersion\":" + keyVersion
-                + ",\"uploadId\":\"" + uploadId + "\",\"k\":" + k + ",\"n\":" + k + ",\"scheme\":\""
+        return "{\"keyVersion\":" + keyVersion + (uploadId == null ? "" : ",\"uploadId\":\"" + uploadId + "\"")
+                + ",\"k\":" + k + ",\"n\":" + trusted.size() + ",\"scheme\":\""
                 + (k == 1 ? "copy" : "shamir") + "\",\"encryptedTitle\":\"" + b64(TestOwners.bytes(45))
-                + "\",\"ownerWrappedKey\":\"" + b64(TestOwners.bytes(61)) + "\",\"shares\":[" + shares + "]}");
+                + "\",\"ownerWrappedKey\":\"" + b64(TestOwners.bytes(61)) + "\",\"shares\":[" + shares + "]}";
     }
 
     private Holder person(String role) {
@@ -446,6 +538,11 @@ class ConfirmationReleaseTests {
 
     private void armAndEscalate() {
         owner.expect(200, "POST", "/api/v1/activation/arm", null);
+        escalate();
+    }
+
+    /** From ACTIVE to AWAITING_CONFIRMATION without answers. */
+    private void escalate() {
         Instant scheduled = clock.now().atZone(ALMATY).toLocalDate().plusDays(1).atTime(LocalTime.of(10, 0))
                 .atZone(ALMATY).toInstant();
         moveTo(scheduled);

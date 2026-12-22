@@ -1,6 +1,8 @@
 package kz.dlp.activation;
 
+import java.security.MessageDigest;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -9,13 +11,14 @@ import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import kz.dlp.capsules.CapsuleCatalog;
+import kz.dlp.shares.ShareVault;
 import kz.dlp.trust.TrustNetwork;
 import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Component;
 
 /**
  * Whether an owner's configuration is ready for the activation (contract, {@code arm}; FR-INV-07): the list of
- * readiness issues, empty when it is ready. In ACTIVE the process needs only k trusted persons with VERIFIED keys
+ * readiness issues, empty when it is ready. In ACTIVE the process needs only enough trusted persons who can confirm
  * ({@link #enoughTrustedPersons}); the other issues are warnings there.
  */
 @Component
@@ -30,13 +33,15 @@ class Readiness {
     }
 
     private final CapsuleCatalog capsules;
+    private final ShareVault shares;
     private final TrustNetwork trust;
     private final ActivationSettingsService settings;
     private final OwnerChannels channels;
 
-    Readiness(CapsuleCatalog capsules, TrustNetwork trust, ActivationSettingsService settings,
+    Readiness(CapsuleCatalog capsules, ShareVault shares, TrustNetwork trust, ActivationSettingsService settings,
             OwnerChannels channels) {
         this.capsules = capsules;
+        this.shares = shares;
         this.trust = trust;
         this.settings = settings;
         this.channels = channels;
@@ -88,8 +93,41 @@ class Readiness {
         return issues;
     }
 
-    /** At least k trusted persons with VERIFIED keys: what ACTIVE needs (section 7.5). */
+    /**
+     * How many confirmations start the waiting period: the owner's k, or more while a capsule still has shares made
+     * with a larger k. A new k reaches a capsule only with its next commit of shares, and fewer confirmations than
+     * the k of its shares could never open it.
+     */
+    int confirmationsNeeded(UUID ownerId) {
+        return needed(ownerId, committedShares(ownerId));
+    }
+
+    /**
+     * What ACTIVE needs (section 7.5): as many trusted persons who can really confirm as confirmations are needed.
+     * Such a person has a VERIFIED key and, for every capsule with shares, a share sealed to exactly this key.
+     *
+     * <p>Only a larger k, a removed role or person and a lost key can end this, and each of them publishes
+     * {@code TrustChanged}. A commit of shares, a deleted capsule and a newly verified key never lower the number of
+     * such persons nor raise the number needed.
+     */
     boolean enoughTrustedPersons(UUID ownerId) {
-        return trust.verifiedTrustedPersons(ownerId).size() >= settings.settings(ownerId).k();
+        Collection<ShareVault.ShareSetState> sets = committedShares(ownerId);
+        long able = trust.verifiedTrustedPersons(ownerId).entrySet().stream()
+                .filter(person -> sets.stream().allMatch(set -> MessageDigest.isEqual(person.getValue(),
+                        set.sealedTo().get(person.getKey()))))
+                .count();
+        return able >= needed(ownerId, sets);
+    }
+
+    private int needed(UUID ownerId, Collection<ShareVault.ShareSetState> sets) {
+        int k = settings.settings(ownerId).k();
+        for (ShareVault.ShareSetState set : sets) {
+            k = Math.max(k, set.k());
+        }
+        return k;
+    }
+
+    private Collection<ShareVault.ShareSetState> committedShares(UUID ownerId) {
+        return shares.find(capsules.statuses(ownerId).stream().map(CapsuleCatalog.Status::id).toList()).values();
     }
 }

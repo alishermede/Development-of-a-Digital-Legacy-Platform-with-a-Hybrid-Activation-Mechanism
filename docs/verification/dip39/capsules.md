@@ -31,6 +31,7 @@ Accepting an invitation needs the bot and the Mini App (DIP-41, DIP-42). Until t
 | A repeated role or more than two roles get 422, never merged | Contract, "Conventions" | `repeatedOrTooManyRolesAreRefused` |
 | `null` among the roles gets 422 and is not dropped | Contract, "Conventions" | `nullInRolesIsRefusedAndNotDropped`, `UniqueItemsTests.nullInASetIsRefusedWithTheStrictTypes` |
 | At most 5 trusted persons and 20 persons; a role change that passes the limit also gets 409 `LIMIT_REACHED` | FR-ACT-04, contract | `fiveTrustedPersonsAndTwentyPersonsAtMost` |
+| A person who declined takes no place among the 5 and the 20 and does not count in the default k. The whole list, with the declined entries the owner has not deleted, has at most 100 entries | FR-ACT-04, contract | `personsWhoDeclinedDoNotCountInTheLimitsNorInTheDefaultK`, `theListOfPersonsIsBoundedWithTheDeclinedOnes` |
 | Two tabs cannot pass the limit together: of four parallel requests for the fifth trusted person, one gets 201 | Contract | `twoTabsCannotPassTheLimitTogether` |
 | At most 20 invitations, new or resent, in 24 hours. Then 429 with `Retry-After` until the oldest of them is 24 hours old | Contract | `twentyInvitationsInTwentyFourHours` |
 | After 14 days the invitation is `EXPIRED`. A resend gives a new link, and the old one stops working | FR-INV-06, FR-INV-07 | `anInvitationExpiresAfterFourteenDaysAndResendGivesANewLink` |
@@ -46,6 +47,7 @@ Accepting an invitation needs the bot and the Mini App (DIP-41, DIP-42). Until t
 |---|---|---|
 | A new capsule has the ID the browser chose, key version 0, no content and no shares. The same ID again gets 409 `CAPSULE_EXISTS` | Contract | `aNewCapsuleHasNoContentAndNoShares` |
 | Recipients must be persons of this owner with the role of recipient, at least one | FR-ACT-14 | `recipientsMustBeTheOwnersRecipients` |
+| A person who declined cannot be made a recipient: 422. A capsule that already has them can still be changed, freed of them and deleted | Contract | `aPersonWhoDeclinedCannotBecomeARecipientButCanBeRemoved` |
 | At most 20 capsules | Contract | `twentyCapsulesAtMost` |
 | The same recipient twice (also in another letter case) or more than 20 recipients get 422, never merged; `null` among them gets 422 too | Contract, "Conventions" | `repeatedOrTooManyRecipientsAreRefused` |
 | An upload without `Content-Type` or with another type gets 415. A missing `X-DL-Key-Version`, or one that is not a whole number of at least 1, gets 422 with the detail `Invalid value: X-DL-Key-Version.` | Contract | `anUploadNeedsOctetStreamAndAValidKeyVersionHeader` |
@@ -69,6 +71,7 @@ Accepting an invitation needs the bot and the Mini App (DIP-41, DIP-42). Until t
 | Rule | Source | Tests |
 |---|---|---|
 | Before the first save: 30 days, `"10:00"`, `Asia/Almaty`, Telegram, k = 2 (k = 1 while the owner has exactly one trusted person), waiting period 7 days | FR-ACT-04, FR-NOT-09 | `defaultsBeforeTheFirstSave` |
+| The first commit of shares saves the k in force, the default included: a second trusted person does not turn 1 into 2, and the removal of one of two does not turn 2 into 1. After it only `PUT /activation/settings` changes k. A refused commit saves nothing | FR-ACT-04 | `CapsulesTests.theFirstCommitKeepsTheDefaultKWhenAPersonComesOrGoes`, `CapsulesTests.aRefusedCommitKeepsNoK` |
 | A save returns the total silence before trusted persons are asked: the interval + 3 days | FR-ACT-03 | `savedSettingsComeBackWithTheTotalSilence` |
 | Values out of range, unknown time zones, a repeated channel and `null` among the channels get 422 and change nothing | Contract | `valuesOutOfRangeAreRefused` |
 
@@ -85,7 +88,7 @@ Accepting an invitation needs the bot and the Mini App (DIP-41, DIP-42). Until t
 | What | Limit |
 |---|---|
 | Capsules per owner | 20 |
-| Persons per owner | 20, of them at most 5 trusted persons |
+| Persons per owner | 20 who did not decline, of them at most 5 trusted persons; 100 entries with the declined ones |
 | Invitations, new or resent | 20 in 24 hours per owner |
 | Encrypted content | 29 to 50,000,029 bytes (50,000,000 bytes of container and the AES-GCM overhead) |
 | Encrypted title | 29 to 4096 bytes |
@@ -138,6 +141,8 @@ The driver reads a whole `bytea` value into memory even through `getBinaryStream
 
 **Repeated values in arrays were merged (API testing, 20.12).** `roles: ["RECIPIENT", "RECIPIENT"]` and the same recipient twice in `recipientIds` were accepted as one value, and three roles passed `maxItems: 2` the same way. The generator turns arrays with `uniqueItems` into a Java `Set`, which drops a repeated value before the validation sees the array. Every JSON array read into a `Set` is now counted first, and a set smaller than the array gets 422 `INVALID` (`shared.web.UniqueItems`); the same UUID in upper and lower case counts as a repeat. `channels` is a list in the generated model, so the controller refuses a repeated channel itself.
 
+**A person who declined could be chosen as a recipient and held a place in the limits (testing on the stand, 22.12).** The capsule could then never be armed, and the owner could invite only 4 working trusted persons after one decline. Such a person is now refused as a new recipient, is not counted, and can be removed from a capsule that has them.
+
 **`null` in an array gave 500 or was dropped (final review, 22.12).** `shares: [null]` and `channels: [null]` ended in 500, while `roles: ["RECIPIENT", null]` and `channels: ["SMS", null]` were accepted without the `null`. All of them are now 422 `INVALID` (`StrictJson`, DIP-38), and nothing is stored.
 
 **Uploads without `Content-Type` were stored, and a bad `X-DL-Key-Version` named a Java parameter (API testing, 20.12).** Spring takes a body without a type for `application/octet-stream`, so an upload without the header got 201. It now gets 415 `UNSUPPORTED_MEDIA_TYPE` with `Accept: application/octet-stream`. `X-DL-Key-Version: 0` gave the detail `Invalid value: xDLKeyVersion.`, the name of the parameter in the generated interface. A failed check of a header, path variable or query parameter is now named as the client sends it: `Invalid value: X-DL-Key-Version.`
@@ -148,6 +153,7 @@ The driver reads a whole `bytea` value into memory even through `getBinaryStream
 - **The upload goes to a temporary file first.** The server checks the capsule and the version before it reads the body. It counts the bytes while it writes the file, then writes the file to the database in one short transaction. A slow client keeps no database connection, and a body above the limit is refused before anything is written to the database.
 - **The download keeps no connection either.** Each slice of 1 MiB is its own query. If the content is replaced during a download, the next slice is missing and the download breaks off. The client sees fewer bytes than `Content-Length` and does not take the content.
 - **Shares follow the verified keys.** A commit gives one share to each trusted person whose key is verified, with the owner's current k. `sharesReady` is computed on every read from the stored set, the settings and the keys, so nothing has to be reset when a person or a key changes.
+- **The default k is fixed by the first commit of shares.** Until then it follows the number of trusted persons (1 with one, otherwise 2). The commit saves the settings in force in its own transaction, under the owner lock. A k larger than the number of trusted persons after a removal stays; it is the owner's to change.
 - **Storage of content behind an interface.** `FileStorage` has one implementation, `DatabaseFileStorage`. Moving content to files or object storage would change only that class.
 - **The bot's name is required.** The backend does not start without `DL_TELEGRAM_BOT_USERNAME`, so an invitation never links to a wrong bot. The stand scripts warn when it is not the name of the bot whose token is in `TELEGRAM_BOT_TOKEN`.
 - **Module dependencies.** `capsules` uses `trust`, `shares` and `activation`; `activation` uses `trust`; `trust` uses `shares`. To refuse the deletion of a person who is a recipient, `trust` reads the table `capsule_recipient` directly instead of calling `capsules`, which would make a cycle.

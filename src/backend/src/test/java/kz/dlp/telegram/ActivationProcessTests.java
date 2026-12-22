@@ -37,6 +37,8 @@ import kz.dlp.notifications.EmailMessage;
 import kz.dlp.shared.clock.DueEventProcessor;
 import kz.dlp.shared.clock.MutableSecurityClock;
 import kz.dlp.shared.error.ProblemCodes;
+import kz.dlp.trust.PersonKeys;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -88,6 +90,9 @@ class ActivationProcessTests {
 
     @Autowired
     AuthKeyHasher hasher;
+
+    @Autowired
+    PersonKeys personKeys;
 
     @Autowired
     TelegramTestConfiguration.RecordingGateway telegram;
@@ -403,7 +408,75 @@ class ActivationProcessTests {
         assertThat(codes(state.path("readinessIssues"))).contains("NOT_ENOUGH_TRUSTED_PERSONS");
         EmailMessage notice = only(emails.to("owner-" + id() + "@example.kz"));
         assertThat(notice.subject()).isEqualTo("MURA: проверки остановлены");
+        // What to do is true in every case: comparing codes, or first inviting somebody.
+        assertThat(notice.text()).contains("Откройте кабинет", "сверить коды", "пригласить", "сам обновит ключи капсул")
+                .doesNotContain("запустите проверки снова");
         assertThat(onlyTelegram().getText()).startsWith("MURA: проверки остановлены");
+    }
+
+    // Who can really confirm: the k of the stored shares and the keys they were sealed to
+
+    @Test
+    void aLowerKCountsOnlyWhenEveryCapsuleHasNewShares() {
+        List<UUID> holders = armed(3, 3);
+        UUID second = capsuleOf(3, holders);
+        UUID first = capsuleIds().stream().filter(id -> !id.equals(second)).findFirst().orElseThrow();
+        assertThat(neededConfirmations()).isEqualTo(3);
+
+        owner.expect(200, "PUT", "/api/v1/activation/settings", settings(1, "TELEGRAM", 2));
+        assertThat(neededConfirmations()).as("the stored shares still need three").isEqualTo(3);
+        assertThat(processState()).as("three persons can give them").isEqualTo("ACTIVE");
+        resplit(first, 2, holders);
+        assertThat(neededConfirmations()).as("one capsule still needs three").isEqualTo(3);
+        owner.expect(204, "DELETE", "/api/v1/capsules/" + second, null);
+        assertThat(neededConfirmations()).as("the capsule with the old shares is deleted").isEqualTo(2);
+        assertThat(processState()).isEqualTo("ACTIVE");
+        owner.expect(200, "PUT", "/api/v1/activation/settings", settings(1, "TELEGRAM", 3));
+        assertThat(neededConfirmations()).as("a larger k counts at once").isEqualTo(3);
+        assertThat(processState()).isEqualTo("ACTIVE");
+    }
+
+    @Test
+    void aRemovalStopsTheChecksWhenTheStoredSharesNeedMorePersonsThanTheNewK() {
+        List<UUID> holders = armed(3, 3);
+        owner.expect(200, "PUT", "/api/v1/activation/settings", settings(1, "TELEGRAM", 2));
+        telegram.sent.clear();
+        owner.expect(204, "DELETE", "/api/v1/persons/" + holders.get(2), null);
+        JsonNode state = owner.expect(200, "GET", "/api/v1/activation", null);
+        assertThat(state.path("state").asString()).as("two persons hold shares that need three").isEqualTo("NOT_ARMED");
+        assertThat(codes(state.path("readinessIssues"))).contains("NOT_ENOUGH_TRUSTED_PERSONS", "SHARES_OUTDATED");
+        assertThat(onlyTelegram().getText()).startsWith("MURA: проверки остановлены");
+
+        resplit(capsuleIds().getFirst(), 2, holders.subList(0, 2));
+        state = owner.expect(200, "POST", "/api/v1/activation/arm", null);
+        assertThat(state.path("state").asString()).isEqualTo("ACTIVE");
+        assertThat(state.path("k").asInt()).isEqualTo(2);
+    }
+
+    @Test
+    void aPersonWithAReplacedKeyCountsOnlyWithANewShare() {
+        List<UUID> holders = armed(3, 2);
+        replaceKey(holders.get(0));
+        assertThat(processState()).as("the other two still hold current shares").isEqualTo("ACTIVE");
+        personKeys.reportLost(telegramUser(holders.get(1)));
+        assertThat(processState()).as("the first person's share is sealed to the lost key").isEqualTo("NOT_ARMED");
+    }
+
+    @Test
+    void aNewPersonNeverStopsTheChecksAndCountsOnlyWithAShareOfEveryCapsule() {
+        List<UUID> holders = armed(2, 2);
+        UUID other = capsuleOf(2, holders);
+        UUID added = person("TRUSTED_PERSON");
+        assertThat(processState()).as("a new verified trusted person").isEqualTo("ACTIVE");
+        UUID promoted = person("RECIPIENT");
+        owner.expect(200, "PATCH", "/api/v1/persons/" + promoted, "{\"roles\":[\"TRUSTED_PERSON\"]}");
+        assertThat(processState()).as("a recipient who becomes a trusted person").isEqualTo("ACTIVE");
+        resplit(other, 2, List.of(holders.get(0), holders.get(1), added, promoted));
+        assertThat(processState()).as("one of two capsules has new shares").isEqualTo("ACTIVE");
+
+        owner.expect(204, "DELETE", "/api/v1/persons/" + holders.get(1), null);
+        assertThat(processState()).as("three verified persons, but only one can open the first capsule")
+                .isEqualTo("NOT_ARMED");
     }
 
     // Due events (ADR 0005, check 3)
@@ -464,6 +537,76 @@ class ActivationProcessTests {
                 + uploadId + "\",\"k\":1,\"n\":1,\"scheme\":\"copy\",\"encryptedTitle\":\"" + b64(TestOwners.bytes(45))
                 + "\",\"ownerWrappedKey\":\"" + b64(TestOwners.bytes(61)) + "\",\"shares\":[{\"trustedPersonId\":\""
                 + trusted + "\",\"sealedShare\":\"" + b64(TestOwners.bytes(85)) + "\"}]}");
+    }
+
+    /** Armed with this many trusted persons and k, one capsule and check-ins every day. */
+    private List<UUID> armed(int trustedPersons, int k) {
+        jdbc.sql("insert into owner_telegram (owner_id, telegram_user_id, linked_at) values (?, ?, now())")
+                .params(id(), ownerTelegram).update();
+        List<UUID> holders = new ArrayList<>();
+        for (int i = 0; i < trustedPersons; i++) {
+            holders.add(person("TRUSTED_PERSON"));
+        }
+        owner.expect(200, "PUT", "/api/v1/activation/settings", settings(1, "TELEGRAM", k));
+        capsuleOf(k, holders);
+        owner.expect(200, "POST", "/api/v1/activation/arm", null);
+        return holders;
+    }
+
+    /** A capsule for a new recipient with content and shares of k for these persons. */
+    private UUID capsuleOf(int k, List<UUID> holders) {
+        UUID capsule = UUID.randomUUID();
+        owner.expect(201, "POST", "/api/v1/capsules", "{\"id\":\"" + capsule + "\",\"encryptedTitle\":\""
+                + b64(TestOwners.bytes(45)) + "\",\"ownerWrappedKey\":\"" + b64(TestOwners.bytes(61))
+                + "\",\"recipientIds\":[\"" + person("RECIPIENT") + "\"]}");
+        putShares(capsule, upload(capsule), k, holders);
+        return capsule;
+    }
+
+    /** New shares of the same capsule key. */
+    private void resplit(UUID capsule, int k, List<UUID> holders) {
+        putShares(capsule, null, k, holders);
+    }
+
+    private void putShares(UUID capsule, @Nullable String uploadId, int k, List<UUID> holders) {
+        StringBuilder shares = new StringBuilder();
+        for (UUID holder : holders) {
+            shares.append(shares.isEmpty() ? "" : ",").append("{\"trustedPersonId\":\"").append(holder)
+                    .append("\",\"sealedShare\":\"").append(b64(TestOwners.bytes(85))).append("\"}");
+        }
+        owner.expect(204, "PUT", "/api/v1/capsules/" + capsule + "/shares", "{\"keyVersion\":1,"
+                + (uploadId == null ? "" : "\"uploadId\":\"" + uploadId + "\",") + "\"k\":" + k + ",\"n\":"
+                + holders.size() + ",\"scheme\":\"" + (k == 1 ? "copy" : "shamir") + "\",\"encryptedTitle\":\""
+                + b64(TestOwners.bytes(45)) + "\",\"ownerWrappedKey\":\"" + b64(TestOwners.bytes(61))
+                + "\",\"shares\":[" + shares + "]}");
+    }
+
+    private List<UUID> capsuleIds() {
+        List<UUID> ids = new ArrayList<>();
+        owner.expect(200, "GET", "/api/v1/capsules", null)
+                .forEach(capsule -> ids.add(UUID.fromString(capsule.path("id").asString())));
+        return ids;
+    }
+
+    private String processState() {
+        return owner.expect(200, "GET", "/api/v1/activation", null).path("state").asString();
+    }
+
+    private int neededConfirmations() {
+        return owner.expect(200, "GET", "/api/v1/activation", null).path("k").asInt();
+    }
+
+    private long telegramUser(UUID personId) {
+        return jdbc.sql("select telegram_user_id from contact where id = (select contact_id from person where id = ?)")
+                .param(personId).query(Long.class).single();
+    }
+
+    /** The person loses the key and registers a new one, and the owner compares its code. */
+    private void replaceKey(UUID personId) {
+        byte[] key = TestOwners.bytes(32);
+        personKeys.reportLost(telegramUser(personId));
+        personKeys.replace(telegramUser(personId), key);
+        owner.expect(204, "POST", "/api/v1/persons/" + personId + "/verify-key", "{\"publicKey\":\"" + b64(key) + "\"}");
     }
 
     private UUID person(String role) {

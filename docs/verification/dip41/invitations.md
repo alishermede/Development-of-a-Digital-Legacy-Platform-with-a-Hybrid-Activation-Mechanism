@@ -26,7 +26,7 @@ The tests are in [`InvitationsTests`](../../../src/backend/src/test/java/kz/dlp/
 
 | Rule | Source | Tests |
 |---|---|---|
-| After Start the bot names the owner and the roles, says that taking part is voluntary and that the name and phone are deleted after 14 days without an answer, and asks for the own contact with a button. It never opens the Mini App from a reply keyboard button | FR-INV-04, FR-INV-08, contract | `startShowsTheWelcomeAndAsksForTheOwnContact` |
+| After Start the bot names the owner and the roles, says that taking part is voluntary, that a decline deletes the name and phone, and that after 14 days without an answer the link stops working while the name and phone stay until the owner deletes the invitation, and asks for the own contact with a button. It never opens the Mini App from a reply keyboard button | FR-INV-04, FR-INV-08, contract | `startShowsTheWelcomeAndAsksForTheOwnContact` |
 | A Telegram app in Kazakh gets Kazakh texts | FR-INV-04 | `aKazakhTelegramGetsKazakhTexts` |
 | An unknown link, a link replaced by a resend and an expired link are refused in the bot and get 410 in the Mini App | FR-INV-06 | `anUnknownReplacedOrExpiredLinkIsRefused`, `anInvitationIsGoneAfterFourteenDays` |
 | A forwarded contact (another `user_id`, or none) and another number do not count; the bot never repeats the invited number. Until the own contact matched, accept gets 403 `PHONE_NOT_VERIFIED` | FR-INV-05 | `aContactCountsOnlyIfItIsTheSendersOwnWithTheInvitedNumber` |
@@ -83,7 +83,7 @@ The tests are in [`InvitationsTests`](../../../src/backend/src/test/java/kz/dlp/
 ## Known limits
 
 - **No SMS yet.** The emulator comes with DIP-42; until then the owner sends the link.
-- **Expiry does not delete the name and phone yet.** FR-INV-08 asks for that after 14 days without an answer; it needs a periodic job, which comes with DIP-43. The link stops working after 14 days already.
+- **Expiry does not delete the name and phone yet.** FR-INV-08 asks for that after 14 days without an answer; it needs a periodic job, which is planned after the defense demo, so FR-INV-08 is still open. The link stops working after 14 days already, and the welcome message of the bot says that the name and phone stay until the owner deletes the invitation.
 - **The Mini App screens** for the welcome, consent and key generation are Aibyn's part (DIP-45); the backend is ready for them.
 - **Kazakh texts** of the bot are written by the developer and need a native speaker's reading. The templates of DIP-46 will replace both languages.
 - **One process per bot.** Telegram gives the updates of a bot to one poller. A second backend with the same token, for example a local run next to the stand, takes updates away from it.
