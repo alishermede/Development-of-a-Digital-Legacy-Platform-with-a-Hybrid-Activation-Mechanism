@@ -250,7 +250,7 @@ public class ActivationEngine {
             case "FINAL_EXPIRED" -> {
                 if (rekeyRequired(process)) {
                     // After a cancellation the old shares may be open: no new activation before new capsule keys
-                    // (contract, cancelActivation). The process waits for an answer or the new keys.
+                    // (contract, cancelActivation). Only an answer ends this wait: new keys are refused until then.
                     store.save(process.withDue(null, null), security.now());
                 } else {
                     awaitConfirmation(process);
