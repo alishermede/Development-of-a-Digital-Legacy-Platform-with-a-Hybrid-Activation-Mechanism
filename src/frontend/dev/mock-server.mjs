@@ -47,6 +47,8 @@ export class MockServer {
   now = () => Date.now();
   /** Who confirmed and with the shares of which capsules. */
   confirmed = new Map();
+  /** Confirmations without a share of every capsule: stored, but they start nothing. */
+  uncounted = new Set();
   /** Capsules that a recipient can open after release(). */
   released = new Set();
   // k, rekeyRequired and readinessIssues are computed for every answer, see activationView().
@@ -141,18 +143,31 @@ export class MockServer {
         p.keyStatus === "VERIFIED",
     );
   }
+  /** Declined, or the name was deleted: such an entry takes no place in the limits and in k. */
+  gone(p) {
+    return p.invitation === "DECLINED" || !p.name;
+  }
+  /** The person declines; the name and the phone are deleted (FR-INV-08). */
+  decline(personId) {
+    const p = this.persons.find((p) => p.id === personId);
+    p.invitation = "DECLINED";
+    p.keyStatus = "NONE";
+    delete p.name;
+    delete p.phoneMasked;
+    delete p.publicKey;
+  }
+  trustedPersonCount() {
+    return this.persons.filter(
+      (p) => p.roles.includes("TRUSTED_PERSON") && !this.gone(p),
+    ).length;
+  }
   /** FR-ACT-04: 1 while the owner has one trusted person, otherwise 2; fixed by the first commit of shares. */
   k() {
     if (this.settingsSaved) return this.settings.k;
-    return this.persons.filter((p) => p.roles.includes("TRUSTED_PERSON"))
-      .length === 1
-      ? 1
-      : 2;
+    return this.trustedPersonCount() === 1 ? 1 : 2;
   }
   trustedPersonsFull() {
-    return (
-      this.persons.filter((p) => p.roles.includes("TRUSTED_PERSON")).length >= 5
-    );
+    return this.trustedPersonCount() >= 5;
   }
   committed() {
     return [...this.capsules.values()].filter((c) => c.shares);
@@ -170,6 +185,9 @@ export class MockServer {
       this.committed().every((c) => this.holdsShare(p, c)),
     );
   }
+  confirmations() {
+    return this.confirmed.size - this.uncounted.size;
+  }
   confirm(personId) {
     const p = this.verifiedTrustees().find((p) => p.id === personId);
     if (
@@ -179,16 +197,17 @@ export class MockServer {
       )
     )
       throw new Error("This person cannot confirm now");
-    this.confirmed.set(
-      p.id,
-      this.committed()
-        .filter((c) => this.holdsShare(p, c))
-        .map((c) => c.meta.id),
-    );
+    const shares = this.committed()
+      .filter((c) => this.holdsShare(p, c))
+      .map((c) => c.meta.id);
+    if (!shares.length) throw new Error("This person has no share");
+    if (this.canConfirm().includes(p)) this.uncounted.delete(p.id);
+    else this.uncounted.add(p.id);
+    this.confirmed.set(p.id, shares);
     this.audit({ type: "CONFIRMED", personId });
     if (
       this.activation.state === "AWAITING_CONFIRMATION" &&
-      this.confirmed.size >= this.confirmationsNeeded()
+      this.confirmations() >= this.confirmationsNeeded()
     )
       this.moveTo("WAITING_PERIOD");
   }
@@ -260,7 +279,7 @@ export class MockServer {
         issues.push({ code: "SHARES_OUTDATED", capsuleId });
       c.meta.recipientIds.forEach((id) => recipients.add(id));
     }
-    if (this.verifiedTrustees().length < this.confirmationsNeeded())
+    if (this.canConfirm().length < this.confirmationsNeeded())
       issues.push({ code: "NOT_ENOUGH_TRUSTED_PERSONS" });
     for (const personId of recipients) {
       const p = this.persons.find((p) => p.id === personId);
@@ -280,7 +299,7 @@ export class MockServer {
     return {
       ...this.activation,
       k: this.confirmationsNeeded(),
-      confirmations: this.confirmed.size,
+      confirmations: this.confirmations(),
       rekeyRequired: this.rekeyRequired(owner),
       readinessIssues: this.readiness(owner),
     };
@@ -627,7 +646,8 @@ export class MockServer {
       if (this.persons.some((p) => p.phoneMasked === maskPhone(body.phone)))
         return problem(409, "PERSON_EXISTS");
       if (
-        this.persons.length >= 20 ||
+        this.persons.length >= 100 ||
+        this.persons.filter((p) => !this.gone(p)).length >= 20 ||
         (body.roles.includes("TRUSTED_PERSON") && this.trustedPersonsFull())
       )
         return problem(409, "LIMIT_REACHED");
@@ -687,10 +707,12 @@ export class MockServer {
         if (
           body.roles?.includes("TRUSTED_PERSON") &&
           !p.roles.includes("TRUSTED_PERSON") &&
+          !this.gone(p) &&
           this.trustedPersonsFull()
         )
           return problem(409, "LIMIT_REACHED");
-        if (body.name !== undefined) p.name = body.name.trim();
+        // A deleted name is not set again.
+        if (body.name !== undefined && p.name) p.name = body.name.trim();
         if (body.roles) p.roles = body.roles;
         if (!p.roles.includes("TRUSTED_PERSON"))
           this.committed().forEach((c) => c.sealedTo.delete(p.id));
@@ -708,7 +730,12 @@ export class MockServer {
     const verify = path.match(/^\/persons\/([^/]+)\/verify-key$/);
     if (verify && method === "POST") {
       const p = this.persons.find((p) => p.id === verify[1]);
-      if (!p || p.publicKey !== body.publicKey || p.invitation !== "ACCEPTED")
+      if (!p) return problem(404, "NOT_FOUND");
+      if (
+        p.publicKey !== body.publicKey ||
+        p.invitation !== "ACCEPTED" ||
+        p.keyStatus === "LOST"
+      )
         return problem(409, "KEY_CHANGED");
       p.keyStatus = "VERIFIED";
       return new Response(null, { status: 204 });
@@ -782,6 +809,7 @@ export class MockServer {
       this.audit({ type: "CANCELLED", channel: "WEB" });
       this.moveTo("ACTIVE");
       this.confirmed.clear();
+      this.uncounted.clear();
       this.activation.activationId = randomUUID();
       for (const c of this.ownCapsules(session.owner))
         if (c.meta.keyVersion > 0)
@@ -828,7 +856,7 @@ export class MockServer {
         this.ownCapsules(session.owner).map((c) => this.capsuleView(c)),
       );
     if (path === "/capsules" && method === "POST") {
-      if (this.capsules.has(body.id)) return problem(409, "CONFLICT");
+      if (this.capsules.has(body.id)) return problem(409, "CAPSULE_EXISTS");
       if (
         !body.encryptedTitle ||
         !body.ownerWrappedKey ||

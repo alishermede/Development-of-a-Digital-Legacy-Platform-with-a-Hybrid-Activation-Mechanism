@@ -29,6 +29,7 @@ export class MockServer {
   trustChanged(owner?: any): void;
   k(): number;
   confirm(personId: string): void;
+  decline(personId: string): void;
   release(): void;
   fetch: typeof fetch;
 }

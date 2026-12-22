@@ -105,6 +105,24 @@ describe("rules of the process", () => {
       { type: "STATE_CHANGED", from: "ACTIVE", to: "NOT_ARMED" },
     ]);
   });
+  it("does not count a confirmation without a share of every capsule", async () => {
+    await create("A");
+    await create("B");
+    await arm();
+    const [, first, second] = mock.persons;
+    mock.capsules.get([...mock.capsules.keys()][1]).sealedTo.delete(first.id);
+    const { activation } = await client.load();
+    expect(activation.readinessIssues.map((i) => i.code)).toContain(
+      "NOT_ENOUGH_TRUSTED_PERSONS",
+    );
+    mock.moveTo("AWAITING_CONFIRMATION");
+    mock.confirm(first.id);
+    mock.confirm(second.id);
+    expect((await client.load()).activation).toMatchObject({
+      state: "AWAITING_CONFIRMATION",
+      confirmations: 1,
+    });
+  });
   it("refuses a comparison and a new link during the process", async () => {
     await create();
     await arm();
@@ -131,6 +149,54 @@ describe("rules of the process", () => {
 });
 
 describe("limits", () => {
+  it("does not count persons who declined", async () => {
+    const [, first, second] = mock.persons;
+    mock.decline(second.id);
+    expect(await k()).toBe(1);
+    expect(second).toMatchObject({ invitation: "DECLINED", keyStatus: "NONE" });
+    expect(second.name).toBeUndefined();
+    for (let i = 0; i < 4; i++)
+      await client.invite({
+        name: `Человек ${i}`,
+        phone: `+7701000050${i}`,
+        roles: ["TRUSTED_PERSON"],
+      });
+    expect(first.roles).toEqual(["TRUSTED_PERSON"]);
+    for (let i = 0; i < 14; i++)
+      await client.invite({
+        name: `Получатель ${i}`,
+        phone: `+770100006${i + 10}`,
+        roles: ["RECIPIENT"],
+      });
+    // 20 active persons and one who declined.
+    expect(mock.persons).toHaveLength(21);
+    expect(
+      await refused(
+        client.invite({
+          name: "Ещё",
+          phone: "+77010000790",
+          roles: ["RECIPIENT"],
+        }),
+      ),
+    ).toBe("409 LIMIT_REACHED");
+  });
+  it("answers an unknown person and a repeated capsule ID as the backend does", async () => {
+    const verify = (id: string) =>
+      refused(
+        api.request(
+          `/persons/${id}/verify-key`,
+          "POST",
+          { publicKey: mock.persons[0].publicKey },
+          true,
+        ),
+      );
+    expect(await verify(crypto.randomUUID())).toBe("404 NOT_FOUND");
+    expect(await verify(mock.persons[1].id)).toBe("409 KEY_CHANGED");
+    const { meta } = mock.capsules.get(await create());
+    expect(await refused(api.request("/capsules", "POST", meta, true))).toBe(
+      "409 CAPSULE_EXISTS",
+    );
+  });
   it("deletes an upload that was not committed after 24 hours", async () => {
     mock.failNext = "commit";
     await create().catch(() => {});
