@@ -11,6 +11,7 @@ import {
 import { Dialog } from "./components/Dialog";
 import { PasswordInput } from "./components/PasswordInput";
 import { Feedback } from "./components/Feedback";
+import { currentNote, processKey, type ProcessNote } from "./process-note";
 import type { AuditEvent } from "./workspace-loader";
 const eventNames: Record<string, string> = {
   STATE_CHANGED: "Состояние изменилось",
@@ -34,35 +35,39 @@ export function ActivationActions({
   api: OwnerApi;
   owner: UnlockedOwner;
   state: Activation;
-  changed: () => Promise<void>;
+  /** Reads the state again; returns the one that the page shows now. */
+  changed: () => Promise<Activation | undefined>;
   history?: AuditEvent[];
   refreshing: boolean;
   /** The capsule keys are being updated: nothing can be changed. */
   paused: boolean;
 }) {
   const [busy, setBusy] = useState(false),
-    [message, setMessage] = useState(""),
+    [note, setNote] = useState<ProcessNote>(),
     [cancel, setCancel] = useState(false),
     [password, setPassword] = useState("");
-  const [messageError, setMessageError] = useState(false);
+  const process = processKey(state);
+  // Dropped, not only hidden: the same state may come back later.
+  useEffect(() => setNote((n) => currentNote(n, process)), [process]);
+  const shown = currentNote(note, process);
   // Reasons of a refused start; the next loaded state replaces them.
   const [refused, setRefused] = useState<ReadinessIssue[]>([]);
   useEffect(() => setRefused([]), [state]);
   const issues = refused.length ? refused : state.readinessIssues;
   async function run(
-    action: () => Promise<void>,
+    action: () => Promise<unknown>,
+    success: string,
     context: MessageContext = "default",
   ) {
     setBusy(true);
-    setMessage("");
+    setNote(undefined);
     setRefused([]);
-    setMessageError(false);
     try {
       await action();
-      await changed();
+      const now = await changed();
+      setNote({ text: success, process: processKey(now) });
     } catch (e) {
-      setMessageError(true);
-      setMessage(cabinetMessage(e, context));
+      setNote({ text: cabinetMessage(e, context), error: true, process });
       setRefused(refusedReadiness(e));
     } finally {
       setBusy(false);
@@ -86,10 +91,10 @@ export function ActivationActions({
           className="button primary"
           disabled={busy || paused || state.state !== "NOT_ARMED"}
           onClick={() =>
-            run(async () => {
-              await api.request("/activation/arm", "POST", undefined, true);
-              setMessage("Проверки запущены.");
-            })
+            run(
+              () => api.request("/activation/arm", "POST", undefined, true),
+              "Проверки запущены.",
+            )
           }
         >
           Запустить проверки
@@ -102,7 +107,7 @@ export function ActivationActions({
             !["AWAITING_CONFIRMATION", "WAITING_PERIOD"].includes(state.state)
           }
           onClick={() => {
-            setMessage("");
+            setNote(undefined);
             setCancel(true);
           }}
         >
@@ -116,8 +121,10 @@ export function ActivationActions({
           {refreshing ? "Обновляем историю…" : "Обновить историю"}
         </button>
       </div>
-      {message && !cancel && (
-        <Feedback error={messageError}>{message}</Feedback>
+      {shown && !cancel && (
+        <Feedback error={shown.error} onClose={() => setNote(undefined)}>
+          {shown.text}
+        </Feedback>
       )}
       {history && (
         <div className="activation-history">
@@ -164,7 +171,7 @@ export function ActivationActions({
             if (!busy) {
               setCancel(false);
               setPassword("");
-              setMessage("");
+              setNote(undefined);
             }
           }}
         >
@@ -178,13 +185,14 @@ export function ActivationActions({
               e.preventDefault();
               const value = password;
               setPassword("");
-              void run(async () => {
-                await cancelActivation(api, owner, value);
-                setCancel(false);
-                setMessage(
-                  "Передача отменена. Теперь капсулам нужны новые ключи, кабинет обновит их сам.",
-                );
-              }, "reauth");
+              void run(
+                async () => {
+                  await cancelActivation(api, owner, value);
+                  setCancel(false);
+                },
+                "Передача отменена. Теперь капсулам нужны новые ключи, кабинет обновит их сам.",
+                "reauth",
+              );
             }}
           >
             <label>
@@ -197,7 +205,7 @@ export function ActivationActions({
                 onChange={(e) => setPassword(e.target.value)}
               />
             </label>
-            {message && <Feedback error={messageError}>{message}</Feedback>}
+            {shown && <Feedback error={shown.error}>{shown.text}</Feedback>}
             <button className="button primary" disabled={busy || paused}>
               Подтвердить отмену
             </button>

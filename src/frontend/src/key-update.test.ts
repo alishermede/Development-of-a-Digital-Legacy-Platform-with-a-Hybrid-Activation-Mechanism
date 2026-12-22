@@ -9,16 +9,19 @@ import {
   type OwnerApi,
   type UnlockedOwner,
 } from "./owner-api";
-import { CabinetApi, type Person } from "./cabinet-api";
+import { CabinetApi, splitToken, type Person } from "./cabinet-api";
+import { currentNote, processKey } from "./process-note";
 import {
   KeyUpdater,
+  mountKeyUpdater,
   planKeyUpdate,
   stoppedBySystem,
   type KeySnapshot,
   type KeyUpdateState,
 } from "./key-update";
 import { keyUpdateText } from "./key-update-messages";
-import { testBrowser } from "./test-client";
+import { SplitMemory } from "./split-memory";
+import { testBrowser, testStorage } from "./test-client";
 import {
   decryptContent,
   decryptField,
@@ -37,7 +40,8 @@ let mock: MockServer,
   owner: UnlockedOwner,
   client: CabinetApi,
   updater: KeyUpdater,
-  phases: KeyUpdateState[];
+  phases: KeyUpdateState[],
+  storage: ReturnType<typeof testStorage>;
 
 beforeEach(async () => {
   mock = await new MockServer().init();
@@ -46,7 +50,8 @@ beforeEach(async () => {
   await registerOwner(api, email, password);
   owner = await loginOwner(api, email, password);
   mock.owners.get(email).telegramLinked = true;
-  client = new CabinetApi(api, owner);
+  storage = testStorage();
+  client = openCabinet();
   await compareAll();
   useUpdater(client);
 }, 15000);
@@ -56,6 +61,14 @@ afterEach(async () => {
   owner.lock();
 });
 
+/** The cabinet after an unlock in this browser: same storage, nothing in memory. */
+const openCabinet = (from = api, kept = storage) =>
+  new CabinetApi(from, owner, new SplitMemory(owner.session.ownerId, kept));
+async function unlockAgain(kept = storage) {
+  await updater.dispose();
+  client = openCabinet(api, kept);
+  useUpdater(client);
+}
 function useUpdater(value: CabinetApi) {
   phases = [];
   updater = new KeyUpdater(value, owner);
@@ -106,23 +119,18 @@ const writes = (since = 0) =>
     .map((c) => `${c.method} ${c.path.replace(/[0-9a-f-]{36}/, "*")}`);
 const versions = () =>
   [...mock.capsules.values()].map((c: any) => c.meta.keyVersion);
-const addTrustee = async (name: string, keyStatus = "UNVERIFIED") => {
-  const identity = await generateIdentity();
-  const person = {
-    id: crypto.randomUUID(),
+/** The owner invites a trusted person in this session, and the person accepts with a new key. */
+async function addTrustee(name: string) {
+  mock.owners.get(email).name = "Алия";
+  const { personId } = await client.invite({
     name,
+    phone: `+7701${String(++phones).padStart(7, "0")}`,
     roles: ["TRUSTED_PERSON"],
-    invitation: "ACCEPTED",
-    keyStatus,
-    publicKey: toBase64(identity.publicKey),
-  };
-  mock.persons.push(person);
-  mock.identities.set(person.id, {
-    publicKey: identity.publicKey,
-    privateKey: identity.secretKey,
   });
-  return person;
-};
+  mock.acceptAll();
+  return mock.persons.find((p) => p.id === personId);
+}
+let phones = 0;
 /** What k trusted persons and a recipient can do with one share set and one ciphertext. */
 async function openWith(set: any, count: number, title: string, id: string) {
   const shares = await Promise.all(
@@ -155,6 +163,7 @@ describe("rotation after a cancelled activation", () => {
       updated: 3,
       mode: "rotate",
       rearmed: false,
+      split: { k: 2, names: ["Доверенное лицо 1", "Доверенное лицо 2"] },
     });
     expect(
       phases.filter((p) => p.phase === "running").map((p: any) => p.current),
@@ -259,9 +268,7 @@ describe("rotation after a cancelled activation", () => {
     await refresh();
     expect(updater.getState()).toMatchObject({ reason: "connection" });
     browser.hook = undefined;
-    await updater.dispose();
-    client = new CabinetApi(api, owner);
-    useUpdater(client);
+    await unlockAgain();
     await compareAll();
     await refresh();
     // Only the second one: the requirement is over before the first would be rotated again.
@@ -304,7 +311,7 @@ describe("rotation after a cancelled activation", () => {
     const ids = [await create("A"), await create("B")];
     await cancelled();
     const otherApi = browser.tab();
-    const other = new CabinetApi(otherApi, owner);
+    const other = openCabinet(otherApi);
     await compareAll(other);
     const second = new KeyUpdater(other, owner);
     const snapshot = await client.load();
@@ -344,6 +351,7 @@ describe("new shares after a change of trusted persons or k", () => {
       mode: "resplit",
     });
     expect(writes(start)).toEqual([
+      "POST /persons",
       "POST /persons/*/verify-key",
       "PUT /capsules/*/shares",
     ]);
@@ -392,9 +400,7 @@ describe("comparison of safety codes", () => {
   it("does nothing until every share holder is compared, then goes on by itself", async () => {
     await create("A");
     await cancelled();
-    await updater.dispose();
-    client = new CabinetApi(api, owner);
-    useUpdater(client);
+    await unlockAgain();
     const start = mock.calls.length;
     await refresh();
     const state = updater.getState();
@@ -533,7 +539,7 @@ describe("starting the checks again", () => {
     await refresh();
     expect(updater.getState()).toMatchObject({ updated: 1, rearmed: true });
     expect(keyUpdateText(updater.getState())!.title).toBe(
-      "Доли обновлены, проверки связи снова включены",
+      "Ключи капсул обновлены, проверки связи снова включены",
     );
     expect(mock.activation.state).toBe("ACTIVE");
     expect(armCalls()).toHaveLength(2);
@@ -562,7 +568,45 @@ describe("starting the checks again", () => {
     expect(armCalls()).toHaveLength(1);
     mock.owners.get(email).telegramLinked = true;
     await refresh();
+    expect(updater.getState().phase).toBe("offer-arm");
+    updater.armAgain();
+    await finished();
     expect(mock.activation.state).toBe("ACTIVE");
+  }, 30000);
+
+  it("offers the start instead of starting when this run updated nothing", async () => {
+    // The owner stopped the checks on purpose with a high k, and only later lowers it.
+    await create("A");
+    await arm();
+    const { settings } = await client.load();
+    mock.settings.k = 3;
+    mock.trustChanged();
+    mock.settings.k = settings.k;
+    await refresh();
+    await refresh();
+    expect(updater.getState()).toEqual({ phase: "offer-arm" });
+    expect(mock.activation.state).toBe("NOT_ARMED");
+    expect(armCalls()).toHaveLength(1);
+    updater.armAgain();
+    await finished();
+    expect(updater.getState()).toMatchObject({ phase: "done", rearmed: true });
+    expect(mock.activation.state).toBe("ACTIVE");
+  }, 30000);
+
+  it("offers the start again after NOT_READY, when nothing is missing any more", async () => {
+    await create("A");
+    await stopBySystem();
+    await addTrustee("Новое доверенное лицо");
+    await compareAll();
+    browser.hook = (path, method, when) => {
+      if (when === "before" && path === "/activation/arm")
+        return Response.json({ code: "NOT_READY" }, { status: 409 });
+    };
+    await refresh();
+    expect(updater.getState()).toMatchObject({ phase: "done", rearmed: false });
+    browser.hook = undefined;
+    await refresh();
+    expect(updater.getState().phase).toBe("offer-arm");
   }, 30000);
 
   it("settles a lost answer to the start by reading the state", async () => {
@@ -588,6 +632,498 @@ describe("starting the checks again", () => {
   });
 });
 
+const revoked = async (
+  old: any,
+  personIndex: number,
+  id: string,
+): Promise<void> => {
+  // Everything the removed person could have kept: with k = 1 the share is the whole key.
+  const share = old.shares.shares.find(
+    (x: any) => x.trustedPersonId === removedId(old, personIndex),
+  );
+  const now = mock.capsules.get(id);
+  await expect(
+    openWith({ shares: [share] }, 1, now.meta.encryptedTitle, id),
+  ).rejects.toThrow();
+};
+const removedId = (old: any, index: number) =>
+  old.shares.shares[index].trustedPersonId;
+
+describe("a new key instead of new shares (FR-CRY-08)", () => {
+  async function withK1() {
+    const { settings } = await client.load();
+    await client.updateSettings({ ...settings, k: 1 });
+    return create("A");
+  }
+  it("rotates after a removal, so the old share opens nothing new", async () => {
+    const id = await withK1();
+    const old = { ...mock.capsules.get(id) };
+    await client.load();
+    await client.deletePerson(removedId(old, 1));
+    await refresh();
+    expect(updater.getState()).toMatchObject({ phase: "done", mode: "rotate" });
+    expect(versions()).toEqual([2]);
+    await revoked(old, 1, id);
+    expect((await client.open(id)).bundle.text).toContain(text);
+  }, 30000);
+
+  it("rotates when k is higher and when a holder has another key", async () => {
+    const id = await withK1();
+    const old = { ...mock.capsules.get(id) };
+    const { settings } = await client.load();
+    await client.updateSettings({ ...settings, k: 2 });
+    await refresh();
+    expect(versions()).toEqual([2]);
+    await revoked(old, 0, id);
+
+    const identity = await generateIdentity();
+    mock.persons[1].publicKey = toBase64(identity.publicKey);
+    await compareAll();
+    await refresh();
+    updater.approve((updater.getState() as any).split.token);
+    await finished();
+    expect(versions()).toEqual([3]);
+  }, 30000);
+
+  it("rotates when this browser does not remember the shares", async () => {
+    await create("A");
+    await unlockAgain(testStorage());
+    await compareAll();
+    const { settings } = await client.load();
+    await client.updateSettings({ ...settings, k: 1 });
+    await refresh();
+    expect(updater.getState()).toMatchObject({ reason: "compare", people: [] });
+    updater.approve((updater.getState() as any).split.token);
+    await finished();
+    expect(updater.getState()).toMatchObject({ phase: "done", mode: "rotate" });
+    expect(versions()).toEqual([2]);
+  }, 30000);
+
+  it("rotates when another device stored other shares meanwhile", async () => {
+    await create("A");
+    // The other device adds a person and re-splits; this browser knows only the first shares.
+    const here = client;
+    const elsewhere = testStorage();
+    elsewhere.values = new Map(storage.values);
+    elsewhere.getItem = (key) => elsewhere.values.get(key) ?? null;
+    elsewhere.setItem = (key, v) => void elsewhere.values.set(key, v);
+    await unlockAgain(elsewhere);
+    const third = await addTrustee("Доверенное лицо 3");
+    await compareAll();
+    await refresh();
+    expect(versions()).toEqual([1]);
+    const [c] = [...mock.capsules.values()];
+    expect(c.shares.n).toBe(3);
+
+    await updater.dispose();
+    client = here;
+    useUpdater(client);
+    await client.load();
+    await client.deletePerson(third.id);
+    await refresh();
+    expect(versions()).toEqual([2]);
+  }, 30000);
+
+  it("rotates a capsule that failed before, although another one was saved meanwhile", async () => {
+    const id = await withK1();
+    const old = { ...mock.capsules.get(id) };
+    await client.load();
+    await client.deletePerson(removedId(old, 1));
+    mock.failNext = "upload";
+    await refresh();
+    expect(updater.getState()).toMatchObject({ phase: "failed" });
+    await create("B");
+    updater.retry();
+    await finished();
+    expect(versions()).toEqual([2, 1]);
+    await revoked(old, 1, id);
+  }, 30000);
+});
+
+describe("the owner approves who can open the capsules", () => {
+  const sealed = (since: number) =>
+    writes(since).filter((w) => w.startsWith("PUT /capsules"));
+  const waitingSplit = () => (updater.getState() as any).split;
+
+  it("does not hand the key to a compared recipient whom only the server calls trusted", async () => {
+    const id = await create("A");
+    await unlockAgain();
+    await compareAll();
+    // The dishonest answers of the review: k = 1, the recipient as a trusted person.
+    mock.settings.k = 1;
+    mock.persons[0].roles = ["RECIPIENT", "TRUSTED_PERSON"];
+    const start = mock.calls.length;
+    await refresh();
+    expect(sealed(start)).toEqual([]);
+    expect(updater.getState()).toMatchObject({
+      phase: "waiting",
+      reason: "compare",
+      people: [],
+      split: {
+        k: 1,
+        names: ["Получатель 1", "Доверенное лицо 1", "Доверенное лицо 2"],
+      },
+    });
+    expect(keyUpdateText(updater.getState())!.text).toContain(
+      "1 из 3: Получатель 1, Доверенное лицо 1, Доверенное лицо 2",
+    );
+    // Refreshes and "Повторить" are not an approval.
+    await refresh();
+    updater.retry();
+    await finished();
+    expect(sealed(start)).toEqual([]);
+    updater.approve(waitingSplit().token);
+    await finished();
+    expect(mock.capsules.get(id).shares).toMatchObject({ k: 1, n: 3 });
+  }, 30000);
+
+  it.each([
+    ["a lower k", () => (mock.settings.k = 1)],
+    [
+      "a new holder",
+      () => (mock.persons[0].roles = ["RECIPIENT", "TRUSTED_PERSON"]),
+    ],
+  ])(
+    "asks for %s alone",
+    async (_, change) => {
+      await create("A");
+      change();
+      const start = mock.calls.length;
+      await refresh();
+      expect(waitingSplit()).toBeTruthy();
+      expect(sealed(start)).toEqual([]);
+    },
+    30000,
+  );
+
+  it("does not take another setting of the owner for a decision about k", async () => {
+    await create("A");
+    mock.settings.k = 1;
+    const { settings } = await client.load();
+    await client.updateSettings({ ...settings, waitingPeriodDays: 9 });
+    await refresh();
+    expect(waitingSplit()).toMatchObject({ k: 1 });
+  }, 30000);
+
+  it("does not take a new link's answer for a role of somebody else", async () => {
+    await create("A");
+    await client.load();
+    const [recipient] = mock.persons;
+    browser.hook = (path, method, when) => {
+      if (when === "before" && path === "/persons" && method === "POST")
+        return Response.json({ personId: recipient.id, botLink: "x" });
+    };
+    await client.invite({
+      name: recipient.name,
+      phone: "+77010000999",
+      roles: ["TRUSTED_PERSON"],
+    });
+    browser.hook = undefined;
+    recipient.roles = ["RECIPIENT", "TRUSTED_PERSON"];
+    await refresh();
+    expect(waitingSplit()).toBeTruthy();
+  }, 30000);
+
+  it("does not ask for the owner's own changes of k and roles in this session", async () => {
+    await create("A");
+    const { settings } = await client.load();
+    await client.updateSettings({ ...settings, k: 1 });
+    await client.updatePerson(mock.persons[0].id, {
+      roles: ["RECIPIENT", "TRUSTED_PERSON"],
+    });
+    await refresh();
+    expect(updater.getState()).toMatchObject({
+      phase: "done",
+      split: { k: 1, names: { length: 3 } },
+    });
+    expect(keyUpdateText(updater.getState())!.text).toContain(
+      "1 из 3: Получатель 1",
+    );
+    // Approved now, so another unlock does not ask either.
+    await unlockAgain();
+    await compareAll();
+    await client.load();
+    await client.deletePerson(mock.persons[2].id);
+    await refresh();
+    expect(updater.getState()).toMatchObject({ phase: "done", mode: "rotate" });
+  }, 30000);
+
+  it("asks together with the codes when nothing is remembered, in any order", async () => {
+    await create("A");
+    await cancelled();
+    await unlockAgain(testStorage());
+    await refresh();
+    const state = updater.getState();
+    expect(state).toMatchObject({ people: { length: 2 }, split: { k: 2 } });
+    const { text: shown } = keyUpdateText(state)!;
+    expect(shown).toContain("2 из 2: Доверенное лицо 1, Доверенное лицо 2");
+    updater.approve(waitingSplit().token);
+    expect(waitingSplit()).toBeUndefined();
+    await refresh();
+    expect(updater.getState()).toMatchObject({ people: { length: 2 } });
+    expect(waitingSplit()).toBeUndefined();
+    await compareAll();
+    await refresh();
+    expect(updater.getState()).toMatchObject({ phase: "done", updated: 1 });
+  }, 30000);
+
+  it("approves only what the notice showed", async () => {
+    await create("A");
+    mock.settings.k = 1;
+    await refresh();
+    const { token } = waitingSplit();
+    mock.persons[0].roles = ["RECIPIENT", "TRUSTED_PERSON"];
+    const start = mock.calls.length;
+    updater.approve(token);
+    await finished();
+    expect(sealed(start)).toEqual([]);
+    expect(waitingSplit()).toMatchObject({ names: { length: 3 } });
+  }, 30000);
+
+  it("checks k and the holders again right before the split", async () => {
+    await create("A");
+    await cancelled();
+    browser.hook = (path, method, when) => {
+      if (when === "after" && method === "PUT" && path.endsWith("/content"))
+        mock.settings.k = 1;
+    };
+    await refresh();
+    expect(writes().filter((w) => w.endsWith("/shares"))).toHaveLength(1);
+    expect(waitingSplit()).toMatchObject({ k: 1 });
+  }, 30000);
+
+  it("does not save a capsule for other holders than the form showed", async () => {
+    const { persons } = await client.load();
+    const form = {
+      title: "A",
+      text,
+      files: [],
+      recipientIds: [persons[0].id],
+      releaseDelayDays: 0,
+      split: splitToken(persons, 2),
+    };
+    mock.settings.k = 1;
+    mock.settingsSaved = true;
+    await expect(client.create(form)).rejects.toMatchObject({
+      code: "SPLIT_CHANGED",
+    });
+    expect(mock.capsules.size).toBe(0);
+    await client.create({ ...form, split: splitToken(persons, 1) });
+  }, 30000);
+
+  it("keeps no name, title, password or key in the storage, and nothing after the account", async () => {
+    const id = await create("CANARY_TITLE");
+    await cancelled();
+    await refresh();
+    const kept = [...storage.values.values()].join();
+    const now = mock.capsules.get(id);
+    const key = await openWith(now.shares, 2, now.meta.encryptedTitle, id);
+    expect(kept).toContain(mock.persons[1].publicKey);
+    for (const secret of [
+      "CANARY",
+      "Доверенное",
+      password,
+      toBase64(key),
+      now.meta.ownerWrappedKey,
+      email,
+    ])
+      expect(kept).not.toContain(secret);
+    new SplitMemory(owner.session.ownerId, storage).clear();
+    expect(storage.values.size).toBe(0);
+  }, 30000);
+
+  it("works without a storage and with a damaged record", async () => {
+    const broken = {
+      getItem: () => "null",
+      setItem: () => {
+        throw new DOMException("full", "QuotaExceededError");
+      },
+      removeItem: () => {},
+    };
+    const memory = new SplitMemory("o", broken);
+    expect(memory.approved()).toBeUndefined();
+    memory.approve({ k: 2, holders: [["p", "k"]] });
+    expect(memory.approved()).toEqual({ k: 2, holders: [["p", "k"]] });
+    storage.setItem(
+      `mura-key-shares:${owner.session.ownerId}`,
+      '{"approved":{"k":1}}',
+    );
+    expect(client.memory.approved()).toBeUndefined();
+  });
+});
+
+describe("one capsule that cannot be updated", () => {
+  it("is named with the consequence, and the others are not rotated again", async () => {
+    const bad = await create("Повреждённая");
+    await create("B");
+    await create("C");
+    await cancelled();
+    mock.capsules.get(bad).content[40] ^= 1;
+    await refresh();
+    const { text: shown } = keyUpdateText(updater.getState())!;
+    expect(shown).toContain("Не обновлена: Повреждённая.");
+    expect(shown).toContain("передача не начнётся");
+    expect(shown).toContain("на другом устройстве");
+    expect(shown).toContain("удалите эту капсулу");
+    for (let i = 0; i < 2; i++) {
+      await unlockAgain();
+      await compareAll();
+      await refresh();
+      expect(updater.getState()).toMatchObject({ total: 1, updated: 0 });
+      expect(versions()).toEqual([1, 2, 2]);
+    }
+    // Deleting it ends the requirement and the notice.
+    await client.remove(bad);
+    await refresh();
+    expect(updater.getState().phase).toBe("idle");
+    expect((await client.load()).activation.rekeyRequired).toBe(false);
+  }, 30000);
+
+  it("rotates everything again after the next cancellation", async () => {
+    await create("A");
+    await cancelled();
+    await refresh();
+    mock.moveTo("WAITING_PERIOD");
+    await cancelActivation(api, owner, password);
+    await unlockAgain();
+    await compareAll();
+    await refresh();
+    expect(versions()).toEqual([3]);
+  }, 30000);
+});
+
+describe("the new version is checked before the commit", () => {
+  it("keeps the old version when the new wrapped key does not open", async () => {
+    const id = await create("A");
+    await cancelled();
+    const original = owner.withAccountKey.bind(owner);
+    let calls = 0;
+    // Uses of the account key in this run: the old key is unwrapped, then the new one is wrapped.
+    browser.hook = (path, method, when) => {
+      if (when === "after" && method === "GET" && path.endsWith("/content"))
+        owner.withAccountKey = (work) =>
+          ++calls === 2 ? work(new Uint8Array(32)) : original(work);
+    };
+    await refresh();
+    owner.withAccountKey = original;
+    browser.hook = undefined;
+    expect(updater.getState()).toMatchObject({
+      phase: "failed",
+      reason: "capsule",
+    });
+    expect(versions()).toEqual([1]);
+    expect((await client.open(id)).bundle.text).toContain(text);
+  }, 30000);
+});
+
+describe("an unfinished upload of a saved capsule", () => {
+  it("is replaced when it blocks the start of the checks", async () => {
+    const id = await create("A");
+    await api.raw(
+      `/capsules/${id}/content`,
+      "PUT",
+      new Blob([new Uint8Array(40)]),
+      true,
+      { "X-DL-Key-Version": "2" },
+    );
+    expect((await client.load()).activation.readinessIssues).toEqual([
+      { code: "UPLOAD_PENDING", capsuleId: id },
+    ]);
+    await refresh();
+    expect(updater.getState()).toMatchObject({ phase: "done", mode: "rotate" });
+    expect((await client.load()).activation.readinessIssues).toEqual([]);
+    expect((await client.open(id)).bundle.text).toContain(text);
+  }, 30000);
+});
+
+describe("results of an earlier state", () => {
+  it("go away with the next state and with the close button", async () => {
+    await create("A");
+    await cancelled();
+    await refresh();
+    await refresh();
+    expect(updater.getState().phase).toBe("done");
+    mock.moveTo("CHECK_IN_PENDING");
+    await refresh();
+    expect(updater.getState().phase).toBe("idle");
+    const process = processKey({ state: "ACTIVE", rekeyRequired: false });
+    const note = { text: "Проверки запущены.", process };
+    expect(currentNote(note, process)).toBe(note);
+    for (const state of ["WAITING_PERIOD", "CHECK_IN_PENDING"] as const)
+      expect(
+        currentNote(note, processKey({ state, rekeyRequired: false })),
+      ).toBeUndefined();
+    // "Передача отменена, нужны новые ключи" ends with the update, in the same state.
+    expect(
+      currentNote(
+        { ...note, process: "ACTIVE true" },
+        processKey({ state: "ACTIVE", rekeyRequired: false }),
+      ),
+    ).toBeUndefined();
+  }, 30000);
+  it("can be closed", async () => {
+    await create("A");
+    await cancelled();
+    await refresh();
+    updater.dismiss();
+    expect(updater.getState().phase).toBe("idle");
+    await refresh();
+    expect(updater.getState().phase).toBe("idle");
+  }, 30000);
+});
+
+describe("texts say what happens until the update is finished", () => {
+  const people: Person[] = [];
+  const wait = { phase: "waiting", reason: "compare", people } as const;
+  const failed = {
+    phase: "failed",
+    reason: "connection",
+    updated: 0,
+    total: 1,
+    capsules: [] as string[],
+  } as const;
+  it.each([
+    ["cancelled", true, "передача не начнётся, даже если вы перестанете"],
+    ["shares", true, "проверки связи могут остановиться"],
+    ["shares", false, "проверки связи нельзя запустить"],
+    ["upload", false, "проверки связи нельзя запустить"],
+  ] as const)("%s, running: %s", (cause, running, expected) => {
+    const pending = { cause, running };
+    expect(keyUpdateText({ ...wait, ...pending })!.text).toContain(expected);
+    expect(
+      keyUpdateText({ phase: "waiting", ...pending, reason: "check-in" })!.text,
+    ).toContain(expected);
+    expect(
+      keyUpdateText({
+        ...wait,
+        ...pending,
+        reason: "not-enough",
+        k: 2,
+        holders: 1,
+      })!.text,
+    ).toContain(expected);
+    expect(keyUpdateText({ ...failed, pending })!.text).toContain(expected);
+  });
+});
+
+it("a second mount gets a working updater", async () => {
+  await create("A");
+  await cancelled();
+  let used: KeyUpdater | undefined;
+  const mount = () =>
+    mountKeyUpdater(
+      () => new KeyUpdater(client, owner),
+      (value) => (used = value),
+    );
+  // React.StrictMode: mount, cleanup, mount.
+  mount()();
+  const unmount = mount();
+  used!.consider(await client.load());
+  await finished(used);
+  expect(versions()).toEqual([2]);
+  unmount();
+}, 30000);
+
 describe("states in which nothing may change", () => {
   const snapshot = (state: string, rekeyRequired = true) =>
     ({
@@ -598,11 +1134,16 @@ describe("states in which nothing may change", () => {
       settings: { k: 1 },
       activation: { state, rekeyRequired, readinessIssues: [] },
     }) as unknown as KeySnapshot;
+  const agreed = {
+    isCompared: () => true,
+    isApproved: () => true,
+    canResplit: () => true,
+  };
   it.each(["AWAITING_CONFIRMATION", "WAITING_PERIOD", "RELEASED"])(
     "%s: no work",
     (state) => {
       for (const rekey of [true, false])
-        expect(planKeyUpdate(snapshot(state, rekey), () => true)).toEqual({
+        expect(planKeyUpdate(snapshot(state, rekey), agreed)).toEqual({
           kind: "idle",
         });
     },
@@ -624,15 +1165,23 @@ describe("states in which nothing may change", () => {
         publicKey: "AAAA",
       },
     ];
-    const plan = planKeyUpdate(value, () => true, new Map([["a", 1]]));
-    expect(plan).toMatchObject({ kind: "work", mode: "rotate" });
+    const plan = planKeyUpdate(value, agreed, new Map([["a", 1]]));
+    expect(plan).toMatchObject({
+      kind: "work",
+      cause: "cancelled",
+      capsules: [{ mode: "rotate" }, { mode: "rotate" }],
+    });
     // "a" got its new version after this cabinet first saw the requirement.
-    expect((plan as any).capsules.map((x: any) => x.id)).toEqual(["c", "b"]);
+    expect((plan as any).capsules.map((x: any) => x.meta.id)).toEqual([
+      "c",
+      "b",
+    ]);
   });
   it("waits for the answer to a check-in, because the server refuses changes", async () => {
-    expect(
-      planKeyUpdate(snapshot("CHECK_IN_PENDING"), () => true),
-    ).toMatchObject({ kind: "wait", reason: "check-in" });
+    expect(planKeyUpdate(snapshot("CHECK_IN_PENDING"), agreed)).toMatchObject({
+      kind: "wait",
+      reason: "check-in",
+    });
     await create("A");
     await cancelled();
     mock.moveTo("CHECK_IN_PENDING");

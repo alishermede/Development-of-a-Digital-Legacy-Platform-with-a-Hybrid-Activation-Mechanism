@@ -1,6 +1,7 @@
 import type { Person } from "./cabinet-api";
 import type { KeyUpdateState } from "./key-update";
 import { keyUpdateText } from "./key-update-messages";
+import { CloseNote } from "./components/Feedback";
 import "./key-update.css";
 
 /** Progress and result of the automatic key update, on every page of the cabinet. */
@@ -9,12 +10,19 @@ export function KeyUpdateNotice({
   disabled,
   onRetry,
   onCompare,
+  onApprove,
+  onArm,
+  onClose,
   onActivation,
 }: {
   state: KeyUpdateState;
   disabled: boolean;
   onRetry: () => void;
   onCompare: (person: Person) => void;
+  /** The owner agrees to k and the holders that the text names. */
+  onApprove: (token: string) => void;
+  onArm: () => void;
+  onClose: () => void;
   onActivation?: () => void;
 }) {
   const text = keyUpdateText(state);
@@ -22,6 +30,10 @@ export function KeyUpdateNotice({
     state.phase === "waiting" && state.reason !== "check-in"
       ? state.people
       : [];
+  const split =
+    state.phase === "waiting" && state.reason === "compare"
+      ? state.split
+      : undefined;
   return (
     // The region stays in the page, so that a screen reader announces every change.
     <div role="status" aria-live="polite" aria-atomic="true">
@@ -36,7 +48,10 @@ export function KeyUpdateNotice({
             />
           )}
           {text.text && <p>{text.text}</p>}
+          {state.phase === "done" && <CloseNote onClose={onClose} />}
           {(people.length > 0 ||
+            split ||
+            state.phase === "offer-arm" ||
             state.phase === "failed" ||
             (state.phase === "waiting" &&
               state.reason === "check-in" &&
@@ -52,6 +67,24 @@ export function KeyUpdateNotice({
                   Сверить код: {p.name || "без имени"}
                 </button>
               ))}
+              {split && (
+                <button
+                  className="button secondary"
+                  disabled={disabled}
+                  onClick={() => onApprove(split.token)}
+                >
+                  Подтвердить: {split.k} из {split.names.length}
+                </button>
+              )}
+              {state.phase === "offer-arm" && (
+                <button
+                  className="button secondary"
+                  disabled={disabled}
+                  onClick={onArm}
+                >
+                  Включить проверки снова
+                </button>
+              )}
               {state.phase === "failed" && (
                 <button
                   className="button secondary"

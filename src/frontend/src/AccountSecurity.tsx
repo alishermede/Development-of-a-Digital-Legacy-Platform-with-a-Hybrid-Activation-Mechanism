@@ -7,6 +7,7 @@ import {
   deleteAccount,
   type UnlockedOwner,
 } from "./owner-api";
+import { SplitMemory } from "./split-memory";
 import { accountMessage } from "./owner-messages";
 import { Dialog } from "./components/Dialog";
 import { Feedback } from "./components/Feedback";
@@ -206,9 +207,12 @@ function DeleteAccountDialog({
           try {
             await beforeDelete();
             await deleteAccount(api, owner, value);
+            new SplitMemory(owner.session.ownerId).clear();
             onDeleted();
           } catch (e) {
             if (e instanceof AccountError && e.code === "DELETION_UNKNOWN") {
+              // If the account still exists, the cabinet only asks once more.
+              new SplitMemory(owner.session.ownerId).clear();
               onLoginAgain(accountMessage(e), true);
               return;
             }

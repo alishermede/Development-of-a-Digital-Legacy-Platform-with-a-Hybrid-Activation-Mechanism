@@ -11,7 +11,10 @@ import {
 import {
   CabinetError,
   capsulePath,
+  holderNames,
   shareHolders,
+  splitOf,
+  splitToken,
   type Activation,
   type CabinetApi,
   type CapsuleMeta,
@@ -23,6 +26,7 @@ import {
   encryptField,
   generateCapsuleKey,
   splitAndSeal,
+  unwrapCapsuleKey,
   wipe,
   wrapCapsuleKey,
 } from "../../crypto-core/src/index";
@@ -42,16 +46,37 @@ export type KeySnapshot = {
 };
 /** "rotate": a new capsule key and key version. "resplit": new shares of the current key. */
 export type UpdateMode = "rotate" | "resplit";
+/** Why capsules need an update; it decides what the owner loses while it is not finished. */
+export type UpdateCause =
+  /** Another activation cannot start (FR-CRY-18). */
+  | "cancelled"
+  /** The trusted persons, their keys or k changed. */
+  | "shares"
+  /** An upload that was never committed blocks the start of the checks. */
+  | "upload";
+/** Who can open the capsules together, as the owner reads it. */
+export type SplitView = { k: number; names: string[] };
+export type Pending = {
+  cause: UpdateCause;
+  /** The checks run, so they may stop; otherwise they cannot start. */
+  running: boolean;
+};
 export type WaitReason =
   | { reason: "check-in" }
   | { reason: "not-enough"; k: number; holders: number; people: Person[] }
-  | { reason: "compare"; people: Person[] };
+  /** Codes to compare, or a split that the owner has not approved, or both. */
+  | {
+      reason: "compare";
+      people: Person[];
+      split?: SplitView & { token: string };
+    };
+export type CapsuleWork = { meta: CapsuleMeta; mode: UpdateMode };
 export type KeyPlan =
   | { kind: "idle" }
-  | ({ kind: "wait" } & WaitReason)
-  | { kind: "work"; mode: UpdateMode; capsules: CapsuleMeta[] }
+  | ({ kind: "wait" } & Pending & WaitReason)
+  | ({ kind: "work"; capsules: CapsuleWork[] } & Pending)
   /** Every capsule has a new version, and the server still asks for new keys. */
-  | { kind: "stuck" };
+  | ({ kind: "stuck" } & Pending);
 export type FailureReason =
   | "connection"
   | "server"
@@ -62,58 +87,90 @@ export type FailureReason =
   | "arm";
 export type KeyUpdateState =
   | { phase: "idle" }
-  | ({ phase: "waiting" } & WaitReason)
+  | ({ phase: "waiting" } & Pending & WaitReason)
   | { phase: "running"; mode: UpdateMode; current: number; total: number }
+  /** Nothing is missing any more, but this cabinet changed nothing: the owner decides. */
+  | { phase: "offer-arm" }
   | { phase: "arming" }
-  | { phase: "done"; updated: number; mode: UpdateMode; rearmed: boolean }
+  | {
+      phase: "done";
+      updated: number;
+      mode: UpdateMode;
+      rearmed: boolean;
+      split?: SplitView;
+    }
   | {
       phase: "failed";
       reason: FailureReason;
       updated: number;
       total: number;
       capsules: string[];
+      pending?: Pending;
     };
 
-/** The key version of each capsule when this cabinet first saw that new keys are required. */
+/** A capsule needs new keys while its version is not above this one. */
 export type RotationBaseline = ReadonlyMap<string, number>;
+/** What the server cannot decide for the owner; see CabinetApi. */
+export type OwnerChecks = Pick<
+  CabinetApi,
+  "isCompared" | "isApproved" | "canResplit"
+>;
 
-/**
- * What the state needs. Capsules without a committed version (SHARES_MISSING, an
- * interrupted first save) are never touched.
- */
+/** Capsules without a committed version (SHARES_MISSING, an interrupted first save) are never touched. */
+function pendingCapsules(
+  { capsules, activation }: KeySnapshot,
+  baseline: RotationBaseline,
+) {
+  return capsules.filter(
+    (c) =>
+      c.keyVersion > 0 &&
+      (activation.rekeyRequired
+        ? c.keyVersion <= (baseline.get(c.id) ?? c.keyVersion)
+        : !c.sharesReady ||
+          // Only a new version replaces it before the server deletes it after 24 hours.
+          (activation.state === "NOT_ARMED" && c.uploadPending)),
+  );
+}
+
+/** What the state needs, and what is missing for it. */
 export function planKeyUpdate(
-  { capsules, persons, settings, activation }: KeySnapshot,
-  isCompared: (person: Person) => boolean,
+  snapshot: KeySnapshot,
+  checks: OwnerChecks,
   baseline: RotationBaseline = new Map(),
 ): KeyPlan {
+  const { capsules, persons, settings, activation } = snapshot;
   if (!["NOT_ARMED", "ACTIVE", "CHECK_IN_PENDING"].includes(activation.state))
     return { kind: "idle" };
-  const committed = capsules.filter((c) => c.keyVersion > 0);
-  const mode: UpdateMode = activation.rekeyRequired ? "rotate" : "resplit";
-  const pending = activation.rekeyRequired
-    ? committed
-        .filter((c) => c.keyVersion <= (baseline.get(c.id) ?? c.keyVersion))
-        // The server does not say which capsules already have new keys. An unfinished upload
-        // blocks the start of the checks, so it is replaced first; then the lowest versions,
-        // because after an interrupted run these are the ones without a new key.
-        .sort(
-          (a, b) =>
-            Number(b.uploadPending) - Number(a.uploadPending) ||
-            a.keyVersion - b.keyVersion,
-        )
-    : committed.filter((c) => !c.sharesReady);
+  const { rekeyRequired } = activation;
+  const running = activation.state !== "NOT_ARMED";
+  // An unfinished upload blocks the start of the checks, so it is replaced first; then the
+  // lowest versions, because after an interrupted run these are the ones without a new key.
+  const pending = pendingCapsules(snapshot, baseline).sort(
+    (a, b) =>
+      Number(b.uploadPending) - Number(a.uploadPending) ||
+      a.keyVersion - b.keyVersion,
+  );
   if (!pending.length)
-    return activation.rekeyRequired && committed.length
-      ? { kind: "stuck" }
+    return rekeyRequired && capsules.some((c) => c.keyVersion > 0)
+      ? { kind: "stuck", cause: "cancelled", running }
       : { kind: "idle" };
+  const why: Pending = {
+    cause: rekeyRequired
+      ? "cancelled"
+      : pending.some((c) => !c.sharesReady)
+        ? "shares"
+        : "upload",
+    running,
+  };
   // The contract refuses every change of a capsule until the owner answers the check-in.
   if (activation.state === "CHECK_IN_PENDING")
-    return { kind: "wait", reason: "check-in" };
+    return { kind: "wait", ...why, reason: "check-in" };
   // The server accepts shares only for exactly these persons, so all of them must be compared.
   const holders = shareHolders(persons);
   if (holders.length < settings.k)
     return {
       kind: "wait",
+      ...why,
       reason: "not-enough",
       k: settings.k,
       holders: holders.length,
@@ -125,9 +182,36 @@ export function planKeyUpdate(
           !!p.publicKey,
       ),
     };
-  const people = holders.filter((p) => !isCompared(p));
-  if (people.length) return { kind: "wait", reason: "compare", people };
-  return { kind: "work", mode, capsules: pending };
+  const people = holders.filter((p) => !checks.isCompared(p));
+  const approved = checks.isApproved(persons, settings.k);
+  if (people.length || !approved)
+    return {
+      kind: "wait",
+      ...why,
+      reason: "compare",
+      people,
+      ...(approved
+        ? {}
+        : {
+            split: {
+              ...splitView(snapshot),
+              token: splitToken(persons, settings.k),
+            },
+          }),
+    };
+  return {
+    kind: "work",
+    ...why,
+    capsules: pending.map((meta) => ({
+      meta,
+      mode:
+        !rekeyRequired &&
+        !meta.uploadPending &&
+        checks.canResplit(meta, persons, settings.k)
+          ? "resplit"
+          : "rotate",
+    })),
+  };
 }
 
 /**
@@ -145,6 +229,14 @@ const splitInputs = ({ persons, settings }: KeySnapshot) =>
     shareHolders(persons).map((p) => [p.id, p.publicKey]),
   ]);
 
+const splitView = ({ persons, settings }: KeySnapshot): SplitView => ({
+  k: settings.k,
+  names: holderNames(persons),
+});
+/** A result is out of date as soon as one of these changes. */
+const processOf = ({ activation }: KeySnapshot) =>
+  `${activation.state} ${activation.rekeyRequired}`;
+
 class Stopped extends Error {}
 
 export class KeyUpdater {
@@ -158,6 +250,10 @@ export class KeyUpdater {
   private episode?: string;
   private baseline = new Map<string, number>();
   private checkedForRearm = false;
+  /** The owner pressed the button that starts the checks. */
+  private armRequested = false;
+  /** The state of the process that a result describes. */
+  private resultOf = "";
 
   constructor(
     private client: CabinetApi,
@@ -182,34 +278,68 @@ export class KeyUpdater {
     if (snapshot.activation.state !== "NOT_ARMED") this.checkedForRearm = false;
     this.remember(snapshot);
     const plan = this.plan(snapshot);
+    const { state } = this;
     if (this.halted) {
-      // Finished in another tab: the failure is out of date.
       const arm =
-        this.state.phase === "failed" &&
-        this.state.reason === "arm" &&
+        state.phase === "failed" &&
+        state.reason === "arm" &&
         snapshot.activation.state === "NOT_ARMED";
-      if (plan.kind === "idle" && !arm) {
-        this.halted = false;
-        this.set({ phase: "idle" });
-      }
-      return;
+      if (plan.kind !== "idle" || arm) return;
+      // Finished in another tab, or the owner deleted the capsule: the failure is out of date.
+      this.halted = false;
+      this.set({ phase: "idle" });
     }
     if (plan.kind === "wait") this.set(waiting(plan));
     else if (
-      plan.kind === "work" ||
-      plan.kind === "stuck" ||
+      plan.kind !== "idle" ||
       (canArm(snapshot) && !this.checkedForRearm)
     )
       this.start();
-    else if (this.state.phase === "waiting") this.set({ phase: "idle" });
+    else if (
+      state.phase === "waiting" ||
+      (state.phase === "offer-arm" && !canArm(snapshot)) ||
+      (state.phase === "done" && this.resultOf !== processOf(snapshot))
+    )
+      this.set({ phase: "idle" });
   }
 
   /** The "Повторить" button. */
   retry() {
     if (this.disposed || this.current) return;
+    this.armRequested =
+      this.state.phase === "failed" && this.state.reason === "arm";
     this.halted = false;
     this.checkedForRearm = false;
     this.start();
+  }
+
+  /** The "Включить проверки снова" button. */
+  armAgain() {
+    if (this.disposed || this.current || this.state.phase !== "offer-arm")
+      return;
+    this.armRequested = true;
+    this.start();
+  }
+
+  /** The owner agrees to the holders and k that the notice names. */
+  approve(token: string) {
+    const { state } = this;
+    if (
+      this.disposed ||
+      this.current ||
+      state.phase !== "waiting" ||
+      state.reason !== "compare" ||
+      state.split?.token !== token
+    )
+      return;
+    this.client.approveSplit(token);
+    if (state.people.length) this.set({ ...state, split: undefined });
+    else this.start();
+  }
+
+  /** The close button of a result. */
+  dismiss() {
+    if (this.state.phase === "done") this.set({ phase: "idle" });
   }
 
   /** Stops before the next request; resolves when keys and plaintext are wiped. */
@@ -235,11 +365,7 @@ export class KeyUpdater {
     this.notify();
   }
   private plan(snapshot: KeySnapshot) {
-    return planKeyUpdate(
-      snapshot,
-      (p) => this.client.isCompared(p),
-      this.baseline,
-    );
+    return planKeyUpdate(snapshot, this.client, this.baseline);
   }
   /** A cancellation starts a new episode with a new activationId; then all versions count again. */
   private remember({ activation, capsules }: KeySnapshot) {
@@ -247,16 +373,25 @@ export class KeyUpdater {
       this.baseline.clear();
       this.episode = activation.activationId;
     }
-    if (activation.rekeyRequired)
-      for (const c of capsules)
-        if (c.keyVersion > 0 && !this.baseline.has(c.id))
-          this.baseline.set(c.id, c.keyVersion);
+    if (!activation.rekeyRequired) return;
+    for (const c of capsules)
+      if (c.keyVersion > 0 && !this.baseline.has(c.id)) {
+        // Done before this unlock: only the other capsules are left.
+        const done = this.client.memory.rotatedVersion(this.episode, c.id);
+        this.baseline.set(
+          c.id,
+          done !== undefined && c.keyVersion >= done ? done - 1 : c.keyVersion,
+        );
+      }
   }
 
   private start() {
     const { api } = this.client;
     // Another write is on its way; the page loads the state again after it.
-    if (api.writesInFlight || this.client.isSaving) return;
+    if (api.writesInFlight || this.client.isSaving) {
+      this.armRequested = false;
+      return;
+    }
     this.stopRequest = new AbortController();
     api.keyUpdateRunning = true;
     this.current = this.run()
@@ -267,6 +402,7 @@ export class KeyUpdater {
       .finally(() => {
         api.keyUpdateRunning = false;
         this.current = undefined;
+        this.armRequested = false;
         this.notify();
         if (!this.disposed) this.onFinished();
       });
@@ -278,9 +414,10 @@ export class KeyUpdater {
     updated: number,
     total: number,
     capsules: string[] = [],
+    pending?: Pending,
   ) {
     this.halted = true;
-    this.set({ phase: "failed", reason, updated, total, capsules });
+    this.set({ phase: "failed", reason, updated, total, capsules, pending });
   }
 
   private assertRunning() {
@@ -325,6 +462,7 @@ export class KeyUpdater {
     ]);
     const snapshot = { capsules, persons, settings, activation };
     this.remember(snapshot);
+    this.client.memory.keepOnly(capsules.map((c) => c.id));
     return snapshot;
   }
 
@@ -332,6 +470,8 @@ export class KeyUpdater {
     let updated = 0;
     let total = 0;
     let mode: UpdateMode = "resplit";
+    let split: SplitView | undefined;
+    let pending: Pending | undefined;
     // Per capsule: what the last attempt depended on. A repeated attempt needs a change.
     const attempts = new Map<string, string>();
     const failed = new Map<string, FailureReason>();
@@ -340,87 +480,129 @@ export class KeyUpdater {
       for (;;) {
         const plan = this.plan(snapshot);
         if (plan.kind === "wait") return this.set(waiting(plan));
+        if (plan.kind === "idle") break;
+        pending = { cause: plan.cause, running: plan.running };
         if (plan.kind === "stuck") {
           // The next attempt starts from the versions of today.
           this.baseline.clear();
-          return this.fail("changed", updated, total);
+          this.client.memory.forgetRotated();
+          return this.fail("changed", updated, total, [], pending);
         }
-        if (plan.kind === "idle") break;
         const inputs = splitInputs(snapshot);
         const next = plan.capsules.find(
-          (c) => !failed.has(c.id) && attempts.get(c.id) !== inputs,
+          ({ meta }) =>
+            !failed.has(meta.id) && attempts.get(meta.id) !== inputs,
         );
         total = updated + plan.capsules.length;
         if (!next) {
           const names = [];
-          for (const c of plan.capsules) names.push(await this.name(c));
-          const reasons = plan.capsules.map((c) => failed.get(c.id));
+          for (const { meta } of plan.capsules)
+            names.push(await this.name(meta));
+          const reasons = plan.capsules.map(({ meta }) => failed.get(meta.id));
           return this.fail(
             reasons.includes("capsule") ? "capsule" : "changed",
             updated,
             total,
             names,
+            pending,
           );
         }
-        mode = plan.mode;
+        const { id } = next.meta;
         this.set({
           phase: "running",
-          mode,
+          mode: next.mode,
           current: Math.min(updated + failed.size + 1, total),
           total,
         });
-        attempts.set(next.id, inputs);
+        attempts.set(id, inputs);
         let error: unknown;
         try {
-          if (plan.mode === "rotate") await this.rotate(next);
-          else await this.resplit(next);
+          if (next.mode === "rotate") await this.rotate(next.meta);
+          else await this.resplit(next.meta);
         } catch (e) {
           this.assertRunning();
           error = e;
         }
         // The server decides whether the capsule is done, also after a lost answer, a
         // conflict with another tab or a deletion: the state is read, nothing is resent.
+        const { rekeyRequired, activationId } = snapshot.activation;
         snapshot = await this.read();
-        if (!this.needs(snapshot, next.id)) {
-          if (snapshot.capsules.some((c) => c.id === next.id)) updated++;
+        if (
+          !pendingCapsules(snapshot, this.baseline).some((c) => c.id === id)
+        ) {
+          const now = snapshot.capsules.find((c) => c.id === id);
+          if (!now) continue;
+          updated++;
+          if (next.mode === "rotate") mode = "rotate";
+          if (rekeyRequired)
+            this.client.memory.rememberRotated(
+              activationId,
+              id,
+              now.keyVersion,
+            );
+          split = this.rememberSplit(snapshot, now) ?? split;
           continue;
         }
-        if (!error) failed.set(next.id, "changed");
-        else if (isCapsuleProblem(error)) failed.set(next.id, "capsule");
+        if (!error) failed.set(id, "changed");
+        else if (isCapsuleProblem(error)) failed.set(id, "capsule");
         else if (!isConflict(error)) throw error;
       }
       if (!["NOT_ARMED", "ACTIVE"].includes(snapshot.activation.state))
         return this.set({ phase: "idle" });
+      this.resultOf = processOf(snapshot);
       let rearmed = false;
       if (canArm(snapshot)) {
         this.checkedForRearm = true;
         if (
+          this.armRequested ||
           stoppedBySystem(
             await this.get<S["AuditEvent"][]>("/activation/history?limit=50"),
           )
         ) {
+          // The stop may be old, and the owner may not think of it any more: without an
+          // update that the owner has just seen, only the owner starts the checks.
+          if (!updated && !this.armRequested)
+            return this.set({ phase: "offer-arm" });
           this.set({ phase: "arming" });
           rearmed = await this.arm();
           if (!rearmed && this.halted) return;
+          if (rearmed) this.resultOf = "ACTIVE false";
         }
       }
       this.set(
         updated || rearmed
-          ? { phase: "done", updated, mode, rearmed }
+          ? {
+              phase: "done",
+              updated,
+              mode,
+              rearmed,
+              split: updated ? split : splitView(snapshot),
+            }
           : { phase: "idle" },
       );
     } catch (e) {
-      this.fail(failureReason(e, this.stopRequest.signal), updated, total);
+      this.fail(
+        failureReason(e, this.stopRequest.signal),
+        updated,
+        total,
+        [],
+        pending,
+      );
     }
   }
 
-  private needs(snapshot: KeySnapshot, id: string) {
-    const c = snapshot.capsules.find((c) => c.id === id);
-    if (!c) return false;
-    return snapshot.activation.rekeyRequired
-      ? c.keyVersion <= (this.baseline.get(id) ?? c.keyVersion)
-      : !c.sharesReady;
+  /** `sharesReady` means: the shares go to exactly these holders with this k. */
+  private rememberSplit(snapshot: KeySnapshot, meta: CapsuleMeta) {
+    const { persons, settings } = snapshot;
+    // Another tab or the server may have changed them since; then the question comes again.
+    if (!meta.sharesReady || !this.client.isApproved(persons, settings.k))
+      return;
+    const split = splitOf(persons, settings.k);
+    this.client.memory.rememberShares(meta.id, split, meta);
+    this.client.memory.approve(split);
+    return splitView(snapshot);
   }
+
   private async name(meta: CapsuleMeta) {
     return this.client.title(meta).catch(() => "без названия");
   }
@@ -434,22 +616,35 @@ export class KeyUpdater {
       this.assertRunning();
       const now = await this.get<Activation>("/activation");
       if (now.state !== "NOT_ARMED") return true;
-      // Something changed since the last read; the page shows what is missing.
-      if (e instanceof ApiError && e.code === "NOT_READY") return false;
+      // Something changed since the last read; the page shows what is missing. When nothing is
+      // missing any more, the next loaded state offers the start again.
+      if (e instanceof ApiError && e.code === "NOT_READY") {
+        this.checkedForRearm = false;
+        return false;
+      }
       this.fail("arm", 0, 0);
       return false;
     }
   }
 
-  /** The persons are read right before the split: the keys must be the compared ones now. */
+  /**
+   * The persons are read right before the split: the keys must be the compared ones now, the
+   * holders and k the approved ones, and new shares of the old key must still be enough.
+   */
   private async sealFor(
     key: Uint8Array,
+    resplitOf?: CapsuleMeta,
   ): Promise<Pick<S["ShareSet"], "k" | "n" | "scheme" | "shares">> {
     const [persons, settings] = await Promise.all([
       this.get<Person[]>("/persons"),
       this.get<Settings>("/activation/settings"),
     ]);
     const trustees = this.client.trusteesForShares(persons, settings.k);
+    if (
+      !this.client.isApproved(persons, settings.k) ||
+      (resplitOf && !this.client.canResplit(resplitOf, persons, settings.k))
+    )
+      throw new CabinetError("SPLIT_CHANGED");
     const sealed = await splitAndSeal(
       key,
       settings.k,
@@ -478,7 +673,7 @@ export class KeyUpdater {
           fromBase64(meta.encryptedTitle),
         ),
       );
-      return this.sealFor(key);
+      return this.sealFor(key, meta);
     });
     await this.put(`${capsulePath(meta.id)}/shares`, {
       keyVersion: meta.keyVersion,
@@ -524,14 +719,22 @@ export class KeyUpdater {
         opened.push(await decryptField(key, meta.id, "content", stored));
       });
       const [title, container] = opened;
-      const encryptedTitle = toBase64(
-        await encryptField(newKey, meta.id, "title", title),
+      const encryptedTitle = await encryptField(
+        newKey,
+        meta.id,
+        "title",
+        title,
       );
       const content = await encryptField(newKey, meta.id, "content", container);
       opened.forEach(wipe);
-      const ownerWrappedKey = await this.owner.withAccountKey(async (account) =>
-        toBase64(await wrapCapsuleKey(newKey, account, meta.id)),
+      const wrapped = await this.owner.withAccountKey((account) =>
+        wrapCapsuleKey(newKey, account, meta.id),
       );
+      await this.assertOpens(meta.id, wrapped, {
+        title: encryptedTitle,
+        content,
+      });
+      const ownerWrappedKey = toBase64(wrapped);
       this.assertRunning();
       const keyVersion = meta.keyVersion + 1;
       const answer = await api.raw(
@@ -556,7 +759,7 @@ export class KeyUpdater {
       await this.put(`${path}/shares`, {
         keyVersion,
         uploadId: pending.uploadId,
-        encryptedTitle,
+        encryptedTitle: toBase64(encryptedTitle),
         ownerWrappedKey,
         ...set,
       } satisfies S["ShareSet"]);
@@ -564,6 +767,23 @@ export class KeyUpdater {
       opened.forEach(wipe);
       wipe(newKey);
     }
+  }
+
+  /** The commit deletes the old version, so the new one must open the way the owner opens it. */
+  private async assertOpens(
+    id: string,
+    wrapped: Uint8Array,
+    fields: Record<string, Uint8Array>,
+  ) {
+    await this.owner.withAccountKey(async (account) => {
+      const key = await unwrapCapsuleKey(wrapped, account, id);
+      try {
+        for (const [field, ciphertext] of Object.entries(fields))
+          wipe(await decryptField(key, id, field, ciphertext));
+      } finally {
+        wipe(key);
+      }
+    });
   }
 }
 
@@ -583,6 +803,7 @@ const isConflict = (e: unknown) =>
         "VERSION_CHANGED",
         "KEY_NOT_COMPARED",
         "NOT_ENOUGH_TRUSTED_PERSONS",
+        "SPLIT_CHANGED",
       ].includes(e.code);
 /** Only this capsule is affected, for example its data does not decrypt: the others go on. */
 const isCapsuleProblem = (e: unknown) =>
@@ -596,4 +817,17 @@ function failureReason(e: unknown, signal: AbortSignal): FailureReason {
   if (e instanceof ApiError && !isResultUnknown(e) && e.status !== 429)
     return "session";
   return "server";
+}
+
+/**
+ * Creates the updater of a mounted cabinet and returns the cleanup. Every mount gets its own:
+ * a disposed updater never runs again, and React may mount a component twice.
+ */
+export function mountKeyUpdater(
+  create: () => KeyUpdater,
+  use: (updater: KeyUpdater) => void,
+) {
+  const updater = create();
+  use(updater);
+  return () => void updater.dispose();
 }

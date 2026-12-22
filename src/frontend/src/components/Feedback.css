@@ -21,3 +21,23 @@
   outline: 2px solid currentColor;
   outline-offset: 3px;
 }
+.feedback--closable,
+.key-update--done {
+  position: relative;
+  padding-right: 52px;
+}
+.close-note {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}

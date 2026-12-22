@@ -35,3 +35,14 @@ export function testBrowser(mock: MockServer) {
   };
   return browser;
 }
+
+/** Tests only: localStorage of one browser. */
+export function testStorage() {
+  const values = new Map<string, string>();
+  return {
+    values,
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => void values.set(key, value),
+    removeItem: (key: string) => void values.delete(key),
+  };
+}

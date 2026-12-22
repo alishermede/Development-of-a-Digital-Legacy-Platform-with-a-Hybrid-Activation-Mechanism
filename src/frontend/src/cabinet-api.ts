@@ -23,6 +23,8 @@ import {
   type CapsuleBundle,
 } from "../../crypto-core/src/index";
 
+import { SplitMemory, type Holder, type Split } from "./split-memory";
+
 type S = components["schemas"];
 export type Person = S["Person"];
 export type Settings = S["ActivationSettings"];
@@ -41,6 +43,8 @@ export type CapsuleDraft = {
   files: File[];
   recipientIds: string[];
   releaseDelayDays: number;
+  /** splitToken() of the persons and the k that the form showed. */
+  split?: string;
 };
 export type SaveStage = "encrypting" | "creating" | "uploading" | "committing";
 
@@ -66,10 +70,48 @@ export const capsulePath = (id: string) =>
 export class CabinetApi {
   private verified = new Map<string, string>();
   private saving = false;
+  // What the owner did in this session. Such a change needs no second question.
+  /** The persons as the server last showed them to the owner. */
+  private shown = new Map<string, Person>();
+  private shownK?: number;
+  private ownK?: number;
+  /** Persons whom the owner made trusted, by the name that the owner saw or typed. */
+  private madeTrusted = new Map<string, string>();
+  private approvedToken?: string;
   constructor(
     public readonly api: OwnerApi,
     private owner: UnlockedOwner,
+    public readonly memory = new SplitMemory(owner.session.ownerId),
   ) {}
+  /**
+   * Whether the owner agreed to exactly these holders and this k. Both come from the server,
+   * so a lower k or an unknown holder is a question to the owner, not a fact.
+   */
+  isApproved(persons: Person[], k: number) {
+    if (this.approvedToken === splitToken(persons, k)) return true;
+    const known = this.memory.approved();
+    if (!known || (k < known.k && k !== this.ownK)) return false;
+    return shareHolders(persons).every(
+      (p) =>
+        includesHolder(known.holders, p) ||
+        (!!p.name && this.madeTrusted.get(p.id) === p.name),
+    );
+  }
+  approveSplit(token: string) {
+    this.approvedToken = token;
+  }
+  /**
+   * Whether new shares of the same key are enough. Only when everyone who ever had a share of
+   * this key still has one, and k is not higher: otherwise old shares would open it (FR-CRY-08).
+   */
+  canResplit(meta: CapsuleMeta, persons: Person[], k: number) {
+    const before = this.memory.sharesOf(meta.id, meta);
+    if (!before || k > before.k) return false;
+    const now = splitOf(persons, k).holders;
+    return before.holders.every(([id, key]) =>
+      now.some((h) => h[0] === id && h[1] === key),
+    );
+  }
   isCompared(person: Person) {
     return (
       person.invitation === "ACCEPTED" &&
@@ -126,6 +168,8 @@ export class CabinetApi {
       }),
     );
     this.owner.assertOpen();
+    this.shown = new Map(persons.map((p) => [p.id, p]));
+    this.shownK = settings.k;
     return { capsules: views, persons, settings, activation };
   }
   /** A capsule is being created; its requests must not be interleaved with a key update. */
@@ -236,6 +280,9 @@ export class CabinetApi {
       )
         throw new CabinetError("INVALID_PEOPLE");
       const trustees = this.trusteesForShares(persons, settings.k);
+      // Saving approves the holders and k, so they must be the ones on the screen.
+      if (draft.split && draft.split !== splitToken(persons, settings.k))
+        throw new CabinetError("SPLIT_CHANGED");
       progress(stage);
       const files = [];
       for (const file of draft.files) {
@@ -318,6 +365,14 @@ export class CabinetApi {
         true,
       );
       this.owner.assertOpen();
+      const split = splitOf(trustees, settings.k);
+      this.memory.approve(split);
+      // Without an answer the next change of the holders makes a new key, which is always safe.
+      await this.api
+        .request<CapsuleMeta>(capsulePath(id))
+        .then((meta) => this.memory.rememberShares(id, split, meta))
+        .catch(() => {});
+      this.owner.assertOpen();
       return id;
     } catch (error) {
       // A network failure can be ambiguous even before the POST response arrived. Never retry writes automatically.
@@ -330,18 +385,41 @@ export class CabinetApi {
       fileBytes.forEach(wipe);
     }
   }
-  invite(input: S["PersonCreate"]) {
+  async invite(input: S["PersonCreate"]) {
     this.owner.assertOpen();
-    return this.api.request<S["InvitationCreated"]>(
+    const created = await this.api.request<S["InvitationCreated"]>(
       "/persons",
       "POST",
       input,
       true,
     );
+    // The answer must not turn somebody whom the owner already knows into a trusted person.
+    if (
+      input.roles.includes("TRUSTED_PERSON") &&
+      !this.shown.has(created.personId)
+    )
+      this.madeTrusted.set(created.personId, input.name);
+    return created;
   }
-  updatePerson(id: string, change: S["PersonUpdate"]) {
+  async updatePerson(id: string, change: S["PersonUpdate"]) {
     this.owner.assertOpen();
-    return this.api.request<Person>(personPath(id), "PATCH", change, true);
+    const before = this.shown.get(id);
+    const updated = await this.api.request<Person>(
+      personPath(id),
+      "PATCH",
+      change,
+      true,
+    );
+    const name = change.name ?? before?.name;
+    if (change.roles && !change.roles.includes("TRUSTED_PERSON"))
+      this.madeTrusted.delete(id);
+    else if (
+      name &&
+      (this.madeTrusted.has(id) ||
+        (change.roles && before && !before.roles.includes("TRUSTED_PERSON")))
+    )
+      this.madeTrusted.set(id, name);
+    return updated;
   }
   deletePerson(id: string) {
     this.owner.assertOpen();
@@ -357,16 +435,20 @@ export class CabinetApi {
       true,
     );
   }
-  updateSettings(value: Settings) {
+  async updateSettings(value: Settings) {
     this.owner.assertOpen();
     if (!isKnownTimeZone(value.timeZone))
-      return Promise.reject(new CabinetError("UNKNOWN_TIME_ZONE"));
-    return this.api.request<S["ActivationSettingsResult"]>(
+      throw new CabinetError("UNKNOWN_TIME_ZONE");
+    // Another setting saved together with the k of the server is not a decision about k.
+    const changed = this.shownK !== undefined && value.k !== this.shownK;
+    const result = await this.api.request<S["ActivationSettingsResult"]>(
       "/activation/settings",
       "PUT",
       value,
       true,
     );
+    if (changed) this.ownK = value.k;
+    return result;
   }
   checkIn() {
     this.owner.assertOpen();
@@ -393,6 +475,23 @@ export function shareHolders(persons: Person[]) {
       !!p.publicKey,
   );
 }
+const includesHolder = (holders: Holder[], p: Person) =>
+  holders.some(([id, key]) => id === p.id && key === p.publicKey);
+export const splitOf = (persons: Person[], k: number): Split => ({
+  k,
+  holders: shareHolders(persons).map((p) => [p.id, p.publicKey!] as const),
+});
+/** Names exactly what the owner sees when agreeing: k, the holders, their keys and names. */
+export const splitToken = (persons: Person[], k: number) =>
+  JSON.stringify([
+    k,
+    ...shareHolders(persons).map((p) => [p.id, p.publicKey, p.name ?? ""]),
+  ]);
+/** "2 из 3: Имя, Имя, Имя" */
+export const splitText = (k: number, names: string[]) =>
+  `${k} из ${names.length}: ${names.join(", ")}`;
+export const holderNames = (persons: Person[]) =>
+  shareHolders(persons).map((p) => p.name || "без имени");
 const listNames = (persons: Person[]) =>
   persons.map((p) => p.name || "без имени").join(", ");
 
@@ -458,9 +557,11 @@ export function capsuleSaveBlockers(
 
 const readinessTexts: Record<string, string> = {
   REKEY_REQUIRED: "Нужны новые ключи капсул, кабинет обновит их сам",
-  UPLOAD_PENDING: "Есть незавершённая загрузка",
+  UPLOAD_PENDING:
+    "Есть незавершённая загрузка. В сохранённой капсуле кабинет заменит её сам, остальные сервер удалит через 24 часа после загрузки",
   NO_CAPSULES: "Добавьте капсулу",
-  SHARES_MISSING: "Нет долей ключа",
+  SHARES_MISSING:
+    "Сохранение капсулы не завершено. Удалите её и создайте заново",
   SHARES_OUTDATED: "Нужны новые доли ключа, кабинет обновит их сам",
   NOT_ENOUGH_TRUSTED_PERSONS:
     "Недостаточно доверенных лиц со сверенными ключами",
@@ -595,6 +696,8 @@ export function cabinetMessage(
           CONTENT_NOT_COMMITTED: "Сохранение этой капсулы ещё не завершено.",
           NOT_ENOUGH_TRUSTED_PERSONS:
             "Недостаточно выбранных доверенных лиц для этого порога.",
+          SPLIT_CHANGED:
+            "Доверенные лица или число подтверждений изменились. Проверьте их в этой форме и сохраните снова.",
           INVALID_DRAFT: "Проверьте название и задержку капсулы.",
           CAPSULE_TOO_LARGE: "Общий размер капсулы не должен превышать 50 МБ.",
           UNKNOWN_TIME_ZONE:

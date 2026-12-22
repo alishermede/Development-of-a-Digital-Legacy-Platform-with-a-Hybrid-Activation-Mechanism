@@ -6,14 +6,10 @@ import { OwnerAccountPanel } from "./OwnerAccountPanel";
 import { ActivationActions } from "./ActivationActions";
 import { AccountSecurity } from "./AccountSecurity";
 import { KeyUpdateNotice } from "./KeyUpdateNotice";
-import { KeyUpdater } from "./key-update";
-import React, {
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from "react";
+import { useKeyUpdater } from "./use-key-updater";
+import { whoConfirms } from "./key-update-messages";
+import { processKey } from "./process-note";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Plus,
   FolderLock,
@@ -44,8 +40,12 @@ import {
 import { loadWorkspace, type AuditEvent } from "./workspace-loader";
 import {
   CabinetApi,
+  CabinetError,
   cabinetMessage,
   capsuleSaveBlockers,
+  holderNames,
+  splitText,
+  splitToken,
   shareHolders,
   isKnownTimeZone,
   knownTimeZones,
@@ -55,6 +55,7 @@ import {
   type CapsuleView,
   type SaveStage,
   type Settings,
+  type Activation,
 } from "./cabinet-api";
 import { OwnerApi, type UnlockedOwner } from "./owner-api";
 import { wipe, type CapsuleBundle } from "../../crypto-core/src/index";
@@ -143,6 +144,7 @@ export function ConnectedCabinet({
     };
   }, [activity]);
   const requestVersion = useRef(0);
+  const shownActivation = useRef<Activation>();
   const [refreshedAt, setRefreshedAt] = useState<Date>();
   const [create, setCreate] = useState(false);
   const [invite, setInvite] = useState(false);
@@ -177,6 +179,17 @@ export function ConnectedCabinet({
     try {
       const result = await loadWorkspace(client, page === "activation");
       if (version !== requestVersion.current) return false;
+      const { activation } = result.workspace;
+      // A result of the old state may contradict the new one. A result of the action that
+      // changed the state is set after this.
+      if (
+        shownActivation.current &&
+        processKey(shownActivation.current) !== processKey(activation)
+      ) {
+        setMessage("");
+        setMessageError(false);
+      }
+      shownActivation.current = activation;
       setData(result.workspace);
       setEvents(result.events);
       setRefreshedAt(new Date());
@@ -196,17 +209,13 @@ export function ConnectedCabinet({
       requestVersion.current++;
     };
   }, [reload]);
-  // One updater for the unlocked cabinet, independent of pages, refreshes and renders.
-  const reloadLatest = useRef(reload);
-  reloadLatest.current = reload;
-  const [updater] = useState(
-    () => new KeyUpdater(client, owner, () => void reloadLatest.current()),
-  );
-  const keyUpdate = useSyncExternalStore(updater.subscribe, updater.getState);
-  const updating = useSyncExternalStore(updater.subscribe, updater.isRunning);
-  useEffect(() => () => void updater.dispose(), [updater]);
+  const {
+    updater,
+    state: keyUpdate,
+    updating,
+  } = useKeyUpdater(client, owner, () => void reload());
   useEffect(() => {
-    if (data && !busy && !stay) updater.consider(data);
+    if (data && !busy && !stay) updater?.consider(data);
   }, [updater, data, busy, stay]);
   // Changes wait for the key update; reading does not.
   const blocked = busy || updating;
@@ -242,6 +251,21 @@ export function ConnectedCabinet({
       setBusy(false);
     }
   }
+  // The pressed button disappears with its notice or message, sometimes only after several
+  // renders; then focus goes to the content and not to the start of the page.
+  const keepFocus = useRef(false);
+  useEffect(() => {
+    if (!keepFocus.current || document.querySelector('[role="dialog"]')) return;
+    const frame = requestAnimationFrame(() => {
+      const main = document.getElementById("workspace-content");
+      const active = document.activeElement;
+      if (active === document.body || active === null)
+        main?.focus({ preventScroll: true });
+      else if (active.closest(".key-update")) return;
+      keepFocus.current = false;
+    });
+    return () => cancelAnimationFrame(frame);
+  });
   // The button that opened the dialog may be gone, so focus would fall to the page.
   async function finishPersonChange(success: string) {
     await run(async () => {}, success);
@@ -385,11 +409,36 @@ export function ConnectedCabinet({
               )}
             </div>
           </div>
-          {message && <Feedback error={messageError}>{message}</Feedback>}
+          {message && (
+            <Feedback
+              error={messageError}
+              onClose={() => {
+                keepFocus.current = true;
+                setMessage("");
+              }}
+            >
+              {message}
+            </Feedback>
+          )}
           <KeyUpdateNotice
             state={keyUpdate}
             disabled={blocked}
-            onRetry={() => updater.retry()}
+            onRetry={() => {
+              keepFocus.current = true;
+              updater?.retry();
+            }}
+            onApprove={(token) => {
+              keepFocus.current = true;
+              updater?.approve(token);
+            }}
+            onArm={() => {
+              keepFocus.current = true;
+              updater?.armAgain();
+            }}
+            onClose={() => {
+              keepFocus.current = true;
+              updater?.dismiss();
+            }}
             onCompare={setCompare}
             onActivation={
               page === "activation" ? undefined : () => navigate("activation")
@@ -505,8 +554,8 @@ export function ConnectedCabinet({
                       )}
                       {data.activation.rekeyRequired && (
                         <p>
-                          После отмены капсулам нужны новые ключи. Кабинет
-                          обновит их сам.
+                          После отмены капсулам нужны новые ключи. Пока они не
+                          обновлены, передача не начнётся.
                         </p>
                       )}
                       {data.activation.readinessIssues.length > 0 && (
@@ -547,6 +596,7 @@ export function ConnectedCabinet({
                       paused={updating}
                       changed={async () => {
                         await reload();
+                        return shownActivation.current;
                       }}
                       history={events}
                       refreshing={loading}
@@ -726,7 +776,7 @@ export function ConnectedCabinet({
               onDeleted={onDeleted}
               onLoginAgain={onLoginAgain}
               paused={updating}
-              beforeDelete={() => updater.stop()}
+              beforeDelete={async () => updater?.stop()}
               onBusy={setStay}
             />
           )}
@@ -769,10 +819,13 @@ export function ConnectedCabinet({
           persons={data.persons}
           k={data.settings.k}
           onClose={() => setCreate(false)}
+          refresh={reload}
           onSaved={async () => {
             setCreate(false);
             await reload();
-            setMessage("Капсула сохранена.");
+            setMessage(
+              `Капсула сохранена. ${whoConfirms({ k: data.settings.k, names: holderNames(data.persons) })}`,
+            );
           }}
           onIncomplete={async () => {
             setCreate(false);
@@ -790,6 +843,7 @@ export function ConnectedCabinet({
           person={compare}
           close={() => setCompare(undefined)}
           saved={async () => {
+            keepFocus.current = true;
             setCompare(undefined);
             await reload();
           }}
@@ -897,6 +951,7 @@ function CreateForm({
   paused,
   persons,
   k,
+  refresh,
   onClose,
   onSaved,
   onIncomplete,
@@ -906,6 +961,7 @@ function CreateForm({
   paused: boolean;
   persons: Person[];
   k: number;
+  refresh: () => Promise<unknown>;
   onClose: () => void;
   onSaved: () => Promise<void>;
   onIncomplete: () => Promise<void>;
@@ -962,13 +1018,18 @@ function CreateForm({
                 files,
                 recipientIds: recipients,
                 releaseDelayDays: delay,
+                split: splitToken(persons, k),
               },
               setStage,
             );
             await onSaved();
           } catch (e) {
             if (e instanceof IncompleteSave) await onIncomplete();
-            else setError(cabinetMessage(e));
+            else {
+              setError(cabinetMessage(e));
+              if (e instanceof CabinetError && e.code === "SPLIT_CHANGED")
+                await refresh();
+            }
           } finally {
             setBusy(false);
           }
@@ -1028,14 +1089,13 @@ function CreateForm({
         </fieldset>
         <details className="capsule-details">
           <summary>
-            Доверенных лиц: {trustees.length} · Подтверждений нужно: {k}
+            {trustees.length >= k
+              ? `Подтверждений нужно: ${splitText(k, holderNames(persons))}`
+              : `Доверенных лиц: ${trustees.length} · Подтверждений нужно: ${k}`}
           </summary>
           <p>
-            Доверенные лица общие для всех капсул.{" "}
-            {trustees.length > 0 &&
-              `Доли ключа получат: ${trustees
-                .map((p) => p.name || "без имени")
-                .join(", ")}.`}
+            Доверенные лица общие для всех капсул. Каждое из них получит долю
+            ключа.
           </p>
         </details>
         <label>
