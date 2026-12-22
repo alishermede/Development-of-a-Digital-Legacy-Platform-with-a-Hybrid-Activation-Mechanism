@@ -65,6 +65,9 @@ dl:
   activation:
     # How often the periodic job looks for due events, in real time.
     tick: 1s
+  persons:
+    # How often the job looks for expired invitations whose name and phone must go (FR-INV-08: within 24 hours).
+    tick: 1h
   # Read only with the Spring profile "demo" (ADR 0003, contract "Demo mode").
   demo:
     # Business clock speed: 8640 makes 1 day pass in 10 seconds. A stand for testers may run at 1 and let each owner

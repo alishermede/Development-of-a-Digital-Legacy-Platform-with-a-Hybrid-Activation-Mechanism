@@ -232,11 +232,14 @@ class PersonRepository {
                 .optional();
     }
 
-    /** The contact of a Telegram user, created on first use. */
+    /**
+     * The contact of a Telegram user, created on first use and locked until the transaction ends, so that the
+     * deletion of an unused contact ({@link #erase}) does not take it away before a person is bound to it.
+     */
     ContactRow contact(long telegramUserId, Instant now) {
         jdbc.sql("""
                 insert into contact (id, telegram_user_id, created_at) values (?, ?, ?)
-                on conflict (telegram_user_id) do nothing""")
+                on conflict (telegram_user_id) do update set telegram_user_id = excluded.telegram_user_id""")
                 .params(UUID.randomUUID(), telegramUserId, utc(now)).update();
         return findContact(telegramUserId).orElseThrow();
     }
@@ -264,12 +267,56 @@ class PersonRepository {
                 .param(personId).update();
     }
 
-    /** A decline deletes the name and phone the owner typed (FR-INV-08) and unbinds the Telegram user. */
+    /** A decline, of the invitation or later of the role. */
     void decline(UUID personId) {
+        erase(personId, "DECLINED");
+    }
+
+    /** The invitation expired without an answer: the status stays SENT and shows as EXPIRED. */
+    void expire(UUID personId) {
+        erase(personId, "SENT");
+    }
+
+    /**
+     * Deletes everything that identifies the person (FR-INV-08): the name and phone the owner typed, the link's token,
+     * the Telegram user and the verified key. The contact goes too when no other owner's person uses it, except one
+     * with a lost key: a key reported lost must never be accepted again (contract, "The person's key"). The caller
+     * holds the owner lock; the contact is locked after it, as everywhere.
+     */
+    private void erase(UUID personId, String invitation) {
+        UUID contactId = jdbc.sql("select contact_id from person where id = ?").param(personId)
+                .query((rs, row) -> Optional.ofNullable(rs.getObject(1, UUID.class))).single().orElse(null);
         jdbc.sql("""
-                update person set invitation = 'DECLINED', name = null, phone = null, invitation_token_hash = null,
+                update person set invitation = ?, name = null, phone = null, invitation_token_hash = null,
                                   contact_id = null, verified_public_key = null
-                 where id = ?""").param(personId).update();
+                 where id = ?""").params(invitation, personId).update();
+        if (contactId != null) {
+            jdbc.sql("select id from contact where id = ? for update").param(contactId).query(UUID.class).optional();
+            // A statement of its own after the lock, so it sees a person bound to the contact meanwhile.
+            jdbc.sql("""
+                    delete from contact c
+                     where c.id = ? and not exists (select 1 from person p where p.contact_id = c.id)
+                       and not exists (select 1 from lost_key l where l.contact_id = c.id)""")
+                    .param(contactId).update();
+        }
+    }
+
+    /** An invitation whose time is over. */
+    record Expired(UUID personId, UUID ownerId) {
+    }
+
+    private static final String EXPIRED =
+            " from person where invitation = 'SENT' and phone is not null and invitation_expires_at <= ?";
+
+    List<Expired> expiredInvitations(Instant now) {
+        return jdbc.sql("select id, owner_id" + EXPIRED + " order by invitation_expires_at, id").param(utc(now))
+                .query((rs, row) -> new Expired(rs.getObject("id", UUID.class), rs.getObject("owner_id", UUID.class)))
+                .list();
+    }
+
+    boolean isExpired(UUID personId, Instant now) {
+        return jdbc.sql("select exists (select 1" + EXPIRED + " and id = ?)").params(utc(now), personId)
+                .query(Boolean.class).single();
     }
 
     /** One owner whose invitation a Telegram user accepted. */
@@ -312,13 +359,13 @@ class PersonRepository {
                 .optional();
     }
 
-    /** The contact, locked until the transaction ends. */
-    ContactRow lockContact(UUID contactId) {
+    /** The contact, locked until the transaction ends; empty if it was deleted with its last person. */
+    Optional<ContactRow> lockContact(UUID contactId) {
         return jdbc.sql("select id, public_key, key_lost, language from contact where id = ? for update")
                 .param(contactId)
                 .query((rs, row) -> new ContactRow(rs.getObject("id", UUID.class), rs.getBytes("public_key"),
                         rs.getBoolean("key_lost"), rs.getString("language")))
-                .single();
+                .optional();
     }
 
     void keyChecked(UUID contactId, Instant now) {
