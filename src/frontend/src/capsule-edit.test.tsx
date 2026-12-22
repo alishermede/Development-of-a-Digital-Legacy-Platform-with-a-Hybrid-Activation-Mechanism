@@ -476,10 +476,10 @@ describe("content and recipients together", () => {
     mock.failNext = "upload";
     const message = await fails();
     expect(message).toContain(
-      "Уже сохранено: удалены из получателей: Получатель 1; дополнительная задержка, дней: 5.",
+      "Уже сохранено: удаление получателей (Получатель 1); дополнительная задержка (5 дн.).",
     );
     expect(message).toContain(
-      "Не сохранено: название, сообщение и файлы; добавлены в получатели: Получатель 3.",
+      "Не сохранено: название, сообщение и файлы; новые получатели (Получатель 3).",
     );
     expect(narrowed()).toEqual({ recipientIds: [r2], releaseDelayDays: 5 });
     expect(stored().meta).toMatchObject({ keyVersion: 1, recipientIds: [r2] });
@@ -498,11 +498,9 @@ describe("content and recipients together", () => {
     };
     const message = await fails();
     expect(message).toContain(
-      "Уже сохранено: название, сообщение и файлы; удалены из получателей: Получатель 1.",
+      "Уже сохранено: название, сообщение и файлы; удаление получателей (Получатель 1).",
     );
-    expect(message).toContain(
-      "Не сохранено: добавлены в получатели: Получатель 3.",
-    );
+    expect(message).toContain("Не сохранено: новые получатели (Получатель 3).");
     expect(message).toContain("Сервер не ответил");
     browser.hook = undefined;
     await saved();
@@ -681,7 +679,7 @@ describe("lost answers", () => {
     };
     const message = await fails();
     expect(message).toContain(
-      "Неизвестно, сохранилось ли: удалены из получателей: Получатель 1.",
+      "Неизвестно, сохранилось ли: удаление получателей (Получатель 1).",
     );
     expect(message).toContain("Не сохранено: название, сообщение и файлы.");
     expect(writes()).toEqual(["PATCH /old"]);
@@ -779,7 +777,7 @@ describe("another tab or device", () => {
       }
     };
     const message = await fails();
-    expect(message).toContain("Уже сохранено: удалены из получателей");
+    expect(message).toContain("Уже сохранено: удаление получателей");
     expect(message).toContain("изменили в другой вкладке");
     // R1 is back, so the new content did not come.
     expect(stored().meta).toMatchObject({

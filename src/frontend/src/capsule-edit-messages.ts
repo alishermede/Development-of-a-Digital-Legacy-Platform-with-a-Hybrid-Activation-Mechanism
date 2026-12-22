@@ -12,11 +12,12 @@ export const UNCHANGED = "Изменений не было, капсула ос�
 export const OLD_LEFT =
   "Капсула сохранена для новых получателей. Удаление прежней не подтверждено: если она осталась в списке, удалите её. В ней прежнее содержание для прежних получателей.";
 
-const NO_ANSWER = "Сервер не ответил. Проверьте подключение и повторите.";
+const NO_ANSWER =
+  "Сервер не ответил или временно недоступен. Проверьте подключение и повторите.";
 const causeText = (cause: unknown) =>
   isResultUnknown(cause) ? NO_ANSWER : cabinetMessage(cause);
 
-/** «удалены из получателей: Имя; дополнительная задержка, дней: 5» */
+/** «удаление получателей (Имя); дополнительная задержка (5 дн.)» */
 function partsText(
   { content, removed, added, delay }: EditParts,
   persons: Person[],
@@ -30,9 +31,9 @@ function partsText(
       .join(", ");
   return [
     content && "название, сообщение и файлы",
-    removed.length && `удалены из получателей: ${names(removed)}`,
-    added.length && `добавлены в получатели: ${names(added)}`,
-    delay !== undefined && `дополнительная задержка, дней: ${delay}`,
+    removed.length && `удаление получателей (${names(removed)})`,
+    added.length && `новые получатели (${names(added)})`,
+    delay !== undefined && `дополнительная задержка (${delay} дн.)`,
   ]
     .filter(Boolean)
     .join("; ");

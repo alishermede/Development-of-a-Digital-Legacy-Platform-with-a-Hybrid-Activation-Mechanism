@@ -1279,8 +1279,17 @@ body {
 }
 .connected-shell .capsule-actions {
   display: flex;
-  flex-wrap: wrap;
-  gap: 0 8px;
+  flex: none;
+  gap: 8px;
+}
+@media (max-width: 540px) {
+  /* The title keeps the whole width; both actions stand under it. */
+  .connected-shell .capsule-card {
+    flex-wrap: wrap;
+  }
+  .connected-shell .workspace-card-open {
+    flex: 1 0 100%;
+  }
 }
 .connected-shell .capsule-loading progress {
   display: block;
@@ -1368,7 +1377,7 @@ body {
   .connected-shell .button,
   .connected-shell .workspace-story .button,
   .connected-shell .text-button,
-  .connected-shell .capsule-card > .text-button,
+  .connected-shell .capsule-actions .text-button,
   .connected-shell .person-actions .text-button,
   .connected-shell .workspace-name-prompt,
   .connected-shell .workspace-story__copy > p,
