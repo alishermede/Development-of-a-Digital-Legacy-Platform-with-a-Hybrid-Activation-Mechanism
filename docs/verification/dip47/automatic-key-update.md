@@ -34,7 +34,7 @@ Rules:
 
 ## How it was checked
 
-- Unit tests on the contract fixture, `key-update.test.ts` (56): rotation, re-split, missing comparison, all waiting states, partial failure and resume, lost answers, two tabs, a key replaced during the upload, a lock and a stop during the run, blocked writes, restart only after a stop by the system.
+- Unit tests on the contract fixture, `key-update.test.ts` (57): rotation, re-split, missing comparison, all waiting states, partial failure and resume, lost answers, two tabs, a key replaced during the upload, a lock and a stop during the run, blocked writes, restart only after a stop by the system.
 - The rotation test opens the new version with k new shares through crypto-core. It also rebuilds the old key from the old shares and shows that this key does not open the new ciphertext. With k = 1 the share of a removed person does not open the new version.
 - The dishonest answers found in the review (k = 1, a compared recipient listed as a trusted person) lead to a question and to no request that changes a capsule.
 - `mock-rules.test.ts` (8): the fixture follows the backend for the default k (1 with one trusted person, otherwise 2, fixed by the first commit of shares), confirmations with the k of the stored shares, the stop when too few persons with current shares remain, refusals during the process, the history limit, the 24 hours of an upload, and the limits.

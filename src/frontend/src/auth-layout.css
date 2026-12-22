@@ -59,7 +59,7 @@
 }
 .account-gate header > span {
   font-size: 13px;
-  color: #627569;
+  color: var(--mura-muted);
 }
 .account-gate section {
   border: 0;
@@ -163,7 +163,7 @@
   margin: -10px 0 22px;
   font-size: 12px;
   line-height: 1.5;
-  color: #627569;
+  color: var(--mura-muted);
 }
 @media (max-width: 760px) {
   .account-gate {

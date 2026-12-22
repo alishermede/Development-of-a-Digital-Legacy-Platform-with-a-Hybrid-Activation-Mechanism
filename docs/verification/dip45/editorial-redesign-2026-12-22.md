@@ -29,3 +29,11 @@ Motion is finite: cover/object entrances, short section entrances and paper-laye
 - Valid check-in fixture: page did not submit on opening; an explicit button click produced the saved-response state and disabled the button.
 
 No native-phone run, real Telegram delivery or new release/cancellation cycle is claimed. Production CSP was not loosened; there are no new inline style attributes, remote fonts or remote media. Docker and shared bots were not started, so this branch does not interfere with Alisher's stand. A final native WebView glance remains a follow-up after integration, not a requirement to repeat the full activation cycle.
+
+## Readability follow-up
+
+After the merge with the account and key-update work, the newer forms and notices got the same style: password change, recovery, account deletion, person actions and dialogs, the key-update notice with the approval question, the capsule form and its question before closing.
+
+- `--mura-muted` is now `#5b6860` and is used for all secondary text of the cabinet, the Mini App and the check-in page.
+- Up to 940px wide no text is smaller than 12px and buttons are at least 44px high.
+- Checked on the local fixture in Chrome at 320, 390, 768 and 1440px, 39 screens at each width: enabled text has a contrast of at least 4.5:1, and no page or dialog scrolls sideways. Decorative artwork captions and disabled controls are outside this check.

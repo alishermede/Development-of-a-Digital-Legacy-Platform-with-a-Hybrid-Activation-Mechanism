@@ -117,7 +117,10 @@ export function RecoveryPanel({
           />
         </label>
         {mismatch && (
-          <p id="recovery-repeat-error" className="auth-password-hint">
+          <p
+            id="recovery-repeat-error"
+            className="auth-password-hint field-error"
+          >
             Пароли не совпадают.
           </p>
         )}
