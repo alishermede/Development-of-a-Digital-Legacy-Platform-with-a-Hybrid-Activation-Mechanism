@@ -100,6 +100,7 @@ export const chooseFiles = (el: HTMLInputElement, files: File[]) =>
     el.dispatchEvent(new Event("change", { bubbles: true }));
   });
 export const goBack = async () => {
-  await act(async () => history.back());
   await settle(50);
+  await act(async () => history.back());
+  await settle(100);
 };

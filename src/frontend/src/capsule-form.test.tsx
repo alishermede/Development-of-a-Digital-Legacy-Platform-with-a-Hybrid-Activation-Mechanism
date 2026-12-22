@@ -1,4 +1,4 @@
-// @vitest-environment jsdom
+// @vitest-environment mura-dom
 import { afterEach, expect, it, vi } from "vitest";
 import { ApiError } from "./owner-api";
 import { IncompleteSave, type Person } from "./cabinet-api";

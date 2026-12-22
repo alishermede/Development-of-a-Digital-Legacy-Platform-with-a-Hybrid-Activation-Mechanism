@@ -53,6 +53,7 @@ import {
   type Settings,
 } from "./cabinet-api";
 import { OwnerApi, type UnlockedOwner } from "./owner-api";
+import { activationNotes, buttonReasons, ownerTime } from "./activation-view";
 import { CapsuleForm } from "./CapsuleForm";
 import { changeBlock, sameNameMessage, sameNamePerson } from "./capsule-form";
 import { wipe, type CapsuleBundle } from "../../crypto-core/src/index";
@@ -105,21 +106,36 @@ export function ConnectedCabinet({
       ? requested
       : "capsules";
   });
-  function navigate(next: string) {
+  function show(next: string) {
     setMessage("");
     setMessageError(false);
     setPersonError(undefined);
     setPage(next);
     window.scrollTo({ top: 0, behavior: "auto" });
-    history.replaceState(
-      history.state,
-      "",
-      `${location.pathname}${location.search}#${next}`,
-    );
+  }
+  const address = (section: string) =>
+    `${location.pathname}${location.search}#${section}`;
+  function navigate(next: string) {
+    // Each section is a step of the browser history.
+    if (next !== page) history.pushState(null, "", address(next));
+    show(next);
   }
   const [busy, setBusy] = useState(false);
   // A password change is running: leaving the page would lose its result.
   const [stay, setStay] = useState(false);
+  // Back and Forward move between the sections; a dialog takes the first Back (Dialog.tsx).
+  const showSection = useRef<() => void>(() => {});
+  showSection.current = () => {
+    const section = location.hash.slice(1) || "capsules";
+    if (!Object.hasOwn(pageTitles, section) || section === page) return;
+    if (stay) history.pushState(null, "", address(page));
+    else show(section);
+  };
+  useEffect(() => {
+    const listen = () => showSection.current();
+    window.addEventListener("popstate", listen);
+    return () => window.removeEventListener("popstate", listen);
+  }, []);
   const [loading, setLoading] = useState(true);
   const [message, setMessage] = useState("");
   const [messageError, setMessageError] = useState(false);
@@ -498,13 +514,16 @@ export function ConnectedCabinet({
                       {data.activation.nextCheckInAt && (
                         <p>
                           Следующая проверка:{" "}
-                          {new Date(
+                          {ownerTime(
                             data.activation.nextCheckInAt,
-                          ).toLocaleString("ru-RU")}
+                            data.settings.timeZone,
+                          )}
                         </p>
                       )}
-                      {data.activation.deliveryFault && (
-                        <p>Есть проблема с доставкой уведомлений.</p>
+                      {activationNotes(data.activation, data.settings).map(
+                        (note) => (
+                          <p key={note}>{note}</p>
+                        ),
                       )}
                       {data.activation.rekeyRequired && (
                         <p>
@@ -518,14 +537,23 @@ export function ConnectedCabinet({
                           {data.activation.readinessIssues.length}.
                         </p>
                       )}
+                      {buttonReasons(data.activation.state).checkIn && (
+                        <p id="check-in-reason">
+                          «Со мной всё хорошо»:{" "}
+                          {buttonReasons(data.activation.state).checkIn}
+                        </p>
+                      )}
                     </div>
                     <button
                       className="button secondary"
                       disabled={
                         blocked ||
-                        !["ACTIVE", "CHECK_IN_PENDING"].includes(
-                          data.activation.state,
-                        )
+                        !!buttonReasons(data.activation.state).checkIn
+                      }
+                      aria-describedby={
+                        buttonReasons(data.activation.state).checkIn
+                          ? "check-in-reason"
+                          : undefined
                       }
                       onClick={() =>
                         run(() => client.checkIn(), "Ответ сохранён.")
@@ -552,6 +580,8 @@ export function ConnectedCabinet({
                         await reload();
                       }}
                       history={events}
+                      persons={data.persons}
+                      capsules={data.capsules}
                       refreshing={loading}
                     />
                   )}

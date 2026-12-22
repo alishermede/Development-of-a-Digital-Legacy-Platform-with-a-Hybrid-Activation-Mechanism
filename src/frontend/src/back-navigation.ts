@@ -1,42 +1,42 @@
 /**
  * The browser Back button (and the back gesture of a phone) closes the open dialog instead of
- * leaving the page. Every open dialog owns one history entry with the same address.
+ * leaving the page. While any dialog is open, one extra history entry with the same address exists.
  */
-type Layer = { back: () => void; entry: boolean };
-const layers: Layer[] = [];
-/** Traversals started by a dialog that closed in another way; their events mean nothing. */
-let ownTraversals = 0;
+const layers: Array<() => void> = [];
+let entry = false;
+/** The entry is being removed; the browser answers with a popstate later. */
+let leaving = false;
 
-const push = (layer: Layer) => {
-  history.pushState(history.state, "", location.href);
-  layer.entry = true;
-};
-function onPopState() {
-  if (ownTraversals > 0) {
-    ownTraversals--;
-    return;
+/** One step at a time, after the page has settled: a dialog may close and another open at once. */
+const settle = () => void setTimeout(sync, 0);
+function sync() {
+  if (leaving) return;
+  if (layers.length && !entry) {
+    history.pushState(history.state, "", location.href);
+    entry = true;
+  } else if (!layers.length && entry) {
+    entry = false;
+    leaving = true;
+    history.back();
   }
-  const top = layers.at(-1);
-  if (!top) return;
-  top.entry = false;
-  top.back();
-  // The dialog stayed open, for example to ask about unsaved text: Back must work again.
-  setTimeout(() => {
-    if (layers.includes(top) && !top.entry) push(top);
-  }, 0);
+}
+function onPopState() {
+  if (leaving) leaving = false;
+  else if (entry) {
+    entry = false;
+    // It may stay open, for example to ask about unsaved text: then Back must work again.
+    layers.at(-1)?.();
+  }
+  settle();
 }
 
 /** Call when a dialog opens; the result must be called when it closes. */
 export function openBackLayer(back: () => void) {
-  if (!layers.length) window.addEventListener("popstate", onPopState);
-  const layer: Layer = { back, entry: false };
-  layers.push(layer);
-  push(layer);
+  window.addEventListener("popstate", onPopState);
+  layers.push(back);
+  settle();
   return () => {
-    layers.splice(layers.indexOf(layer), 1);
-    if (!layer.entry) return;
-    ownTraversals++;
-    history.back();
+    layers.splice(layers.indexOf(back), 1);
+    settle();
   };
 }
-export const hasBackLayer = () => layers.length > 0;
