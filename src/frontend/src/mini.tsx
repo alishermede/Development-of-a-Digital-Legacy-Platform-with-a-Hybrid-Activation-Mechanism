@@ -13,6 +13,7 @@ import { AppRoot, Button } from "@telegram-apps/telegram-ui";
 import "@telegram-apps/telegram-ui/dist/styles.css";
 import i18n, { tr } from "./i18n";
 import { startLanguage } from "./mini-language";
+import { localStore } from "./web-storage";
 import { keepToken } from "./kept-token";
 import { useTranslation } from "react-i18next";
 import { LanguagePicker } from "./components/LanguagePicker";
@@ -62,7 +63,7 @@ try {
 } catch {
   /* Browser preview has no Telegram launch parameters. */
 }
-const language = startLanguage(app?.initData ?? "", globalThis.localStorage);
+const language = startLanguage(app?.initData ?? "", localStore());
 void i18n.changeLanguage(language);
 document.documentElement.lang = language;
 app?.ready();

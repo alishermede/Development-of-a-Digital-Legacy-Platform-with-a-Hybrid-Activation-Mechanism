@@ -12,6 +12,7 @@ import { useTranslation } from "react-i18next";
 import i18n, { tr } from "./i18n";
 import { startLanguage } from "./mini-language";
 import { dropToken, keepToken } from "./kept-token";
+import { localStore } from "./web-storage";
 import "@fontsource-variable/golos-text";
 import "./styles.css";
 import "./visual.css";
@@ -21,7 +22,7 @@ import "./editorial-design.css";
 const token = keepToken("mura_checkin", location.hash.slice(1));
 if (location.hash)
   history.replaceState(history.state, "", location.pathname + location.search);
-const language = startLanguage("", globalThis.localStorage);
+const language = startLanguage("", localStore());
 void i18n.changeLanguage(language);
 document.documentElement.lang = language;
 const api = new OwnerApi();
