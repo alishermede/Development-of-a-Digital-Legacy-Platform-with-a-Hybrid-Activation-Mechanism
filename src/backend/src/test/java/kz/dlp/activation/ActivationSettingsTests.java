@@ -82,6 +82,10 @@ class ActivationSettingsTests {
                 settings(30, "10:00", "Asia/Almaty", "\"SMS\",\"SMS\"", 2, 7));
         owner.problem(422, ProblemCodes.INVALID, "PUT", SETTINGS,
                 settings(30, "10:00", "Asia/Almaty", "\"SMS\",\"TELEGRAM\",\"SMS\"", 2, 7));
+        // No null in the array: not an error of the server, and not dropped.
+        owner.problem(422, ProblemCodes.INVALID, "PUT", SETTINGS, settings(30, "10:00", "Asia/Almaty", "null", 2, 7));
+        owner.problem(422, ProblemCodes.INVALID, "PUT", SETTINGS,
+                settings(30, "10:00", "Asia/Almaty", "\"SMS\",null", 2, 7));
         assertThat(owner.expect(200, "GET", SETTINGS, null).path("checkInIntervalDays").asInt()).isEqualTo(30);
     }
 

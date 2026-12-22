@@ -3,12 +3,20 @@ package kz.dlp.telegram;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.net.http.HttpResponse;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.SQLException;
 import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import javax.sql.DataSource;
 import kz.dlp.ClockedTestConfiguration;
 import kz.dlp.OwnerClient;
 import kz.dlp.TestHttp;
@@ -48,6 +56,9 @@ class OwnerChannelsTests {
 
     @Autowired
     JdbcClient jdbc;
+
+    @Autowired
+    DataSource dataSource;
 
     @Autowired
     BotUpdates bot;
@@ -123,6 +134,56 @@ class OwnerChannelsTests {
         assertThat(onlyBotMessage()).startsWith("Этот Telegram-аккаунт уже привязан к другому аккаунту");
         assertThat(other.expect(200, "GET", "/api/v1/auth/session", null).path("telegramLinked").asBoolean())
                 .isFalse();
+    }
+
+    /** Start in the bot and a new link at once: both need the owner's row and the row of the link. */
+    @Test
+    void aNewLinkWhileTheBotUsesTheOldOneDoesNotDeadlock() throws Exception {
+        String first = token(owner.expect(201, "POST", "/api/v1/account/telegram-link", null));
+        clock.tick(Duration.ofMinutes(1));
+        try (ExecutorService pool = Executors.newFixedThreadPool(2); Connection holder = dataSource.getConnection()) {
+            // The new link waits for the owner lock first, then the bot starts; both run when the lock is released.
+            holder.setAutoCommit(false);
+            lockOwner(holder);
+            Future<HttpResponse<String>> link =
+                    pool.submit(() -> owner.send("POST", "/api/v1/account/telegram-link", null));
+            BlockedSessions.await(jdbc, 1);
+            Future<?> start = pool.submit(() -> start(telegramUser, first));
+            BlockedSessions.await(jdbc, 2);
+            holder.rollback();
+            assertThat(link.get(30, TimeUnit.SECONDS).statusCode()).as(link.get().body()).isEqualTo(201);
+            start.get(30, TimeUnit.SECONDS);
+            // The new link came first, so the old one no longer binds, and the new one does.
+            assertThat(onlyBotMessage()).startsWith("Ссылка для привязки недействительна");
+            start(telegramUser, token(TestHttp.json(link.get())));
+            assertThat(onlyBotMessage()).startsWith("Готово: этот Telegram-аккаунт привязан");
+        }
+    }
+
+    @Test
+    void aLinkOfAnAccountDeletedAtTheSameTimeIsInvalid() throws Exception {
+        String token = token(owner.expect(201, "POST", "/api/v1/account/telegram-link", null));
+        try (ExecutorService pool = Executors.newSingleThreadExecutor();
+                Connection holder = dataSource.getConnection()) {
+            holder.setAutoCommit(false);
+            lockOwner(holder);
+            Future<?> start = pool.submit(() -> start(telegramUser, token));
+            BlockedSessions.await(jdbc, 1);
+            try (PreparedStatement delete = holder.prepareStatement("delete from owner where id = ?")) {
+                delete.setObject(1, owner.owner().id());
+                delete.executeUpdate();
+            }
+            holder.commit();
+            start.get(30, TimeUnit.SECONDS);
+        }
+        assertThat(onlyBotMessage()).startsWith("Ссылка для привязки недействительна");
+    }
+
+    private void lockOwner(Connection connection) throws SQLException {
+        try (PreparedStatement lock = connection.prepareStatement("select id from owner where id = ? for update")) {
+            lock.setObject(1, owner.owner().id());
+            lock.executeQuery().close();
+        }
     }
 
     // SMS number

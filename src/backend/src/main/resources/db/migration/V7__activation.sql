@@ -32,7 +32,7 @@ create table owner_phone_code (
     attempts    integer     not null default 0 check (attempts between 0 and 5)
 );
 
--- Telegram links and phone codes of the last 24 hours, for the limit of 5 each.
+-- Telegram links and phone codes of the last 24 hours, for the limits of one a minute and 10 in 24 hours each.
 create table owner_channel_request (
     owner_id      uuid        not null references owner (id) on delete cascade,
     kind          text        not null check (kind in ('TELEGRAM', 'PHONE')),

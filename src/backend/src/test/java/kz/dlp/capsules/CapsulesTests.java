@@ -180,6 +180,8 @@ class CapsulesTests {
         UUID id = capsule(recipient);
         owner.problem(422, ProblemCodes.INVALID, "PATCH", "/api/v1/capsules/" + id,
                 "{\"recipientIds\":[\"" + recipient + "\",\"" + recipient + "\"]}");
+        owner.problem(422, ProblemCodes.INVALID, "PATCH", "/api/v1/capsules/" + id,
+                "{\"recipientIds\":[\"" + recipient + "\",null]}");
         assertThat(owner.expect(200, "GET", "/api/v1/capsules", null)).hasSize(1);
     }
 
@@ -398,7 +400,15 @@ class CapsulesTests {
                 shares(1, uploadId, 2, title, setup.trusted()).replace("\"scheme\":\"shamir\"", "\"scheme\":\"copy\""));
         owner.problem(422, ProblemCodes.INVALID, "PUT", path,
                 shares(1, uploadId, 2, title, setup.trusted()).replace("\"n\":3", "\"n\":2"));
-        owner.expect(204, "PUT", path, shares(1, uploadId, 2, title, setup.trusted()));
+        // No null among the shares, alone or after valid ones.
+        String valid = shares(1, uploadId, 2, title, setup.trusted());
+        String withNull = valid.replace("}]", "},null]");
+        String onlyNull = valid.replaceFirst("\"shares\":\\[.*]", "\"shares\":[null]");
+        assertThat(withNull).isNotEqualTo(valid);
+        assertThat(onlyNull).isNotEqualTo(valid);
+        owner.problem(422, ProblemCodes.INVALID, "PUT", path, withNull);
+        owner.problem(422, ProblemCodes.INVALID, "PUT", path, onlyNull);
+        owner.expect(204, "PUT", path, valid);
     }
 
     @Test

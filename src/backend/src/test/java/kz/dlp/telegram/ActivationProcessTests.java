@@ -182,9 +182,9 @@ class ActivationProcessTests {
                 }
                 Future<HttpResponse<String>> arm =
                         pool.submit(() -> owner.send("POST", "/api/v1/activation/arm", null));
-                waitForBlockedSessions(1);
+                BlockedSessions.await(jdbc, 1);
                 Future<HttpResponse<String>> read = pool.submit(() -> owner.send("GET", "/api/v1/activation", null));
-                waitForBlockedSessions(2);
+                BlockedSessions.await(jdbc, 2);
                 holder.rollback();
                 responses.add(arm.get(30, TimeUnit.SECONDS));
                 responses.add(read.get(30, TimeUnit.SECONDS));
@@ -503,21 +503,6 @@ class ActivationProcessTests {
     }
 
     /** Moves the clock and processes due events; a new session, because the old one ended with the time. */
-    /** Waits until this many other sessions of the test database wait for a lock. */
-    private void waitForBlockedSessions(int count) throws InterruptedException {
-        for (int i = 0; i < 300; i++) {
-            int blocked = jdbc.sql("""
-                    select count(*) from pg_stat_activity
-                     where datname = current_database() and pid <> pg_backend_pid() and wait_event_type = 'Lock'""")
-                    .query(Integer.class).single();
-            if (blocked >= count) {
-                return;
-            }
-            Thread.sleep(50);
-        }
-        throw new IllegalStateException("Fewer than " + count + " sessions wait for a lock");
-    }
-
     private void moveTo(Instant time) {
         if (time.isAfter(clock.now())) {
             clock.tick(Duration.between(clock.now(), time));
