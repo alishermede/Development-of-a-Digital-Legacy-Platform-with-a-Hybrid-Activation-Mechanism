@@ -18,8 +18,8 @@ The server receives only ciphertext, sealed shares, public keys, signatures and 
 | Email | Schema `Email`: ASCII, exactly one `@`, at most 254 characters. The server removes spaces around the address and lower-cases the domain; the part before `@` keeps its case, so `Owner@` and `owner@` are two accounts |
 | Two clocks | Business clock (accelerated in the demo): check-ins, answer windows, waiting period, release delay. Real clock (never accelerated): `auth_date`, sessions, CSRF, invitations, challenges, `issuedAt`, uploads, rate limits |
 | Errors | `application/problem+json` (RFC 9457) with a `code` field. Codes any operation can return: `UNAUTHENTICATED` (401), `FORBIDDEN` (403), `NOT_FOUND` (404, also for another owner's object), `NOT_ACCEPTABLE` (406), `TOO_LARGE` (413), `UNSUPPORTED_MEDIA_TYPE` (415), `INVALID` (422, never 400), `RATE_LIMITED` (429), `INTERNAL` (500). Conflicts with the activation process: `ACTIVATION_IN_PROGRESS` and `RELEASED` (409). Codes of one operation are named in its description; `detail` never contains submitted values |
-| Unknown paths and methods | A path under `/api/v1` that the contract does not define, or a method other than HEAD and OPTIONS that it does not define for a path, answers `404 NOT_FOUND` (problem+json), with or without a session; never `405`, `401` or `403`. HEAD and OPTIONS on a defined path are answered by the framework (HEAD like GET without a body, OPTIONS with `Allow`) |
-| Strict values | In request bodies defined by the contract (not the Telegram webhook, whose body is Telegram's): a value of another JSON type is `422 INVALID`, never converted; a repeated value in an array with `uniqueItems`, or more items than `maxItems`, is `422 INVALID`. No string may contain NUL (U+0000); names sent to other people (the owner's and persons' names) also may not contain control characters or bidirectional controls |
+| Unknown paths and methods | A path under `/api/v1` that the contract does not define, or a method other than HEAD and OPTIONS that it does not define for a path, answers `404 NOT_FOUND` (problem+json), with or without a session; never `405` or `401`. One exception: a change (POST, PUT, PATCH, DELETE) with a session but without its CSRF token gets `403 CSRF` first, on any path. HEAD (like GET without a body) and OPTIONS (with `Allow`) are answered by the framework and need the authentication of the path. The paths answered in another way are in "Known limits" of the description |
+| Strict values | In request bodies defined by the contract (not the Telegram webhook, whose body is Telegram's): a value of another JSON type is `422 INVALID`, never converted; so is an explicit `null`, also inside an array; a repeated value in an array with `uniqueItems`, or more items than `maxItems`, is `422 INVALID`. No string may contain NUL (U+0000); names sent to other people (the owner's and persons' names) also may not contain control characters or bidirectional controls |
 | Limits | Per owner: 20 capsules, 20 persons, 5 of them trusted persons; beyond them `409 LIMIT_REACHED`. At most 20 invitations (new or resent) per owner in 24 hours |
 | Rate limits | `429` with `Retry-After` on registration, login, recovery, check-in and confirmation endpoints (NFR-SEC-05); key loss reports and new keys: 5 in 24 hours per Telegram user, because each notifies owners; the owner's Telegram links and phone codes: each at most one a minute and 10 in 24 hours, because a code costs an SMS |
 | Logging | Request bodies of these endpoints are never logged (NFR-SEC-07) |
@@ -28,10 +28,10 @@ The server receives only ciphertext, sealed shares, public keys, signatures and 
 
 | Client | Scheme | Requirements |
 |---|---|---|
-| Owner web application | `DL_SESSION` cookie (HttpOnly, Secure, SameSite=Strict) after login with the authentication key. CSRF: random `DL_CSRF` cookie bound to the session (server keeps its hash), sent back in `X-DL-CSRF` on every state-changing request; endpoints without a session check `Origin`. A session ends after 30 minutes without requests and at most 12 hours after login | FR-CRY-12, FR-OWN-01, NFR-SEC-12 |
+| Owner web application | `DL_SESSION` cookie (HttpOnly, Secure, SameSite=Strict) after login with the authentication key. CSRF: random `DL_CSRF` cookie bound to the session (server keeps its hash), sent back in `X-DL-CSRF` on every state-changing request; the auth endpoints without a session check `Origin`. A session ends after 30 minutes without requests and at most 12 hours after login | FR-CRY-12, FR-OWN-01, NFR-SEC-12 |
 | Telegram Mini App | Raw `initData` in `X-Telegram-Init-Data`; signature, freshness (`auth_date` ≤ 1 hour) checked on the server; `initDataUnsafe` never used | FR-INV-01, NFR-SEC-09 |
-| SMS check-in page, invitations | Single-use 256-bit token in the path; the server stores only its SHA-256 | FR-ACT-16, FR-INV-06 |
-| Telegram bot | Long polling in development; webhook with the secret header in deployment | CON-01 |
+| SMS check-in page, invitations | Single-use 256-bit token in the path; the server stores only its SHA-256. The answer of the check-in page also needs the `Origin` of the web application | FR-ACT-16, FR-INV-06 |
+| Telegram bot | Long polling; the webhook with the secret header is planned for deployment and answers `404` until then | CON-01 |
 | Demo clock | `X-DL-Demo-Token`; endpoints exist only in the `demo` profile, listen on localhost and are never routed through the tunnel | — |
 
 ## Endpoints
@@ -63,12 +63,22 @@ Corrections of 21.12.2026, after the API tests of the stand (no new operations):
 | # | Problem | Decision |
 |---|---|---|
 | 4 | A wrong method or an unknown path answered `403` with a session | `404 NOT_FOUND` for every path under `/api/v1` or method (other than HEAD and OPTIONS) the contract does not define, with or without a session; `405` `METHOD_NOT_ALLOWED` is removed from the generic codes |
-| 5 | Numbers were accepted for strings and strings for integers; repeated roles and recipients were merged; NUL and invisible direction marks were stored in names | In request bodies of the contract (not the Telegram webhook) types are strict (`422 INVALID`, nothing converted); `422` is declared on every operation with a JSON body; `uniqueItems` and `maxItems` refuse with `422`; NUL is refused in every string, control and bidirectional characters in names (a `pattern` on the name schemas); `channels` at most 2, each once |
+| 5 | Numbers were accepted for strings and strings for integers; repeated roles and recipients were merged; NUL and bidirectional controls were stored in names | In request bodies of the contract (not the Telegram webhook) types are strict (`422 INVALID`, nothing converted); `422` is declared on every operation with a JSON body of the contract; `uniqueItems` and `maxItems` refuse with `422`; NUL is refused in every string, control and bidirectional characters in names (a `pattern` on the name schemas); `channels` at most 2, each once |
 | 6 | The upload did not say what a wrong `Content-Type` or `X-DL-Key-Version` gives | `415` for a missing or other `Content-Type`; `422 INVALID` naming the header for a bad key version |
 | 7 | `activationId` changed on every read in NOT_ARMED | It is the same on every read in every state and changes only with a cancellation |
-| 8 | Phone codes: 5 in 24 hours, so a few typos locked the owner out for a day; the contract did not say | One code a minute and 10 in 24 hours per owner (also for Telegram links), because each code is a paid SMS; stated in "The owner's channels" and `PUT /account/phone` |
+| 8 | Phone codes and Telegram links: 5 of each in 24 hours, so a few typos locked the owner out for a day | One code a minute and 10 in 24 hours per owner (also for Telegram links), because each code is a paid SMS; stated in "The owner's channels" and `PUT /account/phone` |
 | 9 | `NOT_READY` reasons about persons were not explained | `INVITATION_NOT_ACCEPTED`, `KEY_NOT_VERIFIED` and `KEY_LOST` are reported for recipients only; trusted persons are counted in `NOT_ENOUGH_TRUSTED_PERSONS` |
 | 10 | Behaviour that stays as it is was not written down | "Known limits" in the API description: name lengths in UTF-16 code units, global capsule IDs (`CAPSULE_EXISTS` for another owner's ID), a recovery key that stays valid, the servlet container's own HTML `400` page for `%00` in a path |
+
+Corrections of 22.12.2026, after the final review of the backend (no new operations):
+
+| # | Problem | Decision |
+|---|---|---|
+| 11 | The code returned errors that the operations did not declare, for example `409` from `DELETE /capsules/{id}` and `429` from `PUT /auth/password` and `DELETE /account` | All 63 operations were compared with the code, and 52 of them got the missing responses: `401` for every operation with authentication, `403` `CSRF` for every change with a session, `403` `FORBIDDEN` for every POST without one, `422` for path and query parameters, and the codes above. `resendInvitation` and `verifyPersonKey` now name `ACTIVATION_IN_PROGRESS` and `RELEASED`. Only `406`, `415` for JSON bodies and `500` are not repeated per operation |
+| 12 | "Never `401` or `403`" for unknown paths was not true for a change without the CSRF token; authentication of HEAD and OPTIONS was not stated | The CSRF exception is written down, and HEAD and OPTIONS need the authentication of the path |
+| 13 | `POST /checkins/{token}/answer` was missing from the operations that need `Origin` | Added |
+| 14 | `updatePerson` said that a role change always sends the process back to NOT_ARMED | As in "Activation": ACTIVE returns to NOT_ARMED only when fewer than k trusted persons with VERIFIED keys remain; other readiness issues are only shown |
+| 15 | Paths that the firewall refuses, a slash at the end, undefined paths under `/dev/clock` and the webhook without a controller answer in their own way | "Known limits" |
 
 ## Changes in v0.8.0 (activation, 17.12.2026)
 
@@ -203,6 +213,5 @@ Known limitation: `recovery/start` returns the real `ownerId` of an existing add
 
 ## Not yet fixed
 
-- Many operations do not yet declare the generic 401 and 422 responses; they are added, with the codes of each operation, when the operation is implemented.
 - Pagination exists only for the history; other lists are small (at most 20 persons and 20 capsules per owner).
 - `totalSilenceDays` depends on the reminder stages defined in DIP-27 (section 13).
