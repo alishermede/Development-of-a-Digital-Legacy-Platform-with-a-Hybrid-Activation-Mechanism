@@ -24,7 +24,10 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 class Persons {
 
+    /** Persons who did not decline. */
     static final int MAX_PERSONS = 20;
+    /** All entries, with the declined ones that the owner has not deleted. */
+    static final int MAX_ENTRIES = 100;
     static final int MAX_TRUSTED_PERSONS = 5;
     static final int MAX_INVITATIONS = 20;
     static final Duration INVITATION_WINDOW = Duration.ofHours(24);
@@ -69,8 +72,9 @@ class Persons {
             throw ApiException.conflict(TrustCodes.PERSON_EXISTS, null);
         }
         List<PersonRepository.PersonRow> existing = persons.findByOwner(ownerId);
-        long trusted = existing.stream().filter(PersonRepository.PersonRow::trustedPerson).count();
-        if (existing.size() >= MAX_PERSONS || (trustedPerson && trusted >= MAX_TRUSTED_PERSONS)) {
+        long active = existing.stream().filter(person -> !person.gone()).count();
+        if (existing.size() >= MAX_ENTRIES || active >= MAX_PERSONS
+                || (trustedPerson && trustedCount(ownerId) >= MAX_TRUSTED_PERSONS)) {
             throw ApiException.conflict(TrustCodes.LIMIT_REACHED, null);
         }
         Instant now = clock.now();
@@ -97,7 +101,8 @@ class Persons {
         if (person.recipient() && !newRecipient && persons.isRecipientOfACapsule(personId)) {
             throw ApiException.conflict(TrustCodes.RECIPIENT_IN_USE, null);
         }
-        if (!person.trustedPerson() && newTrusted && trustedCount(ownerId) >= MAX_TRUSTED_PERSONS) {
+        if (!person.gone() && !person.trustedPerson() && newTrusted
+                && trustedCount(ownerId) >= MAX_TRUSTED_PERSONS) {
             throw ApiException.conflict(TrustCodes.LIMIT_REACHED, null);
         }
         if (person.trustedPerson() && !newTrusted) {
@@ -164,7 +169,7 @@ class Persons {
     }
 
     private long trustedCount(UUID ownerId) {
-        return persons.findByOwner(ownerId).stream().filter(PersonRepository.PersonRow::trustedPerson).count();
+        return persons.findByOwner(ownerId).stream().filter(person -> person.trustedPerson() && !person.gone()).count();
     }
 
     // At most MAX_INVITATIONS new or resent invitations per owner in 24 hours: each may cost an SMS.

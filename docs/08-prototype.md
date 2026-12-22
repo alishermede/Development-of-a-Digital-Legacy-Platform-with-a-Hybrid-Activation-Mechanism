@@ -205,7 +205,7 @@ The person's key (DIP-42) is one for every owner who accepted the person:
 - **Giving up a role.** It ends the roles with one owner, deletes the name and phone, and emails that owner.
 - **SMS emulator.** Real SMS are replaced by a second test bot. A test phone starts it once and shares its own number; the invitation SMS for that number then arrives there, marked "SMS". It goes through Telegram, so it is not an independent channel and has no delivery report.
 
-The build runs 291 tests. What they check is listed in seven reports:
+The build runs 294 tests. What they check is listed in seven reports:
 - [`docs/verification/dip36/backend-skeleton.md`](verification/dip36/backend-skeleton.md);
 - [`docs/verification/dip37/hashing.md`](verification/dip37/hashing.md): the crypto formats shared with the browser and the slow hash of the authentication key;
 - [`docs/verification/dip41/invitations.md`](verification/dip41/invitations.md): the bot, `initData` and acceptance in the Mini App;
