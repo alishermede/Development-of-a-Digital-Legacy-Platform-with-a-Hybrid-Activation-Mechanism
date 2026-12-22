@@ -43,6 +43,7 @@ The tests are in [`OwnerChannelsTests`](../../../src/backend/src/test/java/kz/dl
 | An upload during the process is refused with `ACTIVATION_IN_PROGRESS` before its body is read (review of #54) | Contract | `CapsulesTests.anUploadDuringACheckInIsRefusedBeforeItsBodyIsRead` |
 | `activationId` is the same on every read in NOT_ARMED, from the first one, and arming keeps it | Contract v0.9.0, `ActivationState` | `theActivationIdStaysTheSameFromTheFirstReadThroughArming` |
 | The first read and the first arm at once both succeed with one `activationId` (no deadlock); a read of a stored process writes nothing and does not wait for an owner transaction (review of the fix above) | Contract, `OwnerLock` | `theFirstReadAndTheFirstArmAtOnceBothSucceedWithOneActivationId`, `aReadOfAStoredProcessDoesNotWaitForAnOwnerTransaction` |
+| A new link, or the deletion of the account, at the moment the bot uses the old link: no deadlock, and the old link is refused | Contract, `OwnerLock` | `aNewLinkWhileTheBotUsesTheOldOneDoesNotDeadlock`, `aLinkOfAnAccountDeletedAtTheSameTimeIsInvalid` |
 | Arming needs a ready configuration (`NOT_READY` with the readiness issues, among them `CHANNEL_NOT_LINKED`); arming counts as an answer, the first check-in is due at 10:00 after the interval; arming again changes nothing | FR-INV-07, FR-ACT-01, FR-NOT-09 | `armingNeedsAReadyConfiguration` |
 | Silence: scheduled, repeated after 2 days, final after 1 more day, AWAITING_CONFIRMATION exactly one hour after the final one; an old step's button no longer works; the dashboard answer is refused with `CANCEL_REQUIRED` there | FR-ACT-03, FR-ACT-07 | `silenceEscalatesThroughThreeCheckInsToAwaitingConfirmation` |
 | The button of the owner's linked account answers, another account's press does not; the dashboard answers too; the next check-in is scheduled from the answer | FR-NOT-02 | `theOwnersButtonOrTheDashboardAnswersAndSchedulesTheNextCheckIn` |
@@ -74,8 +75,11 @@ The tests are in [`OwnerChannelsTests`](../../../src/backend/src/test/java/kz/dl
 | `GET /activation` of an owner without a process row reads without creating one | `theActivationIdStaysTheSameFromTheFirstReadThroughArming` (a second read gives another ID) |
 | The limit of codes and links back to 5 in 24 hours without the minute | `codesAndLinksAreLimitedToOneAMinuteAndTenADayBecauseEachCostsAMessage` (the second code at once is accepted) |
 | `findOrCreate` inserts the NOT_ARMED row on every read, without the owner lock (the first version of the fix) | `theFirstReadAndTheFirstArmAtOnceBothSucceedWithOneActivationId` (deadlock, arm or read gets 500), `aReadOfAStoredProcessDoesNotWaitForAnOwnerTransaction` (the read waits until the owner transaction ends) |
+| The bot uses the link before it takes the owner lock (the code before the fix) | `aNewLinkWhileTheBotUsesTheOldOneDoesNotDeadlock`, `aLinkOfAnAccountDeletedAtTheSameTimeIsInvalid` (deadlock in both) |
 
 ## Found and fixed
+
+**The bot's Start could deadlock with a new link (final review, 22.12).** `bindTelegram` deleted the row of the link and then took the owner lock. A request for a new link, or the deletion of the account, takes the owner lock first and then writes the same row, so each waited for the other and PostgreSQL ended one of them with "deadlock detected". Now `bindTelegram` finds the owner of the link, locks the owner and only then uses the link. A link that was replaced or deleted in the meantime is refused like any invalid link.
 
 **`activationId` changed on every read in NOT_ARMED (found by API testing on the stand, 20.12).** An owner who had never armed had no row in `activation_process`, and each read made up a new random ID. The first `GET /activation` now stores a NOT_ARMED row with its ID (`ActivationStore.findOrCreate`); arming keeps it, and only a cancellation starts a new one.
 

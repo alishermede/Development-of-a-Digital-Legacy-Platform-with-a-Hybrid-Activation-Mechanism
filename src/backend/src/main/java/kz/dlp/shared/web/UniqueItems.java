@@ -24,6 +24,9 @@ import tools.jackson.databind.util.TokenBuffer;
  * and a set with fewer elements than the array is refused. The values are compared as the server reads them: the same
  * UUID in upper and lower case is the same value.
  *
+ * <p>This applies to every {@code Set} the application's mapper reads, not only to the models of the contract. A
+ * webhook controller would need its own mapper, as {@link StrictJson} says.
+ *
  * <p>With no repeated values, {@code maxItems} on such an array is the {@code @Size} of the generated model.
  */
 @Configuration(proxyBeanMethods = false)

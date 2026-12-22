@@ -50,6 +50,27 @@ class UniqueItemsTests {
                 Body.class)).isInstanceOf(JacksonException.class).message().doesNotContain(ID);
     }
 
+    /** Together with {@link StrictJson}, as in the application, in either order of the two settings. */
+    @Test
+    void nullInASetIsRefusedWithTheStrictTypes() {
+        JsonMapper.Builder strictFirst = JsonMapper.builder();
+        new StrictJson().strictJsonTypes().customize(strictFirst);
+        new UniqueItems().uniqueItemsInSets().customize(strictFirst);
+        JsonMapper.Builder uniqueFirst = JsonMapper.builder();
+        new UniqueItems().uniqueItemsInSets().customize(uniqueFirst);
+        new StrictJson().strictJsonTypes().customize(uniqueFirst);
+
+        for (JsonMapper json : List.of(strictFirst.build(), uniqueFirst.build())) {
+            for (String body : List.of("{\"roles\":[null]}", "{\"roles\":[\"RECIPIENT\",null]}", "{\"ids\":[null]}",
+                    "{\"ids\":[\"" + ID + "\",null]}")) {
+                assertThatThrownBy(() -> json.readValue(body, Body.class)).as(body)
+                        .isInstanceOf(JacksonException.class);
+            }
+            assertThatThrownBy(() -> json.readValue("{\"roles\":[\"RECIPIENT\",\"RECIPIENT\"]}", Body.class))
+                    .isInstanceOf(JacksonException.class);
+        }
+    }
+
     @Test
     void emptyAndMissingSetsStayAsTheyWere() {
         assertThat(JSON.readValue("{\"roles\":[]}", Body.class).roles()).isEmpty();
