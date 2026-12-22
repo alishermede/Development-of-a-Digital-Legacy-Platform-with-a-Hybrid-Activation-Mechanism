@@ -204,7 +204,7 @@ The person's key (DIP-42) is one for every owner who accepted the person:
 - **Lost key.** The person reports it in the Mini App: the key is `LOST` for every owner, who get an email, and is never accepted again. A new key is `UNVERIFIED` until each owner compares its safety code.
 - **Giving up a role.** It ends the roles with one owner, deletes the name and phone, and emails that owner.
 
-The build runs 281 tests. What they check is listed in six reports:
+The build runs 283 tests. What they check is listed in six reports:
 - [`docs/verification/dip36/backend-skeleton.md`](verification/dip36/backend-skeleton.md);
 - [`docs/verification/dip37/hashing.md`](verification/dip37/hashing.md): the crypto formats shared with the browser and the slow hash of the authentication key;
 - [`docs/verification/dip41/invitations.md`](verification/dip41/invitations.md): the bot, `initData` and acceptance in the Mini App;

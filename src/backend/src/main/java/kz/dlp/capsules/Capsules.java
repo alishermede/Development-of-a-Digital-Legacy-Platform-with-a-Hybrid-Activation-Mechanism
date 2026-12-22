@@ -261,6 +261,7 @@ class Capsules {
         }
         capsules.commit(capsuleId, keyVersion, encryptedTitle, ownerWrappedKey, now);
         shares.replace(capsuleId, keyVersion, k, scheme, sealed, now);
+        activation.keepDefaults(ownerId);
     }
 
     // k is the owner's setting; every holder is a trusted person with a VERIFIED key, and every such person holds one.
