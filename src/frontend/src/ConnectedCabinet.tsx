@@ -24,6 +24,8 @@ import { loadWorkspace, type AuditEvent } from "./workspace-loader";
 import {
   CabinetApi,
   cabinetMessage,
+  capsuleSaveBlockers,
+  shareHolders,
   isKnownTimeZone,
   knownTimeZones,
   IncompleteSave,
@@ -753,12 +755,9 @@ function CreateForm({
     [text, setText] = useState(""),
     [files, setFiles] = useState<File[]>([]);
   const [recipients, setRecipients] = useState<string[]>([]);
-  const trustees = persons.filter(
-    (p) =>
-      p.roles.includes("TRUSTED_PERSON") &&
-      p.invitation === "ACCEPTED" &&
-      p.keyStatus === "VERIFIED" &&
-      p.publicKey,
+  const trustees = shareHolders(persons);
+  const blockers = capsuleSaveBlockers(persons, k, recipients, (p) =>
+    client.isCompared(p),
   );
   const [delay, setDelay] = useState(0),
     [busy, setBusy] = useState(false),
@@ -862,16 +861,22 @@ function CreateForm({
         )}
         <fieldset>
           <legend>Получатели</legend>
-          {people("RECIPIENT", recipients, setRecipients)}
+          {persons.some((p) => p.roles.includes("RECIPIENT")) ? (
+            people("RECIPIENT", recipients, setRecipients)
+          ) : (
+            <p>Получателей пока нет.</p>
+          )}
         </fieldset>
         <details className="capsule-details">
           <summary>
             Доверенных лиц: {trustees.length} · Подтверждений нужно: {k}
           </summary>
           <p>
-            Доверенные лица общие для владельца. Доли получат все{" "}
-            {trustees.length} доверенных лиц со сверенными ключами. Порог
-            подтверждений: {k}.
+            Доверенные лица общие для всех капсул.{" "}
+            {trustees.length > 0 &&
+              `Доли ключа получат: ${trustees
+                .map((p) => p.name || "без имени")
+                .join(", ")}.`}
           </p>
         </details>
         <label>
@@ -889,26 +894,20 @@ function CreateForm({
         </label>
         {error && <p role="alert">{error}</p>}
         {busy && stage && <p role="status">{stages[stage]}…</p>}
-        {!busy &&
-          (!recipients.length ||
-            trustees.length < k ||
-            trustees.some((p) => !client.isCompared(p))) && (
-            <div className="capsule-save-hint" role="note">
-              {!recipients.length
-                ? "Выберите хотя бы одного получателя."
-                : trustees.length < k
-                  ? `Для сохранения нужны доверенные лица со сверенными ключами: ${trustees.length} из ${k}.`
-                  : "Перед сохранением повторите сверку кодов доверенных лиц в разделе «Близкие люди»."}
-            </div>
-          )}
+        {!busy && blockers.length > 0 && (
+          <div className="capsule-save-hint" id="capsule-save-hint" role="note">
+            <strong>Сохранить пока нельзя:</strong>
+            <ul>
+              {blockers.map((reason) => (
+                <li key={reason}>{reason}</li>
+              ))}
+            </ul>
+          </div>
+        )}
         <button
           className="button primary"
-          disabled={
-            busy ||
-            !recipients.length ||
-            trustees.length < k ||
-            trustees.some((p) => !client.isCompared(p))
-          }
+          aria-describedby={blockers.length ? "capsule-save-hint" : undefined}
+          disabled={busy || blockers.length > 0}
         >
           Сохранить капсулу
         </button>

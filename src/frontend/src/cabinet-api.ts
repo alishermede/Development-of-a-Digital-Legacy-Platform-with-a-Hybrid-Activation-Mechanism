@@ -231,15 +231,7 @@ export class CabinetApi {
         )
       )
         throw new CabinetError("INVALID_PEOPLE");
-      const trusteeIds = persons
-        .filter(
-          (p) =>
-            p.roles.includes("TRUSTED_PERSON") &&
-            p.invitation === "ACCEPTED" &&
-            p.keyStatus === "VERIFIED" &&
-            p.publicKey,
-        )
-        .map((p) => p.id);
+      const trusteeIds = shareHolders(persons).map((p) => p.id);
       const trustees = select(trusteeIds, "TRUSTED_PERSON");
       if (trustees.length > 5 || settings.k < 1 || settings.k > trustees.length)
         throw new CabinetError("NOT_ENOUGH_TRUSTED_PERSONS");
@@ -370,6 +362,79 @@ export class CabinetApi {
     this.owner.assertOpen();
     return this.api.request<void>(capsulePath(id), "DELETE", undefined, true);
   }
+}
+
+/** Trusted persons who get a share of every capsule key: accepted, with a VERIFIED key. */
+export function shareHolders(persons: Person[]) {
+  return persons.filter(
+    (p) =>
+      p.roles.includes("TRUSTED_PERSON") &&
+      p.invitation === "ACCEPTED" &&
+      p.keyStatus === "VERIFIED" &&
+      !!p.publicKey,
+  );
+}
+const listNames = (persons: Person[]) =>
+  persons.map((p) => p.name || "без имени").join(", ");
+
+/**
+ * Why "Save capsule" is unavailable, with what to do, in the order the owner fixes it.
+ * Mirrors CabinetApi.create: the content is committed only together with the key shares
+ * (PUT /shares), so a capsule needs k share holders whose codes were compared in this session.
+ */
+export function capsuleSaveBlockers(
+  persons: Person[],
+  k: number,
+  recipientIds: string[],
+  isCompared: (p: Person) => boolean,
+): string[] {
+  const blockers: string[] = [];
+  if (!persons.some((p) => p.roles.includes("RECIPIENT")))
+    blockers.push(
+      "Добавьте получателя в разделе «Близкие люди»: капсулу получат только выбранные получатели.",
+    );
+  else if (!recipientIds.length)
+    blockers.push("Выберите хотя бы одного получателя.");
+  const holders = shareHolders(persons);
+  if (holders.length < k) {
+    blockers.push(
+      `Ключ капсулы делится между доверенными лицами, поэтому сохранить её можно, когда не меньше ${k} доверенных лиц приняли приглашение и вы сверили их коды безопасности. Сейчас таких: ${holders.length}.`,
+    );
+    const trusted = persons.filter((p) => p.roles.includes("TRUSTED_PERSON"));
+    const waiting = trusted.filter((p) => p.invitation === "SENT");
+    const unverified = trusted.filter(
+      (p) =>
+        p.invitation === "ACCEPTED" &&
+        p.keyStatus !== "VERIFIED" &&
+        p.keyStatus !== "LOST",
+    );
+    const lost = trusted.filter(
+      (p) => p.invitation === "ACCEPTED" && p.keyStatus === "LOST",
+    );
+    // Declined and expired invitations will not become share holders.
+    if (holders.length + waiting.length + unverified.length + lost.length < k)
+      blockers.push(
+        "Пригласите доверенных лиц в разделе «Близкие люди» или уменьшите число подтверждений в настройках.",
+      );
+    if (waiting.length)
+      blockers.push(
+        `Ждут принятия приглашения: ${listNames(waiting)}. Человек принимает его в Telegram.`,
+      );
+    if (unverified.length)
+      blockers.push(
+        `Сверьте код безопасности в разделе «Близкие люди»: ${listNames(unverified)}.`,
+      );
+    if (lost.length)
+      blockers.push(
+        `Ключ потерян: ${listNames(lost)}. Дождитесь нового ключа и сверьте его код.`,
+      );
+  }
+  const notCompared = holders.filter((p) => !isCompared(p));
+  if (notCompared.length)
+    blockers.push(
+      `Сверьте коды безопасности ещё раз в этом входе: ${listNames(notCompared)}. Доли получат все доверенные лица со сверенными ключами, а сверка хранится только до выхода из кабинета.`,
+    );
+  return blockers;
 }
 
 const readinessTexts: Record<string, string> = {

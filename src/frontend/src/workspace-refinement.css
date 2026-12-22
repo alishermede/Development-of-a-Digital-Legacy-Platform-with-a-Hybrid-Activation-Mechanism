@@ -1176,3 +1176,16 @@
 .connected-shell .activation-settings > .feedback {
   margin-top: 0;
 }
+.capsule-save-hint,
+.capsule-details p,
+.connected-shell .workspace-form .checkbox {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.capsule-save-hint ul {
+  margin: 8px 0 0;
+  padding-left: 18px;
+}
+.capsule-save-hint li + li {
+  margin-top: 4px;
+}
