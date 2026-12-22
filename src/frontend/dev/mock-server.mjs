@@ -882,6 +882,43 @@ export class MockServer {
       if (!capsule || capsule.ownerId !== session.owner.ownerId)
         return problem(404, "NOT_FOUND");
       if (!m[2] && method === "GET") return json(this.capsuleView(capsule));
+      if (!m[2] && method === "PATCH") {
+        const { meta } = capsule;
+        const { encryptedTitle, keyVersion, recipientIds, releaseDelayDays } =
+          body;
+        if (
+          (encryptedTitle !== undefined && keyVersion === undefined) ||
+          (releaseDelayDays !== undefined &&
+            (!Number.isInteger(releaseDelayDays) ||
+              releaseDelayDays < 0 ||
+              releaseDelayDays > 365)) ||
+          // Who declined may stay, but is not added again.
+          (recipientIds !== undefined &&
+            (!recipientIds.length ||
+              new Set(recipientIds).size !== recipientIds.length ||
+              recipientIds.some((id) => {
+                const p = this.persons.find((p) => p.id === id);
+                return (
+                  !p?.roles.includes("RECIPIENT") ||
+                  (this.gone(p) && !meta.recipientIds.includes(id))
+                );
+              })))
+        )
+          return problem(422, "INVALID");
+        if (encryptedTitle !== undefined) {
+          if (keyVersion !== meta.keyVersion)
+            return problem(409, "STALE_VERSION");
+          if (this.pendingOf(capsule)) return problem(409, "UPLOAD_PENDING");
+        }
+        capsule.meta = {
+          ...meta,
+          encryptedTitle: encryptedTitle ?? meta.encryptedTitle,
+          releaseDelayDays: releaseDelayDays ?? meta.releaseDelayDays,
+          recipientIds: recipientIds ?? meta.recipientIds,
+          updatedAt: this.stamp(),
+        };
+        return json(this.capsuleView(capsule));
+      }
       if (!m[2] && method === "DELETE") {
         this.capsules.delete(m[1]);
         this.trustChanged(session.owner);
