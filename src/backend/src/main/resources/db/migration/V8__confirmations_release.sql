@@ -9,6 +9,8 @@ create table confirmation (
     issued_at      text        not null,
     signature      bytea       not null check (octet_length(signature) = 64),
     received_at    timestamptz not null,
+    -- Whether the person could confirm every capsule at that moment; only these start the waiting period.
+    counted        boolean     not null,
     primary key (owner_id, activation_id, person_id)
 );
 

@@ -224,6 +224,95 @@ class ConfirmationReleaseTests {
                 .path("sealedShares")).hasSize(2);
     }
 
+    // A confirmation counts only from a person who can confirm every capsule
+
+    @Test
+    void aPersonWithSharesOfOnlySomeCapsulesDoesNotCount() {
+        ready(2, 0);
+        UUID resplit = capsule;
+        UUID other = createCapsule(0);
+        capsule = other;
+        commit(1);
+        owner.expect(200, "POST", "/api/v1/activation/arm", null);
+        trusted.add(person("TRUSTED_PERSON"));
+        capsule = resplit;
+        commit(2, 2);
+        escalate();
+
+        Holder added = trusted.get(2);
+        JsonNode task = mini(added, "GET", "/api/v1/mini/confirmations/" + id(), null, 200, null);
+        assertThat(task.path("capsules")).hasSize(1);
+        confirm(added, task, clock.now().toString(), 202, null);
+        assertThat(status(added)).isEqualTo("CONFIRMED");
+        expectConfirmations(0, "AWAITING_CONFIRMATION");
+        confirmNow(trusted.get(0));
+        expectConfirmations(1, "AWAITING_CONFIRMATION");
+        mini(added, "DELETE", "/api/v1/mini/confirmations/" + id() + "?activationId="
+                + task.path("activationId").asString(), null, 204, null);
+        expectConfirmations(1, "AWAITING_CONFIRMATION");
+        confirm(added, task, clock.now().toString(), 202, null);
+        confirmNow(trusted.get(1));
+        expectConfirmations(2, "WAITING_PERIOD");
+
+        moveTo(instant(owner.expect(200, "GET", "/api/v1/activation", null), "waitingPeriodEndsAt"));
+        assertThat(mini(recipient, "GET", "/api/v1/mini/capsules/" + resplit, null, 200, null).path("sealedShares"))
+                .as("the shares of the confirmation that did not count are stored").hasSize(3);
+        assertThat(mini(recipient, "GET", "/api/v1/mini/capsules/" + other, null, 200, null).path("sealedShares"))
+                .as("k shares of the capsule that was not split again").hasSize(2);
+    }
+
+    @Test
+    void aPersonWithAReplacedKeyAndOldSharesDoesNotCount() {
+        ready(3, 0);
+        settings(2);
+        commit(2, 2);
+        owner.expect(200, "POST", "/api/v1/activation/arm", null);
+        Holder replaced = replaceKey(trusted.get(0));
+        verify(replaced);
+        escalate();
+        confirmNow(replaced);
+        expectConfirmations(0, "AWAITING_CONFIRMATION");
+        confirmNow(trusted.get(1));
+        expectConfirmations(1, "AWAITING_CONFIRMATION");
+        confirmNow(trusted.get(2));
+        expectConfirmations(2, "WAITING_PERIOD");
+    }
+
+    @Test
+    void aCountedConfirmationStaysWhenThePersonConfirmsAgainWithANewKey() {
+        ready(2, 0);
+        armAndEscalate();
+        Holder first = trusted.get(0);
+        String sealed = confirm(first, mini(first, "GET", "/api/v1/mini/confirmations/" + id(), null, 200, null),
+                clock.now().toString(), 202, null);
+        Holder replaced = replaceKey(first);
+        expectConfirmations(1, "AWAITING_CONFIRMATION");
+        confirmNow(replaced);
+        expectConfirmations(1, "AWAITING_CONFIRMATION");
+        confirmNow(trusted.get(1));
+        expectConfirmations(2, "WAITING_PERIOD");
+        moveTo(instant(owner.expect(200, "GET", "/api/v1/activation", null), "waitingPeriodEndsAt"));
+        List<String> shares = new ArrayList<>();
+        mini(recipient, "GET", "/api/v1/mini/capsules/" + capsule, null, 200, null).path("sealedShares")
+                .forEach(share -> shares.add(share.asString()));
+        assertThat(shares).as("the share that counted is kept").hasSize(2).contains(sealed);
+    }
+
+    @Test
+    void theProcessWaitsForTheOwnerWhenTooFewPersonsCanStillConfirm() {
+        ready(2, 0);
+        armAndEscalate();
+        confirmNow(replaceKey(trusted.get(0)));
+        expectConfirmations(0, "AWAITING_CONFIRMATION");
+        confirmNow(trusted.get(1));
+        expectConfirmations(1, "AWAITING_CONFIRMATION");
+        moveTo(clock.now().plus(Duration.ofDays(30)));
+        expectConfirmations(1, "AWAITING_CONFIRMATION");
+        owner.expect(200, "POST", "/api/v1/activation/cancel", "{\"authKey\":\"" + b64(authKey) + "\"}");
+        assertThat(jdbc.sql("select count(*) from confirmation where owner_id = ?").param(id())
+                .query(Integer.class).single()).isZero();
+    }
+
     @Test
     void anOwnerWhoNoLongerExistsIsNotFound() {
         ready(1, 0);
@@ -454,6 +543,25 @@ class ConfirmationReleaseTests {
                 clock.now().toString(), 202, null);
     }
 
+    private void expectConfirmations(int count, String state) {
+        JsonNode activation = owner.expect(200, "GET", "/api/v1/activation", null);
+        assertThat(activation.path("confirmations").asInt()).isEqualTo(count);
+        assertThat(activation.path("state").asString()).isEqualTo(state);
+    }
+
+    /** The person's phone has a new key, which the owner has not compared yet. */
+    private Holder replaceKey(Holder holder) {
+        Ed25519PrivateKeyParameters key = new Ed25519PrivateKeyParameters(RANDOM);
+        jdbc.sql("update contact set public_key = ? where telegram_user_id = ?")
+                .params(key.generatePublicKey().getEncoded(), holder.telegramUserId()).update();
+        return new Holder(holder.personId(), holder.telegramUserId(), key);
+    }
+
+    private void verify(Holder holder) {
+        owner.expect(204, "POST", "/api/v1/persons/" + holder.personId() + "/verify-key",
+                "{\"publicKey\":\"" + b64(holder.key().generatePublicKey().getEncoded()) + "\"}");
+    }
+
     private void settings(int k) {
         owner.expect(200, "PUT", "/api/v1/activation/settings", "{\"checkInIntervalDays\":1,\"checkInTime\":\"10:00\","
                 + "\"timeZone\":\"Asia/Almaty\",\"channels\":[\"TELEGRAM\"],\"k\":" + k
@@ -476,12 +584,17 @@ class ConfirmationReleaseTests {
         recipient = person("RECIPIENT");
         secondRecipient = twoRecipients ? person("RECIPIENT") : null;
         settings(trustedPersons);
-        capsule = UUID.randomUUID();
-        owner.expect(201, "POST", "/api/v1/capsules", "{\"id\":\"" + capsule + "\",\"encryptedTitle\":\""
+        capsule = createCapsule(releaseDelayDays);
+        commit(1);
+    }
+
+    private UUID createCapsule(int releaseDelayDays) {
+        UUID created = UUID.randomUUID();
+        owner.expect(201, "POST", "/api/v1/capsules", "{\"id\":\"" + created + "\",\"encryptedTitle\":\""
                 + b64(TestOwners.bytes(45)) + "\",\"ownerWrappedKey\":\"" + b64(TestOwners.bytes(61))
                 + "\",\"releaseDelayDays\":" + releaseDelayDays + ",\"recipientIds\":[\"" + recipient.personId()
                 + (secondRecipient == null ? "" : "\",\"" + secondRecipient.personId()) + "\"]}");
-        commit(1);
+        return created;
     }
 
     /** Uploads the content of this key version and commits shares to every trusted person. */

@@ -32,15 +32,16 @@ class ReleaseStore {
         this.jdbc = jdbc;
     }
 
-    /** A person's confirmation of an episode, replacing an earlier one of the same person (counted once). */
+    /** A person's confirmation of an episode, replacing an earlier one of the same person (counted at most once). */
     void confirm(UUID ownerId, UUID activationId, UUID personId, String issuedAt, byte[] signature, List<Item> items,
-            Instant now) {
+            boolean counted, Instant now) {
         jdbc.sql("delete from confirmation where owner_id = ? and activation_id = ? and person_id = ?")
                 .params(ownerId, activationId, personId).update();
         jdbc.sql("""
-                insert into confirmation (owner_id, activation_id, person_id, issued_at, signature, received_at)
-                values (?, ?, ?, ?, ?, ?)""")
-                .params(ownerId, activationId, personId, issuedAt, signature, utc(now)).update();
+                insert into confirmation (owner_id, activation_id, person_id, issued_at, signature, received_at,
+                                          counted)
+                values (?, ?, ?, ?, ?, ?, ?)""")
+                .params(ownerId, activationId, personId, issuedAt, signature, utc(now), counted).update();
         for (Item item : items) {
             jdbc.sql("""
                     insert into confirmation_share (owner_id, activation_id, person_id, capsule_id, key_version,
@@ -63,8 +64,17 @@ class ReleaseStore {
                 .params(ownerId, activationId, personId).query(Boolean.class).single();
     }
 
+    /** Whether the person's stored confirmation counts towards the start of the waiting period. */
+    boolean counted(UUID ownerId, UUID activationId, UUID personId) {
+        return jdbc.sql("""
+                select exists (select 1 from confirmation
+                                where owner_id = ? and activation_id = ? and person_id = ? and counted)""")
+                .params(ownerId, activationId, personId).query(Boolean.class).single();
+    }
+
+    /** The confirmations that count towards the start of the waiting period. */
     int count(UUID ownerId, UUID activationId) {
-        return jdbc.sql("select count(*) from confirmation where owner_id = ? and activation_id = ?")
+        return jdbc.sql("select count(*) from confirmation where owner_id = ? and activation_id = ? and counted")
                 .params(ownerId, activationId).query(Integer.class).single();
     }
 
