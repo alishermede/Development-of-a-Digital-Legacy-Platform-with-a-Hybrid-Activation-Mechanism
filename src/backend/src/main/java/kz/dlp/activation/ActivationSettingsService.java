@@ -8,6 +8,7 @@ import kz.dlp.shared.data.OwnerLock;
 import kz.dlp.shared.error.ApiException;
 import kz.dlp.trust.TrustNetwork;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
@@ -33,7 +34,10 @@ public class ActivationSettingsService {
         this.clock = clock;
     }
 
-    /** The owner's k: saved, or the default of FR-ACT-04 (1 while the owner has one trusted person, otherwise 2). */
+    /**
+     * The owner's k: saved, or the default of FR-ACT-04 (1 while the owner has one trusted person, otherwise 2). The
+     * default moves with the number of trusted persons only until the first commit of shares ({@link #keepDefaults}).
+     */
     public int k(UUID ownerId) {
         return settings(ownerId).k();
     }
@@ -56,6 +60,18 @@ public class ActivationSettingsService {
         }
         ownerLock.lock(ownerId);
         store.save(ownerId, settings, clock.now());
+    }
+
+    /**
+     * The first commit of shares: the settings in force are saved, so an invitation or a removal later cannot change
+     * the k that the owner's shares were made with. Saved settings stay as they are. Runs in the transaction of the
+     * commit, under the owner lock.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void keepDefaults(UUID ownerId) {
+        if (store.find(ownerId).isEmpty()) {
+            store.save(ownerId, settings(ownerId), clock.now());
+        }
     }
 
     /** Business days of silence before the process starts (FR-ACT-03): the interval, then reminders after 2 and 1 days. */
