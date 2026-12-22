@@ -1,3 +1,5 @@
+import { OwnerAccountPanel } from "./OwnerAccountPanel";
+import { ActivationActions } from "./ActivationActions";
 import React, { useEffect, useState } from "react";
 import {
   Plus,
@@ -211,6 +213,9 @@ export function ConnectedCabinet({
               {message}
             </p>
           )}
+          {(page === "settings" || !owner.session.name) && (
+            <OwnerAccountPanel api={api} owner={owner} changed={reload} />
+          )}
           {loading && <p role="status">Загружаем данные…</p>}
           {!loading && !data && (
             <section className="empty">
@@ -257,7 +262,10 @@ export function ConnectedCabinet({
                     <button
                       className="button secondary"
                       disabled={
-                        busy || data.activation.state !== "CHECK_IN_PENDING"
+                        busy ||
+                        !["ACTIVE", "CHECK_IN_PENDING"].includes(
+                          data.activation.state,
+                        )
                       }
                       onClick={() =>
                         run(() => client.checkIn(), "Ответ сохранён.")
@@ -266,6 +274,12 @@ export function ConnectedCabinet({
                       Со мной всё хорошо
                     </button>
                   </section>
+                  <ActivationActions
+                    api={api}
+                    owner={owner}
+                    state={data.activation}
+                    changed={reload}
+                  />
                   {data.capsules.length === 0 && (
                     <section className="empty">
                       <FolderLock size={32} />

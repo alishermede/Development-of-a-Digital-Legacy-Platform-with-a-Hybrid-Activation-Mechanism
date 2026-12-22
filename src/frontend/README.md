@@ -1,33 +1,41 @@
 # Frontend
 
-Interface choices and review criteria are recorded in [DESIGN.md](DESIGN.md). Preserve these choices when adding API-backed screens.
+Aibyn maintains the existing owner cabinet and Telegram Mini App. Preserve the green palette, shared leaf wordmark, bundled Golos font and the interface choices in DESIGN.md.
 
-Owner: Aibyn Samat. React 18 + TypeScript + Vite; demo cabinet `/`, Telegram Mini App `/mini.html`, API account integration `/connected.html`.
+## Run and build
+
+Install dependencies in both src/crypto-core and src/frontend. From src/frontend:
 
 ```sh
 npm ci
 npm test
 npm run build
 npm run dev
+# Local labelled fixture, never a deployed backend:
+npm run dev:mock
 ```
 
-For `/connected.html`, also run `npm ci` in `../crypto-core`. Vite proxies `/api` to `http://127.0.0.1:8080` in development. Production must serve frontend and `/api/v1` on the same HTTPS origin; GitHub Pages alone cannot provide these server methods. Do not deploy an unprotected development backend publicly.
+Normal development proxies /api to http://127.0.0.1:8080. Production must serve the built frontend and /api/v1 on the same HTTPS origin. The Vite dev proxy is not shipped in dist.
 
-The account page implements registration, prelogin/login with optional TOTP, and logout with `DL_CSRF`. It uses actual crypto-core Argon2id/HKDF and authenticated key wrapping. Password and unwrapped keys are not sent to the server or stored in browser storage. A recovery key is displayed only after successful registration. Email confirmation is performed through the server's email flow; this page does not consume a token from the URL. A reload requires login again. Registration/login endpoints are not yet implemented in the reviewed backend skeleton, so live end-to-end success is pending. Tests use an in-memory HTTP substitute and real cryptography, not a live server.
+## Entries
 
-`src/api.generated.d.ts` is generated with openapi-typescript 7.13.0 from PR #40 commit `9898df2c7de8d7e6127554cfec250f8b95e195f5`, `prototype/api/openapi.yaml` v0.3.1. Regenerate after the contract changes: `npx openapi-typescript ../../prototype/api/openapi.yaml -o src/api.generated.d.ts` (only once that source contains v0.3.1). This branch depends on PR #39's crypto helpers and PR #40's contract.
+- Production / and /connected.html use the API-backed account/cabinet entry. The visual design demo remains at the development/mock index.
+- /mini (mini.html) is the Telegram role client. Bot inline buttons use /mini?invitation=<token>; the query token is removed before rendering. Raw initData is passed to the backend for verification, never replaced with client identity guesses.
+- /checkin (checkin.html) reads the token from the fragment and removes it from the address bar. Loading issues GET only; the answer POST requires a button press.
+- #confirm-email=<token> works on the production root and connected.html. Confirmation uses the API, and the token is removed from the URL. Resend has a uniform response.
 
-## Implemented foundation
+## Current contract and behavior
 
-- Owner-level activation settings: interval 30 days by default, waiting, channels and k/n. FR-ACT-04 permits 1 <= k <= n <= 5. Demo roster selection uses the first n listed people; adding real contacts awaits the invitation API.
-- One demo activation process for the account. Settings changes apply to all capsules. Capsules retain only their own release delay (0-365 days), not separate activation policies.
-- Four-step capsule draft flow, search/filter, event list and cancellable account-process demonstration. All changes are in memory and reset on reload.
-- Shared react-i18next resources and Russian/Kazakh language picker. Names, authored capsule contents and historical demo event data are not translated. Kazakh wording requires native-speaker review before the usability round.
-- Mini App SDK initialization through `@tma.js/sdk-react`, TelegramUI AppRoot/Button and a separate callback adapter for the official bridge's SecureStorage. React 18 is retained because TelegramUI 2.1.13 declares React 18 peer support. Server identity validation remains unimplemented.
-- Android and iOS capability-gated harmless storage probe. No key shares, contacts or sessions are written; there is no browser-storage fallback.
+The generated types target v0.8.0 from PR #61, commit 80bc066. Main may still contain the earlier contract until the approved contract chain is merged. Regenerate only from the intended contract snapshot with openapi-typescript 7.13.0; do not silently replace the types with main's older schema.
 
-Components are split into Dialog, Settings, PolicyFields and Wizard; static demo people and translations are separate modules. Cabinet and account pages bundle Golos Text locally; no Google Fonts request is made. The font license is served in `public/licenses/golos-text-OFL.txt`. The Mini App uses the bundled SDK and a storage adapter; no external Telegram bridge script is loaded by the page.
+The owner UI includes registration/login/logout, email confirmation/resend, name before invitations, owner-wide people, encrypted capsule creation/upload/share commit, Telegram linking, SMS verification, readiness/arming, history, check-in and password-authenticated cancellation. TOTP controls are deferred. A wrong reauthentication key does not by itself end a valid session.
 
-## Evidence limits and next integration
+Client cryptography uses crypto-core. Passwords and unwrapped keys are not sent to the server. Owner keys stay in memory. Recipient selection belongs to a capsule; trusted persons and k belong to the owner. Share packages go to the complete VERIFIED trustee set, pinned by safety-code comparison in the current unlocked session.
 
-The demo cabinet has no backend login, encrypted upload, invitation dispatch, timers or actual release. The separate account page uses real key wrapping but has not passed live backend integration. No Android/iPhone end-to-end pass is claimed. The cancellation phrase is a UI confirmation, not authentication. The backend remains the authority for account state, authorization, n/k, invitation acceptance and delivery guards. See docs/verification/dip33/mini-app.md and docs/verification/december-25-checkpoint.md.
+The Mini App stores its identity only through SecureStorage. Replacement uses a separate pending record before PUT /mini/key; reopening reconciles an ambiguous response against /mini/me before promotion. Loss and role decline are explicit actions. Missing/corrupt keys stop the operation rather than trigger silent replacement. Confirmations cover available recipient pairs even when other recipients are blocked and send exactly the issuedAt string that was signed.
+
+## Validation and remaining evidence
+
+The local suite has 82 tests; TypeScript and production build pass. Frontend CI runs tests and build; simulation CI runs Node tests. The local fixture is loopback-only, in memory, labelled, omitted from production and sends no real notifications. It is not an authorization/security model and has no activation engine.
+
+The API migration still needs a full run against Alisher's server and real bots. Android/iPhone SecureStorage, Blob downloads, Telegram links, TalkBack/VoiceOver, native-speaker review and cancellation/key rotation/release remain acceptance evidence. Do not report them as passed from browser fixtures. See docs/verification/dip33/mini-api-checkpoint.md, mini-device-protocol.md and docs/verification/december-24-checkpoint.md.

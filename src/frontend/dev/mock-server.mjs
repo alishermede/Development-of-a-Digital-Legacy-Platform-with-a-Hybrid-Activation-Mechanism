@@ -21,6 +21,9 @@ const cookieValue = (cookies, name) =>
 
 export class MockServer {
   miniPublicKey = "";
+  miniKeyLost = false;
+  miniAccepted = false;
+  checkinAnswered = false;
   miniInvitationUsed = false;
   miniChallenge = "";
   calls = [];
@@ -173,9 +176,15 @@ export class MockServer {
       )
         return problem(401, "MOCK_LAUNCH_REQUIRED");
       const me = () => ({
-        keyStatus: this.miniPublicKey ? "VERIFIED" : "NONE",
-        publicKey: this.miniPublicKey || undefined,
-        roles: this.miniInvitationUsed
+        keyStatus: this.miniKeyLost
+          ? "LOST"
+          : this.miniPublicKey
+            ? "UNVERIFIED"
+            : "NONE",
+        publicKey: this.miniKeyLost
+          ? undefined
+          : this.miniPublicKey || undefined,
+        roles: this.miniAccepted
           ? [
               {
                 ownerId: "a3073587-5d12-4b96-94c8-1bfc7ea77879",
@@ -205,6 +214,7 @@ export class MockServer {
         )
           return problem(422, "INVALID");
         this.miniPublicKey = body.publicKey;
+        this.miniAccepted = true;
         this.miniInvitationUsed = true;
         return json(me());
       }
@@ -212,8 +222,35 @@ export class MockServer {
         this.miniInvitationUsed = true;
         return new Response(null, { status: 204 });
       }
+      if (path === "/mini/key/lost" && method === "POST") {
+        if (!this.miniPublicKey) return problem(409, "NO_KEY");
+        this.miniKeyLost = true;
+        this.miniChallenge = "";
+        return new Response(null, { status: 204 });
+      }
+      if (path === "/mini/key" && method === "PUT") {
+        if (!this.miniKeyLost) return problem(409, "KEY_NOT_LOST");
+        if (
+          typeof body.publicKey !== "string" ||
+          Buffer.from(body.publicKey, "base64").length !== 32 ||
+          body.publicKey === this.miniPublicKey
+        )
+          return problem(422, "INVALID");
+        this.miniPublicKey = body.publicKey;
+        this.miniKeyLost = false;
+        return json(me());
+      }
+      if (
+        /^\/mini\/owners\/[^/]+\/decline-role$/.test(path) &&
+        method === "POST"
+      ) {
+        this.miniAccepted = false;
+        return new Response(null, { status: 204 });
+      }
       if (path === "/mini/capsules") return json([]);
       if (path === "/mini/key-check" && method === "GET") {
+        if (!this.miniPublicKey || this.miniKeyLost)
+          return problem(409, "NO_KEY");
         this.miniChallenge = Buffer.from(randomBytes(32)).toString("base64");
         return json({
           challenge: this.miniChallenge,
@@ -244,6 +281,21 @@ export class MockServer {
       }
       return problem(404, "MOCK_ROUTE_MISSING");
     }
+    if (path.startsWith("/checkins/")) {
+      if (!path.startsWith("/checkins/fixture-checkin") || this.checkinAnswered)
+        return problem(410, "GONE");
+      if (path === "/checkins/fixture-checkin" && method === "GET")
+        return json({
+          ownerName: "Тестовый владелец",
+          stage: "SCHEDULED",
+          expiresAt: "2030-01-01T00:00:00Z",
+        });
+      if (path === "/checkins/fixture-checkin/answer" && method === "POST") {
+        this.checkinAnswered = true;
+        return json({ nextCheckInAt: "2030-01-31T10:00:00Z" });
+      }
+      return problem(404, "NOT_FOUND");
+    }
     const cookies = headers.get("Cookie") || "";
     const sid = cookieValue(cookies, "DL_SESSION");
     const session = this.sessions.get(sid);
@@ -259,6 +311,16 @@ export class MockServer {
       return new Response(null, { status: 204 });
     }
     if (path === "/auth/session") return json(this.ownerSession(session.owner));
+    if (path === "/account" && method === "PATCH") {
+      if (
+        typeof body.name !== "string" ||
+        !body.name.trim() ||
+        body.name.length > 60
+      )
+        return problem(422, "INVALID");
+      session.owner.name = body.name.trim();
+      return json(this.ownerSession(session.owner));
+    }
     if (path === "/persons" && method === "GET") return json(this.persons);
     if (path === "/persons" && method === "POST") {
       if (!body.name || !/^\+7\d{10}$/.test(body.phone) || !body.roles?.length)
@@ -455,6 +517,7 @@ export class MockServer {
       encryptedAccountKey,
       encryptedPrivateKey,
       language: language || "ru",
+      name: owner.name,
       totpEnabled: false,
     };
   }

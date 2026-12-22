@@ -2,13 +2,13 @@
 
 The existing owner cabinet in `src/frontend` is the frontend to connect to the backend. Do not replace it with a second owner UI. Aibyn maintains the owner cabinet, the account integration and Mini App interface; coordinate API changes with him.
 
-- React/Vite entry `index.html`: cabinet, capsule draft flow, people, activity and settings. Its current in-memory data must be replaced incrementally with API-backed state.
-- `connected.html`: crypto-backed registration/login/logout and the API-connected owner cabinet (capsules, people, settings). Uses the existing cabinet styles and components. `index.html` remains the explicitly local visual prototype.
-- `mini.html`: Telegram role interface and storage capability check. Server validation of initData and actual invitation/confirmation flows remain required.
-- Canonical API: `prototype/api/openapi.yaml`; client types currently target PR #40 v0.3.1. Production frontend and API must share one HTTPS origin, with `/api/v1` routed to the backend. GitHub Pages alone hosts only static resources.
+- Production `index.html` uses the API account/cabinet entry; the visual demo is retained in development/mock mode.
+- `connected.html`: crypto-backed registration/login/logout and the API-connected owner cabinet (capsules, people, settings). Uses the existing cabinet styles and components. The API cabinet is also the production root.
+- `mini.html`: Telegram role interface and storage capability check. Server validation and invitation/key/activation code are in Alisher’s open PRs #56/#59/#62/#63; joint integration is still required.
+- Canonical API: `prototype/api/openapi.yaml`; client types target PR #61 v0.8.0. Production frontend and API must share one HTTPS origin, with `/api/v1` routed to the backend. GitHub Pages alone hosts only static resources.
 - Client encryption stays in the browser through `src/crypto-core`; server authorization, activation readiness, timers and release guards stay authoritative on the backend.
 
-Integration order: merge crypto/API prerequisites, merge account frontend, implement server account methods, wire the existing capsule/person/settings screens, then test actual multi-phone owner/trustee/recipient flows. Preserve explicit demo labels until the corresponding data and action use the real API.
+Integration order: merge crypto/API prerequisites, merge the approved API/backend prerequisites and existing frontend chain, resolve requested server fixes, then test actual multi-phone owner/trustee/recipient flows. Preserve explicit demo labels until the corresponding data and action use the real API.
 
 ## Interface motion
 

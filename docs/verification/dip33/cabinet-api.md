@@ -1,5 +1,7 @@
 # Owner cabinet API integration
 
+Historical checkpoint below. Updated client status (18 December): types target v0.8.0, trustees are owner-wide, and account/channel/activation screens are in #64. Backend code exists in #52/#54/#56/#59/#62/#63 and is under review, not absent. See mini-api-checkpoint.md and frontend-backend-handoff.md for current integration work.
+
 Date: 11 December 2026. Owner: Aibyn Samat. Contract: OpenAPI v0.3.1, client snapshot from PR #40. This work builds on the account integration (#43) and interface work (#44).
 
 ## Implemented
@@ -30,7 +32,7 @@ Automated cabinet tests cover actual text/file encryption and readback, trustee-
 
 Manual browser check on 11 December: registration, login, comparison of all three synthetic keys, creation and decryption of a text capsule, and settings save succeeded. Browser testing found and fixed an illegal native-fetch receiver; mobile navigation visibility and settings resynchronization were also corrected.
 
-## Next integration steps for 25 December
+## Historical integration plan (superseded by the 24 December checkpoint)
 
 1. Alisher implements account/capsule/person/settings endpoints against this frontend and agrees any contract changes before regenerating types. Confirm email normalization and session lifetime rules with the new backend branch.
 2. Run the same workflow against the real server with separate owner/trustee/recipient phones. Verify authorization, pending upload commit semantics, restart persistence and session/CSRF expiry.
