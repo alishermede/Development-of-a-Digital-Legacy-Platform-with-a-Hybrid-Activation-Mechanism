@@ -447,7 +447,7 @@ it("says that there are no shares for the present key when the task is 404", asy
   let answer = async () => Response.json({ status: 404 }, { status: 404 });
   route = async (path) => (path === "/me" ? Response.json(me) : answer());
   expect(await failure(client.confirm(ownerId))).toContain(
-    "для вашего нынешнего ключа нет долей или вы больше не доверенное лицо",
+    "ни у одного получателя нет сверенного ключа, у вас нет долей для нынешнего ключа или вы больше не доверенное лицо",
   );
   answer = async () => {
     throw new TypeError("Failed to fetch");
@@ -461,8 +461,21 @@ it("says the same when the task is gone at the moment of the confirmation", asyn
   route = async () => Response.json({ status: 404 }, { status: 404 });
   const confirmation = { activationId, issuedAt: "", items: [], signature: "" };
   expect(await failure(api.submit(ownerId, confirmation))).toContain(
-    "для вашего нынешнего ключа нет долей",
+    "ни у одного получателя нет сверенного ключа",
   );
+});
+it.each<[string, () => Promise<unknown>]>([
+  ["a withdrawal", () => api.withdraw(ownerId, activationId)],
+  ["the keys of a capsule", () => client.open(capsuleId)],
+  ["an invitation", () => api.invitation("gone")],
+])("does not blame the connection for a 404 of %s", async (_, work) => {
+  const key = await registerLocal();
+  route = async (path) =>
+    path === "/me"
+      ? Response.json(me)
+      : Response.json({ status: 404 }, { status: 404 });
+  expect(await failure(work())).toContain("Сервер не нашёл этих данных");
+  wipe(key.secretKey);
 });
 it("locks the transport after 401 without retrying requests", async () => {
   let expired = 0;

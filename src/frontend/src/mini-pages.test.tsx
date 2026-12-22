@@ -118,13 +118,13 @@ it.each<[string, string, string, string]>([
   [
     "CONFIRMATION_REQUESTED",
     "Подтвердить событие",
-    "Подтвердить событие в этот раз не получится: для вашего нынешнего ключа нет долей",
+    "Подтвердить событие в этот раз не получится. Возможные причины: ни у одного получателя нет сверенного ключа",
     "Бұл жолы оқиғаны растау мүмкін емес",
   ],
   [
     "CONFIRMED",
     "Отозвать подтверждение",
-    "Отозвать подтверждение здесь не получится: для вашего нынешнего ключа нет долей",
+    "Отозвать подтверждение здесь не получится. Возможные причины: ни у одного получателя нет сверенного ключа",
     "Растауды осы жерде қайтарып алу мүмкін емес",
   ],
 ])(
@@ -135,10 +135,14 @@ it.each<[string, string, string, string]>([
     await open();
     await click(button(name));
     await waitFor("the reason", () => text().includes(ru));
+    expect(text()).toContain("у вас нет долей для нынешнего ключа");
+    expect(text()).toContain("вы больше не доверенное лицо");
+    expect(text()).toContain("Ваш ключ может быть в порядке");
     expect(text()).not.toContain("Проверьте соединение");
     expect(has("Я подтверждаю событие")).toBe(false);
     await act(async () => void (await i18n.changeLanguage("kk")));
     expect(text()).toContain(kk);
+    expect(text()).toContain("бірде-бір алушының салыстырылған кілті жоқ");
     expect(calls.some((c) => c.method !== "GET")).toBe(false);
   },
 );
