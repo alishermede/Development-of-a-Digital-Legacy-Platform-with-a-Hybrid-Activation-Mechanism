@@ -34,7 +34,8 @@ import org.springframework.transaction.annotation.Transactional;
  * The trusted persons' side of AWAITING_CONFIRMATION (contract, "Activation" and {@code Confirmation}; FR-ACT-08,
  * FR-ACT-12, FR-CRY-06, FR-CRY-16, FR-NOT-04). A confirmation counts only if it is signed with the person's current key
  * in the format {@code dl/v2/confirmation}, its {@code issuedAt} is within 10 minutes of the real clock, and its items
- * are exactly the pairs of the current task. The k-th distinct confirmation starts the waiting period.
+ * are exactly the pairs of the current task. The waiting period starts when there are enough distinct
+ * confirmations for every capsule ({@link Readiness#confirmationsNeeded}).
  */
 @Service
 public class Confirmations {
@@ -72,7 +73,7 @@ public class Confirmations {
     private final ActivationStore store;
     private final ReleaseStore releases;
     private final Release release;
-    private final ActivationSettingsService settings;
+    private final Readiness readiness;
     private final TrustNetwork trust;
     private final ShareVault shares;
     private final CapsuleCatalog capsules;
@@ -84,14 +85,14 @@ public class Confirmations {
     private final BusinessClock business;
     private final SecurityClock security;
 
-    Confirmations(ActivationStore store, ReleaseStore releases, Release release, ActivationSettingsService settings,
+    Confirmations(ActivationStore store, ReleaseStore releases, Release release, Readiness readiness,
             TrustNetwork trust, ShareVault shares, CapsuleCatalog capsules, TelegramMessenger telegram,
             SmsGateway sms, WebOrigins origins, OwnerLock ownerLock, RateLimiter limiter, BusinessClock business,
             SecurityClock security) {
         this.store = store;
         this.releases = releases;
         this.release = release;
-        this.settings = settings;
+        this.readiness = readiness;
         this.trust = trust;
         this.shares = shares;
         this.capsules = capsules;
@@ -144,7 +145,7 @@ public class Confirmations {
     public void submit(UUID ownerId, long telegramUserId, String activationId, String issuedAt, List<Item> items,
             byte[] signature) {
         limiter.acquire(SUBMISSIONS, Long.toString(telegramUserId));
-        ownerLock.lock(ownerId);
+        lockOwner(ownerId);
         TrustNetwork.Contact me = trustedContact(ownerId, telegramUserId);
         ActivationStore.Process process = store.find(ownerId);
         requireAwaiting(process, me);
@@ -165,7 +166,7 @@ public class Confirmations {
                         item.recipientId(), item.sealedShare())).toList(),
                 now);
         store.auditAbout(ownerId, now, "CONFIRMED", null, null, me.personId(), null);
-        if (releases.count(ownerId, process.activationId()) >= settings.settings(ownerId).k()) {
+        if (releases.count(ownerId, process.activationId()) >= readiness.confirmationsNeeded(ownerId)) {
             release.startWaiting(process);
         }
     }
@@ -173,7 +174,7 @@ public class Confirmations {
     /** {@code DELETE /mini/confirmations/{ownerId}?activationId=}: only before the waiting period (FR-ACT-12). */
     @Transactional
     public void withdraw(UUID ownerId, long telegramUserId, UUID activationId) {
-        ownerLock.lock(ownerId);
+        lockOwner(ownerId);
         TrustNetwork.Contact me = trustedContact(ownerId, telegramUserId);
         ActivationStore.Process process = store.find(ownerId);
         if (!process.activationId().equals(activationId)) {
@@ -228,6 +229,12 @@ public class Confirmations {
             throw ApiException.notFound();
         }
         return new Task(ownerId, process.activationId(), me.personId(), tasks, blocked);
+    }
+
+    // An owner who no longer exists is skipped, and trustedContact then answers 404: the caller has no owner session
+    // that a 401 could end.
+    private void lockOwner(UUID ownerId) {
+        ownerLock.lockAll(List.of(ownerId));
     }
 
     private TrustNetwork.Contact trustedContact(UUID ownerId, long telegramUserId) {
