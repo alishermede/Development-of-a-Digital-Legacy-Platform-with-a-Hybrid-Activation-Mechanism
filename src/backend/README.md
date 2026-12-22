@@ -60,7 +60,7 @@ Each direct sub-package of `kz.dlp` is a Spring Modulith module; the names follo
 | `kz.dlp.telegram` | Telegram Bot Adapter |
 | `kz.dlp.audit` | Audit Log |
 
-Inside `shared`, other modules may use only the packages `kz.dlp.shared.clock`, `kz.dlp.shared.crypto`, `kz.dlp.shared.data`, `kz.dlp.shared.error` and `kz.dlp.shared.security` (named interfaces). The demo clock is internal to `shared`.
+Inside `shared`, other modules may use only the packages `kz.dlp.shared.clock`, `kz.dlp.shared.crypto`, `kz.dlp.shared.data`, `kz.dlp.shared.error`, `kz.dlp.shared.security` and `kz.dlp.shared.text` (named interfaces). The demo clock is internal to `shared`.
 
 ## How to work
 
