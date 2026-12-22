@@ -1,3 +1,4 @@
+import { rememberLanguage } from "../mini-language";
 import { useTranslation } from "react-i18next";
 export function LanguagePicker() {
   const { i18n } = useTranslation();
@@ -10,6 +11,7 @@ export function LanguagePicker() {
         onChange={(e) => {
           void i18n.changeLanguage(e.target.value);
           document.documentElement.lang = e.target.value;
+          rememberLanguage(e.target.value, globalThis.localStorage);
         }}
       >
         <option value="ru">Русский</option>

@@ -11,7 +11,9 @@ import { sdkTelegramApp } from "./telegram-sdk";
 import type { TelegramApp } from "./telegram";
 import { AppRoot, Button } from "@telegram-apps/telegram-ui";
 import "@telegram-apps/telegram-ui/dist/styles.css";
-import { tr } from "./i18n";
+import i18n, { tr } from "./i18n";
+import { startLanguage } from "./mini-language";
+import { keepToken } from "./kept-token";
 import { useTranslation } from "react-i18next";
 import { LanguagePicker } from "./components/LanguagePicker";
 import React, { useState } from "react";
@@ -29,6 +31,7 @@ import type { SdkStorage } from "./telegram-sdk";
 const launchInvitation = invitationFromUrl(location.href);
 if (new URL(location.href).searchParams.has("invitation"))
   history.replaceState(history.state, "", launchInvitation.cleanUrl);
+const invitationToken = keepToken("mura_invitation", launchInvitation.token);
 let liveStorage: SdkStorage | undefined;
 let app: TelegramApp | undefined;
 let sdkReady = false;
@@ -58,6 +61,9 @@ try {
 } catch {
   /* Browser preview has no Telegram launch parameters. */
 }
+const language = startLanguage(app?.initData ?? "", globalThis.localStorage);
+void i18n.changeLanguage(language);
+document.documentElement.lang = language;
 app?.ready();
 app?.expand();
 if (import.meta.env.MODE === "mock") {
@@ -133,7 +139,7 @@ function Mini() {
         {(app?.initData || import.meta.env.MODE === "mock") && liveStorage ? (
           <MiniConnected
             invitationToken={
-              import.meta.env.MODE === "mock" ? "token" : launchInvitation.token
+              import.meta.env.MODE === "mock" ? "token" : invitationToken
             }
             initData={
               import.meta.env.MODE === "mock"

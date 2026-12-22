@@ -126,6 +126,10 @@ export class MiniKeyStore {
     }
   }
 }
+/** The confirmation can no longer be withdrawn. */
+export const isFinal = (error: unknown) =>
+  error instanceof ApiError &&
+  ["NOT_AWAITING_CONFIRMATION", "WAITING_PERIOD"].includes(error.code);
 /** initData is an opaque credential; identity and roles come from the backend. */
 export class MiniApi {
   private expired = false;
@@ -202,6 +206,22 @@ export class MiniApi {
   }
   capsules() {
     return this.request<ReceivedCapsule[]>("/capsules");
+  }
+  /**
+   * Owners whose confirmation of this person is final: the waiting period has begun. The role
+   * stays CONFIRMED then, but the server has no confirmation task any more.
+   */
+  async finalConfirmations(me: MiniMe): Promise<Set<string>> {
+    const final = new Set<string>();
+    for (const role of me.roles.filter((r) => r.status === "CONFIRMED"))
+      try {
+        await this.task(role.ownerId);
+      } catch (error) {
+        if (isFinal(error)) final.add(role.ownerId);
+        // Without this answer the button stays; pressing it explains the reason.
+        else if (error instanceof ApiError && error.status === 401) throw error;
+      }
+    return final;
   }
 }
 export class MiniClient {
@@ -513,7 +533,8 @@ export function miniMessage(error: unknown): string {
       STALE_ACTIVATION: "Эпизод активации изменился. Обновите экран.",
       WAITING_PERIOD:
         "Период ожидания уже начался. Отозвать подтверждение нельзя.",
-      NOT_AWAITING_CONFIRMATION: "Сейчас подтверждение не требуется.",
+      NOT_AWAITING_CONFIRMATION:
+        "Сейчас подтверждать или отзывать нечего: состояние передачи изменилось.",
       ISSUED_AT_OUT_OF_RANGE:
         "Проверьте дату и время телефона, затем повторите подтверждение.",
     };

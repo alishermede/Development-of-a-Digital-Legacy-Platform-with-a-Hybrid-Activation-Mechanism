@@ -1,0 +1,176 @@
+// @vitest-environment mura-dom
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { MiniConnected } from "./MiniConnected";
+import { LanguagePicker } from "./components/LanguagePicker";
+import i18n from "./i18n";
+import { dropToken, keepToken } from "./kept-token";
+import { startLanguage } from "./mini-language";
+import type { MiniMe, ReceivedCapsule } from "./mini-api";
+import { act } from "react";
+import { button, click, renderDom, text, waitFor } from "./test-dom";
+
+const ownerId = "a3073587-5d12-4b96-94c8-1bfc7ea77879";
+const initData = (language_code?: string) =>
+  new URLSearchParams({
+    user: JSON.stringify({ id: 1, first_name: "Т", language_code }),
+    hash: "x",
+  }).toString();
+
+let me: MiniMe, capsules: ReceivedCapsule[];
+let taskAnswer: () => Response;
+let calls: Array<{ path: string; method: string; body?: any }>;
+let page: Awaited<ReturnType<typeof renderDom>>;
+const problem = (status: number, code: string) =>
+  Response.json({ status, code }, { status });
+beforeEach(async () => {
+  sessionStorage.clear();
+  localStorage.clear();
+  await i18n.changeLanguage("ru");
+  me = {
+    keyStatus: "VERIFIED",
+    publicKey: "AAAA",
+    roles: [
+      {
+        ownerId,
+        ownerName: "Людмила",
+        roles: ["TRUSTED_PERSON", "RECIPIENT"],
+        status: "CONFIRMED",
+      },
+    ],
+  };
+  capsules = [];
+  calls = [];
+  taskAnswer = () => problem(409, "NOT_AWAITING_CONFIRMATION");
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    const path = url.replace("/api/v1/mini", "");
+    calls.push({
+      path,
+      method: init.method!,
+      body: init.body && JSON.parse(String(init.body)),
+    });
+    if (path === "/me") return Response.json(me);
+    if (path === "/capsules") return Response.json(capsules);
+    if (path === "/invitations/used") return problem(410, "GONE");
+    if (path === "/invitations/fresh/accept") return Response.json(me);
+    if (path.startsWith("/invitations/fresh"))
+      return Response.json({
+        ownerName: "Людмила",
+        roles: ["RECIPIENT"],
+        phoneVerified: true,
+        expiresAt: "2027-01-01T00:00:00Z",
+      });
+    if (path.startsWith("/confirmations/")) return taskAnswer();
+    throw new Error("unexpected " + path);
+  });
+});
+afterEach(async () => {
+  await page?.unmount();
+  vi.unstubAllGlobals();
+});
+const memory = new Map<string, string>();
+async function open(token = "") {
+  memory.clear();
+  page = await renderDom(
+    <MiniConnected
+      initData={initData()}
+      invitationToken={token}
+      storage={{
+        getItem: async (k) => ({ value: memory.get(k) ?? null }),
+        setItem: async (k, v) => void memory.set(k, v),
+        deleteItem: async (k) => void memory.delete(k),
+      }}
+    />,
+  );
+  await waitFor("the screen", () =>
+    document.querySelector('.mini-actions [aria-busy="false"]'),
+  );
+}
+const has = (name: string) =>
+  Array.from(document.querySelectorAll("button")).some(
+    (b) => b.textContent === name,
+  );
+
+it("offers no withdrawal in the waiting period and says what to do", async () => {
+  await open();
+  expect(has("Отозвать подтверждение")).toBe(false);
+  expect(text()).toContain("Отозвать его уже нельзя");
+  expect(text()).toContain("«Отменить передачу»");
+});
+
+it("switches to that explanation when the period begins after the screen was loaded", async () => {
+  taskAnswer = () => Response.json({ ownerId, activationId: "a1" });
+  await open();
+  expect(has("Отозвать подтверждение")).toBe(true);
+  taskAnswer = () => problem(409, "NOT_AWAITING_CONFIRMATION");
+  await click(button("Отозвать подтверждение"));
+  await waitFor("the explanation", () => text().includes("Отозвать его уже"));
+  expect(has("Отозвать подтверждение")).toBe(false);
+  expect(calls.some((c) => c.method === "DELETE")).toBe(false);
+});
+
+it("says when a scheduled capsule opens", async () => {
+  capsules = [
+    {
+      id: "c1",
+      ownerName: "Людмила",
+      status: "SCHEDULED",
+      availableFrom: "2027-02-03T12:00:00Z",
+    },
+  ];
+  await open();
+  expect(text()).toMatch(/Будет доступна 3 февраля 2027/);
+  expect(text()).not.toContain("Период ожидания ещё не завершён");
+  expect(text()).toContain("Отправитель: Людмила");
+});
+
+it("treats a used invitation of a participant as no error and forgets it", async () => {
+  keepToken("mura_invitation", "used");
+  await open("used");
+  expect(text()).toContain("ничего делать не нужно");
+  expect(text()).toContain("Отозвать его уже нельзя");
+  expect(keepToken("mura_invitation", "")).toBe("");
+});
+
+it("accepts with the language on the screen and forgets the invitation", async () => {
+  me = { keyStatus: "NONE", roles: [] };
+  await i18n.changeLanguage("kk");
+  keepToken("mura_invitation", "fresh");
+  await open("fresh");
+  expect(text()).toContain("Шақырған адам: Людмила");
+  await click(document.querySelector('input[type="checkbox"]')!);
+  await click(button(/^Шақыруды қабылдау$/));
+  await waitFor("the acceptance", () =>
+    calls.find((c) => c.path.endsWith("/accept")),
+  );
+  expect(calls.find((c) => c.path.endsWith("/accept"))!.body.language).toBe(
+    "kk",
+  );
+  await waitFor("the end", () => keepToken("mura_invitation", "") === "");
+});
+
+it("starts in the language of Telegram until another one is chosen by hand", async () => {
+  expect(startLanguage(initData("kk"), localStorage)).toBe("kk");
+  expect(startLanguage(initData("kk-KZ"), localStorage)).toBe("kk");
+  for (const other of ["ru", "en", undefined])
+    expect(startLanguage(initData(other), localStorage)).toBe("ru");
+  expect(startLanguage("user=%7Bbroken", localStorage)).toBe("ru");
+  expect(startLanguage("", undefined)).toBe("ru");
+  page = await renderDom(<LanguagePicker />);
+  const select = document.querySelector("select")!;
+  await act(async () => {
+    select.value = "kk";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(i18n.language).toBe("kk");
+  expect(startLanguage(initData("ru"), localStorage)).toBe("kk");
+});
+
+it("keeps a link token over a reload, the newest one, until it is dropped", () => {
+  expect(keepToken("mura_checkin", "first")).toBe("first");
+  expect(keepToken("mura_checkin", "")).toBe("first");
+  expect(keepToken("mura_checkin", "second")).toBe("second");
+  expect(keepToken("mura_checkin", "not a token")).toBe("second");
+  expect(keepToken("mura_invitation", "")).toBe("");
+  dropToken("mura_checkin");
+  expect(keepToken("mura_checkin", "")).toBe("");
+});
