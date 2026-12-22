@@ -137,6 +137,16 @@ it("treats a used invitation of a participant as no error and forgets it", async
   expect(keepToken("mura_invitation", "")).toBe("");
 });
 
+it("explains an empty list without claiming that the transfer is still ahead", async () => {
+  await open();
+  expect(text()).toContain("Пока нет капсул");
+  expect(text()).not.toContain("после передачи");
+  expect(text()).toContain("сверил ваш код безопасности");
+  await act(async () => void (await i18n.changeLanguage("kk")));
+  expect(text()).toContain("Әзірге капсула жоқ");
+  expect(text()).toContain("қауіпсіздік кодыңызды");
+});
+
 it("goes on without a damaged invitation link and names the real reason", async () => {
   capsules = [
     { id: "c1", ownerName: "Людмила", status: "SCHEDULED" } as ReceivedCapsule,
