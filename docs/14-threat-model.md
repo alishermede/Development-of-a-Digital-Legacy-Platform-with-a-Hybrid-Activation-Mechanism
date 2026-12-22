@@ -98,7 +98,7 @@ L = likelihood, I = impact. "New" marks a requirement added in section 14.6. Tes
 | T-23 | D | D2 | Trusted persons lose phones, so fewer than *k* shares remain | M / H → High | Key check every 180 days; owner prompted to re-split; *n* > *k* recommended | FR-CRY-08, FR-CRY-10, CON-04 | R-04; DIP-34 |
 | T-24 | D | D3 | Brute force or flooding of login, check-in and confirmation endpoints | M / M → Medium | Rate limiting | NFR-SEC-05 | DIP-34 (OWASP ZAP) |
 | T-25 | I | D1 | A phishing site captures the master password | M / H → High | TOTP protects login but not the key | NFR-SEC-06 | **Residual RR-4** |
-| T-26 | I | D3, D6, D7 | Metadata leakage: who trusts whom, phone numbers, timing | H / M → High | Minimal message content; data deleted after decline; storage in Kazakhstan | FR-NOT-07, FR-INV-08, NFR-LAW-01 | **Residual RR-7** |
+| T-26 | I | D3, D6, D7 | Metadata leakage: who trusts whom, phone numbers, timing | H / M → High | Minimal message content; data deleted after a decline or an unanswered invitation; storage in Kazakhstan | FR-NOT-07, FR-INV-08, NFR-LAW-01 | **Residual RR-7** |
 | T-27 | I | D3 | The recovery mechanism leaks the account key to the server (key escrow) [4] | L / H → Medium | Recovery key generated on the client, never sent; it only encrypts the account key | FR-CRY-09 (amended) | Crypto Core unit test; M5 |
 | T-28 | E | D3 | A recipient or trusted person accesses another owner's objects through the API (IDOR) | M / H → High | Object-level authorization on every endpoint | NFR-SEC-10 (new) | DIP-34 (OWASP ZAP and API tests) |
 | T-29 | I | D3, D5 | Logs contain secrets | L / H → Medium | No content, keys, shares or passwords in logs | NFR-SEC-07 | M5 |

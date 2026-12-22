@@ -156,7 +156,7 @@ There are two trusted zones: the owner's browser and the phone of each trusted p
 | Private key of a trusted person or recipient | Telegram SecureStorage on their phone | Never leaves the device | FR-CRY-03a |
 | Public keys | PostgreSQL | Plain; authenticity checked with safety codes | FR-CRY-11 |
 | Shares submitted on confirmation | PostgreSQL | Sealed for the recipient | FR-CRY-06 |
-| Name and phone number of invited persons | PostgreSQL | Plain (needed for SMS); deleted after a decline or expiry | FR-INV-08, NFR-LAW-01 |
+| Name and phone number of invited persons | PostgreSQL | Plain (needed for SMS); deleted at once after a decline and within 24 hours after an invitation expired | FR-INV-08, NFR-LAW-01 |
 | Messages via Telegram, SMS, email | External providers | Owner's name and links only | FR-NOT-07 |
 
 **What the server is trusted for.** The server cannot read capsules, but it is trusted for **availability and timing**: it runs the timers and decides when shares are released (waiting period, capsule delay). A compromised server alone still cannot decrypt anything; a compromised server colluding with a recipient could release shares to that recipient early. This, the substitution of public keys (mitigated by FR-CRY-11) and the suppression of activation by a person holding the owner's phone are recorded for the threat model (NFR-SEC-03).

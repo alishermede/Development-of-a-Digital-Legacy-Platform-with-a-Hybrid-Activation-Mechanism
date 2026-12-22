@@ -26,7 +26,7 @@ The tests are in [`InvitationsTests`](../../../src/backend/src/test/java/kz/dlp/
 
 | Rule | Source | Tests |
 |---|---|---|
-| After Start the bot names the owner and the roles, says that taking part is voluntary, that a decline deletes the name and phone, and that after 14 days without an answer the link stops working while the name and phone stay until the owner deletes the invitation, and asks for the own contact with a button. It never opens the Mini App from a reply keyboard button | FR-INV-04, FR-INV-08, contract | `startShowsTheWelcomeAndAsksForTheOwnContact` |
+| After Start the bot names the owner and the roles, says that taking part is voluntary, that a decline deletes the name and phone, and that after 14 days without an answer the link stops working and the name and phone are deleted within the next 24 hours, and asks for the own contact with a button. It never opens the Mini App from a reply keyboard button | FR-INV-04, FR-INV-08, contract | `startShowsTheWelcomeAndAsksForTheOwnContact` |
 | A Telegram app in Kazakh gets Kazakh texts | FR-INV-04 | `aKazakhTelegramGetsKazakhTexts` |
 | An unknown link, a link replaced by a resend and an expired link are refused in the bot and get 410 in the Mini App | FR-INV-06 | `anUnknownReplacedOrExpiredLinkIsRefused`, `anInvitationIsGoneAfterFourteenDays` |
 | A forwarded contact (another `user_id`, or none) and another number do not count; the bot never repeats the invited number. Until the own contact matched, accept gets 403 `PHONE_NOT_VERIFIED` | FR-INV-05 | `aContactCountsOnlyIfItIsTheSendersOwnWithTheInvitedNumber` |
@@ -34,6 +34,13 @@ The tests are in [`InvitationsTests`](../../../src/backend/src/test/java/kz/dlp/
 | The own contact binds the invitation; the number may come without `+`. The Mini App button opens the stand's HTTPS address with the token. Accept with consent and a key gives `MiniMe`; the owner then sees `ACCEPTED`, the key, its safety code and `UNVERIFIED`, and after `verify-key` the Mini App sees `VERIFIED`. The used link gets 410 | FR-INV-05, FR-INV-07, FR-CRY-03a, FR-CRY-11 | `theOwnContactBindsTheInvitationAndTheMiniAppAccepts` |
 | Once bound, the invitation is gone for every other Telegram user, in the bot and in the Mini App | Contract | `aBoundInvitationIsGoneForAnyOtherTelegramUser` |
 | A decline needs no contact and deletes the name and phone; the owner sees `DECLINED` and cannot resend | FR-INV-08 | `aDeclineNeedsNoContactAndDeletesTheNameAndPhone` |
+| An invitation without an answer loses the name and phone when its 14 days are over; the owner sees `EXPIRED` with the roles and no name, a resend gets 409 `INVITATION_CLOSED`, an edit does not bring the name back, and the same phone can be invited again. The test then searches every column of the database for the name and the phone | FR-INV-08 | `anUnansweredInvitationLosesItsNameAndPhoneAfterFourteenDays` |
+| A recipient of a capsule who was erased stays in it as `INVITATION_NOT_ACCEPTED`, so the configuration is not ready | FR-INV-07, FR-INV-08 | `anExpiredRecipientStaysInTheCapsuleAsNotAccepted` |
+| A resend before the expiry gives a new term; an accepted invitation is never erased | FR-INV-06, FR-INV-08 | `aResendBeforeTheExpiryGivesANewTerm`, `anAnsweredInvitationIsLeftAlone` |
+| The Telegram user bound to the invitation is forgotten too, after a decline or an expiry, unless another owner's person uses the contact or it has a key reported lost | FR-INV-08, contract | `theTelegramAccountOfAnUnansweredInvitationIsForgottenUnlessAnotherOwnerNeedsIt`, `aLostKeyIsRememberedAfterTheLastOwnerIsGone` |
+| The deletion at the same moment as a resend, an edit, a removal and a contact shared for another owner's invitation | Races | `aDeletionThatWaitedForAResendLeavesTheNewTermAlone`, `theDeletionRacesWithAResendAnEditARemovalAndANewBinding` |
+| Every column that can hold text or bytes is classified; a new one fails the test until someone decides whether the deletion must empty it | FR-INV-08 | `everyColumnThatCanHoldTextIsClassified` |
+| The hourly job runs by itself | FR-INV-08 | `PersonUpkeepJobTests` |
 | One Telegram user has one key for every owner. A second owner does not see the key before acceptance; another key gets 409 `KEY_MISMATCH`; `MiniMe` lists both owners | CON-02, FR-CRY-17, contract | `oneTelegramUserHasOneKeyForEveryOwner` |
 | Two invitations of different owners accepted at the same moment with two keys: one key is registered, its invitation is accepted, the other gets 409 `KEY_MISMATCH` and stays open; acceptance locks the shared contact after the owner (review of #56) | CON-02 | `twoOwnersAcceptedAtOnceWithTwoKeysRegisterOneAndRefuseTheOther` |
 | A key reported lost shows `LOST` without the key, and is not accepted for a new invitation | Contract | `aKeyReportedLostIsNotAcceptedAgain` |
@@ -57,6 +64,10 @@ The tests are in [`InvitationsTests`](../../../src/backend/src/test/java/kz/dlp/
 | The bot does not compare `contact.user_id` with the sender | `aContactCountsOnlyIfItIsTheSendersOwnWithTheInvitedNumber` |
 | The owner sees the contact's key before the person accepted | `oneTelegramUserHasOneKeyForEveryOwner` |
 | Acceptance reads the contact without a lock | `twoOwnersAcceptedAtOnceWithTwoKeysRegisterOneAndRefuseTheOther` |
+| The deletion does not read the invitation again under the owner lock | `aDeletionThatWaitedForAResendLeavesTheNewTermAlone` |
+| The contact is not locked while an invitation is bound to it | `theDeletionRacesWithAResendAnEditARemovalAndANewBinding` |
+| The deletion takes a contact that another owner's person uses, or one with a lost key | `theTelegramAccountOfAnUnansweredInvitationIsForgottenUnlessAnotherOwnerNeedsIt`, `aLostKeyIsRememberedAfterTheLastOwnerIsGone` |
+| The invitation expires a moment after its 14 days | `anUnansweredInvitationLosesItsNameAndPhoneAfterFourteenDays` and four others |
 | `BotSessions.destroy()` returns right after `shutdownNow()`, without waiting | `theShutdownWaitsForAStartInFlight` (the shutdown returned while the start still ran) |
 
 ### In Docker, through the web server
@@ -77,13 +88,17 @@ The tests are in [`InvitationsTests`](../../../src/backend/src/test/java/kz/dlp/
 - **The started link is kept in memory for 1 hour.** The contact message does not carry the token, so the bot remembers the last valid token per Telegram user. After a restart the person opens the link again. Only valid tokens are kept, so the memory cannot be filled from outside.
 - **Binding happens in the bot, acceptance in the Mini App.** The contact binds the invitation (`person.contact_id`) while it is still `SENT`. The owner sees no key and `NONE` until acceptance, because the same Telegram user may already have a key for another owner.
 - **A placeholder token counts as none.** A value that cannot be a bot token (such as `changeme` from `config/.env.example`) switches the bot off, and the Mini App gets 401, instead of polling Telegram with a wrong token.
+- **One way to forget a person** (FR-INV-08). A declined invitation, a role given up and an expired invitation go through `PersonRepository.erase`. It empties the name, the phone, the token, the Telegram user and the verified key. Nothing else holds them: the history has only person IDs, `invitation_send` only times, and the bot keeps only a token in memory.
+- **The deletion runs every hour** (`dl.persons.tick`) and at every start, by the real clock, so the 24 hours of the requirement leave room for a long outage. It works in every state of the activation, because nothing there depends on a person who never accepted. The owner gets no message: the list shows `EXPIRED`.
+- **The numbers of the SMS emulator stay.** They do not come from invitations: the holder of a test phone subscribes the number in the emulator bot, and `/stop` deletes it. A real SMS provider has no such table.
 - **Owner sessions never apply to Mini App paths.** A browser that has both would otherwise get a CSRF refusal for a Mini App POST.
 - **Plain text only.** The bot's messages have no markup, so a name cannot change their form. Names allow no digits or links.
 
 ## Known limits
 
 - **No SMS yet.** The emulator comes with DIP-42; until then the owner sends the link.
-- **Expiry does not delete the name and phone yet.** FR-INV-08 asks for that after 14 days without an answer; it needs a periodic job, which is planned after the defense demo, so FR-INV-08 is still open. The link stops working after 14 days already, and the welcome message of the bot says that the name and phone stay until the owner deletes the invitation.
+- **Backups are not covered by the deletion.** The prototype makes none; a deployment must delete the data there too (section 12).
+- **A person removed by the owner, or left by a deleted account,** takes the name and phone along at once, but the contact row stays: the Telegram user ID with the public key, without a name or phone. FR-INV-08 does not cover this case.
 - **The Mini App screens** for the welcome, consent and key generation are Aibyn's part (DIP-45); the backend is ready for them.
 - **Kazakh texts** of the bot are written by the developer and need a native speaker's reading. The templates of DIP-46 will replace both languages.
 - **One process per bot.** Telegram gives the updates of a bot to one poller. A second backend with the same token, for example a local run next to the stand, takes updates away from it.

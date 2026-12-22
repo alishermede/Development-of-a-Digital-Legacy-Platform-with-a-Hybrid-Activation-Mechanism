@@ -128,7 +128,7 @@ The tests are in [`OwnerChannelsTests`](../../../src/backend/src/test/java/kz/dl
 - **The process can wait although one capsule could be opened.** Example: k = 2, A and B hold shares of capsules X and Y, D was added and only X was split again. The check-ins expire, A loses the key, B and D confirm. X has two shares, but D's confirmation does not count, so the process stays in AWAITING_CONFIRMATION without end. The owner can cancel.
 - **A confirmation cannot be withdrawn in the Mini App after the key was replaced.** The Mini App takes the `activationId` for the withdrawal from the task, and with a new key the task is 404. The confirmation keeps counting; the owner can cancel.
 - **A recipient's key lost after the confirmations.** The shares are sealed to the lost key. The recipient is still told that the capsule is available, but cannot open it, and the server cannot repair this.
-- **FR-INV-08 expiry** (deleting the name and phone 14 days after an unanswered invitation) and the **180-day key check reminder** (FR-CRY-10) are not scheduled yet. The bot no longer promises the deletion after 14 days.
+- **The 180-day key check reminder** (FR-CRY-10) is not scheduled yet.
 - **FR-CRY-15** (asking more trusted persons after an invalid share) is not there; the Mini App reports invalid shares.
 - **Notification attempts** are lines of the history with the channel and the result; the full log of FR-NOT-12 (attempt numbers, provider IDs) is not there.
 - **The check-in page** is the frontend's part.

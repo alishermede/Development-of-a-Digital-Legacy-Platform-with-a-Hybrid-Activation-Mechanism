@@ -197,7 +197,7 @@ Invitations (DIP-41) connect the owner's list with the bot and the Mini App:
 
 - **The owner's name.** The owner sets a name with `PATCH /account`; invited persons see it, and without it there is no invitation. Letters only, no digits or links, because it goes into messages to people who do not know the service.
 - **The bot.** The backend polls the stand's test bot. After Start with the invitation link the bot sends the welcome message with the consent notice and asks for the phone number with a button. It counts only the sender's own contact with the invited number; then the invitation is bound to that Telegram user, and an inline button opens the Mini App with the invitation.
-- **The Mini App.** Its requests carry Telegram's signed `initData`, which the backend checks and accepts for 1 hour. The person accepts with the public key generated on the phone, or declines; a decline deletes the name and phone. The owner sees the key only after acceptance and then compares its safety code.
+- **The Mini App.** Its requests carry Telegram's signed `initData`, which the backend checks and accepts for 1 hour. The person accepts with the public key generated on the phone, or declines. A decline deletes the name and phone; an invitation without an answer loses them within 24 hours after its 14 days. The owner sees the key only after acceptance and then compares its safety code.
 
 The person's key (DIP-42) is one for every owner who accepted the person:
 
@@ -217,7 +217,7 @@ The second part runs the trusted persons' and recipients' side:
 - **Confirmations.** Trusted persons are asked in Telegram, or by SMS when Telegram does not take the message. A confirmation counts only when it is signed with the person's key, recent, and covers exactly the capsules and recipients of the task, and when the person holds a current share of every capsule. The waiting period starts with as many counted confirmations as the largest k needs.
 - **Waiting period and release.** The owner is told every day on every channel and can still cancel; without a confirmed notice the countdown pauses. Then each capsule is released to its recipients after its own delay, and they open it in the Mini App.
 
-The build runs 352 tests. What they check is listed in eight reports:
+The build runs 362 tests. What they check is listed in eight reports:
 - [`docs/verification/dip36/backend-skeleton.md`](verification/dip36/backend-skeleton.md);
 - [`docs/verification/dip37/hashing.md`](verification/dip37/hashing.md): the crypto formats shared with the browser and the slow hash of the authentication key;
 - [`docs/verification/dip41/invitations.md`](verification/dip41/invitations.md): the bot, `initData` and acceptance in the Mini App;
