@@ -160,7 +160,7 @@ info:
     - A valid confirmation counts only when the person, at the moment of confirming, can confirm in the sense above: a
       VERIFIED key and a current share of every capsule with shares. Otherwise it is accepted and its shares are
       stored, but it is not in `ActivationState.confirmations` and does not bring WAITING_PERIOD closer. A key lost
-      after a counted confirmation does not undo it, and a later confirmation that would not count does not replace it.
+      or a role given up after a counted confirmation does not undo it.
     - WAITING_PERIOD starts with the counted confirmation that reaches the number needed; every capsule then has at
       least the k shares it was split with. The owner is notified on every channel (SMS, Telegram, email) at its start and every 24 hours
       (FR-ACT-09). When none of the owner's channels confirms a notice, the countdown pauses, and the next confirmed
@@ -1314,7 +1314,8 @@ paths:
       tags: [mini-app]
       summary: The trusted person's own sealed shares and recipients' verified keys; only in AWAITING CONFIRMATION
       description: |
-        Lists every capsule where this trusted person holds a share of the current key version, with its recipients.
+        Lists every capsule where this trusted person holds a share of the current key version sealed to their current
+        key, with its recipients. A share sealed to an earlier key is left out: the phone cannot open it.
         Only recipients whose key is VERIFIED are listed; a recipient whose key is LOST or UNVERIFIED appears in
         `blockedRecipients` and gets nothing from this activation (see "Activation").
       security:
@@ -1326,7 +1327,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ConfirmationTask' }
         '401': { $ref: '#/components/responses/Unauthorized' }
-        '404': { description: This Telegram user is not an accepted trusted person of this owner, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '404': { description: "This Telegram user is not an accepted trusted person of this owner, or has no share to re-seal for a recipient with a VERIFIED key", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
         '409': { description: "Not in AWAITING_CONFIRMATION (code NOT_AWAITING_CONFIRMATION), or this person's key is LOST (KEY_LOST)", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
         '422': { $ref: '#/components/responses/Invalid' }
     post:
@@ -1341,7 +1342,7 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/Confirmation' }
       responses:
-        '202': { description: "Recorded; the number of other confirmations is not returned (FR-TRU-02). A second confirmation of the same person replaces the first and is counted once; one that does not count never replaces one that does (see Activation)" }
+        '202': { description: "Recorded; the number of other confirmations is not returned (FR-TRU-02). A second confirmation of the same person replaces the first and is counted at most once; whether it counts is described in Activation" }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { description: This Telegram user is not an accepted trusted person of this owner, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
         '409': { description: "Not in AWAITING_CONFIRMATION (NOT_AWAITING_CONFIRMATION), activationId is not current (STALE_ACTIVATION), or this person's key is LOST (KEY_LOST)", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
@@ -1362,7 +1363,7 @@ paths:
         '204': { description: "Withdrawn, also when there was no confirmation" }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { description: This Telegram user is not an accepted trusted person of this owner, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
-        '409': { description: "Waiting period already started (code WAITING_PERIOD), or activationId is not the current episode (code STALE_ACTIVATION); nothing changes", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '409': { description: "Waiting period already started, also after the release (code WAITING_PERIOD), or activationId is not the current episode (code STALE_ACTIVATION); nothing changes", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
         '422': { $ref: '#/components/responses/Invalid' }
 
   /mini/capsules:
@@ -1910,7 +1911,7 @@ components:
         stage: { type: string, enum: [SCHEDULED, REPEATED, FINAL], description: "Only in CHECK_IN_PENDING" }
         activationId: { type: string, format: uuid, description: "Current activation episode. Every read returns the same value in every state, NOT_ARMED included, and arming keeps it; only a cancellation starts a new episode with a new value" }
         k: { type: integer, description: "Confirmations needed to start the waiting period: the largest of the owner's k and the k of the stored shares of every capsule; may be larger than ActivationSettings.k until every capsule has new shares" }
-        confirmations: { type: integer, description: "Confirmations that count towards k: from different trusted persons who had a VERIFIED key and a current share of every capsule when they confirmed" }
+        confirmations: { type: integer, description: "Confirmations that count towards k: from different trusted persons who had a VERIFIED key and a current share of every capsule when they confirmed. `MiniMe` shows CONFIRMED also to a person whose confirmation does not count" }
         lastCheckInAnsweredAt: { type: string, format: date-time }
         nextCheckInAt: { type: string, format: date-time }
         waitingPeriodEndsAt: { type: string, format: date-time }
@@ -2021,7 +2022,8 @@ components:
         - the items cover exactly the pairs (capsuleId, recipientId) of the current task, once each, with the current
           keyVersion of each capsule; an empty list is refused.
 
-        Whether an accepted confirmation counts towards the waiting period is described in "Activation".
+        An accepted confirmation counts towards the waiting period only if the person has a VERIFIED key and a current
+        share of every capsule with shares at that moment (see "Activation").
       properties:
         activationId: { type: string, format: uuid }
         issuedAt:
