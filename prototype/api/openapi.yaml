@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Digital Legacy Platform API
-  version: 0.9.0
+  version: 0.10.0
   description: |
     Contract between the owner web application, the Telegram Mini App and the backend (DIP-35).
     This is the working contract for implementation: the backend (DIP-31) and both clients
@@ -52,7 +52,8 @@ info:
       `ACTIVATION_IN_PROGRESS` in CHECK_IN_PENDING, AWAITING_CONFIRMATION and WAITING_PERIOD (the owner first
       answers the check-in or cancels), and `409` `RELEASED` after the release.
     - Limits per owner: at most 20 capsules and 20 persons, at most 5 of them trusted persons (FR-ACT-04).
-      Persons who declined are not counted; the whole list, with these entries, has at most 100. An operation that would go beyond them answers `409` `LIMIT_REACHED`.
+      Persons who declined, or whose name and phone were deleted after the invitation expired, are not counted; the
+      whole list, with these entries, has at most 100. An operation that would go beyond them answers `409` `LIMIT_REACHED`.
     - Sizes of encrypted capsule values: `encryptedTitle` 29 to 4,096 bytes, `ownerWrappedKey` 29 to 1,024 bytes,
       `sealedShare` 1 to 1,024 bytes, content 29 to 50,000,029 bytes. A smaller or larger value gets `422`; content
       above the limit gets `413`.
@@ -101,6 +102,12 @@ info:
     5. After acceptance the owner compares the safety code of the person's key (`verify-key`). Until the person
        accepts, the owner sees no key and `keyStatus` `NONE`, even if the same Telegram user already has a key
        for another owner.
+
+    6. A person who does not answer within the 14 days of the last link loses the invitation: within the next 24
+       hours of the real clock the server deletes the name and phone (FR-INV-08), and forgets the Telegram user when
+       no other owner needs it. The owner keeps an entry with its roles, `invitation` `EXPIRED` and no `name`; it can only
+       be deleted, and the same person can be added again. A resend before the deletion starts a new term of 14 days.
+       A decline deletes the same data at once.
 
     **The person's key.** One Telegram user has one Ed25519 key for every owner (CON-02).
     - A key check (`/mini/key-check`, FR-CRY-10, FR-TRU-07) shows that the key is still in SecureStorage: the Mini
