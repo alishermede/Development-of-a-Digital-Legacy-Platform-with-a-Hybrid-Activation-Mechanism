@@ -526,7 +526,10 @@ export function MiniConnected({
                             } catch (error) {
                               // The waiting period began meanwhile: the card explains what to do.
                               if (isFinal(error)) await load();
-                              throw error;
+                              throw error instanceof MiniError &&
+                                error.message === "NO_SHARES"
+                                ? new MiniError("NO_SHARES_TO_WITHDRAW")
+                                : error;
                             }
                             await load();
                           }, "Подтверждение отозвано.")

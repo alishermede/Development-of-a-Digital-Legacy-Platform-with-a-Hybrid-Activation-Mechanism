@@ -3,6 +3,7 @@ import {
   MiniApi,
   MiniClient,
   MiniKeyStore,
+  miniMessage,
   type MiniMe,
   type Task,
 } from "./mini-api";
@@ -379,7 +380,89 @@ it("rejects a content version mismatch before decryption", async () => {
 });
 it("rejects authenticated ciphertext tampering", async () => {
   await recipientFixture("1", true);
-  await expect(client.open(capsuleId)).rejects.toThrow();
+  expect(await failure(client.open(capsuleId))).toContain("повреждены");
+});
+const failure = (work: Promise<unknown>) =>
+  work.then(() => "no failure", miniMessage);
+const change = (edit: (keys: any) => void) => {
+  const before = route;
+  route = async (path, method, body) => {
+    const response = await before(path, method, body);
+    if (path !== "/capsules/" + capsuleId) return response;
+    const keys = await response.json();
+    edit(keys);
+    return Response.json(keys);
+  };
+};
+const flipped = (sealed: string) => {
+  const bytes = fromBase64(sealed);
+  bytes[bytes.length - 1] ^= 1;
+  return toBase64(bytes);
+};
+it("says that a capsule was handed over for the key before the replacement", async () => {
+  await recipientFixture();
+  memory.clear();
+  await registerLocal();
+  const message = await failure(client.open(capsuleId));
+  expect(message).toContain("для прежнего ключа");
+  expect(message).not.toContain("соединение");
+  expect(calls.some((c) => c.path.endsWith("/content"))).toBe(false);
+});
+it.each<[string, (keys: any) => void]>([
+  [
+    "two of three shares are damaged",
+    (keys) =>
+      (keys.sealedShares = keys.sealedShares.map((s: string, i: number) =>
+        i ? flipped(s) : s,
+      )),
+  ],
+  [
+    "every share is cut",
+    (keys) => (keys.sealedShares = keys.sealedShares.map(() => "AAAA")),
+  ],
+  [
+    "the title is damaged",
+    (keys) => (keys.encryptedTitle = flipped(keys.encryptedTitle)),
+  ],
+])("does not blame the key when %s", async (_, edit) => {
+  await recipientFixture();
+  change(edit);
+  const message = await failure(client.open(capsuleId));
+  expect(message).toContain("повреждены");
+  expect(message).not.toContain("прежнего");
+});
+it("blames the connection only when the connection failed", async () => {
+  await recipientFixture();
+  const before = route;
+  route = async (path, method, body) => {
+    if (path.endsWith("/content")) throw new TypeError("Failed to fetch");
+    return before(path, method, body);
+  };
+  expect(await failure(client.open(capsuleId))).toContain(
+    "Проверьте соединение",
+  );
+});
+it("says that there are no shares for the present key when the task is 404", async () => {
+  const key = await registerLocal();
+  let answer = async () => Response.json({ status: 404 }, { status: 404 });
+  route = async (path) => (path === "/me" ? Response.json(me) : answer());
+  expect(await failure(client.confirm(ownerId))).toContain(
+    "для вашего нынешнего ключа нет долей или вы больше не доверенное лицо",
+  );
+  answer = async () => {
+    throw new TypeError("Failed to fetch");
+  };
+  expect(await failure(client.confirm(ownerId))).toContain(
+    "Проверьте соединение",
+  );
+  wipe(key.secretKey);
+});
+it("says the same when the task is gone at the moment of the confirmation", async () => {
+  route = async () => Response.json({ status: 404 }, { status: 404 });
+  const confirmation = { activationId, issuedAt: "", items: [], signature: "" };
+  expect(await failure(api.submit(ownerId, confirmation))).toContain(
+    "для вашего нынешнего ключа нет долей",
+  );
 });
 it("locks the transport after 401 without retrying requests", async () => {
   let expired = 0;

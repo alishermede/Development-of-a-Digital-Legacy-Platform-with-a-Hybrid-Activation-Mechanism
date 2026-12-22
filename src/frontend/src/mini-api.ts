@@ -15,6 +15,7 @@ import {
   decodeShare,
   decryptField,
   decryptContent,
+  CryptoCoreError,
   type Identity,
   type CapsuleBundle,
 } from "../../crypto-core/src/index";
@@ -192,8 +193,32 @@ export class MiniApi {
       "POST",
     );
   }
+  /**
+   * 404 means no shares for the present key, for example after a new key, or no accepted
+   * trusted person (any more).
+   */
+  private async confirmation<T>(
+    ownerId: string,
+    method = "GET",
+    body?: S["Confirmation"],
+  ) {
+    try {
+      return await this.request<T>(
+        "/confirmations/" + encodeURIComponent(ownerId),
+        method,
+        body,
+      );
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 404)
+        throw new MiniError("NO_SHARES");
+      throw error;
+    }
+  }
   task(ownerId: string) {
-    return this.request<Task>("/confirmations/" + encodeURIComponent(ownerId));
+    return this.confirmation<Task>(ownerId);
+  }
+  submit(ownerId: string, confirmation: S["Confirmation"]) {
+    return this.confirmation<void>(ownerId, "POST", confirmation);
   }
   withdraw(ownerId: string, activationId: string) {
     return this.request<void>(
@@ -224,6 +249,8 @@ export class MiniApi {
     return final;
   }
 }
+/** What a sealed box adds to its content; something shorter is damaged for every key. */
+const SEALED_BOX_BYTES = 48;
 export class MiniClient {
   private busy = false;
   constructor(
@@ -422,16 +449,12 @@ export class MiniClient {
             sealedShare: fromBase64(i.sealedShare),
           })),
         });
-        await this.api.request<void>(
-          "/confirmations/" + encodeURIComponent(ownerId),
-          "POST",
-          {
-            activationId: task.activationId,
-            issuedAt,
-            items,
-            signature: toBase64(signature),
-          } satisfies S["Confirmation"],
-        );
+        await this.api.submit(ownerId, {
+          activationId: task.activationId,
+          issuedAt,
+          items,
+          signature: toBase64(signature),
+        });
       } finally {
         wipe(key.secretKey);
       }
@@ -443,6 +466,7 @@ export class MiniClient {
     const identity = await this.identity(await this.api.me());
     const shares: Uint8Array[] = [];
     let unopened = 0;
+    let wrongKey = 0;
     let rebuilt: Uint8Array | undefined;
     try {
       const meta = await this.api.request<S["RecipientCapsuleKeys"]>(
@@ -455,16 +479,16 @@ export class MiniClient {
         meta.sealedShares.length > 5
       )
         throw new MiniError("INVALID_CAPSULE");
-      const content = await this.api.raw(
-        "/capsules/" + encodeURIComponent(id) + "/content",
-      );
-      if (content.headers.get("X-DL-Key-Version") !== String(meta.keyVersion))
-        throw new MiniError("VERSION_CHANGED");
-      const bytes = new Uint8Array(await content.arrayBuffer());
       for (const sealed of meta.sealedShares) {
         let share: Uint8Array | undefined;
         try {
-          share = await openSealed(identity, fromBase64(sealed));
+          const box = fromBase64(sealed);
+          try {
+            share = await openSealed(identity, box);
+          } catch (error) {
+            if (box.length > SEALED_BOX_BYTES) wrongKey++;
+            throw error;
+          }
           decodeShare(share);
           shares.push(share);
         } catch {
@@ -472,6 +496,15 @@ export class MiniClient {
           unopened++;
         }
       }
+      // One damaged share leaves others that open; a replaced key opens none of them.
+      if (wrongKey === meta.sealedShares.length)
+        throw new MiniError("SHARES_FOR_OTHER_KEY");
+      const content = await this.api.raw(
+        "/capsules/" + encodeURIComponent(id) + "/content",
+      );
+      if (content.headers.get("X-DL-Key-Version") !== String(meta.keyVersion))
+        throw new MiniError("VERSION_CHANGED");
+      const bytes = new Uint8Array(await content.arrayBuffer());
       const result = await reconstructKey(shares, async (candidate) => {
         try {
           await decryptField(
@@ -557,6 +590,12 @@ export function miniMessage(error: unknown): string {
             "Вход устарел. Закройте приложение и откройте его из бота.",
           EMPTY_TASK:
             "Нет доступных пар для подтверждения. Обновите экран или свяжитесь с владельцем.",
+          NO_SHARES:
+            "Подтвердить событие в этот раз не получится: для вашего нынешнего ключа нет долей или вы больше не доверенное лицо этого владельца. Долей нет, если ключ заменили, а владелец не успел обновить капсулы.",
+          NO_SHARES_TO_WITHDRAW:
+            "Отозвать подтверждение здесь не получится: для вашего нынешнего ключа нет долей или вы больше не доверенное лицо этого владельца. Если владелец на связи, попросите его отменить передачу в кабинете.",
+          SHARES_FOR_OTHER_KEY:
+            "Эту капсулу нельзя открыть вашим нынешним ключом. Так бывает, если её передали для прежнего ключа, а потом ключ заменили. Новый ключ к ней не подходит.",
           KEY_NOT_LOST:
             "Замена доступна только после сообщения о потере ключа.",
           KEY_MISSING:
@@ -580,5 +619,7 @@ export function miniMessage(error: unknown): string {
         } as Record<string, string>
       )[error.message] ?? "Не удалось выполнить действие."
     );
+  if (error instanceof CryptoCoreError)
+    return "Не удалось расшифровать данные: они повреждены или частей ключа не хватает. Обновите экран и попробуйте ещё раз.";
   return "Не удалось выполнить действие. Проверьте соединение и обновите экран. Запрос записи не повторяется автоматически.";
 }

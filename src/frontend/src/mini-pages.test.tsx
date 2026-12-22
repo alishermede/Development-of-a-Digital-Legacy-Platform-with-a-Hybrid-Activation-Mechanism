@@ -114,6 +114,35 @@ it("switches to that explanation when the period begins after the screen was loa
   expect(calls.some((c) => c.method === "DELETE")).toBe(false);
 });
 
+it.each<[string, string, string, string]>([
+  [
+    "CONFIRMATION_REQUESTED",
+    "Подтвердить событие",
+    "Подтвердить событие в этот раз не получится: для вашего нынешнего ключа нет долей",
+    "Бұл жолы оқиғаны растау мүмкін емес",
+  ],
+  [
+    "CONFIRMED",
+    "Отозвать подтверждение",
+    "Отозвать подтверждение здесь не получится: для вашего нынешнего ключа нет долей",
+    "Растауды осы жерде қайтарып алу мүмкін емес",
+  ],
+])(
+  "explains a missing task to a person with %s and does not blame the connection",
+  async (status, name, ru, kk) => {
+    me.roles[0].status = status as MiniMe["roles"][0]["status"];
+    taskAnswer = () => problem(404, "NOT_FOUND");
+    await open();
+    await click(button(name));
+    await waitFor("the reason", () => text().includes(ru));
+    expect(text()).not.toContain("Проверьте соединение");
+    expect(has("Я подтверждаю событие")).toBe(false);
+    await act(async () => void (await i18n.changeLanguage("kk")));
+    expect(text()).toContain(kk);
+    expect(calls.some((c) => c.method !== "GET")).toBe(false);
+  },
+);
+
 it("says when a scheduled capsule opens", async () => {
   capsules = [
     {
