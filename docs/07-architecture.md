@@ -56,7 +56,7 @@ The diagrams show what each actor can do in the platform. The actors are the sam
 | Trusted person | Telegram bot and Mini App | Confirms the event, keeps and checks a key share |
 | Recipient | Telegram bot and Mini App | Receives and opens capsules after release |
 | Invited person | Telegram bot and Mini App | Generalization of the trusted person and the recipient: both accept or decline an invitation in the same way |
-| System timer | Scheduler (Quartz) | Starts check-ins, escalation and release by time; the waiting period starts on the k-th distinct confirmation |
+| System timer | Scheduler (Quartz) | Starts check-ins, escalation and release by time; the waiting period starts on the counted confirmation that reaches the number needed |
 
 ### Use cases and requirements
 
@@ -80,7 +80,7 @@ The diagrams show what each actor can do in the platform. The actors are the sam
 | UC-16 Download file from capsule (extends UC-15) | Recipient | FR-TRU-09 |
 | UC-17 Send check-ins and escalate | System timer | FR-ACT-02, FR-ACT-03, FR-ACT-07, FR-ACT-16, FR-NOT-02, FR-NOT-03, FR-NOT-09 |
 | UC-18 Start activation and notify trusted persons | System timer | FR-ACT-03, FR-ACT-06, FR-NOT-04 |
-| UC-19 Start waiting period (k confirmations) | Trusted person (via UC-13, on the k-th distinct confirmation) | FR-ACT-06, FR-ACT-08, FR-ACT-09 |
+| UC-19 Start waiting period (enough confirmations) | Trusted person (via UC-13, on the counted confirmation that reaches the number needed) | FR-ACT-06, FR-ACT-08, FR-ACT-09 |
 | UC-20 Release capsules and notify recipients | System timer | FR-ACT-06, FR-ACT-11, FR-ACT-15, FR-NOT-06 |
 | UC-21 Request key checks | System timer | FR-CRY-10, FR-TRU-07, FR-NOT-05 |
 

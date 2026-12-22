@@ -210,11 +210,11 @@ The activation engine (DIP-43, part 1) runs the owner's side of the process:
 
 - **The owner's channels.** The owner binds Telegram with a single-use bot link and verifies an SMS number with a code.
 - **Check-ins.** The scheduled check-in comes after the chosen interval, the repeated one 2 days later, the final one 1 day after that; one hour later trusted persons are to be asked (AWAITING_CONFIRMATION). The owner answers with the Telegram button, the SMS link or the dashboard. A check-in that no channel delivered is not counted as missed (FR-NOT-13).
-- **Cancellation and stops.** Cancellation needs the master password again and requires new capsule keys. With fewer than k trusted persons whose keys are verified, the process stops and the owner is told.
+- **Cancellation and stops.** Cancellation needs the master password again and requires new capsule keys. When fewer trusted persons can still confirm every capsule than confirmations are needed, the process stops and the owner is told.
 
 The second part runs the trusted persons' and recipients' side:
 
-- **Confirmations.** Trusted persons are asked in Telegram, or by SMS when Telegram does not take the message. A confirmation counts only when it is signed with the person's key, recent, and covers exactly the capsules and recipients of the task. The k-th one starts the waiting period.
+- **Confirmations.** Trusted persons are asked in Telegram, or by SMS when Telegram does not take the message. A confirmation counts only when it is signed with the person's key, recent, and covers exactly the capsules and recipients of the task, and when the person holds a current share of every capsule. The waiting period starts with as many counted confirmations as the largest k needs.
 - **Waiting period and release.** The owner is told every day on every channel and can still cancel; without a confirmed notice the countdown pauses. Then each capsule is released to its recipients after its own delay, and they open it in the Mini App.
 
 The build runs 352 tests. What they check is listed in eight reports:
