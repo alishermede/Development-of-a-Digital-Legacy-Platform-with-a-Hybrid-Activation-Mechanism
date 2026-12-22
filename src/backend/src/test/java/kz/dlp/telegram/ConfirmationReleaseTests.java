@@ -262,15 +262,23 @@ class ConfirmationReleaseTests {
     }
 
     @Test
-    void aPersonWithAReplacedKeyAndOldSharesDoesNotCount() {
+    void aPersonWithAReplacedKeyIsAskedOnlyForSharesSealedToItAndDoesNotCount() {
         ready(3, 0);
         settings(2);
         commit(2, 2);
+        UUID resplit = capsule;
+        capsule = createCapsule(0);
+        commit(1, 2);
         owner.expect(200, "POST", "/api/v1/activation/arm", null);
         Holder replaced = replaceKey(trusted.get(0));
         verify(replaced);
+        capsule = resplit;
+        commit(3, 2);
         escalate();
-        confirmNow(replaced);
+        JsonNode task = mini(replaced, "GET", "/api/v1/mini/confirmations/" + id(), null, 200, null);
+        assertThat(task.path("capsules")).as("the other share is sealed to the old key").hasSize(1);
+        assertThat(task.path("capsules").get(0).path("capsuleId").asString()).isEqualTo(resplit.toString());
+        confirm(replaced, task, clock.now().toString(), 202, null);
         expectConfirmations(0, "AWAITING_CONFIRMATION");
         confirmNow(trusted.get(1));
         expectConfirmations(1, "AWAITING_CONFIRMATION");
@@ -279,31 +287,28 @@ class ConfirmationReleaseTests {
     }
 
     @Test
-    void aCountedConfirmationStaysWhenThePersonConfirmsAgainWithANewKey() {
+    void aCountedConfirmationStaysWhenThePersonsKeyIsReplaced() {
         ready(2, 0);
         armAndEscalate();
         Holder first = trusted.get(0);
-        String sealed = confirm(first, mini(first, "GET", "/api/v1/mini/confirmations/" + id(), null, 200, null),
-                clock.now().toString(), 202, null);
+        JsonNode task = mini(first, "GET", "/api/v1/mini/confirmations/" + id(), null, 200, null);
+        String sealed = confirm(first, task, clock.now().toString(), 202, null);
         Holder replaced = replaceKey(first);
         expectConfirmations(1, "AWAITING_CONFIRMATION");
-        confirmNow(replaced);
+        mini(replaced, "GET", "/api/v1/mini/confirmations/" + id(), null, 404, "NOT_FOUND");
+        confirm(replaced, task, clock.now().toString(), 404, "NOT_FOUND");
         expectConfirmations(1, "AWAITING_CONFIRMATION");
         confirmNow(trusted.get(1));
         expectConfirmations(2, "WAITING_PERIOD");
         moveTo(instant(owner.expect(200, "GET", "/api/v1/activation", null), "waitingPeriodEndsAt"));
-        List<String> shares = new ArrayList<>();
-        mini(recipient, "GET", "/api/v1/mini/capsules/" + capsule, null, 200, null).path("sealedShares")
-                .forEach(share -> shares.add(share.asString()));
-        assertThat(shares).as("the share that counted is kept").hasSize(2).contains(sealed);
+        assertThat(shares()).as("the share that counted is kept").hasSize(2).contains(sealed);
     }
 
     @Test
     void theProcessWaitsForTheOwnerWhenTooFewPersonsCanStillConfirm() {
         ready(2, 0);
         armAndEscalate();
-        confirmNow(replaceKey(trusted.get(0)));
-        expectConfirmations(0, "AWAITING_CONFIRMATION");
+        mini(replaceKey(trusted.get(0)), "GET", "/api/v1/mini/confirmations/" + id(), null, 404, "NOT_FOUND");
         confirmNow(trusted.get(1));
         expectConfirmations(1, "AWAITING_CONFIRMATION");
         moveTo(clock.now().plus(Duration.ofDays(30)));
@@ -311,6 +316,22 @@ class ConfirmationReleaseTests {
         owner.expect(200, "POST", "/api/v1/activation/cancel", "{\"authKey\":\"" + b64(authKey) + "\"}");
         assertThat(jdbc.sql("select count(*) from confirmation where owner_id = ?").param(id())
                 .query(Integer.class).single()).isZero();
+    }
+
+    @Test
+    void aWithdrawalAfterTheReleaseIsRefusedAndKeepsTheShares() {
+        ready(2, 0);
+        armAndEscalate();
+        Holder first = trusted.get(0);
+        String activationId = mini(first, "GET", "/api/v1/mini/confirmations/" + id(), null, 200, null)
+                .path("activationId").asString();
+        confirmNow(first);
+        confirmNow(trusted.get(1));
+        moveTo(instant(owner.expect(200, "GET", "/api/v1/activation", null), "waitingPeriodEndsAt"));
+        assertThat(shares()).hasSize(2);
+        mini(first, "DELETE", "/api/v1/mini/confirmations/" + id() + "?activationId=" + activationId, null, 409,
+                "WAITING_PERIOD");
+        assertThat(shares()).as("the capsule can still be opened").hasSize(2);
     }
 
     @Test
@@ -492,6 +513,14 @@ class ConfirmationReleaseTests {
     private void confirmNow(Holder holder) {
         confirm(holder, mini(holder, "GET", "/api/v1/mini/confirmations/" + id(), null, 200, null),
                 clock.now().toString(), 202, null);
+    }
+
+    /** The shares that the recipient of the released capsule gets. */
+    private List<String> shares() {
+        List<String> shares = new ArrayList<>();
+        mini(recipient, "GET", "/api/v1/mini/capsules/" + capsule, null, 200, null).path("sealedShares")
+                .forEach(share -> shares.add(share.asString()));
+        return shares;
     }
 
     private void expectConfirmations(int count, String state) {
