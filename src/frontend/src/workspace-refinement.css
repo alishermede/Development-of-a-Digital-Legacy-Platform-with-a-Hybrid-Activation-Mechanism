@@ -1169,3 +1169,17 @@
   min-width: 0;
   text-align: left;
 }
+/* Neutral work surface; green remains reserved for navigation and emphasis. */
+:root {
+  background: #fff;
+}
+.connected-shell,
+.connected-shell .main-shell,
+.workspace-topbar {
+  background: #fff;
+}
+.connected-shell input:not([type="checkbox"]):not([type="file"]),
+.connected-shell textarea,
+.connected-shell select {
+  background: #fff;
+}

@@ -21,7 +21,7 @@ export function ActivationJourney({ state }: { state: string }) {
           aria-current={i === current ? "step" : undefined}
         >
           <span className="activation-journey__number" aria-hidden="true">
-            {String(i + 1).padStart(2, "0")}
+            {i + 1}
           </span>
           <span>{label}</span>
         </li>
