@@ -162,8 +162,8 @@ info:
       stored, but it is not in `ActivationState.confirmations` and does not bring WAITING_PERIOD closer. A key lost
       or a role given up after a counted confirmation does not undo it.
     - WAITING_PERIOD starts with the counted confirmation that reaches the number needed; every capsule then has at
-      least the k shares it was split with. The owner is notified on every channel (SMS, Telegram, email) at its start and every 24 hours
-      (FR-ACT-09). When none of the owner's channels confirms a notice, the countdown pauses, and the next confirmed
+      least the k shares it was split with for each recipient whose key stayed VERIFIED while the persons confirmed.
+      The owner is notified on every channel (SMS, Telegram, email) at its start and every 24 hours (FR-ACT-09). When none of the owner's channels confirms a notice, the countdown pauses, and the next confirmed
       notice starts the full waiting period again (FR-NOT-14).
     - `POST /activation/cancel` works in AWAITING_CONFIRMATION and WAITING_PERIOD: CANCELLED is recorded, the process
       returns to ACTIVE with a new `activationId`, submitted confirmations are deleted, trusted persons are notified,
@@ -1344,7 +1344,7 @@ paths:
       responses:
         '202': { description: "Recorded; the number of other confirmations is not returned (FR-TRU-02). A second confirmation of the same person replaces the first and is counted at most once; whether it counts is described in Activation" }
         '401': { $ref: '#/components/responses/Unauthorized' }
-        '404': { description: This Telegram user is not an accepted trusted person of this owner, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '404': { description: "This Telegram user is not an accepted trusted person of this owner, or has no share to re-seal for a recipient with a VERIFIED key", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
         '409': { description: "Not in AWAITING_CONFIRMATION (NOT_AWAITING_CONFIRMATION), activationId is not current (STALE_ACTIVATION), or this person's key is LOST (KEY_LOST)", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
         '422': { description: "Signature does not verify (SIGNATURE_INVALID), items do not match the task exactly (ITEMS_MISMATCH), or issuedAt is outside 10 minutes of the real clock (ISSUED_AT_OUT_OF_RANGE); not counted", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
         '429': { $ref: '#/components/responses/RateLimited' }
