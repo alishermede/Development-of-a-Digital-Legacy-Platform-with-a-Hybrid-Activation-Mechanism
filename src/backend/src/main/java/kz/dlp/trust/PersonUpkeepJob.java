@@ -13,14 +13,21 @@ import org.springframework.scheduling.quartz.QuartzJobBean;
 public class PersonUpkeepJob extends QuartzJobBean {
 
     private UnansweredInvitations unanswered;
+    private KeyCheckReminders keyChecks;
 
     @Autowired
     public void setUnanswered(UnansweredInvitations unanswered) {
         this.unanswered = unanswered;
     }
 
+    @Autowired
+    public void setKeyChecks(KeyCheckReminders keyChecks) {
+        this.keyChecks = keyChecks;
+    }
+
     @Override
     protected void executeInternal(JobExecutionContext context) {
         unanswered.erase();
+        keyChecks.send();
     }
 }

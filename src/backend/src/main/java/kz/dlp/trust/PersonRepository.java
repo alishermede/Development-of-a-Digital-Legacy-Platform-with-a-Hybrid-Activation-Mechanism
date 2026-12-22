@@ -255,10 +255,11 @@ class PersonRepository {
     }
 
     /** Registers the contact's key if it has none yet; the language changes only when one is given. */
-    void registerKey(UUID contactId, byte[] publicKey, @Nullable String language) {
+    void registerKey(UUID contactId, byte[] publicKey, @Nullable String language, Instant now) {
         jdbc.sql("""
-                update contact set public_key = coalesce(public_key, ?), language = coalesce(?, language)
-                 where id = ?""").params(publicKey, language, contactId).update();
+                update contact set key_registered_at = case when public_key is null then ? else key_registered_at end,
+                                   public_key = coalesce(public_key, ?), language = coalesce(?, language)
+                 where id = ?""").params(utc(now), publicKey, language, contactId).update();
     }
 
     /** Acceptance uses up the token. */
@@ -339,14 +340,16 @@ class PersonRepository {
 
     /**
      * One accepted link of a Telegram user to an owner, with what a notice to the owner needs: the name the owner
-     * typed, and the owner's address and language.
+     * typed, and the owner's address, language and linked Telegram account. The last is read from
+     * {@code owner_telegram} directly: the activation module depends on trust, so trust cannot call it.
      */
-    record Link(UUID personId, UUID ownerId, @Nullable String name, String ownerEmail, String ownerLanguage) {
+    record Link(UUID personId, UUID ownerId, @Nullable String name, String ownerEmail, String ownerLanguage,
+            @Nullable Long ownerTelegram) {
     }
 
     private static final String LINKS = """
-            select p.id, p.owner_id, p.name, o.email, o.language
-              from person p join owner o on o.id = p.owner_id
+            select p.id, p.owner_id, p.name, o.email, o.language, t.telegram_user_id
+              from person p join owner o on o.id = p.owner_id left join owner_telegram t on t.owner_id = o.id
              where p.contact_id = ? and p.invitation = 'ACCEPTED'
             """;
 
@@ -383,6 +386,58 @@ class PersonRepository {
                 .params(utc(now), contactId, utc(since)).update() == 1;
     }
 
+    /** The steps of the regular key check (FR-CRY-10); at most one of them is due for a person. */
+    enum KeyCheckStep {
+
+        /** 180 days without a proof of the key and without a request. */
+        ASK("key_check_asked_at", PROVEN + " <= :now - interval '180 days' "
+                + "and (key_check_asked_at is null or key_check_asked_at <= :now - interval '180 days')"),
+        /** No reaction for 7 days. */
+        REMIND("key_check_reminded_at", NO_REACTION + " and key_check_asked_at <= :now - interval '7 days' "
+                + "and (key_check_reminded_at is null or key_check_reminded_at < key_check_asked_at)"),
+        /** No reaction for 7 days after the reminder. */
+        TELL_OWNERS("key_check_missed_at", NO_REACTION + " and key_check_reminded_at >= key_check_asked_at "
+                + "and key_check_reminded_at <= :now - interval '7 days' "
+                + "and (key_check_missed_at is null or key_check_missed_at < key_check_asked_at)");
+
+        private final String column;
+        private final String due;
+
+        KeyCheckStep(String column, String due) {
+            this.column = column;
+            this.due = "public_key is not null and not key_lost and " + due;
+        }
+    }
+
+    /** The last time the key was known to be on the phone: the last successful check, or the registration. */
+    private static final String PROVEN = "greatest(key_checked_at, key_registered_at, created_at)";
+    /** Asked, and since then neither a successful check nor a failed one, of which the owners were told. */
+    private static final String NO_REACTION = "key_check_asked_at > " + PROVEN
+            + " and (key_check_notified_at is null or key_check_notified_at < key_check_asked_at)";
+
+    /** A Telegram user with a current key; the phone is the one an owner invited, the person's own (FR-INV-05). */
+    record KeyHolder(UUID contactId, long telegramUserId, @Nullable String language, @Nullable String phone) {
+    }
+
+    /** The people for whom this step is due: accepted by at least one owner, with a key that is not lost. */
+    List<KeyHolder> keyChecksDue(KeyCheckStep step, Instant now) {
+        return jdbc.sql("""
+                select c.id, c.telegram_user_id, c.language, min(p.phone) as phone
+                  from contact c join person p on p.contact_id = c.id and p.invitation = 'ACCEPTED'
+                 where c.id in (select id from contact where %s)
+                 group by c.id order by c.id""".formatted(step.due))
+                .param("now", utc(now))
+                .query((rs, row) -> new KeyHolder(rs.getObject("id", UUID.class), rs.getLong("telegram_user_id"),
+                        rs.getString("language"), rs.getString("phone")))
+                .list();
+    }
+
+    /** Takes the right to do this step; false when it was done, or the person reacted, in the meantime. */
+    boolean claimKeyCheckStep(KeyCheckStep step, UUID contactId, Instant now) {
+        return jdbc.sql("update contact set " + step.column + " = :now where id = :id and " + step.due)
+                .param("now", utc(now)).param("id", contactId).update() == 1;
+    }
+
     /** The key is lost: it stays for the record but is not current, and it is never accepted again. */
     void markLost(UUID contactId, byte[] publicKey, Instant now) {
         jdbc.sql("update contact set key_lost = true where id = ?").param(contactId).update();
@@ -401,7 +456,8 @@ class PersonRepository {
      */
     void replaceKey(UUID contactId, byte[] publicKey, Instant now) {
         jdbc.sql("""
-                update contact set public_key = ?, key_lost = false, key_checked_at = ?, key_check_notified_at = null
+                update contact set public_key = ?, key_lost = false, key_registered_at = ?, key_checked_at = null,
+                                   key_check_notified_at = null
                  where id = ?""").params(publicKey, utc(now), contactId).update();
     }
 
@@ -419,7 +475,7 @@ class PersonRepository {
 
     private static Link link(ResultSet rs, int row) throws SQLException {
         return new Link(rs.getObject("id", UUID.class), rs.getObject("owner_id", UUID.class), rs.getString("name"),
-                rs.getString("email"), rs.getString("language"));
+                rs.getString("email"), rs.getString("language"), rs.getObject("telegram_user_id", Long.class));
     }
 
     private static PersonRow row(ResultSet rs, int row) throws SQLException {

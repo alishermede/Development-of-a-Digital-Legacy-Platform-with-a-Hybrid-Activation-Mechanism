@@ -66,7 +66,8 @@ dl:
     # How often the periodic job looks for due events, in real time.
     tick: 1s
   persons:
-    # How often the job looks for expired invitations whose name and phone must go (FR-INV-08: within 24 hours).
+    # How often the job looks for expired invitations whose name and phone must go (FR-INV-08: within 24 hours) and for
+    # key checks that are due (FR-CRY-10; messages only from 10:00 to 18:00 in Kazakhstan).
     tick: 1h
   # Read only with the Spring profile "demo" (ADR 0003, contract "Demo mode").
   demo:

@@ -32,7 +32,9 @@ class OwnerClockStoreTests {
      */
     static final List<String> FIXED = List.of("owner.created_at", "owner_session.created_at",
             "owner_session.expires_at", "pending_registration.created_at", "pending_registration.expires_at",
-            "contact.created_at", "contact.key_checked_at", "contact.key_check_notified_at", "person.created_at",
+            "contact.created_at", "contact.key_checked_at", "contact.key_check_notified_at",
+            "contact.key_registered_at", "contact.key_check_asked_at", "contact.key_check_reminded_at",
+            "contact.key_check_missed_at", "person.created_at",
             "person.invitation_expires_at", "invitation_send.sent_at", "capsule.created_at", "capsule.updated_at",
             "capsule_content.created_at", "capsule_content.expires_at", "share_set.created_at",
             "activation_settings.updated_at", "lost_key.lost_at", "key_change.changed_at",

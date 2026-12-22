@@ -2,22 +2,27 @@ package kz.dlp.trust;
 
 import kz.dlp.notifications.EmailMessage;
 import kz.dlp.notifications.EmailSender;
+import kz.dlp.notifications.TelegramMessenger;
 import kz.dlp.shared.security.WebOrigins;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /**
- * Notices to an owner about one of their persons (FR-NOT-05, FR-TRU-06, FR-CRY-17), in the owner's language. Email is
- * the owner's only channel until their Telegram channel exists. A notice names the person as the owner typed the
+ * Notices to an owner about one of their persons (FR-NOT-05, FR-TRU-06, FR-CRY-17), in the owner's language: by email,
+ * and by Telegram once the owner linked it (contract, "The owner's channels"). A notice names the person as the owner typed the
  * name, and never a capsule (FR-NOT-07). The wording follows the DIP-46 copy review.
  */
 @Component
 class PersonNotices {
 
     private final EmailSender sender;
+    private final TelegramMessenger telegram;
     private final WebOrigins origins;
 
-    PersonNotices(EmailSender sender, WebOrigins origins) {
+    PersonNotices(EmailSender sender, TelegramMessenger telegram, WebOrigins origins) {
         this.sender = sender;
+        this.telegram = telegram;
         this.origins = origins;
     }
 
@@ -39,6 +44,31 @@ class PersonNotices {
                 %s: кілтті тексеру сәтсіз аяқталды. Телефон сіз коды салыстырған кілтті сақтап тұрғанын растамады. Кілт жоғалған болуы мүмкін.
 
                 Осы адаммен байланысыңыз. Кілт жоғалса, адам бұл туралы Mini App-та хабарлап, жаңа кілт жасайды. Содан кейін кабинетте жаңа кілттің қауіпсіздік кодын салыстырыңыз. Салыстырғаннан кейін кабинет үлестерді өзі жаңартады:
+
+                %s
+
+                MURA
+                """);
+    }
+
+    /** Two requests to check the key stayed without a reaction (FR-CRY-10): nobody knows whether it is there. */
+    void keyCheckMissed(PersonRepository.Link link) {
+        send(link, "MURA: ключ давно не проверялся", """
+                Здравствуйте!
+
+                %s: проверка ключа не пройдена вовремя. Мы дважды просили открыть приложение в Telegram, но ответа нет. Мы не знаем, на месте ли ключ.
+
+                Свяжитесь с этим человеком и попросите открыть MURA в Telegram: приложение проверит ключ или поможет создать новый. Список людей — в кабинете:
+
+                %s
+
+                MURA
+                """, "MURA: кілт көптен бері тексерілмеді", """
+                Сәлеметсіз бе!
+
+                %s: кілт уақытында тексерілмеді. Біз Telegram-дағы қосымшаны ашуды екі рет сұрадық, бірақ жауап жоқ. Кілттің орнында екенін білмейміз.
+
+                Осы адаммен байланысып, Telegram-да MURA қосымшасын ашуын сұраңыз: қосымша кілтті тексереді немесе жаңасын жасауға көмектеседі. Адамдар тізімі кабинетте:
 
                 %s
 
@@ -121,8 +151,25 @@ class PersonNotices {
         boolean kazakh = "kk".equals(link.ownerLanguage());
         String name = link.name() != null ? "«" + link.name() + "»" : kazakh ? "Қатысушы" : "Участник";
         String cabinet = origins.primary() + "/";
-        sender.sendAfterCommit(kazakh
-                ? new EmailMessage(link.ownerEmail(), subjectKk, textKk.formatted(name, cabinet))
-                : new EmailMessage(link.ownerEmail(), subjectRu, textRu.formatted(name, cabinet)));
+        String subject = kazakh ? subjectKk : subjectRu;
+        String text = (kazakh ? textKk : textRu).formatted(name, cabinet);
+        sender.sendAfterCommit(new EmailMessage(link.ownerEmail(), subject, text));
+        Long ownerTelegram = link.ownerTelegram();
+        if (ownerTelegram != null) {
+            afterCommit(() -> telegram.send(ownerTelegram, subject + "\n\n" + text));
+        }
+    }
+
+    private static void afterCommit(Runnable send) {
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+            send.run();
+            return;
+        }
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                send.run();
+            }
+        });
     }
 }
