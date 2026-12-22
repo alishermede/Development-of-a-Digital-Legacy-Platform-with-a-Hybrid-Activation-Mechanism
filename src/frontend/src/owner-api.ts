@@ -24,11 +24,15 @@ export const toBase64 = (bytes: Uint8Array) =>
 export const fromBase64 = (value: string) =>
   Uint8Array.from(atob(value), (c) => c.charCodeAt(0));
 
+export type Problem = Partial<Schema["Problem"]>;
 export class ApiError extends Error {
   constructor(
     public status: number,
     public code: string,
+    /** Field names from a 422 detail such as "Invalid value: email." */
     public fields: string[] = [],
+    /** The RFC 9457 body: `detail` and, for a refused arm, `readinessIssues`. */
+    public problem: Problem = {},
   ) {
     super(`API ${status}: ${code}`);
   }
@@ -99,7 +103,9 @@ export class OwnerApi {
           }
         } else this.onSessionExpired?.();
       }
-      const problem = await response.json().catch(() => ({}));
+      const body: unknown = await response.json().catch(() => ({}));
+      const problem: Problem =
+        body && typeof body === "object" ? (body as Problem) : {};
       const fieldList =
         typeof problem.detail === "string"
           ? /^Invalid value: ([A-Za-z][A-Za-z0-9., ]{0,200})\.$/.exec(
@@ -114,6 +120,7 @@ export class OwnerApi {
               .split(", ")
               .filter((field) => /^[A-Za-z][A-Za-z0-9.]*$/.test(field))
           : [],
+        problem,
       );
     }
     return response;

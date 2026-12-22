@@ -1,12 +1,13 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
+import { OwnerApi, cancelActivation, type UnlockedOwner } from "./owner-api";
 import {
-  OwnerApi,
-  cancelActivation,
-  type UnlockedOwner,
-  ApiError,
-} from "./owner-api";
-import type { Activation } from "./cabinet-api";
-import { cabinetMessage } from "./cabinet-api";
+  cabinetMessage,
+  readinessText,
+  refusedReadiness,
+  type Activation,
+  type MessageContext,
+  type ReadinessIssue,
+} from "./cabinet-api";
 import { Dialog } from "./components/Dialog";
 import { PasswordInput } from "./components/PasswordInput";
 import { Feedback } from "./components/Feedback";
@@ -20,19 +21,6 @@ const eventNames: Record<string, string> = {
   WITHDRAWN: "Подтверждение отозвано",
   CANCELLED: "Передача отменена",
   CAPSULE_AVAILABLE: "Капсула доступна",
-};
-const issues: Record<string, string> = {
-  REKEY_REQUIRED: "Нужно обновить ключи капсул",
-  UPLOAD_PENDING: "Есть незавершённая загрузка",
-  NO_CAPSULES: "Добавьте капсулу",
-  SHARES_MISSING: "Нет долей ключа",
-  SHARES_OUTDATED: "Нужно обновить доли",
-  NOT_ENOUGH_TRUSTED_PERSONS:
-    "Недостаточно доверенных лиц со сверенными ключами",
-  INVITATION_NOT_ACCEPTED: "Приглашение ещё не принято",
-  KEY_NOT_VERIFIED: "Сверьте код безопасности",
-  KEY_LOST: "Один из ключей потерян",
-  CHANNEL_NOT_LINKED: "Привяжите выбранный канал связи",
 };
 export function ActivationActions({
   api,
@@ -54,20 +42,25 @@ export function ActivationActions({
     [cancel, setCancel] = useState(false),
     [password, setPassword] = useState("");
   const [messageError, setMessageError] = useState(false);
-  async function run(action: () => Promise<void>) {
+  // Reasons of a refused start; the next loaded state replaces them.
+  const [refused, setRefused] = useState<ReadinessIssue[]>([]);
+  useEffect(() => setRefused([]), [state]);
+  const issues = refused.length ? refused : state.readinessIssues;
+  async function run(
+    action: () => Promise<void>,
+    context: MessageContext = "default",
+  ) {
     setBusy(true);
     setMessage("");
+    setRefused([]);
     setMessageError(false);
     try {
       await action();
       await changed();
     } catch (e) {
       setMessageError(true);
-      setMessage(
-        e instanceof ApiError && e.status === 401
-          ? "Проверьте мастер-пароль и попробуйте снова."
-          : cabinetMessage(e),
-      );
+      setMessage(cabinetMessage(e, context));
+      setRefused(refusedReadiness(e));
     } finally {
       setBusy(false);
     }
@@ -78,15 +71,10 @@ export function ActivationActions({
       aria-label="Управление передачей"
     >
       <h2>Управление передачей</h2>
-      {!!state.readinessIssues.length && (
-        <ul>
-          {state.readinessIssues.map((v, i) => (
-            <li key={i}>
-              {issues[v.code] ?? "Обновите настройки передачи"}
-              {v.channel
-                ? ` (${v.channel === "SMS" ? "SMS" : "Telegram"})`
-                : ""}
-            </li>
+      {!!issues.length && (
+        <ul aria-label="Что нужно сделать">
+          {issues.map((v, i) => (
+            <li key={i}>{readinessText(v)}</li>
           ))}
         </ul>
       )}
@@ -109,7 +97,10 @@ export function ActivationActions({
             busy ||
             !["AWAITING_CONFIRMATION", "WAITING_PERIOD"].includes(state.state)
           }
-          onClick={() => setCancel(true)}
+          onClick={() => {
+            setMessage("");
+            setCancel(true);
+          }}
         >
           Отменить передачу
         </button>
@@ -121,7 +112,9 @@ export function ActivationActions({
           {refreshing ? "Обновляем историю…" : "Обновить историю"}
         </button>
       </div>
-      {message && <Feedback error={messageError}>{message}</Feedback>}
+      {message && !cancel && (
+        <Feedback error={messageError}>{message}</Feedback>
+      )}
       {history && (
         <div className="activation-history">
           <h3>История событий</h3>
@@ -167,6 +160,7 @@ export function ActivationActions({
             if (!busy) {
               setCancel(false);
               setPassword("");
+              setMessage("");
             }
           }}
         >
@@ -185,7 +179,7 @@ export function ActivationActions({
                 setMessage(
                   "Передача отменена. Обновите ключи капсул перед новой активацией.",
                 );
-              });
+              }, "reauth");
             }}
           >
             <label>
@@ -198,6 +192,7 @@ export function ActivationActions({
                 onChange={(e) => setPassword(e.target.value)}
               />
             </label>
+            {message && <Feedback error={messageError}>{message}</Feedback>}
             <button className="button primary" disabled={busy}>
               Подтвердить отмену
             </button>

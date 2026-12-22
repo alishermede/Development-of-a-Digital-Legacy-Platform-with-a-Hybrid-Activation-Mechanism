@@ -24,6 +24,8 @@ import { loadWorkspace, type AuditEvent } from "./workspace-loader";
 import {
   CabinetApi,
   cabinetMessage,
+  isKnownTimeZone,
+  knownTimeZones,
   IncompleteSave,
   type Workspace,
   type Person,
@@ -597,12 +599,10 @@ export function ConnectedCabinet({
                 <SettingsForm
                   value={data.settings}
                   busy={busy}
-                  save={(value) =>
-                    run(
-                      () => client.updateSettings(value),
-                      "Настройки сохранены.",
-                    )
-                  }
+                  save={async (value) => {
+                    await client.updateSettings(value);
+                    await reload();
+                  }}
                 />
               )}
             </>
@@ -1013,7 +1013,7 @@ function InviteForm({
             });
             await saved(r.botLink);
           } catch (e) {
-            setError(cabinetMessage(e));
+            setError(cabinetMessage(e, "personName"));
           } finally {
             setBusy(false);
           }
@@ -1023,7 +1023,7 @@ function InviteForm({
           Имя
           <input
             required
-            maxLength={100}
+            maxLength={80}
             disabled={busy}
             value={name}
             onChange={(e) => setName(e.target.value)}
@@ -1074,7 +1074,7 @@ function InviteForm({
 
 function SettingsForm({
   value,
-  busy,
+  busy: pageBusy,
   save,
 }: {
   value: Settings;
@@ -1082,13 +1082,31 @@ function SettingsForm({
   save: (v: Settings) => Promise<void>;
 }) {
   const [draft, setDraft] = useState(value);
+  const [saving, setSaving] = useState(false);
+  const [note, setNote] = useState<{ text: string; error?: boolean }>();
+  const [zones] = useState(knownTimeZones);
   useEffect(() => setDraft(value), [value]);
+  const busy = pageBusy || saving;
+  const edit = (next: Settings) => {
+    setDraft(next);
+    setNote(undefined);
+  };
+  const zoneUnknown = !!draft.timeZone && !isKnownTimeZone(draft.timeZone);
   return (
     <form
       className="workspace-form activation-settings"
-      onSubmit={(e) => {
+      onSubmit={async (e) => {
         e.preventDefault();
-        void save(draft);
+        setSaving(true);
+        setNote(undefined);
+        try {
+          await save(draft);
+          setNote({ text: "Настройки сохранены." });
+        } catch (error) {
+          setNote({ text: cabinetMessage(error, "settings"), error: true });
+        } finally {
+          setSaving(false);
+        }
       }}
     >
       <h2>Условия передачи</h2>
@@ -1103,7 +1121,7 @@ function SettingsForm({
           value={draft.checkInIntervalDays}
           disabled={busy}
           onChange={(e) =>
-            setDraft({ ...draft, checkInIntervalDays: Number(e.target.value) })
+            edit({ ...draft, checkInIntervalDays: Number(e.target.value) })
           }
         />
       </label>
@@ -1114,17 +1132,34 @@ function SettingsForm({
           required
           value={draft.checkInTime}
           disabled={busy}
-          onChange={(e) => setDraft({ ...draft, checkInTime: e.target.value })}
+          onChange={(e) => edit({ ...draft, checkInTime: e.target.value })}
         />
       </label>
       <label>
         Часовой пояс
         <input
           required
+          list="time-zones"
+          autoComplete="off"
+          aria-invalid={zoneUnknown || undefined}
+          aria-describedby="time-zone-note"
           value={draft.timeZone}
           disabled={busy}
-          onChange={(e) => setDraft({ ...draft, timeZone: e.target.value })}
+          onChange={(e) => edit({ ...draft, timeZone: e.target.value })}
         />
+        <small
+          id="time-zone-note"
+          className={zoneUnknown ? "field-error" : undefined}
+        >
+          {zoneUnknown
+            ? "Неизвестный часовой пояс. Выберите из списка, например Asia/Almaty."
+            : "Название из списка, например Asia/Almaty."}
+        </small>
+        <datalist id="time-zones">
+          {zones.map((z) => (
+            <option key={z} value={z} />
+          ))}
+        </datalist>
       </label>
       <label>
         Период ожидания, дней
@@ -1136,7 +1171,7 @@ function SettingsForm({
           value={draft.waitingPeriodDays}
           disabled={busy}
           onChange={(e) =>
-            setDraft({ ...draft, waitingPeriodDays: Number(e.target.value) })
+            edit({ ...draft, waitingPeriodDays: Number(e.target.value) })
           }
         />
       </label>
@@ -1149,7 +1184,7 @@ function SettingsForm({
           required
           value={draft.k}
           disabled={busy}
-          onChange={(e) => setDraft({ ...draft, k: Number(e.target.value) })}
+          onChange={(e) => edit({ ...draft, k: Number(e.target.value) })}
         />
       </label>
       <fieldset>
@@ -1161,7 +1196,7 @@ function SettingsForm({
               disabled={busy}
               checked={draft.channels.includes(channel)}
               onChange={(e) =>
-                setDraft({
+                edit({
                   ...draft,
                   channels: e.target.checked
                     ? [...draft.channels, channel]
@@ -1172,10 +1207,14 @@ function SettingsForm({
             {channel === "TELEGRAM" ? "Telegram" : "SMS"}
           </label>
         ))}
+        {!draft.channels.length && (
+          <p className="field-error">Выберите хотя бы один канал связи.</p>
+        )}
       </fieldset>
+      {note && <Feedback error={note.error}>{note.text}</Feedback>}
       <button
         className="button primary"
-        disabled={busy || !draft.channels.length}
+        disabled={busy || !draft.channels.length || zoneUnknown}
       >
         Сохранить настройки
       </button>

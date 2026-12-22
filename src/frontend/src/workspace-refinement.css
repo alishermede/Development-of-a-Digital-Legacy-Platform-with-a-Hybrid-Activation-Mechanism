@@ -586,10 +586,6 @@
   grid-column: 1;
   grid-row: 1;
 }
-.account-panel > .feedback {
-  grid-column: 1/-1;
-  margin: 0;
-}
 .account-profile form {
   max-width: 540px;
   grid-column: 2;
@@ -622,7 +618,8 @@
 }
 .activation-settings > h2,
 .activation-settings > p,
-.activation-settings > fieldset {
+.activation-settings > fieldset,
+.activation-settings > .feedback {
   grid-column: 1/-1;
 }
 .activation-settings > .button {
@@ -1168,4 +1165,14 @@
 .connected-shell input[type="time"]::-webkit-date-and-time-value {
   min-width: 0;
   text-align: left;
+}
+
+/* Reasons and results next to the field or action they belong to. */
+.connected-shell .workspace-form .field-error,
+.connected-shell .dialog .field-error,
+.connected-shell .person-card .field-error {
+  color: #843c29;
+}
+.connected-shell .activation-settings > .feedback {
+  margin-top: 0;
 }

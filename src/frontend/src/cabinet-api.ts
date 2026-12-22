@@ -348,6 +348,8 @@ export class CabinetApi {
   }
   updateSettings(value: Settings) {
     this.owner.assertOpen();
+    if (!isKnownTimeZone(value.timeZone))
+      return Promise.reject(new CabinetError("UNKNOWN_TIME_ZONE"));
     return this.api.request<S["ActivationSettingsResult"]>(
       "/activation/settings",
       "PUT",
@@ -370,33 +372,121 @@ export class CabinetApi {
   }
 }
 
-export function cabinetMessage(error: unknown): string {
+const readinessTexts: Record<string, string> = {
+  REKEY_REQUIRED: "Нужно обновить ключи капсул",
+  UPLOAD_PENDING: "Есть незавершённая загрузка",
+  NO_CAPSULES: "Добавьте капсулу",
+  SHARES_MISSING: "Нет долей ключа",
+  SHARES_OUTDATED: "Нужно обновить доли",
+  NOT_ENOUGH_TRUSTED_PERSONS:
+    "Недостаточно доверенных лиц со сверенными ключами",
+  INVITATION_NOT_ACCEPTED: "Приглашение ещё не принято",
+  KEY_NOT_VERIFIED: "Сверьте код безопасности",
+  KEY_LOST: "Один из ключей потерян",
+  CHANNEL_NOT_LINKED: "Привяжите выбранный канал связи",
+};
+export type ReadinessIssue = S["ReadinessIssue"];
+/** One readiness condition as the owner reads it; used by the dashboard and by a refused arm. */
+export function readinessText(issue: Pick<ReadinessIssue, "code" | "channel">) {
+  return (
+    (readinessTexts[issue.code] ?? "Обновите настройки передачи") +
+    (issue.channel ? ` (${issue.channel === "SMS" ? "SMS" : "Telegram"})` : "")
+  );
+}
+
+/** Where the error happened; it decides what a generic 401, 410, 422 or 429 means for the owner. */
+export type MessageContext =
+  | "default"
+  | "accountName"
+  | "personName"
+  | "phone"
+  | "phoneCode"
+  | "telegramLink"
+  | "settings"
+  | "reauth";
+
+// Operation codes of contract v0.9.0 that the cabinet can receive and the owner can act on.
+const codeMessages: Record<string, string> = {
+  NOT_READY:
+    "Проверки не запущены: условия передачи ещё не выполнены. Выполните их и попробуйте снова.",
+  ACTIVATION_IN_PROGRESS:
+    "Идёт проверка или передача данных. Сначала ответьте на проверку или отмените передачу.",
+  RELEASED: "Данные уже переданы. Изменения больше недоступны.",
+  PERSON_EXISTS:
+    "Человек с таким номером уже добавлен. Проверьте список близких людей.",
+  LIMIT_REACHED:
+    "Достигнут предел: не больше 20 капсул, 20 человек и 5 доверенных лиц.",
+  NAME_REQUIRED:
+    "Сначала сохраните своё имя в настройках, в блоке «Профиль»: его увидит приглашённый человек.",
+  RECIPIENT_IN_USE:
+    "Человек указан получателем капсулы. Сначала уберите его из получателей этой капсулы.",
+  INVITATION_ACCEPTED: "Приглашение уже принято, повторная отправка не нужна.",
+  INVITATION_CLOSED:
+    "Приглашение закрыто: человек отказался или срок истёк. Удалите запись и добавьте человека заново.",
+  WRONG_CODE: "Неверный код. Проверьте код из сообщения и введите его снова.",
+  KEY_CHANGED:
+    "Ключ человека изменился. Обновите данные и сверьте код безопасности заново.",
+  KEY_NOT_VERIFIED:
+    "Ключ доверенного лица не сверен. Сверьте код безопасности и повторите.",
+  SHARES_MISMATCH:
+    "Доверенные лица или порог подтверждений изменились. Обновите данные и сохраните снова.",
+  REKEY_REQUIRED: "Сначала нужно обновить ключи капсул.",
+  NOT_ARMED: "Проверки ещё не запущены.",
+  CANCEL_REQUIRED:
+    "Передача уже началась. Остановить её можно только отменой передачи.",
+  NOTHING_TO_CANCEL:
+    "Отменять пока нечего: доверенных лиц ещё не спрашивали. Ответьте на проверку связи.",
+  CSRF: "Сессия устарела. Войдите снова.",
+  CSRF_MISSING: "Сессия устарела. Войдите снова.",
+};
+
+function invalidMessage(context: MessageContext, detail = "") {
+  if (context === "settings")
+    return /timeZone/i.test(detail)
+      ? "Неизвестный часовой пояс. Выберите пояс из списка, например Asia/Almaty."
+      : "Проверьте значения настроек.";
+  if (context === "accountName")
+    return "Имя может содержать только буквы, пробелы, точки, дефисы и апострофы, начинаться с буквы, заканчиваться буквой или точкой и быть не длиннее 60 символов. Цифры и ссылки нельзя.";
+  if (context === "personName")
+    return "Проверьте имя (не длиннее 80 символов) и номер в формате +7XXXXXXXXXX.";
+  if (context === "phone") return "Проверьте номер: формат +7XXXXXXXXXX.";
+  if (context === "phoneCode") return "Код состоит из 6 цифр.";
+  return "Проверьте заполненные поля.";
+}
+
+/** The limits of the contract that the owner can reach by hand (NFR-SEC-05). */
+function tooManyMessage(context: MessageContext) {
+  if (context === "phone")
+    return "Код можно запросить раз в минуту и не больше 10 раз за сутки. Попробуйте позже.";
+  if (context === "telegramLink")
+    return "Ссылку можно получить раз в минуту и не больше 10 раз за сутки. Попробуйте позже.";
+  if (context === "personName")
+    return "За сутки можно отправить не больше 20 приглашений. Попробуйте позже.";
+  return "Слишком много запросов. Попробуйте позже.";
+}
+
+export function cabinetMessage(
+  error: unknown,
+  context: MessageContext = "default",
+): string {
   if (error instanceof IncompleteSave)
     return "Сохранение не подтверждено. Обновите список и проверьте черновик, прежде чем повторять.";
   if (error instanceof ApiError) {
-    if (error.status === 401) return "Сессия закончилась. Войдите снова.";
-    if (error.status === 409) {
-      const conflicts: Record<string, string> = {
-        NAME_REQUIRED:
-          "Сначала сохраните своё имя в настройках аккаунта. Оно будет указано в приглашении.",
-        PERSON_EXISTS:
-          "Человек с таким номером уже добавлен. Проверьте список близких людей.",
-        LIMIT_REACHED:
-          "Достигнут лимит для этого действия. Проверьте число капсул, людей и приглашений.",
-        KEY_CHANGED:
-          "Ключ человека изменился. Обновите данные и заново сверьте код безопасности.",
-        ACTIVATION_IN_PROGRESS:
-          "Сейчас идёт передача. Изменения станут доступны после её завершения или отмены.",
-      };
-      return (
-        conflicts[error.code] ??
-        "Данные изменились. Обновите страницу раздела и повторите действие."
-      );
-    }
+    if (error.status === 401)
+      return context === "reauth"
+        ? "Мастер-пароль неверен. Проверьте его и попробуйте снова."
+        : "Сессия закончилась. Войдите снова.";
+    if (codeMessages[error.code]) return codeMessages[error.code];
+    if (error.status === 410)
+      return context === "phoneCode"
+        ? "Код устарел или попытки закончились. Запросите новый код."
+        : "Ссылка или код больше не действуют. Запросите новые.";
+    if (error.status === 409)
+      return "Данные изменились. Обновите страницу раздела и повторите действие.";
     if (error.status === 413) return "Размер капсулы превышает 50 МБ.";
-    if (error.status === 429)
-      return "Слишком много запросов. Попробуйте позже.";
-    if (error.status === 422) return "Проверьте заполненные поля.";
+    if (error.status === 429) return tooManyMessage(context);
+    if (error.status === 422)
+      return invalidMessage(context, error.problem.detail);
   }
   if (error instanceof CabinetError)
     return (
@@ -412,9 +502,37 @@ export function cabinetMessage(error: unknown): string {
             "Недостаточно выбранных доверенных лиц для этого порога.",
           INVALID_DRAFT: "Проверьте название и задержку капсулы.",
           CAPSULE_TOO_LARGE: "Общий размер капсулы не должен превышать 50 МБ.",
+          UNKNOWN_TIME_ZONE:
+            "Неизвестный часовой пояс. Выберите пояс из списка, например Asia/Almaty.",
         } as Record<string, string>
       )[error.code] ||
       "Не удалось выполнить действие. Обновите данные и попробуйте снова."
     );
   return "Не удалось выполнить действие. Проверьте подключение и попробуйте снова.";
+}
+
+/** Readiness reasons sent with a refused arm (`409` `NOT_READY`). */
+export function refusedReadiness(error: unknown): ReadinessIssue[] {
+  return error instanceof ApiError &&
+    error.code === "NOT_READY" &&
+    Array.isArray(error.problem.readinessIssues)
+    ? error.problem.readinessIssues
+    : [];
+}
+
+/** IANA zones the browser knows; the server checks the same names. */
+export function knownTimeZones(): string[] {
+  const list = (
+    Intl as { supportedValuesOf?: (key: string) => string[] }
+  ).supportedValuesOf?.("timeZone");
+  return list ?? [];
+}
+export function isKnownTimeZone(zone: string) {
+  if (!zone.trim()) return false;
+  try {
+    new Intl.DateTimeFormat("en", { timeZone: zone });
+    return true;
+  } catch {
+    return false;
+  }
 }

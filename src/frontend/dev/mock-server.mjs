@@ -7,10 +7,12 @@ const requireCrypto = createRequire(
 const sodium = requireCrypto("libsodium-wrappers-sumo");
 const json = (body, status = 200, headers = {}) =>
   Response.json(body, { status, headers });
-const problem = (status, code) =>
-  json({ type: "about:blank", title: code, status, code }, status, {
+const problem = (status, code, extra = {}) =>
+  json({ type: "about:blank", title: code, status, code, ...extra }, status, {
     "Content-Type": "application/problem+json",
   });
+const maskPhone = (phone) =>
+  `${phone.slice(0, 2)} ${phone.slice(2, 5)} *** ** ${phone.slice(-2)}`;
 const token = () => randomBytes(32).toString("base64url");
 const cookieValue = (cookies, name) =>
   cookies
@@ -325,11 +327,20 @@ export class MockServer {
     }
     if (path === "/persons" && method === "GET") return json(this.persons);
     if (path === "/persons" && method === "POST") {
-      if (!body.name || !/^\+7\d{10}$/.test(body.phone) || !body.roles?.length)
-        return problem(422, "INVALID");
+      if (
+        !body.name?.trim() ||
+        body.name.trim().length > 80 ||
+        !/^\+7\d{10}$/.test(body.phone) ||
+        !body.roles?.length
+      )
+        return problem(422, "INVALID", { detail: "Invalid value: name." });
+      if (!session.owner.name) return problem(409, "NAME_REQUIRED");
+      if (this.persons.some((p) => p.phoneMasked === maskPhone(body.phone)))
+        return problem(409, "PERSON_EXISTS");
       const p = {
         id: randomUUID(),
-        name: body.name,
+        name: body.name.trim(),
+        phoneMasked: maskPhone(body.phone),
         roles: body.roles,
         invitation: "SENT",
         keyStatus: "NONE",
@@ -371,7 +382,7 @@ export class MockServer {
       try {
         new Intl.DateTimeFormat("en", { timeZone: body.timeZone });
       } catch {
-        return problem(422, "INVALID");
+        return problem(422, "INVALID", { detail: "Invalid value: timeZone." });
       }
       this.settings = { ...body };
       this.activation.k = body.k;
@@ -382,6 +393,39 @@ export class MockServer {
     }
     if (path === "/activation/history") return json(this.auditEvents);
     if (path === "/activation") return json(this.activation);
+    if (path === "/activation/arm" && method === "POST") {
+      if (this.activation.readinessIssues.length)
+        return problem(409, "NOT_READY", {
+          readinessIssues: this.activation.readinessIssues,
+        });
+      this.activation.state = "ACTIVE";
+      return json(this.activation);
+    }
+    if (path === "/account/phone" && method === "PUT") {
+      if (!/^\+7\d{10}$/.test(body?.phone ?? ""))
+        return problem(422, "INVALID");
+      session.owner.pendingPhone = body.phone;
+      session.owner.phoneAttempts = 0;
+      return json(
+        {
+          smsSent: true,
+          expiresAt: new Date(Date.now() + 600000).toISOString(),
+        },
+        202,
+      );
+    }
+    if (path === "/account/phone/verify" && method === "POST") {
+      if (!session.owner.pendingPhone || session.owner.phoneAttempts >= 5)
+        return problem(410, "GONE");
+      // The fixture's code is always 123456.
+      if (body?.code !== "123456") {
+        session.owner.phoneAttempts++;
+        return problem(422, "WRONG_CODE");
+      }
+      session.owner.phoneMasked = maskPhone(session.owner.pendingPhone);
+      delete session.owner.pendingPhone;
+      return json(this.ownerSession(session.owner));
+    }
     if (path === "/activation/check-in" && method === "POST") {
       if (this.activation.state !== "CHECK_IN_PENDING")
         return problem(409, "INVALID_STATE");
@@ -521,6 +565,7 @@ export class MockServer {
       encryptedPrivateKey,
       language: language || "ru",
       name: owner.name,
+      phoneMasked: owner.phoneMasked,
       totpEnabled: false,
     };
   }
