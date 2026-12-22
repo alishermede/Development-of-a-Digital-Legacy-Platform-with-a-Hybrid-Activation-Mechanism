@@ -2,6 +2,13 @@ import { expect, it } from "vitest";
 import { ApiError } from "./owner-api";
 import { ownerMessage } from "./owner-messages";
 
+it("directs a forbidden sign-in to the current stand address rather than email confirmation", () => {
+  const message = ownerMessage(new ApiError(403, "FORBIDDEN"));
+  expect(message).toContain("актуальную ссылку");
+  expect(message).toContain("403");
+  expect(message).not.toContain("подтверждение почты");
+});
+
 it("gives one actionable sign-in failure for incorrect credentials without asserting account existence", () => {
   const message = ownerMessage(new ApiError(401, "UNAUTHENTICATED"));
   expect(message).toContain("Неверная почта или мастер-пароль");

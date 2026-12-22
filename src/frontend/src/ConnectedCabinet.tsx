@@ -1,3 +1,4 @@
+import { createWorkspaceActivity, watchWorkspaceRefresh } from "./workspace-activity";
 import { OwnerAccountPanel } from "./OwnerAccountPanel";
 import { ActivationActions } from "./ActivationActions";
 import React, { useCallback, useEffect, useRef, useState } from "react";
@@ -105,6 +106,16 @@ export function ConnectedCabinet({
   const [message, setMessage] = useState("");
   const [messageError, setMessageError] = useState(false);
   const [events, setEvents] = useState<AuditEvent[]>();
+  const [activity] = useState(createWorkspaceActivity);
+  useEffect(() => {
+    const record = (event: Event) => activity.record(event);
+    window.addEventListener("pointerdown", record, true);
+    window.addEventListener("keydown", record, true);
+    return () => {
+      window.removeEventListener("pointerdown", record, true);
+      window.removeEventListener("keydown", record, true);
+    };
+  }, [activity]);
   const requestVersion = useRef(0);
   const [refreshedAt, setRefreshedAt] = useState<Date>();
   const [create, setCreate] = useState(false);
@@ -155,17 +166,12 @@ export function ConnectedCabinet({
   }, [reload]);
   useEffect(() => {
     if (page !== "activation") return;
-    const refresh = () => {
-      if (!busy && !loading && document.visibilityState === "visible")
-        void reload();
-    };
-    const timer = window.setInterval(refresh, 10000);
-    document.addEventListener("visibilitychange", refresh);
-    return () => {
-      window.clearInterval(timer);
-      document.removeEventListener("visibilitychange", refresh);
-    };
-  }, [page, busy, loading, reload]);
+    return watchWorkspaceRefresh(
+      activity,
+      () => { void reload(); },
+      () => !busy && !loading,
+    );
+  }, [page, busy, loading, reload, activity]);
   useEffect(
     () => () => {
       opened?.bundle.files.forEach((f) => wipe(f.data));
