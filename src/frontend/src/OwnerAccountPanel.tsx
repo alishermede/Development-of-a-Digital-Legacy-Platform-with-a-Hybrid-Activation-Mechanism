@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { OwnerApi, type UnlockedOwner } from "./owner-api";
 import { cabinetMessage, type MessageContext } from "./cabinet-api";
 import { Feedback } from "./components/Feedback";
+import { CopyField } from "./components/CopyField";
 import { MessageCircle, Smartphone } from "lucide-react";
 import type { components } from "./api.generated";
 type S = components["schemas"];
@@ -150,10 +151,13 @@ export function OwnerAccountPanel({
         </button>
         {link && (
           <div>
-            <label>
-              Откройте ссылку в Telegram
-              <input readOnly value={link} />
-            </label>
+            <CopyField label="Откройте ссылку в Telegram" value={link} />
+            <p>
+              <a href={link} target="_blank" rel="noopener noreferrer">
+                Открыть в Telegram
+              </a>
+              . Ссылка действует 15 минут, новая заменяет прежнюю.
+            </p>
             <button
               className="button secondary"
               onClick={() =>

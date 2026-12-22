@@ -338,6 +338,24 @@ export class CabinetApi {
       true,
     );
   }
+  updatePerson(id: string, change: S["PersonUpdate"]) {
+    this.owner.assertOpen();
+    return this.api.request<Person>(personPath(id), "PATCH", change, true);
+  }
+  deletePerson(id: string) {
+    this.owner.assertOpen();
+    return this.api.request<void>(personPath(id), "DELETE", undefined, true);
+  }
+  /** A new single-use link; the previous one stops working (FR-INV-06). */
+  resendInvitation(id: string) {
+    this.owner.assertOpen();
+    return this.api.request<S["InvitationCreated"]>(
+      `${personPath(id)}/resend`,
+      "POST",
+      undefined,
+      true,
+    );
+  }
   updateSettings(value: Settings) {
     this.owner.assertOpen();
     if (!isKnownTimeZone(value.timeZone))
@@ -484,7 +502,7 @@ const codeMessages: Record<string, string> = {
   NAME_REQUIRED:
     "Сначала сохраните своё имя в настройках, в блоке «Профиль»: его увидит приглашённый человек.",
   RECIPIENT_IN_USE:
-    "Человек указан получателем капсулы. Сначала уберите его из получателей этой капсулы.",
+    "Человек указан получателем капсулы. Пока эта капсула есть, удалить его или снять роль получателя нельзя.",
   INVITATION_ACCEPTED: "Приглашение уже принято, повторная отправка не нужна.",
   INVITATION_CLOSED:
     "Приглашение закрыто: человек отказался или срок истёк. Удалите запись и добавьте человека заново.",

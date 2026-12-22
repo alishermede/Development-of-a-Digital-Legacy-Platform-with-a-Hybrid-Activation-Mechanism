@@ -356,6 +356,50 @@ export class MockServer {
         201,
       );
     }
+    const personRoute = path.match(/^\/persons\/([^/]+)(\/resend)?$/);
+    if (personRoute && method !== "GET") {
+      const p = this.persons.find((p) => p.id === personRoute[1]);
+      if (!p) return problem(404, "NOT_FOUND");
+      const listed = [...this.capsules.values()].some(
+        (c) =>
+          c.ownerId === session.owner.ownerId &&
+          c.meta.recipientIds.includes(p.id),
+      );
+      if (personRoute[2] && method === "POST") {
+        if (p.invitation === "ACCEPTED")
+          return problem(409, "INVITATION_ACCEPTED");
+        if (!p.name || p.invitation === "DECLINED")
+          return problem(409, "INVITATION_CLOSED");
+        p.invitation = "SENT";
+        return json(
+          {
+            personId: p.id,
+            botLink: `https://t.me/mura_test_bot?start=inv_${token()}`,
+            smsSent: false,
+            expiresAt: new Date(Date.now() + 14 * 86400000).toISOString(),
+          },
+          201,
+        );
+      }
+      if (!personRoute[2] && method === "PATCH") {
+        if (
+          (body.name !== undefined &&
+            (!body.name.trim() || body.name.trim().length > 80)) ||
+          (body.roles !== undefined && !body.roles.length)
+        )
+          return problem(422, "INVALID");
+        if (body.roles && !body.roles.includes("RECIPIENT") && listed)
+          return problem(409, "RECIPIENT_IN_USE");
+        if (body.name !== undefined) p.name = body.name.trim();
+        if (body.roles) p.roles = body.roles;
+        return json(p);
+      }
+      if (!personRoute[2] && method === "DELETE") {
+        if (listed) return problem(409, "RECIPIENT_IN_USE");
+        this.persons = this.persons.filter((x) => x !== p);
+        return new Response(null, { status: 204 });
+      }
+    }
     const verify = path.match(/^\/persons\/([^/]+)\/verify-key$/);
     if (verify && method === "POST") {
       const p = this.persons.find((p) => p.id === verify[1]);
