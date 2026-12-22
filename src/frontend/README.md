@@ -28,7 +28,7 @@ Normal development proxies /api to http://127.0.0.1:8080. Production must serve 
 
 The generated types target v0.8.0 from PR #61, commit 80bc066. Main may still contain the earlier contract until the approved contract chain is merged. Regenerate only from the intended contract snapshot with openapi-typescript 7.13.0; do not silently replace the types with main's older schema.
 
-The owner UI includes registration/login/logout, email confirmation/resend, name before invitations, owner-wide people, encrypted capsule creation/upload/share commit, Telegram linking, SMS verification, readiness/arming, history, check-in and password-authenticated cancellation. TOTP controls are deferred. A wrong reauthentication key does not by itself end a valid session.
+The owner UI includes registration/login/logout, email confirmation/resend, name before invitations, owner-wide people (new invitation link, rename, roles, removal), encrypted capsule creation/upload/share commit, Telegram linking, SMS verification, readiness/arming, history, check-in, password-authenticated cancellation, master password change, recovery with the recovery key and account deletion. TOTP controls are deferred. A wrong reauthentication key does not by itself end a valid session.
 
 Client cryptography uses crypto-core. Passwords and unwrapped keys are not sent to the server. Owner keys stay in memory. Recipient selection belongs to a capsule; trusted persons and k belong to the owner. Share packages go to the complete VERIFIED trustee set, pinned by safety-code comparison in the current unlocked session.
 
@@ -36,6 +36,6 @@ The Mini App stores its identity only through SecureStorage. Replacement uses a 
 
 ## Validation and remaining evidence
 
-The local suite has 82 tests; TypeScript and production build pass. Frontend CI runs tests and build; simulation CI runs Node tests. The local fixture is loopback-only, in memory, labelled, omitted from production and sends no real notifications. It is not an authorization/security model and has no activation engine.
+The local suite has 126 tests; TypeScript and production build pass. Frontend CI runs tests and build; simulation CI runs Node tests. The local fixture is loopback-only, in memory, labelled, omitted from production and sends no real notifications. It is not an authorization/security model and has no activation engine.
 
 The API migration still needs a full run against Alisher's server and real bots. Android/iPhone SecureStorage, Blob downloads, Telegram links, TalkBack/VoiceOver, native-speaker review and cancellation/key rotation/release remain acceptance evidence. Do not report them as passed from browser fixtures. See docs/verification/dip33/mini-api-checkpoint.md, mini-device-protocol.md and docs/verification/december-24-checkpoint.md.

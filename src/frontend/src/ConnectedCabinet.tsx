@@ -1,5 +1,6 @@
 import { OwnerAccountPanel } from "./OwnerAccountPanel";
 import { ActivationActions } from "./ActivationActions";
+import { AccountSecurity } from "./AccountSecurity";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Plus,
@@ -82,10 +83,12 @@ export function ConnectedCabinet({
   api,
   owner,
   onLogout,
+  onDeleted,
 }: {
   api: OwnerApi;
   owner: UnlockedOwner;
   onLogout: () => void;
+  onDeleted: () => void;
 }) {
   const [client] = useState(() => new CabinetApi(api, owner));
   const [data, setData] = useState<Workspace>();
@@ -656,6 +659,9 @@ export function ConnectedCabinet({
                 />
               )}
             </>
+          )}
+          {page === "settings" && (
+            <AccountSecurity api={api} owner={owner} onDeleted={onDeleted} />
           )}
           {mock && (
             <details className="mock-tools">

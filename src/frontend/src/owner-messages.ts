@@ -1,4 +1,11 @@
-import { ApiError } from "./owner-api";
+import { AccountError, ApiError, MIN_PASSWORD_LENGTH } from "./owner-api";
+
+const connectionMessage =
+  "Не удалось связаться с сервером. Проверьте интернет и попробуйте снова.";
+const isConnectionError = (error: unknown) =>
+  error instanceof TypeError ||
+  (error instanceof Error &&
+    ["TimeoutError", "AbortError"].includes(error.name));
 
 export function ownerMessage(error: unknown): string {
   if (error instanceof ApiError) {
@@ -16,11 +23,30 @@ export function ownerMessage(error: unknown): string {
       return "Сессия недоступна. Откройте страницу заново и войдите.";
     return "Сервис временно недоступен. Попробуйте ещё раз позже.";
   }
-  if (
-    error instanceof TypeError ||
-    (error instanceof Error &&
-      ["TimeoutError", "AbortError"].includes(error.name))
-  )
-    return "Не удалось связаться с сервером. Проверьте интернет и попробуйте снова.";
+  if (isConnectionError(error)) return connectionMessage;
   return "Не удалось открыть аккаунт. Проверьте мастер-пароль и попробуйте снова.";
+}
+
+/** Password change, recovery and account deletion: the owner entered the current password or the recovery key. */
+export function accountMessage(error: unknown): string {
+  if (error instanceof AccountError)
+    return {
+      PASSWORD_TOO_SHORT: `Мастер-пароль должен быть не короче ${MIN_PASSWORD_LENGTH} символов.`,
+      RECOVERY_KEY_INVALID:
+        "Ключ восстановления введён не полностью или с ошибкой: в нём 52 буквы и цифры.",
+      RECOVERY_FAILED:
+        "Почта или ключ восстановления не подходят. Проверьте их и попробуйте снова.",
+    }[error.code];
+  if (error instanceof ApiError) {
+    if (error.status === 401)
+      return "Мастер-пароль неверен. Проверьте его и попробуйте снова.";
+    if (error.status === 429)
+      return "Слишком много попыток. Подождите немного и попробуйте снова.";
+    if (error.status === 403 || error.code === "CSRF_MISSING")
+      return "Сессия устарела. Войдите снова.";
+    if (error.status === 422) return "Проверьте заполненные поля.";
+    return "Сервис временно недоступен. Попробуйте ещё раз позже.";
+  }
+  if (isConnectionError(error)) return connectionMessage;
+  return "Не удалось выполнить действие. Попробуйте снова.";
 }

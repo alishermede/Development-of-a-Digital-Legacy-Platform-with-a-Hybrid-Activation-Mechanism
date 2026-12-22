@@ -174,6 +174,36 @@ export class MockServer {
       );
       return response;
     }
+    if (path === "/auth/recovery/start" && method === "POST") {
+      const owner = this.owners.get(body?.email);
+      // Same shape for an unknown address, as the contract requires.
+      return json(
+        owner
+          ? {
+              ownerId: owner.ownerId,
+              encryptedAccountKeyByRecoveryKey:
+                owner.encryptedAccountKeyByRecoveryKey,
+            }
+          : {
+              ownerId: randomUUID(),
+              encryptedAccountKeyByRecoveryKey:
+                randomBytes(61).toString("base64"),
+            },
+      );
+    }
+    if (path === "/auth/recovery/complete" && method === "POST") {
+      const owner = this.owners.get(body?.email);
+      if (!owner || body.recoveryAuthKey !== owner.recoveryAuthKey)
+        return problem(401, "UNAUTHENTICATED");
+      Object.assign(owner, {
+        kdf: body.kdf,
+        authKey: body.authKey,
+        encryptedAccountKey: body.encryptedAccountKey,
+      });
+      for (const [sid, s] of this.sessions)
+        if (s.owner === owner) this.sessions.delete(sid);
+      return new Response(null, { status: 204 });
+    }
     if (path.startsWith("/mini/")) {
       if (
         headers.get("X-Telegram-Init-Data") !== "fixture&start_param=inv_token"
@@ -315,11 +345,39 @@ export class MockServer {
       return new Response(null, { status: 204 });
     }
     if (path === "/auth/session") return json(this.ownerSession(session.owner));
+    if (path === "/auth/password" && method === "PUT") {
+      if (body?.currentAuthKey !== session.owner.authKey)
+        return problem(401, "UNAUTHENTICATED");
+      Object.assign(session.owner, {
+        kdf: body.kdf,
+        authKey: body.authKey,
+        encryptedAccountKey: body.encryptedAccountKey,
+      });
+      for (const [other, s] of this.sessions)
+        if (s.owner === session.owner && other !== sid)
+          this.sessions.delete(other);
+      session.csrf = token();
+      const response = new Response(null, { status: 204 });
+      response.headers.append(
+        "Set-Cookie",
+        `DL_CSRF=${session.csrf}; Path=/; SameSite=Strict`,
+      );
+      return response;
+    }
+    if (path === "/account" && method === "DELETE") {
+      if (body?.authKey !== session.owner.authKey)
+        return problem(401, "UNAUTHENTICATED");
+      this.owners.delete(session.owner.email);
+      for (const [other, s] of this.sessions)
+        if (s.owner === session.owner) this.sessions.delete(other);
+      return new Response(null, { status: 204 });
+    }
     if (path === "/account" && method === "PATCH") {
       if (
         typeof body.name !== "string" ||
         !body.name.trim() ||
-        body.name.length > 60
+        body.name.length > 60 ||
+        !/^\p{L}([\p{L}\p{M} .'’-]*[\p{L}\p{M}.])?$/u.test(body.name.trim())
       )
         return problem(422, "INVALID");
       session.owner.name = body.name.trim();

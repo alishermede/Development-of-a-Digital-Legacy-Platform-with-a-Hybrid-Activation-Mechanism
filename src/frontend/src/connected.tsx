@@ -3,6 +3,7 @@ import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   ApiError,
+  MIN_PASSWORD_LENGTH,
   OwnerApi,
   loginOwner,
   registerOwner,
@@ -13,6 +14,7 @@ import {
 import "./connected.css";
 import "@fontsource-variable/golos-text";
 import { ConnectedCabinet } from "./ConnectedCabinet";
+import { RecoveryPanel } from "./RecoveryPanel";
 import { BrandMark } from "./components/BrandMark";
 import { PasswordInput } from "./components/PasswordInput";
 import { LegacyLetter } from "./components/LegacyLetter";
@@ -25,6 +27,7 @@ if (location.hash.startsWith("#confirm-email="))
   history.replaceState(history.state, "", location.pathname + location.search);
 function App() {
   const [register, setRegister] = useState(false);
+  const [recovering, setRecovering] = useState(false);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmation, setConfirmation] = useState(emailConfirmation);
@@ -129,7 +132,21 @@ function App() {
     }
   }
   if (owner)
-    return <ConnectedCabinet api={api} owner={owner} onLogout={logout} />;
+    return (
+      <ConnectedCabinet
+        api={api}
+        owner={owner}
+        onLogout={logout}
+        onDeleted={() => {
+          owner.lock();
+          setOwner(undefined);
+          setLocked(undefined);
+          setEmail("");
+          setMessageError(false);
+          setMessage("Аккаунт и все его данные удалены.");
+        }}
+      />
+    );
   return (
     <div className="account-gate">
       <aside className="auth-story">
@@ -188,129 +205,165 @@ function App() {
             </button>
           </section>
         )}
-        <section className="auth-panel">
-          {!locked && (
-            <div className="auth-switch" aria-label="Действие с аккаунтом">
-              {[false, true].map((mode) => (
-                <button
-                  key={String(mode)}
-                  type="button"
-                  aria-pressed={register === mode}
-                  disabled={busy || !!recovery}
-                  onClick={() => {
-                    setRegister(mode);
-                    setPassword("");
-                    setMessage("");
-                    setMessageError(false);
-                  }}
-                >
-                  {mode ? "Регистрация" : "Вход"}
-                </button>
-              ))}
-            </div>
-          )}
-          <h1>
-            {locked
-              ? "Открыть кабинет"
-              : register
-                ? "Создать аккаунт"
-                : "Вход в MURA"}
-          </h1>
-          <p className="auth-intro">
-            {locked
-              ? "Вы уже вошли. После обновления страницы нужен только мастер-пароль, чтобы открыть данные."
-              : register
-                ? "Используйте почту, к которой у вас есть доступ."
-                : "Откройте свои капсулы и настройки передачи."}
-          </p>
-          <form onSubmit={submit}>
-            <label>
-              Почта
-              <input
-                type="email"
-                name="email"
-                spellCheck={false}
-                autoComplete="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                disabled={busy || checking}
-                readOnly={!!locked}
-              />
-            </label>
-            <label>
-              Мастер-пароль
-              <PasswordInput
-                name="password"
-                autoCapitalize="none"
-                spellCheck={false}
-                aria-describedby={register ? "master-password-hint" : undefined}
-                autoComplete={register ? "new-password" : "current-password"}
-                minLength={register ? 12 : 1}
-                required
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                disabled={busy || checking}
-              />
-            </label>
-            {register && (
-              <p id="master-password-hint" className="auth-password-hint">
-                Не менее 12 символов. Можно использовать фразу из нескольких
-                слов с пробелами.
-              </p>
+        {recovering ? (
+          <RecoveryPanel
+            api={api}
+            email={email}
+            setEmail={setEmail}
+            onRecovered={() => {
+              // The server ended every session, this browser's one included.
+              setLocked(undefined);
+              setRecovering(false);
+              setMessage(
+                "Новый мастер-пароль сохранён, другие входы завершены. Войдите с новым паролем.",
+              );
+            }}
+            onBack={() => {
+              setRecovering(false);
+              if (locked) setEmail(locked.email);
+            }}
+          />
+        ) : (
+          <section className="auth-panel">
+            {!locked && (
+              <div className="auth-switch" aria-label="Действие с аккаунтом">
+                {[false, true].map((mode) => (
+                  <button
+                    key={String(mode)}
+                    type="button"
+                    aria-pressed={register === mode}
+                    disabled={busy || !!recovery}
+                    onClick={() => {
+                      setRegister(mode);
+                      setPassword("");
+                      setMessage("");
+                      setMessageError(false);
+                    }}
+                  >
+                    {mode ? "Регистрация" : "Вход"}
+                  </button>
+                ))}
+              </div>
             )}
-            {message && <Feedback error={messageError}>{message}</Feedback>}
-            <button disabled={busy || checking || !!recovery}>
-              {checking
-                ? "Проверяем сессию…"
-                : busy
-                  ? "Подождите…"
-                  : locked
-                    ? "Открыть кабинет"
-                    : register
-                      ? "Создать аккаунт"
-                      : "Войти"}
-            </button>
-          </form>
-          {locked && (
-            <button className="secondary" disabled={busy} onClick={logout}>
-              Выйти из этого аккаунта
-            </button>
-          )}
-          {!locked && (
-            <>
+            <h1>
+              {locked
+                ? "Открыть кабинет"
+                : register
+                  ? "Создать аккаунт"
+                  : "Вход в MURA"}
+            </h1>
+            <p className="auth-intro">
+              {locked
+                ? "Вы уже вошли. После обновления страницы нужен только мастер-пароль, чтобы открыть данные."
+                : register
+                  ? "Используйте почту, к которой у вас есть доступ."
+                  : "Откройте свои капсулы и настройки передачи."}
+            </p>
+            <form onSubmit={submit}>
+              <label>
+                Почта
+                <input
+                  type="email"
+                  name="email"
+                  spellCheck={false}
+                  autoComplete="email"
+                  required
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  disabled={busy || checking}
+                  readOnly={!!locked}
+                />
+              </label>
+              <label>
+                Мастер-пароль
+                <PasswordInput
+                  name="password"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  aria-describedby={
+                    register ? "master-password-hint" : undefined
+                  }
+                  autoComplete={register ? "new-password" : "current-password"}
+                  minLength={register ? MIN_PASSWORD_LENGTH : 1}
+                  required
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  disabled={busy || checking}
+                />
+              </label>
+              {register && (
+                <p id="master-password-hint" className="auth-password-hint">
+                  Не менее {MIN_PASSWORD_LENGTH} символов. Можно использовать
+                  фразу из нескольких слов с пробелами.
+                </p>
+              )}
+              {message && <Feedback error={messageError}>{message}</Feedback>}
+              <button disabled={busy || checking || !!recovery}>
+                {checking
+                  ? "Проверяем сессию…"
+                  : busy
+                    ? "Подождите…"
+                    : locked
+                      ? "Открыть кабинет"
+                      : register
+                        ? "Создать аккаунт"
+                        : "Войти"}
+              </button>
+            </form>
+            {!register && (
               <button
                 className="secondary"
-                disabled={busy || !email.trim()}
-                onClick={async () => {
-                  setBusy(true);
+                disabled={busy || checking || !!recovery}
+                onClick={() => {
+                  setRecovering(true);
+                  setPassword("");
+                  setMessage("");
                   setMessageError(false);
-                  try {
-                    await api.request<void>(
-                      "/auth/confirm-email/resend",
-                      "POST",
-                      {
-                        email: email.trim(),
-                      },
-                    );
-                    setMessage(
-                      "Если регистрация ожидает подтверждения, новое письмо отправлено.",
-                    );
-                  } catch {
-                    setMessageError(true);
-                    setMessage(
-                      "Не удалось запросить письмо. Попробуйте позже.",
-                    );
-                  } finally {
-                    setBusy(false);
-                  }
                 }}
               >
-                Отправить письмо подтверждения повторно
+                Забыли мастер-пароль?
               </button>
-            </>
-          )}
-        </section>
+            )}
+            {locked && (
+              <button className="secondary" disabled={busy} onClick={logout}>
+                Выйти из этого аккаунта
+              </button>
+            )}
+            {!locked && (
+              <>
+                <button
+                  className="secondary"
+                  disabled={busy || !email.trim()}
+                  onClick={async () => {
+                    setBusy(true);
+                    setMessageError(false);
+                    try {
+                      await api.request<void>(
+                        "/auth/confirm-email/resend",
+                        "POST",
+                        {
+                          email: email.trim(),
+                        },
+                      );
+                      setMessage(
+                        "Если регистрация ожидает подтверждения, новое письмо отправлено.",
+                      );
+                    } catch {
+                      setMessageError(true);
+                      setMessage(
+                        "Не удалось запросить письмо. Попробуйте позже.",
+                      );
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                >
+                  Отправить письмо подтверждения повторно
+                </button>
+              </>
+            )}
+          </section>
+        )}
         {recovery && (
           <section>
             <h2>Сохраните ключ восстановления</h2>

@@ -110,6 +110,21 @@
   border-radius: 8px;
   font-size: 16px;
 }
+.account-gate textarea {
+  display: block;
+  width: 100%;
+  margin-top: 8px;
+  padding: 12px;
+  border: 1px solid #c6d0c0;
+  border-radius: 8px;
+  background: white;
+  color: inherit;
+  font:
+    16px/1.5 ui-monospace,
+    Consolas,
+    monospace;
+  resize: vertical;
+}
 .account-gate form > button {
   width: 100%;
   min-height: 50px;
@@ -121,7 +136,8 @@
   outline: 3px solid #91af67;
   outline-offset: 3px;
 }
-.account-gate input:focus-visible {
+.account-gate input:focus-visible,
+.account-gate textarea:focus-visible {
   outline: 2px solid #214d40;
   outline-offset: 2px;
 }
@@ -130,6 +146,9 @@
   text-align: left;
   font-size: 12px;
   line-height: 1.5;
+}
+.account-gate .auth-panel > .secondary {
+  display: block;
 }
 .account-gate footer {
   margin-top: 30px;

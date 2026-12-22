@@ -11,6 +11,8 @@ import {
   wrapAccountKeyWithRecovery,
   wrapPrivateKey,
   unwrapAccountKeyWithPassword,
+  unwrapAccountKeyWithRecovery,
+  parseRecoveryKey,
   unwrapPrivateKey,
   identityFromSecretKey,
   constantTimeEqual,
@@ -306,4 +308,155 @@ export async function cancelActivation(
   } finally {
     wipe(keys.authenticationKey);
   }
+}
+
+/** The browser rule for a new master password (NFR-SEC-11); the server sees only derived keys. */
+export const MIN_PASSWORD_LENGTH = 12;
+export class AccountError extends Error {
+  constructor(
+    public code:
+      "PASSWORD_TOO_SHORT" | "RECOVERY_KEY_INVALID" | "RECOVERY_FAILED",
+  ) {
+    super(code);
+  }
+}
+
+async function newPasswordWrap(
+  password: string,
+  accountKey: Uint8Array,
+  ownerId: string,
+) {
+  if (password.length < MIN_PASSWORD_LENGTH)
+    throw new AccountError("PASSWORD_TOO_SHORT");
+  const salt = generateSalt();
+  const keys = await deriveOwnerKeys(password, salt, DEFAULT_KDF_PARAMS);
+  try {
+    return {
+      kdf: {
+        algorithm: "argon2id13" as const,
+        ...DEFAULT_KDF_PARAMS,
+        salt: toBase64(salt),
+      },
+      authKey: toBase64(keys.authenticationKey),
+      encryptedAccountKey: toBase64(
+        await wrapAccountKeyWithPassword(
+          accountKey,
+          keys.encryptionKey,
+          ownerId,
+        ),
+      ),
+    };
+  } finally {
+    wipe(keys.authenticationKey);
+  }
+}
+
+async function currentAuthKey(owner: UnlockedOwner, password: string) {
+  owner.assertOpen();
+  const keys = await deriveOwnerKeys(
+    password,
+    checkedKdf(owner.session.kdf),
+    owner.session.kdf,
+  );
+  try {
+    return toBase64(keys.authenticationKey);
+  } finally {
+    wipe(keys.authenticationKey);
+  }
+}
+
+/**
+ * Re-wraps the account key in memory with a key from the new password (FR-CRY-03).
+ * On success the server ends other sessions and replaces the CSRF cookie; the unlocked
+ * session keeps working with the new KDF parameters.
+ */
+export async function changePassword(
+  api: OwnerApi,
+  owner: UnlockedOwner,
+  current: string,
+  next: string,
+) {
+  if (next.length < MIN_PASSWORD_LENGTH)
+    throw new AccountError("PASSWORD_TOO_SHORT");
+  const currentKey = await currentAuthKey(owner, current);
+  const wrap = await owner.withAccountKey((account) =>
+    newPasswordWrap(next, account, owner.session.ownerId),
+  );
+  await api.request<void>(
+    "/auth/password",
+    "PUT",
+    { currentAuthKey: currentKey, ...wrap } satisfies Schema["PasswordChange"],
+    true,
+  );
+  owner.session.kdf = wrap.kdf;
+  owner.session.encryptedAccountKey = wrap.encryptedAccountKey;
+}
+
+/**
+ * Sets a new master password with the recovery key in a clean browser (FR-CRY-09).
+ * An unknown address and a wrong key fail the same way, so the result does not show
+ * whether the account exists.
+ */
+export async function recoverAccount(
+  api: OwnerApi,
+  email: string,
+  recoveryKey: string,
+  next: string,
+) {
+  if (next.length < MIN_PASSWORD_LENGTH)
+    throw new AccountError("PASSWORD_TOO_SHORT");
+  let recovery: Uint8Array;
+  try {
+    recovery = parseRecoveryKey(recoveryKey);
+  } catch {
+    throw new AccountError("RECOVERY_KEY_INVALID");
+  }
+  let account: Uint8Array | undefined;
+  let recoveryAuth: Uint8Array | undefined;
+  try {
+    const start = await api.request<Schema["RecoveryStartResponse"]>(
+      "/auth/recovery/start",
+      "POST",
+      { email } satisfies Schema["EmailRequest"],
+    );
+    try {
+      account = await unwrapAccountKeyWithRecovery(
+        fromBase64(start.encryptedAccountKeyByRecoveryKey),
+        recovery,
+        start.ownerId,
+      );
+    } catch {
+      throw new AccountError("RECOVERY_FAILED");
+    }
+    recoveryAuth = await deriveRecoveryAuthKey(recovery);
+    const wrap = await newPasswordWrap(next, account, start.ownerId);
+    await api.request<void>("/auth/recovery/complete", "POST", {
+      email,
+      recoveryAuthKey: toBase64(recoveryAuth),
+      ...wrap,
+    } satisfies Schema["RecoveryComplete"]);
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 401)
+      throw new AccountError("RECOVERY_FAILED");
+    throw error;
+  } finally {
+    wipe(recovery);
+    if (account) wipe(account);
+    if (recoveryAuth) wipe(recoveryAuth);
+  }
+}
+
+/** Deletes the account and all its data (FR-OWN-11); needs the master password again. */
+export async function deleteAccount(
+  api: OwnerApi,
+  owner: UnlockedOwner,
+  password: string,
+) {
+  const authKey = await currentAuthKey(owner, password);
+  await api.request<void>(
+    "/account",
+    "DELETE",
+    { authKey } satisfies Schema["ReauthRequest"],
+    true,
+  );
 }
