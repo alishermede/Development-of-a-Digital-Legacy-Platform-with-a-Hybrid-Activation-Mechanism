@@ -54,10 +54,16 @@ class OwnerChannelStore {
                 .params(ownerId, tokenHash, utc(expiresAt)).update();
     }
 
-    /** The owner of an unexpired link; the link is used up in the same statement. */
-    Optional<UUID> useTelegramLink(byte[] tokenHash, Instant now) {
-        return jdbc.sql("delete from owner_telegram_link where token_hash = ? and expires_at > ? returning owner_id")
-                .params(tokenHash, utc(now)).query(UUID.class).optional();
+    /** The owner of a link, expired or not; it decides only which owner to lock. */
+    Optional<UUID> ownerOfTelegramLink(byte[] tokenHash) {
+        return jdbc.sql("select owner_id from owner_telegram_link where token_hash = ?")
+                .param(tokenHash).query(UUID.class).optional();
+    }
+
+    /** Uses up the owner's link; false if it has expired or is no longer the current one. */
+    boolean useTelegramLink(UUID ownerId, byte[] tokenHash, Instant now) {
+        return jdbc.sql("delete from owner_telegram_link where owner_id = ? and token_hash = ? and expires_at > ?")
+                .params(ownerId, tokenHash, utc(now)).update() == 1;
     }
 
     @Nullable String phone(UUID ownerId) {

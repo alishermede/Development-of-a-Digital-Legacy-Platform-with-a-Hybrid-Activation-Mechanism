@@ -110,19 +110,27 @@ public class OwnerChannels {
         store.unbindTelegram(ownerId);
     }
 
-    /** Start with {@code own_<token>} in the bot: binds the owner to the Telegram account that pressed it. */
+    /**
+     * Start with {@code own_<token>} in the bot: binds the owner to the Telegram account that pressed it. The owner
+     * is locked before the link is used, in the order of {@link #createTelegramLink} and of an account deletion; the
+     * link is read again under the lock, because either of them may have replaced or deleted it in the meantime.
+     */
     @Transactional
     public Binding bindTelegram(String token, long telegramUserId) {
         byte[] hash = Tokens.hash(token);
         if (hash == null) {
             return Binding.GONE;
         }
-        Instant now = clock.now();
-        UUID ownerId = store.useTelegramLink(hash, now).orElse(null);
+        UUID ownerId = store.ownerOfTelegramLink(hash).orElse(null);
         if (ownerId == null) {
             return Binding.GONE;
         }
-        ownerLock.lock(ownerId);
+        // lockAll skips an account deleted in the meantime; its link is gone too.
+        ownerLock.lockAll(List.of(ownerId));
+        Instant now = clock.now();
+        if (!store.useTelegramLink(ownerId, hash, now)) {
+            return Binding.GONE;
+        }
         Optional<UUID> other = store.ownerOfTelegramUser(telegramUserId);
         if (other.isPresent() && !other.get().equals(ownerId)) {
             return Binding.TAKEN;
