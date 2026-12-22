@@ -22,7 +22,7 @@ import {
   Info,
   CircleHelp,
 } from "lucide-react";
-import { CapsuleArtwork } from "./components/CapsuleArtwork";
+import { LegacyLetter } from "./components/LegacyLetter";
 import { DecryptedFile } from "./components/DecryptedFile";
 export function MiniConnected({
   initData,
@@ -215,14 +215,16 @@ export function MiniConnected({
           {me && (
             <>
               {token && invitation && (
-                <section className="mini-card">
-                  <span className="mini-icon">
-                    <Mail size={22} aria-hidden="true" />
-                  </span>
-                  <h2>
-                    {tr("Приглашение от")} {invitation.ownerName}
-                  </h2>
-                  <p>
+                <section className="mini-card mini-invitation">
+                  <div className="mini-card-heading">
+                    <span className="mini-icon">
+                      <Mail size={22} aria-hidden="true" />
+                    </span>
+                    <h2>
+                      {tr("Приглашение от")} {invitation.ownerName}
+                    </h2>
+                  </div>
+                  <p className="mini-role">
                     {invitation.roles
                       .map((r) =>
                         r === "RECIPIENT"
@@ -300,11 +302,13 @@ export function MiniConnected({
                   </button>
                 </section>
               )}
-              <section className="mini-card">
-                <span className="mini-icon">
-                  <ShieldCheck size={22} aria-hidden="true" />
-                </span>
-                <h2>{tr("Ваш ключ")}</h2>
+              <section className="mini-card mini-key">
+                <div className="mini-card-heading">
+                  <span className="mini-icon">
+                    <ShieldCheck size={22} aria-hidden="true" />
+                  </span>
+                  <h2>{tr("Ваш ключ")}</h2>
+                </div>
                 <p className="mini-hint">
                   {tr(
                     "Ключ подтверждает ваши действия в MURA. Сам ключ не нужно копировать или отправлять владельцу.",
@@ -593,7 +597,7 @@ export function MiniConnected({
                 {!capsules.length && (
                   <div className="mini-empty">
                     <div className="mini-empty-art">
-                      <CapsuleArtwork category="Личное сообщение" />
+                      <LegacyLetter />
                     </div>
                     <h3>{tr("Пока нет капсул")}</h3>
                     <p>{tr("Они появятся здесь после передачи.")}</p>

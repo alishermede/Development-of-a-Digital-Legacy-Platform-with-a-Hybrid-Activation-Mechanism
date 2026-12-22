@@ -1,0 +1,283 @@
+.mini-shell {
+  max-width: 620px;
+  padding: 24px 24px 36px;
+}
+.mini-brand {
+  padding: 0 0 22px;
+  gap: 16px;
+}
+.mini-home {
+  font-size: 24px;
+}
+.mini-brand select {
+  border-radius: 7px;
+  min-height: 44px;
+  font-size: 11px;
+  padding: 8px 10px;
+}
+.mini-actions {
+  margin: 28px 0 25px;
+}
+.mini-shell h1 {
+  font-size: 30px;
+  font-weight: 550;
+  letter-spacing: -1px;
+}
+.mini-shell h2 {
+  font-size: 20px;
+  font-weight: 500;
+  letter-spacing: -0.5px;
+}
+.mini-shell p {
+  font-size: 13px;
+  line-height: 1.65;
+  color: #77826e;
+}
+.mini-card {
+  border: 1px solid #dce3d2;
+  border-radius: 12px;
+  padding: 25px;
+  margin-bottom: 18px;
+  box-shadow: 0 5px 20px -20px #214d4030;
+}
+.mini-card-heading {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 20px;
+}
+.mini-card-heading h2 {
+  margin: 0;
+  line-height: 1.4;
+}
+.mini-icon {
+  width: 38px;
+  height: 42px;
+  border-radius: 7px 12px 7px 7px;
+  color: #5e7f50;
+  background: #eef3e5;
+  border: 1px solid #dce5d0;
+}
+.mini-card-heading .mini-icon {
+  flex-shrink: 0;
+}
+.mini-invitation {
+  position: relative;
+  overflow: hidden;
+  border-top: 3px solid #829c69;
+}
+.mini-shell .mini-role {
+  display: inline-block;
+  padding: 5px 9px;
+  margin: 0 0 7px;
+  font-size: 10px;
+  line-height: 1.4;
+  background: #eef2e7;
+  color: #5c774e;
+  border-radius: 5px;
+}
+.mini-shell .mini-consent {
+  padding: 15px;
+  gap: 12px;
+  font-size: 12px;
+  line-height: 1.6;
+  margin: 20px 0;
+  border-color: #dce4d2;
+  background: #fafcf5;
+  border-radius: 8px;
+}
+.mini-shell button,
+.mini-owner-link {
+  min-height: 46px;
+  padding: 12px 15px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 500;
+}
+.mini-actions button {
+  min-height: 44px;
+  width: 44px;
+  padding: 9px;
+}
+.mini-card .mini-secondary {
+  border-color: #dce4d2;
+}
+.mini-key .mini-hint {
+  font-size: 11px;
+  margin-bottom: 18px;
+  color: #7c8871;
+}
+.mini-key > p:not(.mini-hint) {
+  margin: 15px 0;
+  padding: 11px 13px;
+  background: #f2f5eb;
+  border-left: 2px solid #9eaf87;
+  font-size: 12px;
+  color: #5e754f;
+}
+.mini-key > button {
+  width: auto;
+  min-width: 150px;
+}
+.mini-key > button + button {
+  margin-left: 0;
+}
+.mini-shell .mini-key > .mini-secondary {
+  font-size: 11px;
+}
+.mini-safety {
+  font-size: 27px;
+  padding: 20px 10px;
+  background: #f3f6eb;
+  border-radius: 9px;
+  border-color: #dce5cf;
+  letter-spacing: 2px;
+}
+.mini-key-help {
+  margin-top: 22px;
+  padding-top: 17px;
+}
+.mini-shell .mini-help-toggle {
+  font-size: 11px;
+  min-height: 44px;
+}
+.mini-empty-art {
+  width: 180px;
+  height: 130px;
+  background: #eff3e7;
+  border-radius: 16px;
+}
+.mini-empty-art .legacy-letter {
+  display: block;
+  width: 180px;
+  height: 140px;
+  margin-top: -3px;
+}
+.mini-empty {
+  padding: 25px 10px 10px;
+}
+.mini-empty h3 {
+  font-size: 17px;
+  font-weight: 500;
+}
+.mini-empty p {
+  font-size: 12px;
+}
+.mini-message {
+  border-radius: 8px;
+  padding: 14px 16px;
+}
+.mini-message p {
+  font-size: 12px;
+}
+.mini-count {
+  border: 1px solid #dce5cf;
+  border-radius: 6px;
+  background: #f5f7ef;
+  color: #6a8059;
+}
+.mini-plaintext {
+  font-size: 14px;
+  line-height: 1.8;
+  color: #304f3c !important;
+}
+.mini-shell footer {
+  font-size: 10px;
+  padding-top: 21px;
+  margin-top: 28px;
+}
+.mini-owner-link {
+  font-size: 11px;
+  min-height: 44px;
+}
+.mini-shell .mini-demo {
+  margin-top: 18px;
+  padding: 8px 12px;
+  border-radius: 7px;
+  font-size: 10px;
+}
+.mini-compat > summary {
+  list-style: none;
+  cursor: pointer;
+  font-size: 12px;
+  color: #617654;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+.mini-compat > summary::-webkit-details-marker {
+  display: none;
+}
+.mini-compat > summary::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(45deg);
+}
+.mini-compat[open] > summary {
+  margin-bottom: 18px;
+}
+.mini-compat[open] > summary::after {
+  transform: rotate(225deg);
+}
+.checkin-shell {
+  max-width: 560px;
+}
+.checkin-card {
+  margin-top: 28px;
+  padding: 32px;
+  text-align: center;
+}
+.checkin-art {
+  width: 160px;
+  height: 120px;
+  margin: 0 auto 24px;
+  background: #eef3e5;
+  border-radius: 50%;
+}
+.checkin-art .legacy-letter {
+  width: 160px;
+  height: 125px;
+}
+.checkin-card h1 {
+  margin: 0 0 20px;
+}
+.checkin-card .checkin-owner {
+  color: #214d40;
+  font-size: 16px;
+  font-weight: 500;
+  margin-bottom: 12px;
+}
+.checkin-card .feedback {
+  text-align: left;
+}
+@media (max-width: 360px) {
+  .mini-shell {
+    padding: 20px 16px 28px;
+  }
+  .mini-card {
+    padding: 21px;
+  }
+  .mini-shell h1 {
+    font-size: 28px;
+  }
+  .mini-shell h2 {
+    font-size: 18px;
+  }
+  .mini-card-heading {
+    gap: 12px;
+  }
+  .mini-safety {
+    font-size: 23px;
+    letter-spacing: 1px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mini-card {
+    animation: none;
+  }
+}
