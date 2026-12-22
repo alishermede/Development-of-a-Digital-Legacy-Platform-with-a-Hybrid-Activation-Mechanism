@@ -27,6 +27,11 @@ export const splitQuestion = ({ k, names }: SplitView) =>
 
 export type KeyUpdateText = { title: string; text?: string };
 
+export const newKeysText = (people: Person[]): KeyUpdateText => ({
+  title: "Сверьте коды безопасности доверенных лиц",
+  text: `Пока код не сверен, у человека нет долей ключей и он не может подтвердить передачу: ${names(people)}. После сверки кабинет обновит доли сам.`,
+});
+
 /** What the cabinet says about the automatic key update; undefined when there is nothing to say. */
 export function keyUpdateText(
   state: KeyUpdateState,

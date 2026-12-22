@@ -24,6 +24,8 @@ import {
   type CapsuleBundle,
 } from "../../crypto-core/src/index";
 
+import { distinctName } from "./capsule-form";
+import { mergeSettings } from "./settings-merge";
 import { SplitMemory, type Holder, type Split } from "./split-memory";
 
 type S = components["schemas"];
@@ -54,6 +56,15 @@ export class CabinetError extends Error {
     super(code);
   }
 }
+/** Fields that the owner edited have other new values on the server; nothing was saved. */
+export class SettingsChanged extends CabinetError {
+  constructor(
+    public now: Settings,
+    public conflicts: (keyof Settings)[],
+  ) {
+    super("SETTINGS_CHANGED");
+  }
+}
 export class IncompleteSave extends Error {
   constructor(
     public capsuleId: string,
@@ -74,7 +85,7 @@ export class CabinetApi {
   // What the owner did in this session. Such a change needs no second question.
   /** The persons as the server last showed them to the owner. */
   private shown = new Map<string, Person>();
-  private shownK?: number;
+  private shownSettings?: Settings;
   private ownK?: number;
   /** Persons whom the owner made trusted, by the name that the owner saw or typed. */
   private madeTrusted = new Map<string, string>();
@@ -204,7 +215,7 @@ export class CabinetApi {
     );
     this.owner.assertOpen();
     this.shown = new Map(persons.map((p) => [p.id, p]));
-    this.shownK = settings.k;
+    this.shownSettings = settings;
     return { capsules: views, persons, settings, activation };
   }
   /** A capsule is being created; its requests must not be interleaved with a key update. */
@@ -509,12 +520,20 @@ export class CabinetApi {
       true,
     );
   }
-  async updateSettings(value: Settings) {
+  readSettings() {
     this.owner.assertOpen();
-    if (!isKnownTimeZone(value.timeZone))
+    return this.api.request<Settings>("/activation/settings");
+  }
+  /** Saves only what differs from `base`, the values that the owner's form was opened with. */
+  async updateSettings(draft: Settings, base = this.shownSettings) {
+    this.owner.assertOpen();
+    if (!isKnownTimeZone(draft.timeZone))
       throw new CabinetError("UNKNOWN_TIME_ZONE");
+    const now = await this.readSettings();
+    const { value, conflicts } = mergeSettings(base ?? now, draft, now);
+    if (conflicts.length) throw new SettingsChanged(now, conflicts);
     // Another setting saved together with the k of the server is not a decision about k.
-    const changed = this.shownK !== undefined && value.k !== this.shownK;
+    const changed = !!base && draft.k !== base.k;
     const result = await this.api.request<S["ActivationSettingsResult"]>(
       "/activation/settings",
       "PUT",
@@ -649,14 +668,21 @@ const readinessTexts: Record<string, string> = {
     "Доверенных лиц, которые могут подтвердить передачу, меньше, чем нужно подтверждений. Считаются те, чей код сверен и у кого есть доли всех капсул",
   INVITATION_NOT_ACCEPTED: "Приглашение ещё не принято",
   KEY_NOT_VERIFIED: "Сверьте код безопасности",
-  KEY_LOST: "Один из ключей потерян",
+  KEY_LOST: "Ключ потерян, дождитесь нового и сверьте его код",
   CHANNEL_NOT_LINKED: "Привяжите выбранный канал связи",
 };
 export type ReadinessIssue = S["ReadinessIssue"];
 /** One readiness condition as the owner reads it; used by the dashboard and by a refused arm. */
-export function readinessText(issue: Pick<ReadinessIssue, "code" | "channel">) {
+export function readinessText(
+  issue: Pick<ReadinessIssue, "code" | "channel" | "personId">,
+  persons: Person[] = [],
+) {
+  const person = persons.find((p) => p.id === issue.personId);
+  if (issue.code === "KEY_LOST" && person)
+    return `Ключ потерян: ${distinctName(person, persons)}. Дождитесь нового ключа и сверьте его код`;
   return (
     (readinessTexts[issue.code] ?? "Обновите настройки передачи") +
+    (person ? `: ${distinctName(person, persons)}` : "") +
     (issue.channel ? ` (${issue.channel === "SMS" ? "SMS" : "Telegram"})` : "")
   );
 }

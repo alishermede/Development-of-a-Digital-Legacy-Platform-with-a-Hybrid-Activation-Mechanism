@@ -40,6 +40,25 @@ export function compareBlocker(p: Person) {
 }
 
 /**
+ * Trusted persons who get no share before the owner compares their key, for example a new key
+ * after a loss. The key update goes on without them when enough others remain, so nothing else
+ * would tell the owner. Before the first saved capsule there are no shares.
+ */
+export function newTrustedKeys(
+  persons: Person[],
+  capsules: { keyVersion: number }[],
+) {
+  return capsules.some((c) => c.keyVersion > 0)
+    ? persons.filter(
+        (p) =>
+          p.roles.includes("TRUSTED_PERSON") &&
+          p.keyStatus === "UNVERIFIED" &&
+          !compareBlocker(p),
+      )
+    : [];
+}
+
+/**
  * What losing or gaining a trusted person means for the saved capsules and the checks: the
  * shares follow the trusted persons with VERIFIED keys, and the process needs k of them. The k
  * is fixed by the first saved capsule, so nothing is said about it before that.

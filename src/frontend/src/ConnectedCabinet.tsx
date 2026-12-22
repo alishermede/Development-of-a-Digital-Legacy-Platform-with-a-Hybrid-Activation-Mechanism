@@ -33,11 +33,13 @@ import {
   compareBlocker,
   initials,
   invitationText,
+  newTrustedKeys,
   trustChangeNotes,
 } from "./person-view";
 import { loadWorkspace, type AuditEvent } from "./workspace-loader";
 import {
   CabinetApi,
+  SettingsChanged,
   cabinetMessage,
   holderNames,
   shareHolders,
@@ -52,6 +54,11 @@ import {
 import { OwnerApi, type UnlockedOwner } from "./owner-api";
 import { activationNotes, buttonReasons, ownerTime } from "./activation-view";
 import { CapsuleForm } from "./CapsuleForm";
+import {
+  conflictText,
+  editedSettings,
+  rebaseSettings,
+} from "./settings-merge";
 import { changeBlock, sameNameMessage, sameNamePerson } from "./capsule-form";
 import { wipe, type CapsuleBundle } from "../../crypto-core/src/index";
 import "./styles.css";
@@ -434,6 +441,11 @@ export function ConnectedCabinet({
           )}
           <KeyUpdateNotice
             state={keyUpdate}
+            newKeys={
+              data && !stateBlock
+                ? newTrustedKeys(data.persons, data.capsules)
+                : []
+            }
             disabled={blocked}
             onRetry={() => {
               keepFocus.current = true;
@@ -794,8 +806,9 @@ export function ConnectedCabinet({
                   value={data.settings}
                   holders={shareHolders(data.persons).length}
                   busy={blocked || !!stateBlock}
-                  save={async (value) => {
-                    await client.updateSettings(value);
+                  read={() => client.readSettings()}
+                  save={async (draft, base) => {
+                    await client.updateSettings(draft, base);
                     await reload();
                   }}
                 />
@@ -1381,39 +1394,77 @@ function SettingsForm({
   value,
   holders,
   busy: pageBusy,
+  read,
   save,
 }: {
   value: Settings;
   /** Trusted persons with VERIFIED keys: the process needs at least k of them. */
   holders: number;
   busy: boolean;
-  save: (v: Settings) => Promise<void>;
+  read: () => Promise<Settings>;
+  /** `base`: the values that the form was opened with; the rest is an edit of the owner. */
+  save: (draft: Settings, base: Settings) => Promise<void>;
 }) {
-  const [draft, setDraft] = useState(value);
+  const [{ base, draft }, setForm] = useState({ base: value, draft: value });
   const [saving, setSaving] = useState(false);
   const [note, setNote] = useState<{ text: string; error?: boolean }>();
   const [zones] = useState(knownTimeZones);
   // A refresh with the same saved values keeps what the owner is typing.
   const saved = JSON.stringify(value);
-  useEffect(() => setDraft(JSON.parse(saved) as Settings), [saved]);
+  useEffect(() => {
+    const now = JSON.parse(saved) as Settings;
+    setForm((form) => rebaseSettings(form.base, form.draft, now));
+  }, [saved]);
   const busy = pageBusy || saving;
   const edit = (next: Settings) => {
-    setDraft(next);
+    setForm({ base, draft: next });
     setNote(undefined);
   };
+  // Another tab may have saved something. One request when the owner returns to this tab and
+  // never a timer, which would keep the idle session alive.
+  const saves = useRef(0);
+  const refreshForm = useRef(async () => {});
+  refreshForm.current = async () => {
+    if (
+      document.visibilityState !== "visible" ||
+      busy ||
+      editedSettings(base, draft).length
+    )
+      return;
+    const save = saves.current;
+    // Without an answer the values are read again before the save.
+    const now = await read().catch(() => undefined);
+    if (now && save === saves.current)
+      setForm((form) => rebaseSettings(form.base, form.draft, now));
+  };
+  useEffect(() => {
+    const listen = () => void refreshForm.current();
+    document.addEventListener("visibilitychange", listen);
+    return () => document.removeEventListener("visibilitychange", listen);
+  }, []);
   const zoneUnknown = !!draft.timeZone && !isKnownTimeZone(draft.timeZone);
   return (
     <form
       className="workspace-form activation-settings"
       onSubmit={async (e) => {
         e.preventDefault();
+        saves.current++;
         setSaving(true);
         setNote(undefined);
         try {
-          await save(draft);
+          await save(draft, base);
           setNote({ text: "Настройки сохранены." });
         } catch (error) {
-          setNote({ text: cabinetMessage(error, "settings"), error: true });
+          if (error instanceof SettingsChanged) {
+            const { now, conflicts } = error;
+            // The other edits stay in the form.
+            const kept = rebaseSettings(base, draft, now).draft;
+            for (const field of conflicts)
+              Object.assign(kept, { [field]: now[field] });
+            setForm({ base: now, draft: kept });
+            setNote({ text: conflictText(now, conflicts), error: true });
+          } else
+            setNote({ text: cabinetMessage(error, "settings"), error: true });
         } finally {
           setSaving(false);
         }

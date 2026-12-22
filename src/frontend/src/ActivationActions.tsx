@@ -85,7 +85,7 @@ export function ActivationActions({
       {!!issues.length && (
         <ul aria-label="Что нужно сделать">
           {issues.map((v, i) => (
-            <li key={i}>{readinessText(v)}</li>
+            <li key={i}>{readinessText(v, persons)}</li>
           ))}
         </ul>
       )}

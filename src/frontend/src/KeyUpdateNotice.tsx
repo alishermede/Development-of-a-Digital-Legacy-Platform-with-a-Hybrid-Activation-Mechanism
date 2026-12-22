@@ -1,12 +1,13 @@
 import type { Person } from "./cabinet-api";
 import type { KeyUpdateState } from "./key-update";
-import { keyUpdateText } from "./key-update-messages";
+import { keyUpdateText, newKeysText } from "./key-update-messages";
 import { CloseNote } from "./components/Feedback";
 import "./key-update.css";
 
 /** Progress and result of the automatic key update, on every page of the cabinet. */
 export function KeyUpdateNotice({
   state,
+  newKeys = [],
   disabled,
   onRetry,
   onCompare,
@@ -16,6 +17,8 @@ export function KeyUpdateNotice({
   onActivation,
 }: {
   state: KeyUpdateState;
+  /** Trusted persons who wait for a comparison; shown while there is nothing else to say. */
+  newKeys?: Person[];
   disabled: boolean;
   onRetry: () => void;
   onCompare: (person: Person) => void;
@@ -25,11 +28,12 @@ export function KeyUpdateNotice({
   onClose: () => void;
   onActivation?: () => void;
 }) {
-  const text = keyUpdateText(state);
+  const offered = state.phase === "idle" ? newKeys : [];
+  const text = offered.length ? newKeysText(offered) : keyUpdateText(state);
   const people =
     state.phase === "waiting" && state.reason !== "check-in"
       ? state.people
-      : [];
+      : offered;
   const split =
     state.phase === "waiting" && state.reason === "compare"
       ? state.split
@@ -38,7 +42,7 @@ export function KeyUpdateNotice({
     // The region stays in the page, so that a screen reader announces every change.
     <div role="status" aria-live="polite" aria-atomic="true">
       {text && (
-        <section className={`key-update key-update--${state.phase}`}>
+        <section className={`key-update key-update--${offered.length ? "waiting" : state.phase}`}>
           <strong>{text.title}</strong>
           {state.phase === "running" && (
             <progress

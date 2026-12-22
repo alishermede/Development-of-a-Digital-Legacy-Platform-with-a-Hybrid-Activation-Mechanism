@@ -105,7 +105,7 @@ describe("problem codes become specific messages", () => {
         { code: "CHANNEL_NOT_LINKED", channel: "TELEGRAM" },
       ],
     });
-    expect(refusedReadiness(refused).map(readinessText)).toEqual([
+    expect(refusedReadiness(refused).map((i) => readinessText(i))).toEqual([
       "Добавьте капсулу",
       "Привяжите выбранный канал связи (Telegram)",
     ]);

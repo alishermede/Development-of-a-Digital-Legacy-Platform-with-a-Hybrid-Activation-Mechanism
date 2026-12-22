@@ -1,6 +1,8 @@
 // @vitest-environment mura-dom
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { act } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MockServer } from "../dev/mock-server.mjs";
+import { CabinetApi, type Settings } from "./cabinet-api";
 import { ConnectedCabinet } from "./ConnectedCabinet";
 import {
   loginOwner,
@@ -22,17 +24,20 @@ import {
   waitFor,
 } from "./test-dom";
 
+let browser: ReturnType<typeof testBrowser>;
 let mock: MockServer, api: OwnerApi, owner: UnlockedOwner;
 let page: Awaited<ReturnType<typeof renderDom>>;
 const password = "only a local test password";
 beforeEach(async () => {
   mock = await new MockServer().init();
-  api = testBrowser(mock).tab();
+  browser = testBrowser(mock);
+  api = browser.tab();
   await registerOwner(api, "owner@example.test", password);
   owner = await loginOwner(api, "owner@example.test", password);
   await api.request("/account", "PATCH", { name: "Алия" }, true);
   owner.session.name = "Алия";
   sessionStorage.clear();
+  localStorage.clear();
   history.replaceState(null, "", "/");
 }, 30000);
 afterEach(async () => {
@@ -209,4 +214,188 @@ it("moves the focus to the page when a comparison removed its button", async () 
   await waitFor("the closed dialog", () => !dialog() && !start());
   await settle(100);
   expect(document.activeElement?.id).toBe("workspace-content");
+}, 30000);
+
+describe("settings that another tab changed meanwhile", () => {
+  const k = () => field("Сколько подтверждений нужно");
+  const waiting = () => field("Период ожидания");
+  const interval = () => field("Проверять раз в");
+  /** Another tab or device saves a change. */
+  async function elsewhere(change: object) {
+    const tab = browser.tab();
+    const now = await tab.request<object>("/activation/settings");
+    await tab.request(
+      "/activation/settings",
+      "PUT",
+      { ...now, ...change },
+      true,
+    );
+  }
+  async function save() {
+    await click(button("Сохранить настройки"));
+    await waitFor(
+      "the answer",
+      () =>
+        !button("Сохранить настройки").disabled &&
+        document.querySelector(".activation-settings .feedback"),
+    );
+    return document.querySelector(".activation-settings .feedback")!
+      .textContent!;
+  }
+  const reads = () => mock.calls.filter((c) => c.method === "GET");
+  const setVisibility = async (state: string) => {
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      value: state,
+    });
+    document.dispatchEvent(new Event("visibilitychange"));
+    await settle(100);
+  };
+
+  it("keeps the other fields of the server", async () => {
+    await open("settings");
+    await elsewhere({ waitingPeriodDays: 9, k: 3, channels: ["SMS"] });
+    await type(interval(), "10");
+    expect(await save()).toContain("Настройки сохранены.");
+    expect(mock.settings).toMatchObject({
+      checkInIntervalDays: 10,
+      waitingPeriodDays: 9,
+      k: 3,
+      channels: ["SMS"],
+    });
+    expect(waiting().value).toBe("9");
+    expect(k().value).toBe("3");
+  }, 30000);
+
+  it.each<[string, () => HTMLInputElement, string, object, string, object]>([
+    [
+      "the waiting period",
+      waiting,
+      "5",
+      { waitingPeriodDays: 9 },
+      "«Период ожидания, дней»: 9",
+      { waitingPeriodDays: 5 },
+    ],
+    [
+      "k",
+      k,
+      "1",
+      { k: 3 },
+      "«Сколько подтверждений нужно»: 3",
+      { k: 1 },
+    ],
+  ])(
+    "shows a new value of %s instead of overwriting it",
+    async (_, input, typed, other, shown, final) => {
+      await open("settings");
+      await elsewhere(other);
+      await type(interval(), "10");
+      await type(input(), typed);
+      const before = { ...mock.settings };
+      expect(await save()).toContain(shown);
+      expect(mock.settings).toEqual(before);
+      expect(input().value).toBe(String(Object.values(other)[0]));
+      expect(interval().value).toBe("10");
+      // After the check the owner decides, and nothing asks again.
+      await type(input(), typed);
+      expect(await save()).toContain("Настройки сохранены.");
+      expect(mock.settings).toMatchObject({
+        ...final,
+        checkInIntervalDays: 10,
+      });
+    },
+    30000,
+  );
+
+  it("reads an unedited form again once when the tab returns, and keeps an edited one", async () => {
+    await open("settings");
+    await elsewhere({ waitingPeriodDays: 9 });
+    let before = reads().length;
+    await setVisibility("hidden");
+    expect(reads()).toHaveLength(before);
+    await setVisibility("visible");
+    expect(reads().slice(before).map((c) => c.path)).toEqual([
+      "/activation/settings",
+    ]);
+    expect(waiting().value).toBe("9");
+    await type(waiting(), "5");
+    await elsewhere({ waitingPeriodDays: 11 });
+    before = reads().length;
+    await setVisibility("visible");
+    expect(reads()).toHaveLength(before);
+    expect(waiting().value).toBe("5");
+  }, 30000);
+
+  it("sends nothing by itself while the page stays open", async () => {
+    await open("settings");
+    const before = mock.calls.length;
+    vi.useFakeTimers();
+    await act(async () => void (await vi.advanceTimersByTimeAsync(600_000)));
+    vi.useRealTimers();
+    expect(mock.calls).toHaveLength(before);
+  }, 30000);
+});
+
+describe("a trusted person with a new key", () => {
+  const offers = () =>
+    Array.from(document.querySelectorAll(".key-update button")).map((b) =>
+      b.textContent!.trim(),
+    );
+  /** The other two have shares of every capsule; this person's key is new. */
+  async function savedWithout() {
+    const client = new CabinetApi(api, owner);
+    const codes = mock.fixtures();
+    for (const p of mock.persons) await client.comparePerson(p, codes[p.id]);
+    const person = mock.persons[2];
+    person.keyStatus = "UNVERIFIED";
+    await client.updateSettings({ ...mock.settings, k: 1 } as Settings);
+    await client.create({
+      title: "A",
+      text: "text",
+      files: [],
+      recipientIds: [mock.persons[0].id],
+      releaseDelayDays: 0,
+    });
+    return person;
+  }
+
+  it("is offered for a comparison although nothing else is missing", async () => {
+    const person = await savedWithout();
+    await open();
+    await waitFor("the notice", () => offers().length);
+    expect(offers()).toEqual([`Сверить код: ${person.name}`]);
+    expect(text()).toContain("нет долей ключей");
+    await click(button(`Сверить код: ${person.name}`));
+    expect(dialog()!.textContent).toContain(person.name);
+  }, 30000);
+
+  it("is not offered while the server refuses a comparison", async () => {
+    await savedWithout();
+    mock.activation.state = "AWAITING_CONFIRMATION";
+    await open();
+    await settle(100);
+    expect(offers()).toEqual([]);
+  }, 30000);
+
+  it("is not offered before the first capsule", async () => {
+    await open();
+    await settle(100);
+    expect(offers()).toEqual([]);
+  }, 30000);
+});
+
+it("names the person whose key is lost", async () => {
+  mock.capsules.set("c1", {
+    ownerId: owner.session.ownerId,
+    meta: {
+      id: "c1",
+      keyVersion: 0,
+      recipientIds: [mock.persons[0].id],
+      encryptedTitle: "AAAA",
+      ownerWrappedKey: "AAAA",
+    },
+  });
+  mock.persons[0].keyStatus = "LOST";
+  await open("activation");
+  expect(text()).toContain("Ключ потерян: Получатель 1");
 }, 30000);
