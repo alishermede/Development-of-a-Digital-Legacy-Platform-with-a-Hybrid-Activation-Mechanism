@@ -34,7 +34,7 @@ function onPopState() {
 export function openBackLayer(back: () => void) {
   window.addEventListener("popstate", onPopState);
   layers.push(back);
-  settle();
+  sync();
   return () => {
     layers.splice(layers.indexOf(back), 1);
     settle();

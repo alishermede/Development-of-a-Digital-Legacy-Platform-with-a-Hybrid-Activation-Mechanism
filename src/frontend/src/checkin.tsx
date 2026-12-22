@@ -1,3 +1,4 @@
+import { dateText } from "./date-text";
 import { CheckInClient } from "./checkin-api";
 import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -113,10 +114,7 @@ function CheckIn() {
         {message && <Feedback error={!answered}>{tr(message)}</Feedback>}
         {next && (
           <p>
-            {tr("Следующая проверка:")}{" "}
-            {new Date(next).toLocaleString(
-              i18n.language === "kk" ? "kk-KZ" : "ru-RU",
-            )}
+            {tr("Следующая проверка:")} {dateText(next, i18n.language)}
           </p>
         )}
       </section>

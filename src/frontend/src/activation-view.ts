@@ -51,7 +51,7 @@ export function activationNotes(
   }
   if (state.state === "RELEASED")
     notes.push(
-      "Получатели получают доступ к капсулам. Если у капсулы есть дополнительная задержка, она откроется позже.",
+      "Получателям открыт доступ к капсулам. Если у капсулы есть дополнительная задержка, она откроется позже.",
     );
   if (state.deliveryFault && state.state !== "WAITING_PERIOD")
     notes.push(

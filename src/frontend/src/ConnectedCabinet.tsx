@@ -531,12 +531,13 @@ export function ConnectedCabinet({
                           обновит их сам.
                         </p>
                       )}
-                      {data.activation.readinessIssues.length > 0 && (
-                        <p>
-                          Условия передачи ещё не выполнены:{" "}
-                          {data.activation.readinessIssues.length}.
-                        </p>
-                      )}
+                      {data.activation.state !== "RELEASED" &&
+                        data.activation.readinessIssues.length > 0 && (
+                          <p>
+                            Условия передачи ещё не выполнены:{" "}
+                            {data.activation.readinessIssues.length}.
+                          </p>
+                        )}
                       {buttonReasons(data.activation.state).checkIn && (
                         <p id="check-in-reason">
                           «Со мной всё хорошо»:{" "}

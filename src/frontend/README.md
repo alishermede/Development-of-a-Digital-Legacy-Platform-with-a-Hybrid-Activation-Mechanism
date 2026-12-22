@@ -40,6 +40,15 @@ The Mini App stores its identity only through SecureStorage. Replacement uses a 
 
 ## Validation and remaining evidence
 
-The local suite has 168 tests; TypeScript and production build pass. Frontend CI runs tests and build; simulation CI runs Node tests. The local fixture is loopback-only, in memory, labelled, omitted from production and sends no real notifications. It is not an authorization/security model. It enforces the contract rules for versions, uploads, shares, readiness, arming and cancellation, but has no timers: `POST /__mock__/process` moves the state (`state`), accepts invitations (`acceptAll`), delays writes (`writeDelay`) or fails one (`failNext`).
+The local suite has 217 tests; TypeScript and production build pass. Frontend CI runs tests and build; simulation CI runs Node tests. The local fixture is loopback-only, in memory, labelled, omitted from production and sends no real notifications. It is not an authorization/security model. It enforces the contract rules for versions, uploads, shares, readiness, arming and cancellation, but has no timers: `POST /__mock__/process` moves the state (`state`), accepts invitations (`acceptAll`), delays writes (`writeDelay`) or fails one (`failNext`).
 
 The API migration still needs a full run against Alisher's server and real bots. Android/iPhone SecureStorage, Blob downloads, Telegram links, TalkBack/VoiceOver, native-speaker review and cancellation/key rotation/release remain acceptance evidence. Do not report them as passed from browser fixtures. See docs/verification/dip33/mini-api-checkpoint.md, mini-device-protocol.md and docs/verification/december-24-checkpoint.md.
+
+## Behavior worth knowing
+
+- **Capsule form.** After a failed save the form keeps the text and the files, and "Повторить сохранение" uses the same capsule ID, so a second capsule does not appear. Closing a changed form asks first. Files are added to the ones already chosen.
+- **Equal names.** An invitation or a rename that repeats another person's name is refused. Equal names from before are told apart by the masked phone.
+- **Back button.** While a dialog is open, Back closes the dialog (`src/back-navigation.ts`). Without a dialog it moves between the cabinet sections.
+- **What the browser stores.** `sessionStorage`: the check-in and invitation tokens until they are used, so that a reload does not lose them, and the end time of a phone code together with the owner ID. `localStorage`: the chosen language. The recovery key, the password and capsule text are never stored.
+- **Mini App language.** The language chosen by hand, then the language of the Telegram account, then Russian.
+- **Component tests.** A test file that starts with `// @vitest-environment mura-dom` runs in jsdom with the changes in `src/test-environment.ts`. jsdom is a development dependency and is not in the production bundle.

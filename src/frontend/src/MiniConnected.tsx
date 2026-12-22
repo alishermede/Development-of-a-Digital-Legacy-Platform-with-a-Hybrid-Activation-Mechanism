@@ -1,3 +1,4 @@
+import { dateText } from "./date-text";
 import { tr } from "./i18n";
 import { useTranslation } from "react-i18next";
 import React, { useEffect, useState, useRef } from "react";
@@ -651,16 +652,7 @@ export function MiniConnected({
                       <p>
                         {c.availableFrom
                           ? tr("Будет доступна {{date}}", {
-                              date: new Date(c.availableFrom).toLocaleString(
-                                i18n.language === "kk" ? "kk-KZ" : "ru-RU",
-                                {
-                                  day: "numeric",
-                                  month: "long",
-                                  year: "numeric",
-                                  hour: "2-digit",
-                                  minute: "2-digit",
-                                },
-                              ),
+                              date: dateText(c.availableFrom, i18n.language),
                             })
                           : tr("Капсула откроется позже.")}
                       </p>

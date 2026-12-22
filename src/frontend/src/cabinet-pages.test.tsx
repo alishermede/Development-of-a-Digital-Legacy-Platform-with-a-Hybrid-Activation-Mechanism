@@ -146,3 +146,15 @@ it("shows a refused deletion of a capsule in its dialog", async () => {
   expect(dialog()).toBeNull();
   await waitFor("the fresh state", () => button("Удалить").disabled);
 }, 30000);
+
+it("asks for no preparation after the data has been handed over", async () => {
+  mock.activation.state = "WAITING_PERIOD";
+  await open("activation");
+  expect(text()).toContain("Условия передачи ещё не выполнены");
+  await page.unmount();
+  mock.activation.state = "RELEASED";
+  await open("activation");
+  expect(text()).toContain("Данные переданы");
+  expect(text()).not.toContain("Условия передачи ещё не выполнены");
+  expect(text()).not.toContain("Привяжите выбранный канал");
+}, 30000);

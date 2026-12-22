@@ -47,7 +47,11 @@ export function ActivationActions({
   // Reasons of a refused start; the next loaded state replaces them.
   const [refused, setRefused] = useState<ReadinessIssue[]>([]);
   useEffect(() => setRefused([]), [state]);
-  const issues = refused.length ? refused : state.readinessIssues;
+  const issues = refused.length
+    ? refused
+    : state.state === "RELEASED"
+      ? []
+      : state.readinessIssues;
   async function run(
     action: () => Promise<void>,
     context: MessageContext = "default",
