@@ -8,6 +8,7 @@ import com.fasterxml.jackson.annotation.JsonValue;
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -35,7 +36,8 @@ class StrictJsonTests {
     }
 
     record Body(String text, Integer count, Boolean flag, BigDecimal amount, UUID id, OffsetDateTime at,
-            byte[] bytes, Kind kind, List<String> names, Nested nested) {
+            byte[] bytes, Kind kind, List<String> names, Set<Kind> kinds, List<Nested> items,
+            Nested nested) {
     }
 
     enum Kind {
@@ -66,7 +68,7 @@ class StrictJsonTests {
     static final String VALID = """
             {"text": "a", "count": 3, "flag": true, "amount": 1.5, "id": "6f1c2c3e-58d4-4c5e-9f1a-0d9e6a7b8c9d",
              "at": "2026-12-24T09:00:00Z", "bytes": "AQID", "kind": "ru", "names": ["a", "b"],
-             "nested": {"name": "n"}}""";
+             "kinds": ["kk", "ru"], "items": [{"name": "i"}], "nested": {"name": "n"}}""";
 
     @Test
     void valuesOfTheRightTypeAreRead() {
@@ -90,6 +92,7 @@ class StrictJsonTests {
         "\"bytes\": [1, 2, 3]", "\"bytes\": 5",
         "\"kind\": 0", "\"kind\": true",
         "\"names\": [\"a\", 5]", "\"names\": [\"a\\u0000\"]",
+        "\"names\": [null]", "\"names\": [\"a\", null]", "\"kinds\": [\"ru\", null]", "\"items\": [null]",
         "\"nested\": \"\"", "\"nested\": 5", "\"nested\": {\"name\": 5}",
     })
     void aValueOfAnotherTypeOrWithNulIsRefused(String field) {
@@ -99,6 +102,18 @@ class StrictJsonTests {
         assertThat(json).contains(field);
 
         assertThatThrownBy(() -> JSON.readValue(json, Body.class)).isInstanceOf(JacksonException.class);
+    }
+
+    @Test
+    void anOptionalFieldMayBeNull() {
+        Body body = JSON.readValue("""
+                {"text": null, "count": null, "names": null, "kinds": null, "nested": null,
+                 "items": [{"name": null}]}""", Body.class);
+
+        assertThat(body.text()).isNull();
+        assertThat(body.names()).isNull();
+        assertThat(body.kinds()).isNull();
+        assertThat(body.items()).containsExactly(new Nested(null));
     }
 
     @Test

@@ -39,8 +39,9 @@ version=$(jq -r .version <<< "$health")
 [[ $(status http://127.0.0.1:8081/api/v1/dev/clock) == 401 ]] || fail "/dev/clock answers without the token"
 [[ $(status -H "X-DL-Demo-Token: $DL_DEMO_TOKEN" http://127.0.0.1:8081/api/v1/dev/clock) == 200 ]] \
   || fail "/dev/clock does not answer with the token"
+# A static file is a path outside the contract like any other: 404, not 401.
 for path in / /index.html /mini.html; do
-  [[ $(status "http://127.0.0.1:8080$path") == 401 ]] || fail "the backend serves $path (NFR-SEC-08)"
+  [[ $(status "http://127.0.0.1:8080$path") == 404 ]] || fail "the backend serves $path (NFR-SEC-08)"
 done
 
 # Web server: the only address a tunnel points at

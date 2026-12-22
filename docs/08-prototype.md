@@ -160,12 +160,13 @@ The examples follow the scenarios above: registration (S1) sends only the authen
 
 ## 8.3 Backend skeleton
 
-The backend ([`src/backend`](../src/backend/)) implements the contract of section 8.2 one task at a time; its modules and rules are described in section 7.3 and in the [architecture decision records](adr/). On 11.12.2026 it answers as follows:
+The backend ([`src/backend`](../src/backend/)) implements the contract of section 8.2 one task at a time; its modules and rules are described in section 7.3 and in the [architecture decision records](adr/). It answers as follows:
 
 | Request | Answer |
 |---|---|
 | `GET /api/v1/health` | 200, for example `{"status": "UP", "version": "0beb36d", "clock": {"demo": false}}`: `version` is the commit the backend was built from, `clock.demo` is `true` in the `demo` profile |
-| Any other path, in the contract or not | 401 `UNAUTHENTICATED` until the task that implements the path opens it (deny by default) |
+| An operation that needs a session, without a valid one | 401 `UNAUTHENTICATED` (deny by default) |
+| A path or method outside the contract, or an operation that is not implemented yet | 404 `NOT_FOUND`, with or without a session; a change with a session but without its CSRF token gets 403 `CSRF` first |
 | `GET/PUT /api/v1/dev/clock`, `POST /api/v1/dev/clock/advance` | Only in the `demo` profile, only on port 8081, which is reachable only from this machine, and only with the header `X-DL-Demo-Token`; on the main port they get the same 401 as above |
 
 Every error has the format of the contract, for example:
@@ -185,7 +186,7 @@ Owner registration and login (DIP-38) implement the `auth` operations of the con
 - **Sessions** (NFR-SEC-12). A session ends after 30 minutes without a request and 12 hours after login, by the real clock. Every change needs the CSRF token of the session, and requests without a session need the `Origin` of the web application.
 - **Rate limits** (NFR-SEC-05). 10 failed attempts a minute block an account or a client address.
 
-The build runs 145 tests. What they check is listed in three reports:
+The build runs 203 tests. What they check is listed in three reports:
 - [`docs/verification/dip36/backend-skeleton.md`](verification/dip36/backend-skeleton.md);
 - [`docs/verification/dip37/hashing.md`](verification/dip37/hashing.md): the crypto formats shared with the browser and the slow hash of the authentication key;
 - [`docs/verification/dip38/owner-auth.md`](verification/dip38/owner-auth.md): registration, login and sessions. `docker compose up --build` in the repository root starts the backend with PostgreSQL and Mailpit, every port on `127.0.0.1` only ([backend README](../src/backend/README.md#run-with-docker)).
