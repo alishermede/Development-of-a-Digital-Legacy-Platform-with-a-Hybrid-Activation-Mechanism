@@ -112,11 +112,22 @@ class Readiness {
      */
     boolean enoughTrustedPersons(UUID ownerId) {
         Collection<ShareVault.ShareSetState> sets = committedShares(ownerId);
-        long able = trust.verifiedTrustedPersons(ownerId).entrySet().stream()
+        return able(ownerId, sets).size() >= needed(ownerId, sets);
+    }
+
+    /**
+     * Whether this person can confirm every capsule now, in the sense of {@link #enoughTrustedPersons}. Only such
+     * confirmations count: when as many as needed did, every capsule has at least the k shares of its own.
+     */
+    boolean canConfirm(UUID ownerId, UUID personId) {
+        return able(ownerId, committedShares(ownerId)).contains(personId);
+    }
+
+    private Set<UUID> able(UUID ownerId, Collection<ShareVault.ShareSetState> sets) {
+        return trust.verifiedTrustedPersons(ownerId).entrySet().stream()
                 .filter(person -> sets.stream().allMatch(set -> MessageDigest.isEqual(person.getValue(),
                         set.sealedTo().get(person.getKey()))))
-                .count();
-        return able >= needed(ownerId, sets);
+                .map(Map.Entry::getKey).collect(Collectors.toSet());
     }
 
     private int needed(UUID ownerId, Collection<ShareVault.ShareSetState> sets) {
