@@ -23,6 +23,7 @@ import "@fontsource-variable/golos-text";
 import "./visual.css";
 import "./mini.css";
 import "./mini-design.css";
+import "./editorial-design.css";
 import { BrandMark } from "./components/BrandMark";
 import { MiniConnected } from "./MiniConnected";
 import type { SdkStorage } from "./telegram-sdk";

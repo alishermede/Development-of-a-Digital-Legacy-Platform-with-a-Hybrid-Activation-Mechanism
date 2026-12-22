@@ -1,4 +1,7 @@
-import { createWorkspaceActivity, watchWorkspaceRefresh } from "./workspace-activity";
+import {
+  createWorkspaceActivity,
+  watchWorkspaceRefresh,
+} from "./workspace-activity";
 import { OwnerAccountPanel } from "./OwnerAccountPanel";
 import { ActivationActions } from "./ActivationActions";
 import React, { useCallback, useEffect, useRef, useState } from "react";
@@ -17,8 +20,8 @@ import {
 import { Dialog } from "./components/Dialog";
 import { DecryptedFile } from "./components/DecryptedFile";
 import { BrandMark } from "./components/BrandMark";
-import { LegacyLetter } from "./components/LegacyLetter";
-import { AddressBook } from "./components/AddressBook";
+import { ArchiveScene } from "./components/ArchiveScene";
+
 import { ActivationJourney } from "./components/ActivationJourney";
 import { Feedback } from "./components/Feedback";
 import { loadWorkspace, type AuditEvent } from "./workspace-loader";
@@ -172,7 +175,9 @@ export function ConnectedCabinet({
     if (page !== "activation") return;
     return watchWorkspaceRefresh(
       activity,
-      () => { void reload(); },
+      () => {
+        void reload();
+      },
       () => !busy && !loading,
     );
   }, [page, busy, loading, reload, activity]);
@@ -380,7 +385,7 @@ export function ConnectedCabinet({
                     )}
                   </div>
                   <div className="workspace-story__art">
-                    <LegacyLetter />
+                    <ArchiveScene />
                   </div>
                 </section>
               )}
@@ -398,7 +403,7 @@ export function ConnectedCabinet({
                     </span>
                   </div>
                   <div className="workspace-story__art">
-                    <AddressBook />
+                    <ArchiveScene kind="people" />
                   </div>
                 </section>
               )}
