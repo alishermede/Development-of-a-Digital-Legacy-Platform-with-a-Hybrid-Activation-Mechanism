@@ -28,11 +28,11 @@ Every saved capsule has the button "Изменить" next to "Удалить", 
 
 ## How it was checked
 
-- `capsule-edit.test.tsx` (55): the real form and client on the contract fixture. Every kind of change; the order of a mixed change and a failure at each step, with the invariants checked after every request; the replacement of all recipients; two lost answers with an edit between them; changes from another tab before the save, during the upload and right before the commit; another k, a lost key; a cancelled load and damaged data.
+- `capsule-edit.test.tsx` (55): the real form and client on the contract fixture. Every kind of change; the order of a mixed change and a failure at each step, with the two invariants checked after every request of the complete change; the replacement of all recipients; two lost answers with an edit between them; changes from another tab before the save, during the upload and right before the commit; another k, a lost key; a cancelled load and damaged data.
 - The recipient's view through crypto-core: trusted persons seal their shares again, the recipient rebuilds the key and opens the new content. The old key and the old shares do not open it.
 - `cabinet-pages.test.tsx` (+9): availability in each state, focus, Back, `beforeunload`, and the key update that starts after the form is closed.
 - `mock-rules.test.ts`: the fixture follows the backend for `PATCH /capsules/{id}`.
-- Thirty-two deliberate faults, each now makes a test fail: the order of the steps, the comparison of versions, the lost answers, the approval and the persons of the split, the abort of a load, the wait of the key update and the form. Seven of them were not noticed at first and got their own tests; one is caught by `key-update.test.ts`, because the code is shared.
+- Thirty-two deliberate faults, each now makes a test fail: the order of the steps, the comparison of versions, the lost answers, the approval and the persons of the split, the abort of a load, the wait of the key update and the form. Eight of them were not noticed at first and got their own tests; one is caught by `key-update.test.ts`, because the code is shared.
 - Chrome on the fixture at 320, 390 and 1440 px: loading and its cancellation, the filled form, no change, a partial failure and the retry, the question before closing, a change from another tab, missing codes after a new login, a damaged capsule, disabled buttons during the process, focus, no horizontal overflow, no text under 12 px at 320 and 390 px, no plaintext in the storages.
 
 The fixture is not the backend.
