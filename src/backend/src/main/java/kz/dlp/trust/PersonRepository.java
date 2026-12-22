@@ -41,6 +41,14 @@ class PersonRepository {
             return verifiedKey != null && Arrays.equals(verifiedKey, currentKey) ? "VERIFIED" : "UNVERIFIED";
         }
 
+        /**
+         * The person declined, or their name was deleted (FR-INV-08): the entry stays in the owner's list until the
+         * owner deletes it, but this person can no longer be a recipient and takes no place in the limits.
+         */
+        boolean gone() {
+            return "DECLINED".equals(invitation) || name == null;
+        }
+
         /** Invitation status of the contract; EXPIRED is not stored. */
         String invitationStatus(Instant now) {
             return "SENT".equals(invitation) && !invitationExpiresAt.isAfter(now) ? "EXPIRED" : invitation;

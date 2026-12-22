@@ -1,5 +1,6 @@
 package kz.dlp.trust;
 
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
@@ -17,8 +18,10 @@ public class TrustNetwork {
         this.persons = persons;
     }
 
+    /** The owner's trusted persons without those who declined. */
     public int trustedPersonCount(UUID ownerId) {
-        return (int) persons.findByOwner(ownerId).stream().filter(PersonRepository.PersonRow::trustedPerson).count();
+        return (int) persons.findByOwner(ownerId).stream()
+                .filter(person -> person.trustedPerson() && !person.gone()).count();
     }
 
     /** IDs of the owner's trusted persons, whatever their key status. */
@@ -38,9 +41,13 @@ public class TrustNetwork {
         return verified;
     }
 
-    /** Whether every ID is a person of the owner with the role RECIPIENT. */
-    public boolean areRecipients(UUID ownerId, Set<UUID> personIds) {
-        Set<UUID> recipients = persons.findByOwner(ownerId).stream().filter(PersonRepository.PersonRow::recipient)
+    /**
+     * Whether every ID is a person of the owner with the role RECIPIENT who can still receive: someone who declined
+     * is accepted only among {@code current}, the recipients that the capsule already has.
+     */
+    public boolean areRecipients(UUID ownerId, Set<UUID> personIds, Collection<UUID> current) {
+        Set<UUID> recipients = persons.findByOwner(ownerId).stream()
+                .filter(person -> person.recipient() && (!person.gone() || current.contains(person.id())))
                 .map(PersonRepository.PersonRow::id).collect(Collectors.toSet());
         return recipients.containsAll(personIds);
     }
