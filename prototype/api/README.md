@@ -89,6 +89,7 @@ Corrections of 22.12.2026, after testing the cabinet on a stand (no new operatio
 | 18 | The default k moved with every invitation and removal | The first commit of shares saves the k in force |
 | 19 | A re-split while `rekeyRequired` was set was accepted | `409` `REKEY_REQUIRED`, as the operation already declared |
 | 20 | A person who declined could be chosen as a recipient and took a place in the limits | `422` for a new recipient who declined; not counted in the limits of 5 and 20 nor in the default k; at most 100 entries in the list |
+| 21 | A confirmation from a person without current shares of every capsule counted like the others, so another capsule could end with too few shares and stay closed | Only a person with a VERIFIED key and a current share of every capsule counts, at the moment of confirming. Other valid confirmations are accepted with `202` and stored, but are not in `ActivationState.confirmations` |
 
 ## Changes in v0.8.0 (activation, 17.12.2026)
 
