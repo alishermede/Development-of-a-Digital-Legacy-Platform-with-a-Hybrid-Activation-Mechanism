@@ -426,6 +426,15 @@ describe("content and recipients together", () => {
     });
   }, 30000);
 
+  it("makes the delay longer before the new content, also with the same recipients", async () => {
+    await open();
+    await edit();
+    await type(field("Дополнительная задержка"), "5");
+    await saved();
+    expect(writes()).toEqual(["PATCH /old", ...VERSION]);
+    expect(patches()).toEqual([{ releaseDelayDays: 5 }]);
+  }, 30000);
+
   it("shortens the delay only after the new content", async () => {
     await mixed(1);
     await saved();
