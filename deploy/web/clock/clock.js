@@ -18,6 +18,17 @@ const CODES = {
   CSRF: "Сессия устарела. Войдите в кабинет снова и вернитесь сюда.",
 };
 
+// Why nothing is scheduled, by the state of the process. CHECK_IN_PENDING without an event: the final check-in went
+// unanswered after a cancellation, and only the owner's answer goes on.
+const IDLE = {
+  NOT_ARMED: "Нет запланированных событий: запустите проверки в кабинете.",
+  CHECK_IN_PENDING: "Процесс ждёт вашего ответа на последнюю проверку: ответьте в кабинете.",
+  AWAITING_CONFIRMATION: "Процесс ждёт подтверждений доверенных лиц. Время двигать не нужно: подтвердить можно в "
+    + "Mini App, а отменить передачу — в кабинете.",
+  RELEASED: "Передача завершена: событий больше не будет.",
+};
+const IDLE_UNKNOWN = "Нет запланированных событий. Состояние процесса видно в кабинете.";
+
 const $ = (id) => document.getElementById(id);
 const buttons = () => document.querySelectorAll("button");
 
@@ -107,7 +118,21 @@ function enable() {
   buttons().forEach((button) => { button.disabled = !scheduled; });
 }
 
-function render(clock) {
+async function idleText() {
+  try {
+    const response = await fetch("/api/v1/activation", {
+      headers: { Accept: "application/json" }, credentials: "same-origin",
+    });
+    return (response.ok && IDLE[(await response.json()).state]) || IDLE_UNKNOWN;
+  } catch (ignored) {
+    return IDLE_UNKNOWN;
+  }
+}
+
+async function render(clock) {
+  if (!clock.nextEvent) {
+    $("idle").textContent = await idleText();
+  }
   current = clock;
   $("now").textContent = new Date(clock.now).toLocaleString("ru-RU");
   $("speed").textContent = speed(clock.speed);
@@ -122,14 +147,14 @@ function render(clock) {
 async function run(method, path, body) {
   buttons().forEach((button) => { button.disabled = true; });
   try {
-    render(await call(method, path, body));
+    await render(await call(method, path, body));
     show(method === "GET" ? "" : "Готово. Откройте кабинет или Telegram, чтобы увидеть, что произошло.");
   } catch (error) {
     show(error.message, true);
     if (error.code === "NOTHING_SCHEDULED") {
       // The process changed since the page was loaded: show what is scheduled now and keep the message.
       try {
-        render(await call("GET", ""));
+        await render(await call("GET", ""));
       } catch (ignored) {
         // The message above already says what is wrong.
       }

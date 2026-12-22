@@ -172,7 +172,7 @@ There is one process per owner (FR-ACT-14). Every transition and the timer that 
 | From | Event | To | Effect | Requirements |
 |---|---|---|---|---|
 | NOT ARMED | At least *k* trusted persons and every recipient have accepted | ACTIVE | First check-in is scheduled | FR-INV-07 |
-| ACTIVE | Fewer than *k* trusted persons remain (declined, removed, key lost) | NOT ARMED | Owner notified | FR-TRU-06, FR-CRY-10 |
+| ACTIVE | Fewer trusted persons with a verified key and current shares remain than confirmations are needed (declined, removed, key lost, larger *k*) | NOT ARMED | Owner notified | FR-TRU-06, FR-CRY-10 |
 | ACTIVE | Scheduled check-in missed | CHECK-IN PENDING | Repeated check-in at +2 days | FR-ACT-03 |
 | CHECK-IN PENDING | Answer (Telegram button, or SMS link and "I'm OK") | ACTIVE | Next check-in scheduled | FR-ACT-03, FR-ACT-16 |
 | CHECK-IN PENDING | Final check-in (day +3) missed | AWAITING CONFIRMATION | Trusted persons notified | FR-ACT-07, FR-NOT-04 |
