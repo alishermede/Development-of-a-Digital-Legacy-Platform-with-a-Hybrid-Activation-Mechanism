@@ -48,7 +48,8 @@ export class MockServer {
     rekeyRequired: false,
     readinessIssues: [{ code: "NO_CAPSULES" }],
   };
-  auditEvents = [];
+  // A display fixture for the event list, not evidence of an actual activation or message delivery.
+  auditEvents = [{ at: new Date().toISOString(), type: "STATE_CHANGED" }];
   failNext = "";
   wrongContentVersion = false;
   async init() {

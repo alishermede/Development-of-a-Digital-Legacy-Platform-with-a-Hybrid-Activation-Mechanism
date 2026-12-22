@@ -73,8 +73,11 @@ export function ActivationActions({
     }
   }
   return (
-    <section className="workspace-form" aria-label="Управление передачей">
-      <h2>Передача данных</h2>
+    <section
+      className="workspace-form transmission-panel"
+      aria-label="Управление передачей"
+    >
+      <h2>Управление передачей</h2>
       {!!state.readinessIssues.length && (
         <ul>
           {state.readinessIssues.map((v, i) => (
@@ -120,18 +123,35 @@ export function ActivationActions({
       </div>
       {message && <Feedback error={messageError}>{message}</Feedback>}
       {history && (
-        <div>
-          <h3>Последние события</h3>
+        <div className="activation-history">
+          <h3>История событий</h3>
           {history.length ? (
-            <ol>
+            <ol className="event-list">
               {history.map((e, i) => (
                 <li key={i}>
-                  {new Date(e.at).toLocaleString("ru-RU")} ·{" "}
-                  {eventNames[e.type] ?? "Событие"}
-                  {e.channel ? ` · ${e.channel}` : ""}
-                  {e.result
-                    ? ` · ${e.result === "ACCEPTED" ? "Канал принял сообщение" : "Канал не принял сообщение"}`
-                    : ""}
+                  <time dateTime={e.at}>
+                    {new Date(e.at).toLocaleDateString("ru-RU")}
+                    <span>
+                      {new Date(e.at).toLocaleTimeString("ru-RU", {
+                        hour: "2-digit",
+                        minute: "2-digit",
+                        second: "2-digit",
+                      })}
+                    </span>
+                  </time>
+                  <div>
+                    <strong>{eventNames[e.type] ?? "Событие"}</strong>
+                    {e.channel && (
+                      <small className="event-channel">{e.channel}</small>
+                    )}
+                    {e.result && (
+                      <small>
+                        {e.result === "ACCEPTED"
+                          ? "Канал принял сообщение"
+                          : "Канал не принял сообщение"}
+                      </small>
+                    )}
+                  </div>
                 </li>
               ))}
             </ol>
