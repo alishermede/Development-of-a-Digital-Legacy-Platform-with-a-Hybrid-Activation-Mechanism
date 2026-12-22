@@ -23,6 +23,7 @@ import kz.dlp.shared.error.ProblemCodes;
 import kz.dlp.shares.ShareVault;
 import kz.dlp.trust.TrustNetwork;
 import org.jspecify.annotations.Nullable;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -69,9 +70,11 @@ class Capsules {
     private final ActivationPhase phase;
     private final SecurityClock clock;
     private final TransactionTemplate transaction;
+    private final ApplicationEventPublisher events;
 
     Capsules(CapsuleRepository capsules, FileStorage contents, ShareVault shares, TrustNetwork trust,
-            OwnerLock ownerLock, ActivationPhase phase, SecurityClock clock, TransactionTemplate transaction) {
+            OwnerLock ownerLock, ActivationPhase phase, SecurityClock clock, TransactionTemplate transaction,
+            ApplicationEventPublisher events) {
         this.phase = phase;
         this.capsules = capsules;
         this.contents = contents;
@@ -80,6 +83,7 @@ class Capsules {
         this.ownerLock = ownerLock;
         this.clock = clock;
         this.transaction = transaction;
+        this.events = events;
     }
 
     @Transactional(readOnly = true)
@@ -268,6 +272,7 @@ class Capsules {
         }
         capsules.commit(capsuleId, keyVersion, encryptedTitle, ownerWrappedKey, now);
         shares.replace(capsuleId, keyVersion, k, scheme, sealed, now);
+        events.publishEvent(new SharesCommitted(ownerId));
     }
 
     // k is the owner's setting; every holder is a trusted person with a VERIFIED key, and every such person holds one.

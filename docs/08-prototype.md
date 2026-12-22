@@ -213,7 +213,7 @@ The activation engine (DIP-43, part 1) runs the owner's side of the process:
 
 Confirmations of trusted persons, the waiting period and the release are the next part.
 
-The build runs 312 tests. What they check is listed in eight reports:
+The build runs 314 tests. What they check is listed in eight reports:
 - [`docs/verification/dip36/backend-skeleton.md`](verification/dip36/backend-skeleton.md);
 - [`docs/verification/dip37/hashing.md`](verification/dip37/hashing.md): the crypto formats shared with the browser and the slow hash of the authentication key;
 - [`docs/verification/dip41/invitations.md`](verification/dip41/invitations.md): the bot, `initData` and acceptance in the Mini App;

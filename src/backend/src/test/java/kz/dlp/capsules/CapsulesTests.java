@@ -474,6 +474,47 @@ class CapsulesTests {
     }
 
     @Test
+    void theFirstCommitKeepsTheDefaultKWhenAPersonComesOrGoes() {
+        // One trusted person: the default is 1. A second one must not make it 2 behind the owner's back.
+        UUID only = verifiedTrusted();
+        UUID recipient = person("RECIPIENT");
+        assertThat(k()).isEqualTo(1);
+        UUID id = capsule(recipient);
+        firstCommit(id, 1, List.of(only));
+        UUID second = verifiedTrusted();
+        assertThat(k()).as("a second trusted person").isEqualTo(1);
+        assertThat(owner.expect(200, "GET", "/api/v1/activation/settings", null).toString())
+                .as("the other settings keep their defaults").isEqualTo("{\"checkInIntervalDays\":30,"
+                        + "\"checkInTime\":\"10:00\",\"timeZone\":\"Asia/Almaty\",\"channels\":[\"TELEGRAM\"],"
+                        + "\"k\":1,\"waitingPeriodDays\":7}");
+        settings(2);
+        assertThat(k()).as("the owner changes it").isEqualTo(2);
+        owner.expect(204, "PUT", "/api/v1/capsules/" + id + "/shares",
+                shares(1, null, 2, TestOwners.bytes(45), List.of(only, second)));
+        assertThat(k()).as("a later commit changes nothing").isEqualTo(2);
+
+        // Two trusted persons: the default is 2. A removal must not make it 1.
+        newOwner();
+        List<UUID> two = List.of(verifiedTrusted(), verifiedTrusted());
+        UUID other = person("RECIPIENT");
+        firstCommit(capsule(other), 2, two);
+        owner.expect(204, "DELETE", "/api/v1/persons/" + two.get(1), null);
+        assertThat(k()).as("one of two trusted persons removed").isEqualTo(2);
+    }
+
+    @Test
+    void aRefusedCommitKeepsNoK() {
+        UUID only = verifiedTrusted();
+        UUID id = capsule(person("RECIPIENT"));
+        String uploadId = TestHttp.json(expect(201, upload(owner, id, 1, BodyPublishers.ofByteArray(
+                TestOwners.bytes(100))))).path("uploadId").asString();
+        owner.problem(409, "SHARES_MISMATCH", "PUT", "/api/v1/capsules/" + id + "/shares",
+                shares(1, uploadId, 2, TestOwners.bytes(45), List.of(only, UUID.randomUUID())));
+        person("TRUSTED_PERSON");
+        assertThat(k()).as("still the default of two trusted persons").isEqualTo(2);
+    }
+
+    @Test
     void theTitleChangesOnlyWithTheCurrentVersionAndNoPendingUpload() {
         Setup setup = readyOwner(1, 1);
         UUID id = capsule(setup.recipient());
@@ -563,6 +604,25 @@ class CapsulesTests {
     private void settings(int k) {
         owner.expect(200, "PUT", "/api/v1/activation/settings", "{\"checkInIntervalDays\":30,\"checkInTime\":\"10:00\","
                 + "\"timeZone\":\"Asia/Almaty\",\"channels\":[\"TELEGRAM\"],\"k\":" + k + ",\"waitingPeriodDays\":7}");
+    }
+
+    private int k() {
+        return owner.expect(200, "GET", "/api/v1/activation/settings", null).path("k").asInt();
+    }
+
+    private UUID verifiedTrusted() {
+        UUID personId = person("TRUSTED_PERSON");
+        byte[] key = TestOwners.bytes(32);
+        TestOwners.accept(jdbc, personId, key, clock.now());
+        verify(personId, key);
+        return personId;
+    }
+
+    private void firstCommit(UUID id, int k, List<UUID> holders) {
+        String uploadId = TestHttp.json(expect(201, upload(owner, id, 1, BodyPublishers.ofByteArray(
+                TestOwners.bytes(100))))).path("uploadId").asString();
+        owner.expect(204, "PUT", "/api/v1/capsules/" + id + "/shares",
+                shares(1, uploadId, k, TestOwners.bytes(45), holders));
     }
 
     private UUID capsule(UUID recipient) {

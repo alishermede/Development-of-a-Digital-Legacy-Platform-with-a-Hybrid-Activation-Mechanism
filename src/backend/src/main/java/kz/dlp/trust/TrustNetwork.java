@@ -20,7 +20,8 @@ public class TrustNetwork {
 
     /**
      * The owner's k: saved in the activation settings, or the default of FR-ACT-04 (1 while the owner has one trusted
-     * person, otherwise 2). Read here because k counts trusted persons; capsules check their shares against it.
+     * person, otherwise 2). The first commit of shares saves the k in force ({@code SharesCommitted}), so the default
+     * moves with the number of trusted persons only until then. Read here because k counts trusted persons; capsules check their shares against it.
      */
     public int k(UUID ownerId) {
         Integer saved = persons.savedK(ownerId);
