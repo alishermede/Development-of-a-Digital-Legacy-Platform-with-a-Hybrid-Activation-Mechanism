@@ -135,6 +135,21 @@ class PersonsTests {
     }
 
     @Test
+    void nullInRolesIsRefusedAndNotDropped() {
+        String body = person("RECIPIENT", phone());
+        owner.problem(422, ProblemCodes.INVALID, "POST", "/api/v1/persons", body.replace("[\"RECIPIENT\"]", "[null]"));
+        owner.problem(422, ProblemCodes.INVALID, "POST", "/api/v1/persons",
+                body.replace("[\"RECIPIENT\"]", "[\"RECIPIENT\",null]"));
+        assertThat(owner.expect(200, "GET", "/api/v1/persons", null)).isEmpty();
+
+        UUID person = add("RECIPIENT");
+        owner.problem(422, ProblemCodes.INVALID, "PATCH", "/api/v1/persons/" + person,
+                "{\"roles\":[\"TRUSTED_PERSON\",null]}");
+        assertThat(only(owner.expect(200, "GET", "/api/v1/persons", null)).path("roles").toString())
+                .isEqualTo("[\"RECIPIENT\"]");
+    }
+
+    @Test
     void fiveTrustedPersonsAndTwentyPersonsAtMost() {
         for (int i = 0; i < 5; i++) {
             add("TRUSTED_PERSON");
