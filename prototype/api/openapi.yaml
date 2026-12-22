@@ -30,9 +30,11 @@ info:
       not depend on the operation: `406`, `415` for a JSON body with another `Content-Type`, and `500`.
     - Unknown paths and methods: a path under `/api/v1` that this file does not define, or a method other than
       HEAD and OPTIONS that this file does not define for a path, answers `404` `NOT_FOUND` (problem+json), with or
-      without a session. The API never answers `405` or `401` for such a request, and `403` only in one case: the
-      CSRF check comes first, so a POST, PUT, PATCH or DELETE with a valid session cookie and without its CSRF token
-      gets `403` `CSRF` on any path. HEAD and OPTIONS on a defined path are answered by the framework: HEAD, where
+      without a session. The API never answers `405` for such a request, and `401` only for the paths in "Known
+      limits". It answers `403` when a check of the "Authentication" section comes first: a POST, PUT, PATCH or
+      DELETE with a valid session cookie and without its CSRF token gets `403` `CSRF`, and a POST under `/checkins/`
+      without the right `Origin` gets `403` `FORBIDDEN`. Paths under `/mini/` and `/checkins/` ignore the session
+      cookie, so they never answer `CSRF`. HEAD and OPTIONS on a defined path are answered by the framework: HEAD, where
       GET is defined, like GET without a body and with the authentication of GET; OPTIONS with an `Allow` header and
       with the authentication that every operation of the path needs. The operations of this file keep their
       authentication as described for each of them. "Known limits" lists the paths that are answered in another way.
@@ -200,8 +202,9 @@ info:
       container's own HTML `400` page, not problem+json.
     - A path that the application's firewall refuses, such as one with `;` or `//`, answers `422` `INVALID`, also when
       this file does not define it.
-    - A defined path with a slash added at the end (`/capsules/`), and any path or method under `/dev/clock` that this
-      file does not define, answer `401` without a session, not `404`.
+    - `GET /capsules/` and `GET /mini/capsules/` (with a slash at the end) answer `401` without authentication, not
+      `404`. Any path or method under `/dev/clock` that this file does not define answers `401` without a session and
+      `403` `FORBIDDEN` with one. Other paths with a slash at the end answer `404`.
     - `POST /telegram/webhook` is defined but not served while the bot uses long polling: it answers `404`.
 servers:
   - url: /api/v1
