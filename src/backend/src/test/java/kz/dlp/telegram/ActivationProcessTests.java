@@ -390,6 +390,11 @@ class ActivationProcessTests {
         owner.problem(409, ProblemCodes.ACTIVATION_IN_PROGRESS, "PUT", "/api/v1/activation/settings", settings(1, "TELEGRAM", 1));
         owner.problem(409, ProblemCodes.ACTIVATION_IN_PROGRESS, "DELETE", "/api/v1/account/telegram-link", null);
         owner.problem(409, ProblemCodes.ACTIVATION_IN_PROGRESS, "DELETE", "/api/v1/persons/" + trusted, null);
+        String capsule = owner.expect(200, "GET", "/api/v1/capsules", null).get(0).path("id").asString();
+        owner.problem(409, ProblemCodes.ACTIVATION_IN_PROGRESS, "DELETE", "/api/v1/capsules/" + capsule, null);
+        owner.problem(409, ProblemCodes.ACTIVATION_IN_PROGRESS, "POST", "/api/v1/persons/" + trusted + "/resend", null);
+        owner.problem(409, ProblemCodes.ACTIVATION_IN_PROGRESS, "POST", "/api/v1/persons/" + trusted + "/verify-key",
+                "{\"publicKey\":\"" + "A".repeat(43) + "=\"}");
 
         owner.expect(200, "POST", "/api/v1/activation/check-in", null);
         owner.expect(200, "PUT", "/api/v1/activation/settings", settings(1, "TELEGRAM", 2));

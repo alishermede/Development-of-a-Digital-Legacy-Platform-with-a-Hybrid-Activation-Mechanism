@@ -352,7 +352,8 @@ class ConfirmationReleaseTests {
         assertThat(persons).contains(both, holder.personId(), recipient.personId(), secondRecipient.personId());
         List<UUID> capsules = List.of(capsule);
         List<String> tables = ownerTables();
-        // Every table that can hold a row of the owner holds one now, so the check below proves something.
+        // Every table that can hold a row of the owner holds one now, so the check below proves something. The one
+        // exception is a registration before its confirmation: confirming it creates the owner and deletes the row.
         List<String> empty = tables.stream().filter(table -> rowsOf(table, ownerId, persons, capsules) == 0)
                 .toList();
         assertThat(empty).as("tables without a row of this owner before the deletion")
@@ -362,9 +363,13 @@ class ConfirmationReleaseTests {
         for (String table : tables) {
             assertThat(rowsOf(table, ownerId, persons, capsules)).as(table).isZero();
         }
-        // The scheduled notice of the deleted capsule finds nothing to do.
+        // The scheduled notice of the deleted capsule finds nothing to do and tells nobody.
+        telegram.sent.clear();
+        emails.sent.clear();
         clock.tick(Duration.ofDays(31));
         dueEvents.processDue();
+        assertThat(telegram.sent).isEmpty();
+        assertThat(emails.sent).isEmpty();
     }
 
     // Helpers

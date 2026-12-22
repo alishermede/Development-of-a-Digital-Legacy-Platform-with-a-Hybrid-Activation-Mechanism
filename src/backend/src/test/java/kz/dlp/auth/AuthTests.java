@@ -566,6 +566,24 @@ class AuthTests {
     }
 
     @Test
+    void tenWrongCurrentKeysBlockThePasswordChangeAndTheDeletion() {
+        Account account = registered();
+        Session session = session(login(account, account.authKey()));
+        for (int attempt = 0; attempt < 10; attempt++) {
+            problem(TestHttp.send("DELETE", url("/api/v1/account"), reauthBody(random(32)).toString(),
+                    session.headers()), 401, ProblemCodes.UNAUTHENTICATED);
+        }
+        HttpResponse<String> deletion = TestHttp.send("DELETE", url("/api/v1/account"),
+                reauthBody(account.authKey()).toString(), session.headers());
+        problem(deletion, 429, ProblemCodes.RATE_LIMITED);
+        assertMatchesContract(Method.DELETE, "/api/v1/account", deletion);
+        HttpResponse<String> change = TestHttp.send("PUT", url("/api/v1/auth/password"),
+                passwordBody(account.authKey(), random(32), random(16)).toString(), session.headers());
+        problem(change, 429, ProblemCodes.RATE_LIMITED);
+        assertMatchesContract(Method.PUT, "/api/v1/auth/password", change);
+    }
+
+    @Test
     void registrationEmailsAreLimitedPerAddress() {
         Account account = newAccount();
         post("/api/v1/auth/register", registerBody(account, account.ownerId()), account);
