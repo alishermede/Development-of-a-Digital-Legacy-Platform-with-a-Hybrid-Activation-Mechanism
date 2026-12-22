@@ -33,9 +33,10 @@ import org.springframework.transaction.event.TransactionalEventListener;
 
 /**
  * The activation process of one owner (section 7.5; contract, "Activation"): arming, check-ins and their escalation,
- * answers, AWAITING_CONFIRMATION, cancellation, and the return to NOT_ARMED when fewer than k trusted persons with
- * VERIFIED keys remain. Every transition, its timer and its history line are written in one transaction under the
- * owner lock (section 5.4b). Times are business times; tokens and transport use the real clock.
+ * answers, AWAITING_CONFIRMATION, cancellation, and the return to NOT_ARMED when too few trusted persons who can
+ * confirm remain ({@link Readiness#enoughTrustedPersons}). Every transition, its timer and its history line are
+ * written in one transaction under the owner lock (section 5.4b). Times are business times; tokens and transport use
+ * the real clock.
  *
  * <p>A check-in step counts as sent only when a chosen channel confirmed transport (FR-NOT-13): otherwise the process
  * keeps its state, shows {@code deliveryFault}, and tries the same step again at the next check-in time. The answer
@@ -262,7 +263,7 @@ public class ActivationEngine {
         }
     }
 
-    /** After a change of the trusted persons or k: ACTIVE needs k trusted persons with VERIFIED keys. */
+    /** After a change of the trusted persons or k: ACTIVE needs enough trusted persons who can confirm. */
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void trustChanged(TrustChanged event) {
@@ -332,7 +333,7 @@ public class ActivationEngine {
         confirmations.ask(process.ownerId());
     }
 
-    // Fewer than k trusted persons with VERIFIED keys: the process stops, and the owner is told on every channel.
+    // Too few trusted persons who can confirm: the process stops, and the owner is told on every channel.
     private void stop(ActivationStore.Process process) {
         UUID ownerId = process.ownerId();
         Instant now = business.now();
@@ -365,8 +366,8 @@ public class ActivationEngine {
         boolean checkInDue = process.dueEvent() != null && process.dueEvent().startsWith("SEND_");
         boolean asked = "AWAITING_CONFIRMATION".equals(process.state()) || "WAITING_PERIOD".equals(process.state());
         boolean rekey = rekeyRequired(process);
-        return new View(process.state(), process.stage(), process.activationId(), settings.settings(ownerId).k(),
-                asked ? confirmations.count(process) : 0, process.lastAnswerAt(),
+        return new View(process.state(), process.stage(), process.activationId(),
+                readiness.confirmationsNeeded(ownerId), asked ? confirmations.count(process) : 0, process.lastAnswerAt(),
                 checkInDue ? process.dueAt() : null,
                 "WAITING_PERIOD".equals(process.state()) ? process.waitingEndsAt() : null, process.deliveryFault(),
                 rekey, readiness.issues(ownerId, rekey));

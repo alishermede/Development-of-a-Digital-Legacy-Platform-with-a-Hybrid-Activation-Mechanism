@@ -165,6 +165,53 @@ class PersonsTests {
     }
 
     @Test
+    void personsWhoDeclinedDoNotCountInTheLimitsNorInTheDefaultK() {
+        List<UUID> trusted = new ArrayList<>();
+        for (int i = 0; i < 5; i++) {
+            trusted.add(add("TRUSTED_PERSON"));
+        }
+        TestOwners.decline(jdbc, trusted.get(0));
+        add("TRUSTED_PERSON");
+        owner.problem(409, "LIMIT_REACHED", "POST", "/api/v1/persons", person("TRUSTED_PERSON", phone()));
+        TestOwners.decline(jdbc, trusted.get(1));
+        UUID recipient = add("RECIPIENT");
+        owner.expect(200, "PATCH", "/api/v1/persons/" + recipient, "{\"roles\":[\"TRUSTED_PERSON\"]}");
+        for (int i = 0; i < 12; i++) {
+            add("RECIPIENT");
+        }
+        // 19 entries, two of them declined: 17 of 20 places are taken.
+        assertThat(owner.expect(200, "GET", "/api/v1/persons", null)).hasSize(19);
+        nextDay();
+        add("RECIPIENT");
+        add("RECIPIENT");
+        add("RECIPIENT");
+        owner.problem(409, "LIMIT_REACHED", "POST", "/api/v1/persons", person("RECIPIENT", phone()));
+
+        owner = new OwnerClient(port, TestOwners.create(jdbc, clock.now()));
+        add("TRUSTED_PERSON");
+        UUID second = add("TRUSTED_PERSON");
+        TestOwners.decline(jdbc, second);
+        assertThat(owner.expect(200, "GET", "/api/v1/activation/settings", null).path("k").asInt())
+                .as("one trusted person is left").isEqualTo(1);
+    }
+
+    @Test
+    void theListOfPersonsIsBoundedWithTheDeclinedOnes() {
+        UUID ownerId = owner.owner().id();
+        jdbc.sql("""
+                insert into person (id, owner_id, trusted_person, recipient, invitation, invitation_expires_at,
+                                    created_at)
+                select gen_random_uuid(), ?, false, true, 'DECLINED', now(), now() from generate_series(1, 99)""")
+                .param(ownerId).update();
+        add("RECIPIENT");
+        owner.problem(409, "LIMIT_REACHED", "POST", "/api/v1/persons", person("RECIPIENT", phone()));
+        UUID declined = jdbc.sql("select id from person where owner_id = ? and name is null limit 1").param(ownerId)
+                .query(UUID.class).single();
+        owner.expect(204, "DELETE", "/api/v1/persons/" + declined, null);
+        add("RECIPIENT");
+    }
+
+    @Test
     void twentyInvitationsInTwentyFourHours() {
         UUID first = add("RECIPIENT");
         for (int i = 0; i < 19; i++) {
@@ -303,6 +350,11 @@ class PersonsTests {
         TestHttp.problem(TestHttp.send("POST", url, person("RECIPIENT", phone()),
                 "Cookie", "DL_SESSION=" + session.session() + "; DL_CSRF=" + session.csrf()), 403, ProblemCodes.CSRF);
         assertThat(owner.expect(200, "GET", "/api/v1/persons", null)).isEmpty();
+    }
+
+    private void nextDay() {
+        clock.tick(Duration.ofHours(24));
+        owner = new OwnerClient(port, TestOwners.login(jdbc, owner.owner().id(), clock.now()));
     }
 
     private UUID add(String role) {
