@@ -189,6 +189,14 @@ info:
     - A recipient whose key is not VERIFIED when a trusted person confirms is left out of that confirmation
       (`blockedRecipients`) and gets nothing from this activation: a new key could be trusted only after the owner
       compared its safety code. The owner is warned as soon as such a key appears (readiness issue and email).
+    - Invalid shares (FR-CRY-15): when no k of the shares open a released capsule, the Mini App reports the shares it
+      could not use (`POST /mini/capsules/{capsuleId}/invalid-shares`). The server cannot check a share. It asks only
+      trusted persons who can add something: with a VERIFIED key and a current share sealed to it, who sent no share
+      for this recipient or whose share was reported. If too few such persons are left to reach k, the answer says so
+      and nobody is asked. Otherwise they get a message, their status is `SHARE_REQUESTED`, and the operations of
+      `/mini/confirmations/{ownerId}` give them a task with `afterRelease: true` and take the same signed
+      `Confirmation`. The recipient is told about every new share, which replaces the reported one of the same person.
+      The owner is notified on every channel. The release, k and the recipients never change.
 
     **Two clocks.** The server uses two `java.time.Clock` instances.
     - The *business clock* drives only the activation process: check-in schedule and stages, answer windows,
@@ -1079,7 +1087,9 @@ paths:
       summary: Audit log of transitions and notifications (FR-ACT-13, FR-OWN-10)
       description: |
         Types: `STATE_CHANGED` (from, to), `CHECK_IN_SENT` and `NOTICE_SENT` (channel, result), `CHECK_IN_ANSWERED`
-        (channel), `CONFIRMED` and `WITHDRAWN` (personId), `CANCELLED`, `CAPSULE_AVAILABLE` (capsuleId). Times are
+        (channel), `CONFIRMED` and `WITHDRAWN` (personId), `CANCELLED`, `CAPSULE_AVAILABLE` (capsuleId),
+        `SHARES_REQUESTED` (capsuleId, personId of the recipient whose capsule did not open) and `SHARE_SENT`
+        (personId of the trusted person who answered such a request). Times are
         business times. No event names a capsule title or shows content.
       parameters:
         - { name: before, in: query, schema: { type: string, format: date-time }, description: "Page before this time" }
@@ -1326,12 +1336,15 @@ paths:
     get:
       operationId: miniGetConfirmationTask
       tags: [mini-app]
-      summary: The trusted person's own sealed shares and recipients' verified keys; only in AWAITING CONFIRMATION
+      summary: The trusted person's own sealed shares and recipients' verified keys; in AWAITING CONFIRMATION, or after the release when new shares were requested
       description: |
         Lists every capsule where this trusted person holds a share of the current key version sealed to their current
         key, with its recipients. A share sealed to an earlier key is left out: the phone cannot open it.
         Only recipients whose key is VERIFIED are listed; a recipient whose key is LOST or UNVERIFIED appears in
         `blockedRecipients` and gets nothing from this activation (see "Activation").
+
+        After the release the task exists only while this person has open requests for new shares (FR-CRY-15). Then
+        `afterRelease` is true, only the requested pairs are listed and `blockedRecipients` is empty.
       security:
         - telegramInitData: []
       responses:
@@ -1342,12 +1355,15 @@ paths:
               schema: { $ref: '#/components/schemas/ConfirmationTask' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { description: "This Telegram user is not an accepted trusted person of this owner, or has no share to re-seal for a recipient with a VERIFIED key", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
-        '409': { description: "Not in AWAITING_CONFIRMATION (code NOT_AWAITING_CONFIRMATION), or this person's key is LOST (KEY_LOST)", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '409': { description: "Not in AWAITING_CONFIRMATION and no open request for new shares (code NOT_AWAITING_CONFIRMATION), or this person's key is LOST (KEY_LOST)", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
         '422': { $ref: '#/components/responses/Invalid' }
     post:
       operationId: miniSubmitConfirmation
       tags: [mini-app]
       summary: Confirm the event with re-sealed shares and an Ed25519 signature (FR-CRY-06, FR-CRY-16, FR-ACT-08)
+      description: |
+        After the release the same body answers the open requests for new shares (FR-CRY-15): exactly the pairs of the
+        `afterRelease` task, with its `activationId`. It closes the requests and never counts as a confirmation.
       security:
         - telegramInitData: []
       requestBody:
@@ -1359,7 +1375,7 @@ paths:
         '202': { description: "Recorded; the number of other confirmations is not returned (FR-TRU-02). A second confirmation of the same person replaces the first and is counted at most once; whether it counts is described in Activation" }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { description: "This Telegram user is not an accepted trusted person of this owner, or has no share to re-seal for a recipient with a VERIFIED key", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
-        '409': { description: "Not in AWAITING_CONFIRMATION (NOT_AWAITING_CONFIRMATION), activationId is not current (STALE_ACTIVATION), or this person's key is LOST (KEY_LOST)", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '409': { description: "Not in AWAITING_CONFIRMATION and no open request for new shares (NOT_AWAITING_CONFIRMATION), activationId is not current (STALE_ACTIVATION), or this person's key is LOST (KEY_LOST)", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
         '422': { description: "Signature does not verify (SIGNATURE_INVALID), items do not match the task exactly (ITEMS_MISMATCH), or issuedAt is outside 10 minutes of the real clock (ISSUED_AT_OUT_OF_RANGE); not counted", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
         '429': { $ref: '#/components/responses/RateLimited' }
     delete:
@@ -1444,6 +1460,42 @@ paths:
         '403': { description: "SCHEDULED, not AVAILABLE yet (code NOT_AVAILABLE)", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
         '404': { $ref: '#/components/responses/NotFound' }
         '422': { $ref: '#/components/responses/Invalid' }
+
+  /mini/capsules/{capsuleId}/invalid-shares:
+    parameters:
+      - $ref: '#/components/parameters/CapsuleId'
+    post:
+      operationId: miniReportInvalidShares
+      tags: [mini-app]
+      summary: The capsule does not open with any k of its shares; ask for new ones (FR-CRY-15)
+      description: |
+        Only when the Mini App tried every subset and none opened the encrypted title. `sealedShares` are the values of
+        `GET /mini/capsules/{capsuleId}` that could not be used, exactly as received: all of them when nothing tells a
+        good share from a bad one. The reported shares stay available until new ones replace them.
+
+        `REQUESTED` says that enough trusted persons were asked, not that they will answer; the bot tells the
+        recipient when a new share arrives. `NOT_ENOUGH_PERSONS` says that no person is left who could send a new
+        share, or that they and the shares left out of the report cannot reach k: nobody was asked. Neither answer tells how many persons there
+        are or who sent a share. A capsule and recipient have one `REQUESTED` in 24 hours of the real clock and 5 in total.
+      security:
+        - telegramInitData: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/InvalidShares' }
+      responses:
+        '200':
+          description: The report was checked
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InvalidSharesResult' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: "SCHEDULED, not AVAILABLE yet (code NOT_AVAILABLE)", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: "A value is not a share this recipient has now, for example because a new one arrived (code SHARES_CHANGED; load the shares and try again), this recipient's key is not VERIFIED (KEY_NOT_VERIFIED), or 5 requests were made (REPORT_LIMIT)", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '422': { $ref: '#/components/responses/Invalid' }
+        '429': { $ref: '#/components/responses/RateLimited' }
 
   /telegram/webhook:
     post:
@@ -1975,7 +2027,7 @@ components:
               ownerId: { type: string, format: uuid }
               ownerName: { type: string }
               roles: { type: array, items: { $ref: '#/components/schemas/Role' } }
-              status: { type: string, enum: [ACCEPTED, CONFIRMATION_REQUESTED, CONFIRMED, CAPSULES_AVAILABLE] }
+              status: { type: string, enum: [ACCEPTED, CONFIRMATION_REQUESTED, CONFIRMED, CAPSULES_AVAILABLE, SHARE_REQUESTED], description: "SHARE_REQUESTED: a trusted person is asked for new shares after the release; it comes before CAPSULES_AVAILABLE when the person is also a recipient" }
     KeyCheckChallenge:
       type: object
       required: [challenge, expiresAt]
@@ -2022,6 +2074,22 @@ components:
             properties:
               capsuleId: { type: string, format: uuid }
               recipientId: { type: string, format: uuid }
+        afterRelease: { type: boolean, description: "True when the capsules are already released and a recipient needs new shares (FR-CRY-15); absent otherwise" }
+    InvalidShares:
+      type: object
+      required: [sealedShares]
+      properties:
+        sealedShares:
+          type: array
+          minItems: 1
+          maxItems: 5
+          uniqueItems: true
+          items: { type: string, format: byte }
+    InvalidSharesResult:
+      type: object
+      required: [outcome]
+      properties:
+        outcome: { type: string, enum: [REQUESTED, NOT_ENOUGH_PERSONS] }
     Confirmation:
       type: object
       required: [activationId, issuedAt, items, signature]
