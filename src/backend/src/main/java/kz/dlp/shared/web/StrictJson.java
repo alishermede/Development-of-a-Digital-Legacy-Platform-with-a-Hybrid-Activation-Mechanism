@@ -1,5 +1,6 @@
 package kz.dlp.shared.web;
 
+import com.fasterxml.jackson.annotation.Nulls;
 import java.time.OffsetDateTime;
 import org.springframework.boot.jackson.autoconfigure.JsonMapperBuilderCustomizer;
 import org.springframework.context.annotation.Bean;
@@ -28,6 +29,8 @@ import tools.jackson.databind.type.LogicalType;
  *       1). A number takes no string, a boolean only {@code true} or {@code false}, an enum only its name, a
  *       date-time no number (Jackson would read it as seconds since 1970).</li>
  *   <li>Binary values ({@code format: byte}) take only a Base64 string, not an array of numbers.</li>
+ *   <li>No array may contain {@code null}: the contract refuses an explicit {@code null}, and Jackson would pass it
+ *       on to code that expects a value. A field that is {@code null} itself is refused by the generated models.</li>
  *   <li>No string may contain U+0000. PostgreSQL cannot store it in {@code text}, so it would end in 500, and no
  *       field of the contract needs it.</li>
  * </ul>
@@ -58,6 +61,7 @@ class StrictJson {
                         .setCoercion(CoercionInputShape.EmptyString, CoercionAction.Fail)
                         .setCoercion(CoercionInputShape.Integer, CoercionAction.Fail)
                         .setCoercion(CoercionInputShape.Float, CoercionAction.Fail))
+                .changeDefaultNullHandling(nulls -> nulls.withContentNulls(Nulls.FAIL))
                 .addModule(new SimpleModule("strict-json")
                         .addDeserializer(String.class, new Strings())
                         .addDeserializer(byte[].class, new Bytes())
