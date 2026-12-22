@@ -3,5 +3,12 @@ tests/simulation/dip32/* text eol=lf
 docs/verification/dip32/*.json text eol=lf
 docs/verification/dip32/replication/*.json text eol=lf
 
+# Test vectors shared by TypeScript and Java.
+test-vectors/*.json text eol=lf
+
+# Shell scripts run in Linux containers and on CI runners.
+*.sh text eol=lf
+src/backend/mvnw text eol=lf
+
 # PDF cross-reference offsets must survive Windows checkout without newline conversion.
 *.pdf binary

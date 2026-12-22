@@ -1,0 +1,12 @@
+# Context of deploy/web/Dockerfile (the repository root): only the frontend and crypto core sources and the
+# Caddyfile.
+*
+!deploy/web/Caddyfile
+!src/frontend
+!src/crypto-core/package.json
+!src/crypto-core/package-lock.json
+!src/crypto-core/tsconfig.json
+!src/crypto-core/src
+src/frontend/node_modules
+src/frontend/dist
+**/*.tsbuildinfo

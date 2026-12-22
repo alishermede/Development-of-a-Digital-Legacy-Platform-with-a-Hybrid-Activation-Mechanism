@@ -1,12 +1,12 @@
 @startuml 03-components
-' DIP-18 — Component diagram, draft (C4 level 2: containers and main backend modules)
+' DIP-18 — Component diagram (C4 level 2: containers and main backend modules); backend packages in DIP-36
 !include <C4/C4_Container>
 !include <C4/C4_Component>
 
 HIDE_STEREOTYPE()
 LAYOUT_TOP_DOWN()
 
-title Components (draft) — Digital Legacy Platform
+title Components — Digital Legacy Platform
 
 Person(owner, "Owner")
 Person(invited, "Trusted person / Recipient")
@@ -22,18 +22,18 @@ Boundary(trusted_phone, "Phone of trusted person / recipient (trusted zone)") {
 }
 
 Boundary(server, "Server (untrusted for confidentiality)") {
-  Container_Boundary(backend, "Backend — Spring Boot 4.1 modular monolith") {
-    Component(api, "REST API", "Spring Web, springdoc-openapi", "Entry point for the web app and the Mini App; rate limiting (Bucket4j)")
+  Container_Boundary(backend, "Backend — Spring Boot 4.2 modular monolith (Spring Modulith)") {
+    Component(api, "REST API", "Spring Web, interfaces generated from openapi.yaml", "Entry point for the web app and the Mini App; rate limiting (Bucket4j)")
     Component(auth, "Identity & Auth", "Spring Security", "Owner accounts, sessions, TOTP; validation of Telegram init data")
     Component(capsules, "Capsule Service", "FileStorage interface", "Stores ciphertext only; 50 MB limit")
     Component(trust, "Trust Network Service", "Spring module", "Trusted persons, recipients, invitations, consent, public keys, key verification status")
     Component(vault, "Share Vault", "Spring module", "Encrypted shares; release after the waiting period and capsule delay")
-    Component(engine, "Activation Engine", "State machine + Quartz", "Check-ins, escalation, confirmations, waiting period, release")
+    Component(engine, "Activation Engine", "State machine + Quartz", "Check-ins, escalation, confirmations, waiting period, release; due events processed by one periodic job")
     Component(notify, "Notification Service", "SmsGateway, EmailGateway, TelegramGateway", "Notification catalogue, retries")
-    Component(bot, "Telegram Bot Adapter", "TelegramBots, webhook", "Welcome message, buttons, contact sharing")
+    Component(bot, "Telegram Bot Adapter", "TelegramBots client, own webhook controller", "Welcome message, buttons, contact sharing")
     Component(audit, "Audit Log", "Spring module", "Activation history without sensitive data")
   }
-  ContainerDb(db, "PostgreSQL", "Spring Data JPA", "Accounts, ciphertext, encrypted shares, public keys, state, Quartz jobs, audit log")
+  ContainerDb(db, "PostgreSQL", "JdbcClient, Flyway", "Accounts, ciphertext, encrypted shares, public keys, state, Quartz jobs, audit log")
 }
 
 System_Ext(tg, "Telegram", "Bot API, Mini App platform")
@@ -60,7 +60,7 @@ Rel(notify, bot, "Telegram messages")
 Rel(capsules, db, "Read / write")
 Rel(trust, db, "Read / write")
 Rel(vault, db, "Read / write")
-Rel(engine, db, "State and timers (one transaction)")
+Rel(engine, db, "State and due events (one transaction)")
 Rel(audit, db, "Read / write")
 
 Rel(bot, tg, "Bot API", "HTTPS webhook")

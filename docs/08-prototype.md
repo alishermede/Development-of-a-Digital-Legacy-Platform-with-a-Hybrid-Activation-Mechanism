@@ -4,6 +4,7 @@
 |---|---|
 | 8.1 Mockup scenarios (DIP-19) | Aibyn Samat |
 | 8.2 API examples (DIP-20) | Alisher Medebaev |
+| 8.3 Backend skeleton (DIP-36) | Alisher Medebaev |
 
 ## 8.1 Mockup scenarios
 
@@ -143,16 +144,61 @@ Recipient, Mini App. Requirements: FR-NOT-06, FR-TRU-08, FR-TRU-09, FR-CRY-07, F
 
 ## 8.2 API examples
 
-For external systems and for the Mini App the interaction is described by a draft REST API:
+For external systems and for the Mini App the interaction is described by a REST API contract (version 0.8.0, the working contract for implementation; the pre-defense draft was version 0.1):
 
-- Specification: [`prototype/api/openapi.yaml`](../prototype/api/openapi.yaml) — OpenAPI 3.0.3, 22 paths with request and response examples (validated with `openapi-spec-validator`; can be opened in Swagger Editor).
+- Specification: [`prototype/api/openapi.yaml`](../prototype/api/openapi.yaml) — OpenAPI 3.0.3, 43 paths and 54 operations with security schemes, error format and examples (validated with `openapi-spec-validator` and Redocly CLI; can be opened in Swagger Editor).
 - Explanation and example flow: [`prototype/api/README.md`](../prototype/api/README.md).
 
 | Client | Authentication | Main endpoints | Requirements |
 |---|---|---|---|
 | Owner web application | Session after login with the authentication key derived from the master password | `/auth/*`, `/capsules`, `/capsules/{id}/content`, `/capsules/{id}/shares`, `/persons`, `/activation/*` | FR-CRY-12, FR-OWN-01…13, FR-ACT-01…16 |
-| Telegram Mini App | Telegram init data, no account | `/mini/invitations/{token}/accept`, `/mini/key-check`, `/mini/confirmations/{ownerId}`, `/mini/capsules` | FR-INV-01…08, FR-CRY-03a, FR-CRY-06, FR-CRY-07, FR-TRU-01…10 |
-| SMS check-in page | Single-use token in the link | `/checkins/{token}/answer` | FR-ACT-16, FR-NOT-02, FR-NOT-03 |
-| Telegram bot | Webhook secret | `/telegram/webhook` | FR-INV-04, FR-INV-05 |
+| Telegram Mini App | Telegram init data, no account | `/mini/me`, `/mini/invitations/{token}/*`, `/mini/key-check`, `/mini/key`, `/mini/confirmations/{ownerId}`, `/mini/capsules/*` | FR-INV-01…08, FR-CRY-03a, FR-CRY-06, FR-CRY-07, FR-CRY-10, FR-CRY-16, FR-TRU-01…10 |
+| SMS check-in page | Single-use token in the link | `/checkins/{token}`, `/checkins/{token}/answer` | FR-ACT-16, FR-NOT-02, FR-NOT-03 |
+| Telegram bot | Long polling in development; webhook secret in deployment | `/telegram/webhook` | FR-INV-04, FR-INV-05 |
 
 The examples follow the scenarios above: registration (S1) sends only the authentication key and the encrypted private key; capsule creation (S2, S3) uploads ciphertext and shares sealed for each trusted person; confirmation (S7) sends shares re-encrypted on the phone for the recipients; opening a capsule (S8) returns ciphertext and sealed shares that are decrypted in the Mini App. At no step does the server receive plaintext, the master password or a private key (NFR-SEC-01).
+
+## 8.3 Backend skeleton
+
+The backend ([`src/backend`](../src/backend/)) implements the contract of section 8.2 one task at a time; its modules and rules are described in section 7.3 and in the [architecture decision records](adr/). On 11.12.2026 it answers as follows:
+
+| Request | Answer |
+|---|---|
+| `GET /api/v1/health` | 200, for example `{"status": "UP", "version": "0beb36d", "clock": {"demo": false}}`: `version` is the commit the backend was built from, `clock.demo` is `true` in the `demo` profile |
+| Any other path, in the contract or not | 401 `UNAUTHENTICATED` until the task that implements the path opens it (deny by default) |
+| `GET/PUT /api/v1/dev/clock`, `POST /api/v1/dev/clock/advance` | Only in the `demo` profile, only on port 8081, which is reachable only from this machine, and only with the header `X-DL-Demo-Token`; on the main port they get the same 401 as above |
+
+Every error has the format of the contract, for example:
+
+```http
+HTTP/1.1 401
+Content-Type: application/problem+json
+
+{"type": "about:blank", "title": "Unauthorized", "status": 401, "code": "UNAUTHENTICATED"}
+```
+
+The database schema starts with the tables `owner` and `owner_session` (migration `V1__owner_and_session.sql`). It already follows two decisions on registration; the next change of the contract describes them before the code of DIP-38:
+
+- An owner row exists only for a confirmed email. Registration first creates a pending application (its table comes with DIP-38), and the account is created when the email is confirmed. The confirmation email can be sent again.
+- An email is stored as typed, without spaces at the ends. The part before `@` keeps its case, so `Owner@example.kz` and `owner@example.kz` are two accounts; the domain is stored in lower case. Only printable ASCII is accepted.
+
+The build runs 105 tests; what they check is listed in [`docs/verification/dip36/backend-skeleton.md`](verification/dip36/backend-skeleton.md) and, for the crypto formats shared with the browser and the slow hash of the authentication key, in [`docs/verification/dip37/hashing.md`](verification/dip37/hashing.md). `docker compose up --build` in the repository root starts the backend with PostgreSQL and Mailpit, every port on `127.0.0.1` only ([backend README](../src/backend/README.md#run-with-docker)).
+
+## 8.4 Development stand
+
+Telegram opens a Mini App only over HTTPS, and a phone cannot reach the `localhost` of a laptop. The stand (DIP-40) gives the system one HTTPS address. A web server in Docker (Caddy, [`deploy/web/`](../deploy/web/)) is the only thing the tunnel reaches:
+
+| Path on the public address | Served by |
+|---|---|
+| `/`, `/mini` and the built files | The web server, from the frontend built into its image; the backend serves none of these files (NFR-SEC-08) |
+| `/api/v1/**` | Passed to the backend on the same origin, so the session cookie stays `SameSite=Strict` |
+| `/api/v1/dev/**` | 404 from the web server itself; the demo clock is only on port 8081 of the laptop |
+| Mailpit, PostgreSQL | Not reachable |
+
+The address comes from Tailscale Funnel: it is permanent, `https://<machine>.<tailnet>.ts.net`, so the bot's menu button is set once. The fallback is a Cloudflare quick tunnel, which gives a new address at every start. `scripts/dev-stand.sh up` (or `dev-stand.ps1` on Windows) does four things:
+- starts the stand;
+- opens the tunnel;
+- checks from the internet side that `/api/v1/dev/clock` is 404;
+- sets the menu button of the developer's own test bot to the Mini App.
+
+The pages are sent with a strict Content-Security-Policy. CI opens them in headless Chrome under this policy, which found one blocked library: WebAssembly for libsodium, now allowed by `'wasm-unsafe-eval'` only. Guide: [`scripts/README.md`](../scripts/README.md); checks: [`docs/verification/dip40/stand.md`](verification/dip40/stand.md).

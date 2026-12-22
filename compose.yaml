@@ -1,0 +1,52 @@
+# The backend with PostgreSQL and Mailpit on this machine. Every port is published on 127.0.0.1 only: from
+# outside, the application is reached only through the tunnel, which points at the web server of
+# compose.stand.yaml (port 8088), never at these ports. Secrets come from .env (see config/.env.example). Demo
+# profile: add compose.demo.yaml. The whole stand with the tunnel: scripts/dev-stand.sh or dev-stand.ps1.
+#   docker compose up --build
+name: digital-legacy
+
+services:
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_DB: dl
+      POSTGRES_USER: dl
+      POSTGRES_PASSWORD: ${DL_DB_PASSWORD:?set DL_DB_PASSWORD in .env}
+    volumes:
+      # PostgreSQL 18 images keep the data in /var/lib/postgresql/18/docker.
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U dl -d dl"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  # Catches every email the backend sends (DIP-38); nothing leaves the machine. Web interface on port 8025;
+  # SMTP (1025) only inside the Compose network.
+  mailpit:
+    image: axllent/mailpit:v1.35.1
+    ports:
+      - "127.0.0.1:8025:8025"
+
+  backend:
+    build:
+      context: .
+      dockerfile: src/backend/Dockerfile
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/dl
+      SPRING_DATASOURCE_USERNAME: dl
+      SPRING_DATASOURCE_PASSWORD: ${DL_DB_PASSWORD:?set DL_DB_PASSWORD in .env}
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8080/api/v1/health"]
+      interval: 10s
+      timeout: 3s
+      start_period: 60s
+      retries: 3
+
+volumes:
+  postgres-data:
