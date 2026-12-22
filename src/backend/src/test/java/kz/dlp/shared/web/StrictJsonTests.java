@@ -104,8 +104,9 @@ class StrictJsonTests {
         assertThatThrownBy(() -> JSON.readValue(json, Body.class)).isInstanceOf(JacksonException.class);
     }
 
+    /** These settings refuse null only inside arrays; a null field is refused by the annotations of the models. */
     @Test
-    void anOptionalFieldMayBeNull() {
+    void aFieldThatIsNullIsLeftToTheModel() {
         Body body = JSON.readValue("""
                 {"text": null, "count": null, "names": null, "kinds": null, "nested": null,
                  "items": [{"name": null}]}""", Body.class);
