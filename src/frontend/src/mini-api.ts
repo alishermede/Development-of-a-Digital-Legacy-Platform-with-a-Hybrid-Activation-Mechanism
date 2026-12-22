@@ -551,6 +551,8 @@ export function miniMessage(error: unknown): string {
       (
         {
           OPEN_IN_TELEGRAM: "Откройте приложение из бота Telegram.",
+          INVITATION_DAMAGED:
+            "Ссылка приглашения повреждена. Откройте её в боте ещё раз или попросите владельца отправить новую.",
           SESSION_EXPIRED:
             "Вход устарел. Закройте приложение и откройте его из бота.",
           EMPTY_TASK:

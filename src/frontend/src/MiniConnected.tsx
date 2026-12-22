@@ -136,10 +136,14 @@ export function MiniConnected({
       try {
         setInvitation(await api.invitation(inviteToken));
       } catch (error) {
-        if (!(error instanceof ApiError) || error.status !== 410) throw error;
+        if (!(error instanceof ApiError) || ![410, 422].includes(error.status))
+          throw error;
         forgetInvitation();
+        // The server refuses a cut or changed token before it looks for the invitation.
+        if (error.status === 422)
+          invitationError = new MiniError("INVITATION_DAMAGED");
         // After an acceptance the same button of the bot opens an already used link.
-        if (current.roles.length) usedInvitation = true;
+        else if (current.roles.length) usedInvitation = true;
         else invitationError = error;
       }
     }

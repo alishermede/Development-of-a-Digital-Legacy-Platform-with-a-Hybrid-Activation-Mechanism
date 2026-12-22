@@ -5,7 +5,12 @@ import { LanguagePicker } from "./components/LanguagePicker";
 import i18n from "./i18n";
 import { dropToken, keepToken } from "./kept-token";
 import { startLanguage } from "./mini-language";
-import type { MiniMe, ReceivedCapsule } from "./mini-api";
+import {
+  MiniError,
+  miniMessage,
+  type MiniMe,
+  type ReceivedCapsule,
+} from "./mini-api";
 import { act } from "react";
 import { button, click, renderDom, text, waitFor } from "./test-dom";
 
@@ -51,6 +56,7 @@ beforeEach(async () => {
     if (path === "/me") return Response.json(me);
     if (path === "/capsules") return Response.json(capsules);
     if (path === "/invitations/used") return problem(410, "GONE");
+    if (path === "/invitations/cut") return problem(422, "INVALID");
     if (path === "/invitations/fresh/accept") return Response.json(me);
     if (path.startsWith("/invitations/fresh"))
       return Response.json({
@@ -129,6 +135,23 @@ it("treats a used invitation of a participant as no error and forgets it", async
   expect(text()).toContain("ничего делать не нужно");
   expect(text()).toContain("Отозвать его уже нельзя");
   expect(keepToken("mura_invitation", "")).toBe("");
+});
+
+it("goes on without a damaged invitation link and names the real reason", async () => {
+  capsules = [
+    { id: "c1", ownerName: "Людмила", status: "SCHEDULED" } as ReceivedCapsule,
+  ];
+  keepToken("mura_invitation", "cut");
+  await open("cut");
+  expect(text()).toContain("Ссылка приглашения повреждена");
+  expect(text()).not.toContain("Проверьте соединение");
+  expect(text()).toContain("Отправитель: Людмила");
+  expect(keepToken("mura_invitation", "")).toBe("");
+  await i18n.changeLanguage("kk");
+  expect(miniMessage(new MiniError("INVITATION_DAMAGED"))).toBe(
+    "Ссылка приглашения повреждена. Откройте её в боте ещё раз или попросите владельца отправить новую.",
+  );
+  expect(text()).toContain("Шақыру сілтемесі бүлінген");
 });
 
 it("accepts with the language on the screen and forgets the invitation", async () => {
