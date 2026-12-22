@@ -75,7 +75,7 @@ done
 for file in /clock.js /clock.css /stand.css; do
   [[ $(status "$web$file") == 200 ]] || fail "$file of the owner's clock is not served"
 done
-grep -q 'Нет запланированных событий' <(curl -s $web/clock) || fail "/clock has no line for nothing scheduled"
+grep -q 'Нет запланированных событий' <(curl -s $web/clock.js) || fail "/clock has no line for nothing scheduled"
 [[ $(header Content-Security-Policy $web/clock) == *"script-src 'self' 'wasm-unsafe-eval';"* ]] \
   || fail "/clock has no strict Content-Security-Policy"
 [[ $(status $web/api/other) == 404 && $(status $web/no-such-file) == 404 ]] || fail "unknown paths are not 404"
