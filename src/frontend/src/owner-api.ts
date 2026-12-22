@@ -28,6 +28,7 @@ export class ApiError extends Error {
   constructor(
     public status: number,
     public code: string,
+    public fields: string[] = [],
   ) {
     super(`API ${status}: ${code}`);
   }
@@ -51,7 +52,10 @@ export class OwnerApi {
       method,
       body === undefined ? undefined : JSON.stringify(body),
       csrf,
-      { "Content-Type": "application/json", Accept: "application/json" },
+      {
+        "Content-Type": "application/json",
+        Accept: "application/json, application/problem+json",
+      },
     );
     if (response.status === 204) return undefined as T;
     const text = await response.text();
@@ -96,9 +100,20 @@ export class OwnerApi {
         } else this.onSessionExpired?.();
       }
       const problem = await response.json().catch(() => ({}));
+      const fieldList =
+        typeof problem.detail === "string"
+          ? /^Invalid value: ([A-Za-z][A-Za-z0-9., ]{0,200})\.$/.exec(
+              problem.detail,
+            )?.[1]
+          : undefined;
       throw new ApiError(
         response.status,
         typeof problem.code === "string" ? problem.code : "REQUEST_FAILED",
+        fieldList
+          ? fieldList
+              .split(", ")
+              .filter((field) => /^[A-Za-z][A-Za-z0-9.]*$/.test(field))
+          : [],
       );
     }
     return response;

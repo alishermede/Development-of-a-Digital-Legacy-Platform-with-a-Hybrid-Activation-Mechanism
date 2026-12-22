@@ -24,7 +24,14 @@ export type Invitation = S["InvitationDetails"];
 export type Task = S["ConfirmationTask"];
 export type ReceivedCapsule = S["RecipientCapsule"];
 const STORAGE_KEY = "mura_identity_v1";
-export class MiniError extends Error {}
+export class MiniError extends Error {
+  constructor(
+    code: string,
+    public diagnostic?: string,
+  ) {
+    super(code);
+  }
+}
 /** SecureStorage only. Missing, corrupt and unavailable are different states. */
 export class MiniKeyStore {
   private creating = false;
@@ -59,28 +66,36 @@ export class MiniKeyStore {
     const result = await this.storage.getItem(this.recordKey);
     const value = result.value;
     // Native clients may omit value for an absent key. Do not parse undefined as a saved record.
-    if (value == null) {
+    if (value == null || value === "") {
       // A recoverable key is not a fresh installation: never silently replace it.
       if (result.canRestore) throw new MiniError("KEY_RESTORE_REQUIRED");
       return undefined;
     }
     let secret: Uint8Array | undefined;
+    let stage = "JSON";
     try {
       const record = JSON.parse(value);
+      stage = "FORMAT";
       if (
         record.version !== 1 ||
         typeof record.secretKey !== "string" ||
         typeof record.publicKey !== "string"
       )
         throw Error();
+      stage = "ENCODING";
       secret = fromBase64(record.secretKey);
+      stage = "IDENTITY";
       const identity = await identityFromSecretKey(secret);
+      stage = "MATCH";
       if (!constantTimeEqual(identity.publicKey, fromBase64(record.publicKey)))
         throw Error();
       return identity;
     } catch {
       if (secret) wipe(secret);
-      throw new MiniError("KEY_CORRUPT");
+      throw new MiniError(
+        "KEY_CORRUPT",
+        `${this.recordKey.endsWith("_pending") ? "PENDING" : "KEY"}_${stage}`,
+      );
     }
   }
   async create(): Promise<Identity> {
