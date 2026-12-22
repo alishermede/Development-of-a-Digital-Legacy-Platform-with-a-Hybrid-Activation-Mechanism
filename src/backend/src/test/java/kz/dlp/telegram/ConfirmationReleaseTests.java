@@ -164,6 +164,13 @@ class ConfirmationReleaseTests {
         String stale = body.replace(task.path("activationId").asString(), UUID.randomUUID().toString());
         mini(holder, "POST", "/api/v1/mini/confirmations/" + id(), stale, 409, "STALE_ACTIVATION");
         mini(recipient, "GET", "/api/v1/mini/confirmations/" + id(), null, 404, "NOT_FOUND");
+        // A valid confirmation with null among its items, or with nothing else.
+        String valid = confirmation(holder, task, clock.now().toString(), holder.key(), true);
+        String withNull = valid.replaceFirst("\"items\":\\[", "\"items\":[null,");
+        String onlyNull = valid.replaceFirst("\"items\":\\[.*]", "\"items\":[null]");
+        assertThat(List.of(withNull, onlyNull)).doesNotContain(valid);
+        mini(holder, "POST", "/api/v1/mini/confirmations/" + id(), withNull, 422, "INVALID");
+        mini(holder, "POST", "/api/v1/mini/confirmations/" + id(), onlyNull, 422, "INVALID");
         assertThat(owner.expect(200, "GET", "/api/v1/activation", null).path("confirmations").asInt()).isZero();
 
         confirm(holder, task, clock.now().minus(Duration.ofMinutes(9)).toString(), 202, null);
