@@ -1,0 +1,440 @@
+import type { components } from "./api.generated";
+import { ApiError, toBase64, fromBase64 } from "./owner-api";
+import type { SdkStorage } from "./telegram-sdk";
+import {
+  generateIdentity,
+  identityFromSecretKey,
+  constantTimeEqual,
+  wipe,
+  safetyCode,
+  signKeyCheck,
+  openSealed,
+  sealTo,
+  signConfirmation,
+  reconstructKey,
+  decodeShare,
+  decryptField,
+  decryptContent,
+  type Identity,
+  type CapsuleBundle,
+} from "../../crypto-core/src/index";
+type S = components["schemas"];
+export type MiniMe = S["MiniMe"];
+export type Invitation = S["InvitationDetails"];
+export type Task = S["ConfirmationTask"];
+export type ReceivedCapsule = S["RecipientCapsule"];
+const STORAGE_KEY = "mura_identity_v1";
+export class MiniError extends Error {}
+/** SecureStorage only. Missing, corrupt and unavailable are different states. */
+export class MiniKeyStore {
+  private creating = false;
+  constructor(private storage: SdkStorage) {}
+  async read(): Promise<Identity | undefined> {
+    const value = (await this.storage.getItem(STORAGE_KEY)).value;
+    if (value === null) return undefined;
+    let secret: Uint8Array | undefined;
+    try {
+      const record = JSON.parse(value);
+      if (
+        record.version !== 1 ||
+        typeof record.secretKey !== "string" ||
+        typeof record.publicKey !== "string"
+      )
+        throw Error();
+      secret = fromBase64(record.secretKey);
+      const identity = await identityFromSecretKey(secret);
+      if (!constantTimeEqual(identity.publicKey, fromBase64(record.publicKey)))
+        throw Error();
+      return identity;
+    } catch {
+      if (secret) wipe(secret);
+      throw new MiniError("KEY_CORRUPT");
+    }
+  }
+  async create(): Promise<Identity> {
+    if (this.creating) throw new MiniError("BUSY");
+    this.creating = true;
+    let generated: Identity | undefined;
+    try {
+      const existing = await this.read();
+      if (existing) return existing;
+      generated = await generateIdentity();
+      await this.storage.setItem(
+        STORAGE_KEY,
+        JSON.stringify({
+          version: 1,
+          publicKey: toBase64(generated.publicKey),
+          secretKey: toBase64(generated.secretKey),
+        }),
+      );
+      const saved = await this.read();
+      if (!saved || !constantTimeEqual(saved.publicKey, generated.publicKey)) {
+        if (saved) wipe(saved.secretKey);
+        throw new MiniError("STORAGE_NOT_CONFIRMED");
+      }
+      return saved;
+    } finally {
+      if (generated) wipe(generated.secretKey);
+      this.creating = false;
+    }
+  }
+}
+/** initData is an opaque credential; identity and roles come from the backend. */
+export class MiniApi {
+  private expired = false;
+  assertActive() {
+    if (this.expired) throw new MiniError("SESSION_EXPIRED");
+  }
+  onExpired?: () => void;
+  constructor(
+    private initData: string,
+    private transport: typeof fetch = (...args) => fetch(...args),
+  ) {}
+  async raw(path: string, method = "GET", body?: unknown) {
+    this.assertActive();
+    if (!this.initData) throw new MiniError("OPEN_IN_TELEGRAM");
+    const response = await this.transport("/api/v1/mini" + path, {
+      method,
+      credentials: "omit",
+      cache: "no-store",
+      signal: AbortSignal.timeout(
+        method === "GET" && path.endsWith("/content") ? 300000 : 15000,
+      ),
+      headers: {
+        "X-Telegram-Init-Data": this.initData,
+        ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    if (!response.ok) {
+      if (response.status === 401) {
+        this.expired = true;
+        this.onExpired?.();
+      }
+      const problem = await response.json().catch(() => ({}));
+      throw new ApiError(
+        response.status,
+        typeof problem.code === "string" ? problem.code : "REQUEST_FAILED",
+      );
+    }
+    this.assertActive();
+    return response;
+  }
+  async request<T>(path: string, method = "GET", body?: unknown): Promise<T> {
+    const response = await this.raw(path, method, body);
+    if (response.status === 204) return undefined as T;
+    const text = await response.text();
+    this.assertActive();
+    return text ? (JSON.parse(text) as T) : (undefined as T);
+  }
+  me() {
+    return this.request<MiniMe>("/me");
+  }
+  invitation(token: string) {
+    return this.request<Invitation>(
+      "/invitations/" + encodeURIComponent(token),
+    );
+  }
+  decline(token: string) {
+    return this.request<void>(
+      "/invitations/" + encodeURIComponent(token) + "/decline",
+      "POST",
+    );
+  }
+  task(ownerId: string) {
+    return this.request<Task>("/confirmations/" + encodeURIComponent(ownerId));
+  }
+  withdraw(ownerId: string, activationId: string) {
+    return this.request<void>(
+      "/confirmations/" +
+        encodeURIComponent(ownerId) +
+        "?activationId=" +
+        encodeURIComponent(activationId),
+      "DELETE",
+    );
+  }
+  capsules() {
+    return this.request<ReceivedCapsule[]>("/capsules");
+  }
+}
+export class MiniClient {
+  private busy = false;
+  constructor(
+    public api: MiniApi,
+    private keys: MiniKeyStore,
+  ) {}
+  private async serial<T>(run: () => Promise<T>) {
+    if (this.busy) throw new MiniError("BUSY");
+    this.busy = true;
+    try {
+      return await run();
+    } finally {
+      this.busy = false;
+    }
+  }
+  private async identity(me: MiniMe, create = false): Promise<Identity> {
+    if (me.keyStatus === "LOST") throw new MiniError("KEY_LOST");
+    const local =
+      (await this.keys.read()) ??
+      (create && me.keyStatus === "NONE" && !me.publicKey
+        ? await this.keys.create()
+        : undefined);
+    if (!local) throw new MiniError("KEY_MISSING");
+    if (
+      me.publicKey &&
+      !constantTimeEqual(local.publicKey, fromBase64(me.publicKey))
+    ) {
+      wipe(local.secretKey);
+      throw new MiniError("KEY_MISMATCH");
+    }
+    if (me.keyStatus !== "NONE" && !me.publicKey) {
+      wipe(local.secretKey);
+      throw new MiniError("KEY_MISMATCH");
+    }
+    return local;
+  }
+  async accept(token: string, consent: boolean, language: "ru" | "kk") {
+    if (!consent) throw new MiniError("CONSENT_REQUIRED");
+    return this.serial(async () => {
+      const invitation = await this.api.invitation(token);
+      if (!invitation.phoneVerified) throw new MiniError("CONTACT_REQUIRED");
+      const identity = await this.identity(await this.api.me(), true);
+      try {
+        await this.api.request<MiniMe>(
+          "/invitations/" + encodeURIComponent(token) + "/accept",
+          "POST",
+          {
+            consent: true,
+            publicKey: toBase64(identity.publicKey),
+            language,
+          } satisfies S["InvitationAccept"],
+        );
+        return await safetyCode(identity.publicKey);
+      } finally {
+        wipe(identity.secretKey);
+      }
+    });
+  }
+  async code() {
+    const key = await this.identity(await this.api.me());
+    try {
+      return await safetyCode(key.publicKey);
+    } finally {
+      wipe(key.secretKey);
+    }
+  }
+  async checkKey() {
+    return this.serial(async () => {
+      const key = await this.identity(await this.api.me());
+      try {
+        const challenge =
+          await this.api.request<S["KeyCheckChallenge"]>("/key-check");
+        const bytes = fromBase64(challenge.challenge);
+        if (
+          bytes.length !== 32 ||
+          !Number.isFinite(Date.parse(challenge.expiresAt))
+        )
+          throw new MiniError("CHALLENGE_EXPIRED");
+        await this.api.request<void>("/key-check", "POST", {
+          challenge: challenge.challenge,
+          signature: toBase64(await signKeyCheck(key, bytes)),
+        } satisfies S["KeyCheckResponse"]);
+      } finally {
+        wipe(key.secretKey);
+      }
+    });
+  }
+  /** Re-fetches the task on explicit confirmation; writes are never automatically retried. */
+  async confirm(ownerId: string) {
+    return this.serial(async () => {
+      const key = await this.identity(await this.api.me());
+      try {
+        const task = await this.api.task(ownerId);
+        if (task.ownerId !== ownerId || !task.capsules.length)
+          throw new MiniError("RECIPIENTS_BLOCKED");
+        const items: S["Confirmation"]["items"] = [];
+        const seen = new Set<string>();
+        for (const capsule of task.capsules) {
+          if (capsule.keyVersion < 1 || !capsule.recipients.length)
+            throw new MiniError("INVALID_TASK");
+          const share = await openSealed(key, fromBase64(capsule.sealedShare));
+          try {
+            for (const recipient of capsule.recipients) {
+              const pair = capsule.capsuleId + ":" + recipient.recipientId;
+              if (seen.has(pair)) throw new MiniError("INVALID_TASK");
+              seen.add(pair);
+              items.push({
+                capsuleId: capsule.capsuleId,
+                keyVersion: capsule.keyVersion,
+                recipientId: recipient.recipientId,
+                sealedShare: toBase64(
+                  await sealTo(fromBase64(recipient.publicKey), share),
+                ),
+              });
+            }
+          } finally {
+            wipe(share);
+          }
+        }
+        const issuedAt = new Date().toISOString();
+        const signature = await signConfirmation(key, {
+          ownerId,
+          trustedPersonId: task.trustedPersonId,
+          activationId: task.activationId,
+          issuedAt,
+          items: items.map((i) => ({
+            ...i,
+            sealedShare: fromBase64(i.sealedShare),
+          })),
+        });
+        await this.api.request<void>(
+          "/confirmations/" + encodeURIComponent(ownerId),
+          "POST",
+          {
+            activationId: task.activationId,
+            issuedAt,
+            items,
+            signature: toBase64(signature),
+          } satisfies S["Confirmation"],
+        );
+      } finally {
+        wipe(key.secretKey);
+      }
+    });
+  }
+  async open(
+    id: string,
+  ): Promise<{ title: string; bundle: CapsuleBundle; invalidShares: number }> {
+    const identity = await this.identity(await this.api.me());
+    const shares: Uint8Array[] = [];
+    let unopened = 0;
+    let rebuilt: Uint8Array | undefined;
+    try {
+      const meta = await this.api.request<S["RecipientCapsuleKeys"]>(
+        "/capsules/" + encodeURIComponent(id),
+      );
+      if (
+        meta.id !== id ||
+        meta.keyVersion < 1 ||
+        meta.sealedShares.length < 1 ||
+        meta.sealedShares.length > 5
+      )
+        throw new MiniError("INVALID_CAPSULE");
+      const content = await this.api.raw(
+        "/capsules/" + encodeURIComponent(id) + "/content",
+      );
+      if (content.headers.get("X-DL-Key-Version") !== String(meta.keyVersion))
+        throw new MiniError("VERSION_CHANGED");
+      const bytes = new Uint8Array(await content.arrayBuffer());
+      for (const sealed of meta.sealedShares) {
+        let share: Uint8Array | undefined;
+        try {
+          share = await openSealed(identity, fromBase64(sealed));
+          decodeShare(share);
+          shares.push(share);
+        } catch {
+          if (share) wipe(share);
+          unopened++;
+        }
+      }
+      const result = await reconstructKey(shares, async (candidate) => {
+        try {
+          await decryptField(
+            candidate,
+            id,
+            "title",
+            fromBase64(meta.encryptedTitle),
+          );
+          return true;
+        } catch {
+          return false;
+        }
+      });
+      rebuilt = result.key;
+      const title = new TextDecoder("utf-8", { fatal: true }).decode(
+        await decryptField(
+          rebuilt,
+          id,
+          "title",
+          fromBase64(meta.encryptedTitle),
+        ),
+      );
+      const bundle = await decryptContent(rebuilt, id, bytes);
+      try {
+        this.api.assertActive();
+      } catch (error) {
+        bundle.files.forEach((f) => wipe(f.data));
+        throw error;
+      }
+      return { title, bundle, invalidShares: unopened + result.invalid.length };
+    } finally {
+      wipe(identity.secretKey);
+      shares.forEach(wipe);
+      if (rebuilt) wipe(rebuilt);
+    }
+  }
+}
+export function miniMessage(error: unknown): string {
+  if (error instanceof Error) {
+    if (error.message === "STORAGE_UNAVAILABLE")
+      return "Хранилище ключей недоступно. Закройте Mini App и откройте его снова через бота. Новый ключ не создавайте.";
+    if (error.message === "STORAGE_TIMEOUT")
+      return "Хранилище ключей не ответило вовремя. Приглашение могло остаться непринятым. Откройте приложение заново и обновите состояние.";
+    if (error.name === "TimeoutError" || error.name === "AbortError")
+      return "Ответ сервера не получен вовремя. Обновите экран, чтобы узнать результат. Запрос записи не повторяется автоматически.";
+  }
+  if (error instanceof ApiError) {
+    if (error.status === 401)
+      return "Вход устарел. Закройте приложение и откройте его из бота.";
+    if (error.code === "PHONE_NOT_VERIFIED")
+      return "Сначала отправьте боту свой контакт кнопкой в сообщении.";
+    const specific: Record<string, string> = {
+      NO_KEY: "Ключ ещё не зарегистрирован или отмечен как потерянный.",
+      KEY_MISMATCH:
+        "Ключ устройства отличается от зарегистрированного. Действие остановлено.",
+      KEY_NOT_LOST: "Замена доступна только после сообщения о потере ключа.",
+      KEY_LOST:
+        "Ключ отмечен как потерянный. Нужна замена и повторная сверка с владельцем.",
+      STALE_ACTIVATION: "Эпизод активации изменился. Обновите экран.",
+      WAITING_PERIOD:
+        "Период ожидания уже начался. Отозвать подтверждение нельзя.",
+      NOT_AWAITING_CONFIRMATION: "Сейчас подтверждение не требуется.",
+      ISSUED_AT_OUT_OF_RANGE:
+        "Проверьте дату и время телефона, затем повторите подтверждение.",
+    };
+    if (specific[error.code]) return specific[error.code];
+    if (error.status === 403) return "Действие недоступно для вашего аккаунта.";
+    if (error.status === 409)
+      return "Данные изменились. Обновите экран перед повторной попыткой.";
+    if (error.status === 410)
+      return "Ссылка или запрос уже использованы либо срок действия истёк.";
+    if (error.status === 429) return "Слишком много попыток. Попробуйте позже.";
+  }
+  if (error instanceof MiniError)
+    return (
+      (
+        {
+          OPEN_IN_TELEGRAM: "Откройте приложение из бота Telegram.",
+          SESSION_EXPIRED:
+            "Вход устарел. Закройте приложение и откройте его из бота.",
+          KEY_MISSING:
+            "На устройстве нет ключа. Не создавайте новый без восстановления доступа.",
+          KEY_CORRUPT: "Сохранённый ключ повреждён. Действие остановлено.",
+          KEY_MISMATCH:
+            "Ключ устройства отличается от зарегистрированного. Действие остановлено.",
+          KEY_LOST:
+            "Ключ отмечен как потерянный. Нужна замена и повторная сверка с владельцем.",
+          STORAGE_NOT_CONFIRMED:
+            "Не удалось подтвердить сохранение ключа. Приглашение не принято.",
+          CONSENT_REQUIRED: "Подтвердите согласие на участие.",
+          CONTACT_REQUIRED:
+            "Сначала отправьте боту свой контакт кнопкой в сообщении.",
+          RECIPIENTS_BLOCKED:
+            "Не все ключи получателей доступны. Свяжитесь с владельцем.",
+          VERSION_CHANGED: "Версия капсулы изменилась. Откройте её заново.",
+          CHALLENGE_EXPIRED: "Запрос проверки истёк. Запустите проверку снова.",
+        } as Record<string, string>
+      )[error.message] ?? "Не удалось выполнить действие."
+    );
+  return "Не удалось выполнить действие. Проверьте соединение и обновите экран. Запрос записи не повторяется автоматически.";
+}

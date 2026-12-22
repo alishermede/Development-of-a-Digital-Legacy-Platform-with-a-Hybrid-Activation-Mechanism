@@ -6,6 +6,7 @@ import { Dialog } from "./components/Dialog";
 import { Settings } from "./components/Settings";
 import { Wizard } from "./components/Wizard";
 import { CapsuleArtwork } from "./components/CapsuleArtwork";
+import { BrandMark } from "./components/BrandMark";
 import { people } from "./people";
 import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -164,10 +165,7 @@ function App() {
             navigate("overview");
           }}
         >
-          <span className="brand-symbol">
-            <Leaf size={27} />
-          </span>
-          MURA
+          <BrandMark/>
         </a>
         <nav>
           {nav.map((n) => (

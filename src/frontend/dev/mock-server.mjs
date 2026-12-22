@@ -20,6 +20,9 @@ const cookieValue = (cookies, name) =>
     ?.slice(name.length + 1);
 
 export class MockServer {
+  miniPublicKey = "";
+  miniInvitationUsed = false;
+  miniChallenge = "";
   calls = [];
   owners = new Map();
   sessions = new Map();
@@ -163,6 +166,83 @@ export class MockServer {
         `DL_CSRF=${csrf}; Path=/; SameSite=Strict`,
       );
       return response;
+    }
+    if (path.startsWith("/mini/")) {
+      if (
+        headers.get("X-Telegram-Init-Data") !== "fixture&start_param=inv_token"
+      )
+        return problem(401, "MOCK_LAUNCH_REQUIRED");
+      const me = () => ({
+        keyStatus: this.miniPublicKey ? "VERIFIED" : "NONE",
+        publicKey: this.miniPublicKey || undefined,
+        roles: this.miniInvitationUsed
+          ? [
+              {
+                ownerId: "a3073587-5d12-4b96-94c8-1bfc7ea77879",
+                ownerName: "Тестовый владелец",
+                roles: ["RECIPIENT"],
+                status: "ACCEPTED",
+              },
+            ]
+          : [],
+      });
+      if (path === "/mini/me") return json(me());
+      if (path === "/mini/invitations/token" && method === "GET")
+        return this.miniInvitationUsed
+          ? problem(410, "USED")
+          : json({
+              ownerName: "Тестовый владелец",
+              roles: ["RECIPIENT"],
+              phoneVerified: true,
+              expiresAt: "2027-01-01T00:00:00Z",
+            });
+      if (path === "/mini/invitations/token/accept" && method === "POST") {
+        if (this.miniInvitationUsed) return problem(410, "USED");
+        if (
+          body?.consent !== true ||
+          typeof body.publicKey !== "string" ||
+          Buffer.from(body.publicKey, "base64").length !== 32
+        )
+          return problem(422, "INVALID");
+        this.miniPublicKey = body.publicKey;
+        this.miniInvitationUsed = true;
+        return json(me());
+      }
+      if (path === "/mini/invitations/token/decline" && method === "POST") {
+        this.miniInvitationUsed = true;
+        return new Response(null, { status: 204 });
+      }
+      if (path === "/mini/capsules") return json([]);
+      if (path === "/mini/key-check" && method === "GET") {
+        this.miniChallenge = Buffer.from(randomBytes(32)).toString("base64");
+        return json({
+          challenge: this.miniChallenge,
+          expiresAt: new Date(Date.now() + 300000).toISOString(),
+        });
+      }
+      if (path === "/mini/key-check" && method === "POST") {
+        if (!this.miniChallenge || body?.challenge !== this.miniChallenge)
+          return problem(410, "CHALLENGE_USED");
+        const challenge = this.miniChallenge;
+        this.miniChallenge = "";
+        const message = Buffer.concat([
+          Buffer.from("dl/v1/key-check"),
+          Buffer.from([0]),
+          Buffer.from(challenge, "base64"),
+        ]);
+        try {
+          if (
+            sodium.crypto_sign_verify_detached(
+              Buffer.from(body.signature, "base64"),
+              message,
+              Buffer.from(this.miniPublicKey, "base64"),
+            )
+          )
+            return new Response(null, { status: 204 });
+        } catch {}
+        return problem(422, "SIGNATURE");
+      }
+      return problem(404, "MOCK_ROUTE_MISSING");
     }
     const cookies = headers.get("Cookie") || "";
     const sid = cookieValue(cookies, "DL_SESSION");
