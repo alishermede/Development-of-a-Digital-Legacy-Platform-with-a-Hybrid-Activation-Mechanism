@@ -1,0 +1,50 @@
+import React, { useState } from 'react';
+import { createRoot } from 'react-dom/client';
+import { ApiError, OwnerApi, loginOwner, registerOwner, type UnlockedOwner } from './owner-api';
+import './connected.css';
+const api = new OwnerApi();
+function App() {
+  const [register, setRegister] = useState(false);
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [totp, setTotp] = useState('');
+  const [owner, setOwner] = useState<UnlockedOwner>();
+  const [recovery, setRecovery] = useState('');
+  const [message, setMessage] = useState('');
+  const [busy, setBusy] = useState(false);
+  async function submit(event: React.FormEvent) {
+    event.preventDefault(); setBusy(true); setMessage('');
+    const value = password; setPassword('');
+    try {
+      if (register) {
+        setRecovery(await registerOwner(api, email.trim(), value));
+        setMessage('Аккаунт создан. Подтвердите почту по письму сервера, затем войдите.');
+      } else {
+        owner?.lock(); setOwner(undefined);
+        setOwner(await loginOwner(api, email.trim(), value, totp || undefined)); setTotp('');
+      }
+    } catch (error) {
+      setMessage(error instanceof ApiError ? `Ошибка сервера (${error.status}, ${error.code}).` : 'Не удалось открыть ключи или связаться с сервером. Проверьте пароль и подключение.');
+    } finally { setBusy(false); }
+  }
+  async function logout() {
+    owner?.lock(); setOwner(undefined); setRecovery(''); setBusy(true);
+    try { await api.logout(); setMessage('Вы вышли из аккаунта.'); }
+    catch { setMessage('Ключи удалены из памяти страницы. Сервер не подтвердил выход; повторите выход после восстановления связи.'); }
+    finally { setBusy(false); }
+  }
+  return <main><header><a href="/">MURA</a><span>Аккаунт</span></header>
+    <p>Подключение к API проекта. Методы регистрации и входа должны быть запущены на сервере. Кабинет на главной странице пока работает с демонстрационными данными.</p>
+    {owner ? <section><h1>Вы вошли</h1><p>{owner.session.email}</p><p>Ключи открыты в памяти страницы. После перезагрузки потребуется пароль.</p><button disabled={busy} onClick={logout}>Выйти</button></section> :
+      <section><h1>{register ? 'Создать аккаунт' : 'Вход в MURA'}</h1><form onSubmit={submit}>
+        <label>Почта<input type="email" autoComplete="email" required value={email} onChange={e => setEmail(e.target.value)} disabled={busy}/></label>
+        <label>Мастер-пароль<input type="password" autoComplete={register ? 'new-password' : 'current-password'} minLength={register ? 12 : 1} required value={password} onChange={e => setPassword(e.target.value)} disabled={busy}/></label>
+        {!register && <label>Код 2FA, если включён<input inputMode="numeric" pattern="[0-9]{6}" maxLength={6} value={totp} onChange={e => setTotp(e.target.value)} disabled={busy}/></label>}
+        <button disabled={busy || !!recovery}>{busy ? 'Подождите…' : register ? 'Создать аккаунт' : 'Войти'}</button>
+      </form><button className="secondary" disabled={busy || !!recovery} onClick={() => { setRegister(!register); setPassword(''); setMessage(''); }}>{register ? 'У меня уже есть аккаунт' : 'Создать аккаунт'}</button></section>}
+    {recovery && <section><h2>Сохраните ключ восстановления</h2><p>Перепишите его в безопасное место. После закрытия блока он больше не будет показан.</p><code>{recovery}</code><button onClick={() => { setRecovery(''); setRegister(false); }}>Я сохранил ключ</button></section>}
+    {message && <p role="status">{message}</p>}
+    <footer>Пароль не отправляется на сервер. Открытые ключи аккаунта не сохраняются в браузерное хранилище.</footer>
+  </main>;
+}
+createRoot(document.getElementById('root')!).render(<App/>);
