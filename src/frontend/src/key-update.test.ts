@@ -743,7 +743,12 @@ describe("a new key instead of new shares (FR-CRY-08)", () => {
 describe("the owner approves who can open the capsules", () => {
   const sealed = (since: number) =>
     writes(since).filter((w) => w.startsWith("PUT /capsules"));
-  const waitingSplit = () => (updater.getState() as any).split;
+  const waitingSplit = () => {
+    const state = updater.getState();
+    return state.phase === "waiting" && state.reason === "compare"
+      ? (state.split as any)
+      : undefined;
+  };
 
   it("does not hand the key to a compared recipient whom only the server calls trusted", async () => {
     const id = await create("A");

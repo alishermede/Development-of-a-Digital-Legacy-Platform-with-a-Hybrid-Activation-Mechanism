@@ -8,39 +8,51 @@ After a cancelled activation the capsules need new keys, and after a change of t
 
 | Server state | What the cabinet does |
 | --- | --- |
-| `rekeyRequired` | For each capsule: download, decrypt, encrypt title and content with a new key, upload with the next key version, `PUT /shares` with `uploadId` |
-| A committed capsule without current shares (`SHARES_OUTDATED`) | New shares of the current key, no upload |
-| `SHARES_MISSING`, an interrupted first save | Nothing |
+| `rekeyRequired` | New key for each capsule: download, decrypt, encrypt title and content with a new key, upload with the next key version, `PUT /shares` with `uploadId` |
+| A committed capsule without current shares (`SHARES_OUTDATED`) | New key as above, or only new shares of the current key, see "New key or new shares" |
+| A committed capsule with an unfinished upload in NOT_ARMED (`UPLOAD_PENDING`) | New key as above; the new upload replaces the old one, which would block the start for up to 24 hours |
+| `SHARES_MISSING`, an interrupted first save | Nothing; the readiness list says to delete the capsule and create it again |
 | `CHECK_IN_PENDING` | Nothing until the owner answers: the server refuses capsule changes with `409 ACTIVATION_IN_PROGRESS` |
 | `AWAITING_CONFIRMATION`, `WAITING_PERIOD`, `RELEASED` | Nothing |
 
 Rules:
 
 - **Recipients of shares.** Exactly the trusted persons who accepted and whose keys are VERIFIED, as the server requires. The owner must have compared the code of each of them in this session, with the key that the server returns now. The persons are read again right before the split. If a comparison is missing, the cabinet names the persons and continues after the comparison. Persons without a VERIFIED key get no share and do not block the others while at least k remain.
-- **No loss.** The old version stays valid until `PUT /shares` commits. One capsule is processed at a time. Key and plaintext buffers of the update are overwritten after use.
+- **Approval of k and the holders.** k, the roles and `sharesReady` come from the server, which is not trusted for confidentiality. The cabinet remembers the k and the holders (person ID and public key) that the owner approved last: at the creation of a capsule and at each finished update. When k is lower or a holder is new, and the owner did not make this change in this session, or nothing is remembered, the notice shows "k из n: names" and waits for one click. The click approves only what was shown, and the same check runs again right before the split. A change counts as the owner's only if the owner changed the value itself: saving another setting is not a decision about k. A replaced key of a known holder is a new holder. The result always names k, n and the persons.
+- **New key or new shares (FR-CRY-08).** New shares of the same key are made only when this browser stored the present shares of that capsule, every person who got one still holds a share with the same key, and k is not higher. In every other case the capsule gets a new key, so the share of a removed person opens no new version. The record contains the capsule's `keyVersion` and `updatedAt`; if another device stored shares meanwhile, they differ and the capsule gets a new key.
+- **No loss.** The old version stays valid until `PUT /shares` commits. Before the upload the new wrapped key is unwrapped with the account key, and the new title and content are decrypted with it. One capsule is processed at a time. Key and plaintext buffers of the update are overwritten after use; crypto-core also wipes the plain shares.
 - **Unknown results.** After every capsule the state is read again, and the server's answer decides whether the capsule is done. This covers lost answers, `STALE_VERSION`, `STALE_UPLOAD` and changes in another tab. A second attempt in the same run is made only when the persons or k have changed.
-- **Failures.** A connection or server error ends the run. A capsule that does not decrypt is skipped and named. After a failure only the button "Повторить" or the next unlock starts another run.
+- **Failures.** A connection or server error ends the run. A capsule that does not decrypt is skipped and named, with the way out: another device or deletion. After a failure only the button "Повторить" or the next unlock starts another run. After a cancellation the versions that are already new are remembered with the `activationId`, so the next unlock repeats only the capsules that failed.
+- **What the owner is told.** While keys or shares are not updated, the notice says the consequence: after a cancellation the transfer does not start even if the owner stops answering; with outdated shares the checks may stop, or cannot start.
 - **One run.** Refreshes and renders cannot start a second one. Other writes are refused in `OwnerApi` during the run; reading works. A lock, a logout or an account deletion stops the run before its next request.
-- **Starting the checks again.** The first start is always the owner's button. The cabinet calls `POST /activation/arm` only when the state is NOT_ARMED, no readiness issue is left, and the last `STATE_CHANGED` in the history goes to NOT_ARMED. The contract has no operation that disarms, so such a transition is always a stop by the system. This also happens at the next unlock, without any capsule to update, if the page was closed before the start.
+- **Starting the checks again.** The first start is always the owner's button. The cabinet calls `POST /activation/arm` by itself only when this run updated a capsule, the state is NOT_ARMED, no readiness issue is left, and the last `STATE_CHANGED` in the history goes to NOT_ARMED. The contract has no operation that disarms, so such a transition is always a stop by the system. When the run updated nothing, the notice offers the button "Включить проверки снова".
+- **Old results.** A result message on the pages and in the notice disappears when `state` or `rekeyRequired` changes, and has a close button.
+
+### What the browser keeps
+
+`localStorage`, key `mura-key-shares:<ownerId>`: the approved k and holders, the shares record of each capsule (k, holders, `keyVersion`, `updatedAt`), and the new versions after the last cancellation. These are IDs, public keys and numbers; there are no names, titles or secrets. It stays after a logout and is deleted with the account. If the browser does not keep it, the owner is asked once more and the capsules get new keys.
 
 ## How it was checked
 
-- Unit tests, `key-update.test.ts` (26) on the contract fixture: rotation, re-split, missing comparison, all waiting states, partial failure and resume, lost answers, two tabs, a key replaced during the upload, a lock and a stop during the run, blocked writes, restart only after a stop by the system.
-- The rotation test opens the new version with k new shares through crypto-core. It also rebuilds the old key from the old shares and shows that this key does not open the new ciphertext.
-- Nine deliberate faults in `key-update.ts` (for example no comparison check, the same key reused, no stop after a failure) each made the tests fail.
-- Chrome on the fixture at 320 and 1280 px: progress, comparison from the notice, failure and retry, waiting for a check-in, replacement of a trusted person with the automatic restart, no second run in 11 seconds of refreshes, empty browser storage, no horizontal overflow.
+- Unit tests on the contract fixture, `key-update.test.ts` (56): rotation, re-split, missing comparison, all waiting states, partial failure and resume, lost answers, two tabs, a key replaced during the upload, a lock and a stop during the run, blocked writes, restart only after a stop by the system.
+- The rotation test opens the new version with k new shares through crypto-core. It also rebuilds the old key from the old shares and shows that this key does not open the new ciphertext. With k = 1 the share of a removed person does not open the new version.
+- The dishonest answers found in the review (k = 1, a compared recipient listed as a trusted person) lead to a question and to no request that changes a capsule.
+- `mock-rules.test.ts` (9): the fixture follows the backend for the default k (1 with one trusted person, otherwise 2, fixed by the first commit of shares), confirmations with the k of the stored shares, the stop when too few persons with current shares remain, refusals during the process, the history limit, the 24 hours of an upload, and the limits.
+- Sixteen deliberate faults, each made the tests fail: six in the approval (for example any lower k accepted, any settings save taken as a decision about k, no second check before the split), four in the choice between a new key and new shares, and six in the rest (forgotten versions, start without an update, no check of the new version, no new offer after `NOT_READY`, an old result kept, a leftover upload ignored).
+- Chrome on the fixture at 390 and 1440 px: messages that disappear with the next state and by the close button, a capsule that fails and the retry, codes and approval in one notice after the browser data was cleared, removal with the true k, automatic and offered restart, focus after every button of the notice, no name in the storage, an empty storage after the account deletion, no horizontal overflow.
 
-The fixture enforces the version, upload, share, readiness and state rules of the contract. It is not the backend.
+The fixture is not the backend.
 
 ## Still to be checked on a live backend
 
 - The whole path with PostgreSQL and real bots: cancel, rotation, a second activation, release, and opening in the Mini App.
-- A capsule close to 50,000,000 bytes: time and memory on a phone, and the upload through the tunnel.
+- A capsule close to 50,000,000 bytes: time and memory on a phone, and the upload through the tunnel. The check before the commit needs one more copy of the content in memory.
 - A stop caused by a lost key and by a declined role.
 - Two real tabs or devices of one owner.
 
 ## Known limits
 
-- The server does not say which capsules already have new keys. The page remembers it only until it is closed. After that the capsules with the lowest key version go first, and the run ends as soon as the server no longer asks for new keys; a capsule may still be rotated twice, which is harmless.
-- An unfinished upload is replaced only while new keys are required. If one is left afterwards, `UPLOAD_PENDING` blocks the start of the checks until the server deletes it (24 hours).
+- The server does not say which capsules already have new keys. Another browser does not know it either: it starts with the lowest key version, and a capsule may be rotated twice, which is harmless.
+- A dishonest server can hide that other shares of the same key were stored from another device. Then a re-split may keep a key of which a removed person has a share.
+- An unfinished upload in ACTIVE is left alone, because it blocks nothing there.
 - Without `AbortSignal.any` (Safari before 17.4) a stop does not interrupt a running request; the next one is not sent.
