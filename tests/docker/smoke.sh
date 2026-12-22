@@ -170,7 +170,8 @@ upload=$(openssl rand 5000000 | owner_curl -X PUT -H 'Content-Type: application/
   --data-binary @- "$web/api/v1/capsules/$capsule/content")
 [[ $(jq -r .sizeBytes <<< "$upload") == 5000000 ]] || fail "5 MB of content do not pass the web server: $upload"
 
-node tests/docker/csp-check.mjs "$web" / /mini /clock \
+# Git Bash would turn the paths into Windows paths; elsewhere the variable means nothing.
+MSYS_NO_PATHCONV=1 node tests/docker/csp-check.mjs "$web" / /mini /clock \
   || fail "the pages do not work under their Content-Security-Policy"
 
 echo "OK: backend $version, owner login, persons, capsules, the closed Mini App and the web server in Docker"
