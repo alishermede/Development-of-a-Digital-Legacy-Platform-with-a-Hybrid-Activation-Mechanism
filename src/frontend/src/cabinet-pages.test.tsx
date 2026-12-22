@@ -41,6 +41,7 @@ beforeEach(async () => {
   history.replaceState(null, "", "/");
 }, 30000);
 afterEach(async () => {
+  browser.hook = undefined;
   await page.unmount();
   owner.lock();
 });
@@ -276,14 +277,7 @@ describe("settings that another tab changed meanwhile", () => {
       "«Период ожидания, дней»: 9",
       { waitingPeriodDays: 5 },
     ],
-    [
-      "k",
-      k,
-      "1",
-      { k: 3 },
-      "«Сколько подтверждений нужно»: 3",
-      { k: 1 },
-    ],
+    ["k", k, "1", { k: 3 }, "«Сколько подтверждений нужно»: 3", { k: 1 }],
   ])(
     "shows a new value of %s instead of overwriting it",
     async (_, input, typed, other, shown, final) => {
@@ -314,9 +308,11 @@ describe("settings that another tab changed meanwhile", () => {
     await setVisibility("hidden");
     expect(reads()).toHaveLength(before);
     await setVisibility("visible");
-    expect(reads().slice(before).map((c) => c.path)).toEqual([
-      "/activation/settings",
-    ]);
+    expect(
+      reads()
+        .slice(before)
+        .map((c) => c.path),
+    ).toEqual(["/activation/settings"]);
     expect(waiting().value).toBe("9");
     await type(waiting(), "5");
     await elsewhere({ waitingPeriodDays: 11 });
@@ -324,6 +320,184 @@ describe("settings that another tab changed meanwhile", () => {
     await setVisibility("visible");
     expect(reads()).toHaveLength(before);
     expect(waiting().value).toBe("5");
+  }, 30000);
+
+  const saved = "Настройки сохранены.";
+  const refresh = async () => {
+    const before = reads().length;
+    await click(button("Обновить данные"));
+    await waitFor("the refresh", () => reads().length > before);
+    await settle(100);
+  };
+  /** The server handles the next saves, but the matching answers are lost. */
+  const loseAnswers = (matches: (path: string, method: string) => boolean) => {
+    browser.hook = (path, method, when) => {
+      if (when === "after" && matches(path, method))
+        throw new TypeError("Failed to fetch");
+    };
+  };
+  const isSave = (path: string, method: string) =>
+    path === "/activation/settings" && method === "PUT";
+
+  it.each<[string, () => HTMLInputElement, string, string, () => unknown]>([
+    ["k", k, "1", "2", () => mock.settings.k],
+    [
+      "the waiting period",
+      waiting,
+      "9",
+      "7",
+      () => mock.settings.waitingPeriodDays,
+    ],
+  ])(
+    "saves %s there and back in one form",
+    async (_, input, other, first, server) => {
+      await open("settings");
+      expect(input().value).toBe(first);
+      for (const value of [other, first, other, first]) {
+        await type(input(), value);
+        expect(await save()).toContain(saved);
+        expect(String(server())).toBe(value);
+        expect(input().value).toBe(value);
+      }
+    },
+    30000,
+  );
+
+  it.each<[string, () => HTMLInputElement, string, object, () => unknown]>([
+    ["k", k, "1", { k: 2 }, () => mock.settings.k],
+    [
+      "the waiting period",
+      waiting,
+      "9",
+      { waitingPeriodDays: 7 },
+      () => mock.settings.waitingPeriodDays,
+    ],
+  ])(
+    "does not repeat its own save of %s that another tab took back",
+    async (_, input, own, back, server) => {
+      await open("settings");
+      await type(input(), own);
+      expect(await save()).toContain(saved);
+      await elsewhere(back);
+      await type(interval(), "10");
+      expect(await save()).toContain(saved);
+      expect(server()).toBe(Object.values(back)[0]);
+      expect(input().value).toBe(String(Object.values(back)[0]));
+      expect(mock.settings.checkInIntervalDays).toBe(10);
+    },
+    30000,
+  );
+
+  it("sees no conflict in a field that was saved before and not edited since", async () => {
+    await open("settings");
+    await type(waiting(), "9");
+    expect(await save()).toContain(saved);
+    await elsewhere({ waitingPeriodDays: 12 });
+    await type(interval(), "10");
+    expect(await save()).toContain(saved);
+    expect(waiting().value).toBe("12");
+    expect(mock.settings).toMatchObject({
+      waitingPeriodDays: 12,
+      checkInIntervalDays: 10,
+    });
+  }, 30000);
+
+  it("is read again after a save when the tab returns", async () => {
+    await open("settings");
+    await type(waiting(), "9");
+    expect(await save()).toContain(saved);
+    await elsewhere({ waitingPeriodDays: 12 });
+    const before = reads().length;
+    await setVisibility("visible");
+    expect(reads()).toHaveLength(before + 1);
+    expect(waiting().value).toBe("12");
+  }, 30000);
+
+  it("sends the old value again when the refresh after the save failed", async () => {
+    await open("settings");
+    await elsewhere({ checkInIntervalDays: 12 });
+    let stored = false;
+    browser.hook = (path, method, when) => {
+      if (isSave(path, method) && when === "after") stored = true;
+      else if (stored && method === "GET")
+        throw new TypeError("Failed to fetch");
+    };
+    await type(waiting(), "9");
+    expect(await save()).toContain(saved);
+    // The merged value of the other tab is known from the save itself.
+    expect(interval().value).toBe("12");
+    browser.hook = undefined;
+    await type(waiting(), "7");
+    expect(await save()).toContain(saved);
+    expect(mock.settings.waitingPeriodDays).toBe(7);
+    expect(waiting().value).toBe("7");
+  }, 30000);
+
+  it("saves the old value after a save whose answer was lost", async () => {
+    await open("settings");
+    loseAnswers(isSave);
+    await type(waiting(), "9");
+    expect(await save()).not.toContain(saved);
+    browser.hook = undefined;
+    expect(mock.settings.waitingPeriodDays).toBe(9);
+    await type(waiting(), "7");
+    expect(await save()).toContain(saved);
+    expect(mock.settings.waitingPeriodDays).toBe(7);
+    expect(waiting().value).toBe("7");
+  }, 30000);
+
+  it("claims no success after a lost answer when the settings could not be read either", async () => {
+    await open("settings");
+    let lost = false;
+    loseAnswers((path, method) => (lost ||= isSave(path, method)));
+    await type(waiting(), "9");
+    expect(await save()).not.toContain(saved);
+    browser.hook = undefined;
+    await type(waiting(), "7");
+    expect(await save()).toContain("«Период ожидания, дней»: 9");
+    expect(waiting().value).toBe("9");
+    await type(waiting(), "7");
+    expect(await save()).toContain(saved);
+    expect(mock.settings.waitingPeriodDays).toBe(7);
+  }, 30000);
+
+  it("keeps the edits when the save did not reach the server", async () => {
+    await open("settings");
+    browser.hook = (path, method, when) => {
+      if (when === "before" && isSave(path, method))
+        throw new TypeError("Failed to fetch");
+    };
+    await type(waiting(), "9");
+    expect(await save()).not.toContain(saved);
+    browser.hook = undefined;
+    expect(waiting().value).toBe("9");
+    expect(mock.settings.waitingPeriodDays).toBe(7);
+    expect(await save()).toContain(saved);
+    expect(mock.settings.waitingPeriodDays).toBe(9);
+  }, 30000);
+
+  it("shows no intermediate value of another tab after a refresh", async () => {
+    await open("settings");
+    await elsewhere({ waitingPeriodDays: 9 });
+    await setVisibility("visible");
+    expect(waiting().value).toBe("9");
+    await elsewhere({ waitingPeriodDays: 7 });
+    await refresh();
+    expect(waiting().value).toBe("7");
+  }, 30000);
+
+  it("keeps what the owner is typing during a refresh", async () => {
+    await open("settings");
+    await type(waiting(), "5");
+    await elsewhere({ checkInIntervalDays: 12 });
+    await refresh();
+    expect(waiting().value).toBe("5");
+    expect(interval().value).toBe("12");
+    expect(await save()).toContain(saved);
+    expect(mock.settings).toMatchObject({
+      waitingPeriodDays: 5,
+      checkInIntervalDays: 12,
+    });
   }, 30000);
 
   it("sends nothing by itself while the page stays open", async () => {

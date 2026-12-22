@@ -51,13 +51,17 @@ import {
   type Settings,
   type Activation,
 } from "./cabinet-api";
-import { OwnerApi, type UnlockedOwner } from "./owner-api";
+import { isResultUnknown, OwnerApi, type UnlockedOwner } from "./owner-api";
 import { activationNotes, buttonReasons, ownerTime } from "./activation-view";
 import { CapsuleForm } from "./CapsuleForm";
 import {
   conflictText,
   editedSettings,
-  rebaseSettings,
+  openSettings,
+  refreshSettings,
+  resolveConflicts,
+  typeSettings,
+  type SettingsEdit,
 } from "./settings-merge";
 import { changeBlock, sameNameMessage, sameNamePerson } from "./capsule-form";
 import { wipe, type CapsuleBundle } from "../../crypto-core/src/index";
@@ -807,10 +811,16 @@ export function ConnectedCabinet({
                   holders={shareHolders(data.persons).length}
                   busy={blocked || !!stateBlock}
                   read={() => client.readSettings()}
-                  save={async (draft, base) => {
-                    await client.updateSettings(draft, base);
-                    await reload();
+                  save={async (form) => {
+                    const settings = await client.updateSettings(
+                      form.draft,
+                      form,
+                    );
+                    // Known even when the reload fails.
+                    setData((now) => now && { ...now, settings });
+                    return settings;
                   }}
+                  reload={reload}
                 />
               )}
             </>
@@ -1396,28 +1406,30 @@ function SettingsForm({
   busy: pageBusy,
   read,
   save,
+  reload,
 }: {
+  /** A new object after every load, also with the same values. */
   value: Settings;
   /** Trusted persons with VERIFIED keys: the process needs at least k of them. */
   holders: number;
   busy: boolean;
   read: () => Promise<Settings>;
-  /** `base`: the values that the form was opened with; the rest is an edit of the owner. */
-  save: (draft: Settings, base: Settings) => Promise<void>;
+  /** Returns the settings that the server has after the save. */
+  save: (form: SettingsEdit) => Promise<Settings>;
+  /** Reads everything again; a failure is shown by the page. */
+  reload: () => Promise<unknown>;
 }) {
-  const [{ base, draft }, setForm] = useState({ base: value, draft: value });
+  const [form, setForm] = useState(() => openSettings(value));
+  const { base, draft } = form;
   const [saving, setSaving] = useState(false);
   const [note, setNote] = useState<{ text: string; error?: boolean }>();
   const [zones] = useState(knownTimeZones);
-  // A refresh with the same saved values keeps what the owner is typing.
-  const saved = JSON.stringify(value);
-  useEffect(() => {
-    const now = JSON.parse(saved) as Settings;
-    setForm((form) => rebaseSettings(form.base, form.draft, now));
-  }, [saved]);
+  // Every load counts, also one with the values of the load before: this form may have read
+  // others in between. What the owner is typing stays.
+  useEffect(() => setForm((form) => refreshSettings(form, value)), [value]);
   const busy = pageBusy || saving;
   const edit = (next: Settings) => {
-    setForm({ base, draft: next });
+    setForm((form) => typeSettings(form, next));
     setNote(undefined);
   };
   // Another tab may have saved something. One request when the owner returns to this tab and
@@ -1435,7 +1447,7 @@ function SettingsForm({
     // Without an answer the values are read again before the save.
     const now = await read().catch(() => undefined);
     if (now && save === saves.current)
-      setForm((form) => rebaseSettings(form.base, form.draft, now));
+      setForm((form) => refreshSettings(form, now));
   };
   useEffect(() => {
     const listen = () => void refreshForm.current();
@@ -1452,19 +1464,20 @@ function SettingsForm({
         setSaving(true);
         setNote(undefined);
         try {
-          await save(draft, base);
+          const held = await save(form);
+          setForm(openSettings(held));
+          await reload();
           setNote({ text: "Настройки сохранены." });
         } catch (error) {
           if (error instanceof SettingsChanged) {
             const { now, conflicts } = error;
-            // The other edits stay in the form.
-            const kept = rebaseSettings(base, draft, now).draft;
-            for (const field of conflicts)
-              Object.assign(kept, { [field]: now[field] });
-            setForm({ base: now, draft: kept });
+            setForm(resolveConflicts(form, now, conflicts));
             setNote({ text: conflictText(now, conflicts), error: true });
-          } else
+          } else {
+            // The server may have saved it: the form has to know the present values.
+            if (isResultUnknown(error)) await reload();
             setNote({ text: cabinetMessage(error, "settings"), error: true });
+          }
         } finally {
           setSaving(false);
         }

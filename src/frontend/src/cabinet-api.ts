@@ -25,7 +25,12 @@ import {
 } from "../../crypto-core/src/index";
 
 import { distinctName } from "./capsule-form";
-import { mergeSettings } from "./settings-merge";
+import {
+  editedSettings,
+  mergeSettings,
+  openSettings,
+  type SettingsEdit,
+} from "./settings-merge";
 import { SplitMemory, type Holder, type Split } from "./split-memory";
 
 type S = components["schemas"];
@@ -524,24 +529,40 @@ export class CabinetApi {
     this.owner.assertOpen();
     return this.api.request<Settings>("/activation/settings");
   }
-  /** Saves only what differs from `base`, the values that the owner's form was opened with. */
-  async updateSettings(draft: Settings, base = this.shownSettings) {
+  /** Saves only what the owner edited, and returns the settings that the server has now. */
+  async updateSettings(
+    draft: Settings,
+    form?: Omit<SettingsEdit, "draft">,
+  ): Promise<Settings> {
     this.owner.assertOpen();
     if (!isKnownTimeZone(draft.timeZone))
       throw new CabinetError("UNKNOWN_TIME_ZONE");
     const now = await this.readSettings();
-    const { value, conflicts } = mergeSettings(base ?? now, draft, now);
+    const { base, typed } = form ?? openSettings(this.shownSettings ?? now);
+    const { value, conflicts } = mergeSettings({ base, draft, typed }, now);
     if (conflicts.length) throw new SettingsChanged(now, conflicts);
     // Another setting saved together with the k of the server is not a decision about k.
-    const changed = !!base && draft.k !== base.k;
-    const result = await this.api.request<S["ActivationSettingsResult"]>(
-      "/activation/settings",
-      "PUT",
-      value,
-      true,
-    );
+    const changed = editedSettings(base, draft).includes("k");
+    const forget = () => {
+      if (!changed) return;
+      this.ownK = undefined;
+      this.approvedToken = undefined;
+    };
+    try {
+      await this.api.request<S["ActivationSettingsResult"]>(
+        "/activation/settings",
+        "PUT",
+        value,
+        true,
+      );
+    } catch (error) {
+      if (isResultUnknown(error)) forget();
+      throw error;
+    }
+    forget();
     if (changed) this.ownK = value.k;
-    return result;
+    this.shownSettings = value;
+    return value;
   }
   checkIn() {
     this.owner.assertOpen();

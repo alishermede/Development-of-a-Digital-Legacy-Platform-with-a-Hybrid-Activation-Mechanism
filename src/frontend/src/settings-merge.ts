@@ -24,25 +24,78 @@ const take = (from: Settings, to: Settings, chosen: (keyof Settings)[]) =>
     ...Object.fromEntries(chosen.map((field) => [field, from[field]])),
   }) as Settings;
 
-/** The fields in which the form differs from the values that it was opened with. */
+/** The fields in which `draft` differs from `base`. */
 export const editedSettings = (base: Settings, draft: Settings) =>
   fields.filter((field) => !same(base, draft, field));
 
-/** `conflicts`: edited here and changed to something else on the server since `base`. */
-export function mergeSettings(base: Settings, draft: Settings, now: Settings) {
-  const edited = editedSettings(base, draft);
+/**
+ * An open settings form. `base`: what the server had, as far as the form knows. `typed`: the
+ * fields that the owner changed since the last save. A field that was typed back to `base`
+ * stays there, because the server may have another value by now, for example from a save whose
+ * answer was lost.
+ */
+export type SettingsEdit = {
+  base: Settings;
+  draft: Settings;
+  typed: (keyof Settings)[];
+};
+
+/** Also after a save: `held` are the values that the server has, nothing is edited. */
+export const openSettings = (held: Settings): SettingsEdit => ({
+  base: held,
+  draft: held,
+  typed: [],
+});
+export const typeSettings = (
+  { base, draft, typed }: SettingsEdit,
+  next: Settings,
+): SettingsEdit => ({
+  base,
+  draft: next,
+  typed: [...new Set([...typed, ...editedSettings(draft, next)])],
+});
+
+/** What a save sends. `conflicts`: edited here and changed to something else on the server. */
+export function mergeSettings(
+  { base, draft, typed }: SettingsEdit,
+  now: Settings,
+) {
+  const sent = [...new Set([...typed, ...editedSettings(base, draft)])];
   return {
-    value: take(draft, now, edited),
-    conflicts: edited.filter(
+    value: take(draft, now, sent),
+    conflicts: sent.filter(
       (field) => !same(base, now, field) && !same(draft, now, field),
     ),
   };
 }
 
-/** New values of the server in an open form: edited fields keep the text and their old base. */
-export function rebaseSettings(base: Settings, draft: Settings, now: Settings) {
-  const edited = editedSettings(base, draft);
-  return { base: take(base, now, edited), draft: take(draft, now, edited) };
+/**
+ * New values of the server in an open form. Only a field that still differs from both stays an
+ * edit, with its old base; every other field shows what the server has.
+ */
+export function refreshSettings(
+  { base, draft }: SettingsEdit,
+  now: Settings,
+): SettingsEdit {
+  const kept = editedSettings(base, draft).filter(
+    (field) => !same(draft, now, field),
+  );
+  return {
+    base: take(base, now, kept),
+    draft: take(draft, now, kept),
+    typed: kept,
+  };
+}
+
+/** After a refused save: the conflicting fields show the server's values, other edits stay. */
+export function resolveConflicts(
+  form: SettingsEdit,
+  now: Settings,
+  conflicts: (keyof Settings)[],
+): SettingsEdit {
+  const { value } = mergeSettings(form, now);
+  const draft = take(now, value, conflicts);
+  return { base: now, draft, typed: editedSettings(now, draft) };
 }
 
 const channelNames = { TELEGRAM: "Telegram", SMS: "SMS" };
