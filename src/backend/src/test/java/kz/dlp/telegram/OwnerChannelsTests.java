@@ -156,7 +156,7 @@ class OwnerChannelsTests {
             // The new link came first, so the old one no longer binds, and the new one does.
             assertThat(onlyBotMessage()).startsWith("Ссылка для привязки недействительна");
             start(telegramUser, token(TestHttp.json(link.get())));
-            assertThat(onlyBotMessage()).startsWith("Готово: этот Telegram привязан");
+            assertThat(onlyBotMessage()).startsWith("Готово: этот Telegram-аккаунт привязан");
         }
     }
 
