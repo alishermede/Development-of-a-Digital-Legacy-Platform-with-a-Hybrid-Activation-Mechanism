@@ -1,3 +1,4 @@
+import { confirmationFromFragment } from "./owner-launch";
 import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -11,12 +12,16 @@ import "./connected.css";
 import "@fontsource-variable/golos-text";
 import { ConnectedCabinet } from "./ConnectedCabinet";
 import { BrandMark } from "./components/BrandMark";
+import { PasswordInput } from "./components/PasswordInput";
 const api = new OwnerApi();
+const emailConfirmation = confirmationFromFragment(location.hash);
+if (location.hash.startsWith("#confirm-email="))
+  history.replaceState(history.state, "", location.pathname + location.search);
 function App() {
   const [register, setRegister] = useState(false);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [totp, setTotp] = useState("");
+  const [confirmation, setConfirmation] = useState(emailConfirmation);
   const [owner, setOwner] = useState<UnlockedOwner>();
   const [recovery, setRecovery] = useState("");
   const [message, setMessage] = useState("");
@@ -46,26 +51,23 @@ function App() {
         setMessage(
           import.meta.env.MODE === "mock"
             ? "Тестовый аккаунт создан. Сохраните ключ и войдите. Письмо в этом режиме не отправляется."
-            : "Аккаунт создан. Подтвердите почту по письму сервера, затем войдите.",
+            : "Проверьте почту. Аккаунт будет создан после подтверждения адреса.",
         );
       } else {
         owner?.lock();
         setOwner(undefined);
-        setOwner(await loginOwner(api, email.trim(), value, totp || undefined));
-        setTotp("");
+        setOwner(await loginOwner(api, email.trim(), value));
       }
     } catch (error) {
       setMessage(
         error instanceof ApiError
           ? error.status === 401
-            ? "Проверьте почту, пароль и код 2FA."
+            ? "Проверьте почту и мастер-пароль."
             : error.status === 403
-              ? "Подтвердите почту или проверьте код 2FA."
-              : error.status === 409
-                ? "Не удалось создать аккаунт. Возможно, эта почта уже зарегистрирована."
-                : error.status === 429
-                  ? "Слишком много попыток. Попробуйте позже."
-                  : "Не удалось выполнить действие. Попробуйте ещё раз."
+              ? "Действие недоступно. Проверьте данные."
+              : error.status === 429
+                ? "Слишком много попыток. Попробуйте позже."
+                : "Не удалось выполнить действие. Попробуйте ещё раз."
           : "Не удалось войти. Проверьте пароль или попробуйте позже.",
       );
     } finally {
@@ -105,6 +107,32 @@ function App() {
             пароль.
           </p>
         )}
+        {confirmation && (
+          <section>
+            <h2>Подтверждение почты</h2>
+            <button
+              disabled={busy}
+              onClick={async () => {
+                setBusy(true);
+                try {
+                  await api.confirmEmail(confirmation);
+                  setConfirmation("");
+                  setMessage(
+                    "Почта подтверждена. Теперь войдите с мастер-паролем.",
+                  );
+                } catch {
+                  setMessage(
+                    "Не удалось подтвердить адрес. Ссылка могла устареть или уже использована.",
+                  );
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            >
+              Подтвердить адрес
+            </button>
+          </section>
+        )}
         <section>
           <h1>{register ? "Создать аккаунт" : "Вход в MURA"}</h1>
           <form onSubmit={submit}>
@@ -121,8 +149,7 @@ function App() {
             </label>
             <label>
               Мастер-пароль
-              <input
-                type="password"
+              <PasswordInput
                 autoComplete={register ? "new-password" : "current-password"}
                 minLength={register ? 12 : 1}
                 required
@@ -131,23 +158,31 @@ function App() {
                 disabled={busy}
               />
             </label>
-            {!register && (
-              <label>
-                Код 2FA, если включён
-                <input
-                  inputMode="numeric"
-                  pattern="[0-9]{6}"
-                  maxLength={6}
-                  value={totp}
-                  onChange={(e) => setTotp(e.target.value)}
-                  disabled={busy}
-                />
-              </label>
-            )}
             <button disabled={busy || !!recovery}>
               {busy ? "Подождите…" : register ? "Создать аккаунт" : "Войти"}
             </button>
           </form>
+          <button
+            className="secondary"
+            disabled={busy || !email.trim()}
+            onClick={async () => {
+              setBusy(true);
+              try {
+                await api.request<void>("/auth/confirm-email/resend", "POST", {
+                  email: email.trim(),
+                });
+                setMessage(
+                  "Если регистрация ожидает подтверждения, новое письмо отправлено.",
+                );
+              } catch {
+                setMessage("Не удалось запросить письмо. Попробуйте позже.");
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            Отправить письмо подтверждения повторно
+          </button>
           <button
             className="secondary"
             disabled={busy || !!recovery}

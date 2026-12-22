@@ -1,0 +1,191 @@
+import React, { useState } from "react";
+import {
+  OwnerApi,
+  cancelActivation,
+  type UnlockedOwner,
+  ApiError,
+} from "./owner-api";
+import type { Activation } from "./cabinet-api";
+import { cabinetMessage } from "./cabinet-api";
+import { Dialog } from "./components/Dialog";
+import { PasswordInput } from "./components/PasswordInput";
+import type { components } from "./api.generated";
+const eventNames: Record<string, string> = {
+  STATE_CHANGED: "Состояние изменилось",
+  CHECK_IN_SENT: "Проверка отправлена",
+  NOTICE_SENT: "Отправлено уведомление",
+  CHECK_IN_ANSWERED: "Ответ на проверку",
+  CONFIRMED: "Событие подтверждено",
+  WITHDRAWN: "Подтверждение отозвано",
+  CANCELLED: "Передача отменена",
+  CAPSULE_AVAILABLE: "Капсула доступна",
+};
+const issues: Record<string, string> = {
+  REKEY_REQUIRED: "Нужно обновить ключи капсул",
+  UPLOAD_PENDING: "Есть незавершённая загрузка",
+  NO_CAPSULES: "Добавьте капсулу",
+  SHARES_MISSING: "Нет долей ключа",
+  SHARES_OUTDATED: "Нужно обновить доли",
+  NOT_ENOUGH_TRUSTED_PERSONS:
+    "Недостаточно доверенных лиц со сверенными ключами",
+  INVITATION_NOT_ACCEPTED: "Приглашение ещё не принято",
+  KEY_NOT_VERIFIED: "Сверьте код безопасности",
+  KEY_LOST: "Один из ключей потерян",
+  CHANNEL_NOT_LINKED: "Привяжите выбранный канал связи",
+};
+export function ActivationActions({
+  api,
+  owner,
+  state,
+  changed,
+}: {
+  api: OwnerApi;
+  owner: UnlockedOwner;
+  state: Activation;
+  changed: () => Promise<void>;
+}) {
+  const [busy, setBusy] = useState(false),
+    [message, setMessage] = useState(""),
+    [cancel, setCancel] = useState(false),
+    [password, setPassword] = useState("");
+  const [history, setHistory] =
+    useState<components["schemas"]["AuditEvent"][]>();
+  async function run(action: () => Promise<void>) {
+    setBusy(true);
+    setMessage("");
+    try {
+      await action();
+      await changed();
+    } catch (e) {
+      setMessage(
+        e instanceof ApiError && e.status === 401
+          ? "Проверьте мастер-пароль и попробуйте снова."
+          : cabinetMessage(e),
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <section className="workspace-form" aria-label="Управление передачей">
+      <h2>Передача данных</h2>
+      {!!state.readinessIssues.length && (
+        <ul>
+          {state.readinessIssues.map((v, i) => (
+            <li key={i}>
+              {issues[v.code] ?? "Обновите настройки передачи"}
+              {v.channel
+                ? ` (${v.channel === "SMS" ? "SMS" : "Telegram"})`
+                : ""}
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="workspace-actions">
+        <button
+          className="button primary"
+          disabled={busy || state.state !== "NOT_ARMED"}
+          onClick={() =>
+            run(async () => {
+              await api.request("/activation/arm", "POST", undefined, true);
+              setMessage("Проверки запущены.");
+            })
+          }
+        >
+          Запустить проверки
+        </button>
+        <button
+          className="button secondary"
+          disabled={
+            busy ||
+            !["AWAITING_CONFIRMATION", "WAITING_PERIOD"].includes(state.state)
+          }
+          onClick={() => setCancel(true)}
+        >
+          Отменить передачу
+        </button>
+        <button
+          className="button secondary"
+          disabled={busy}
+          onClick={() =>
+            run(async () => {
+              setHistory(
+                await api.request<components["schemas"]["AuditEvent"][]>(
+                  "/activation/history?limit=50",
+                ),
+              );
+            })
+          }
+        >
+          Показать историю
+        </button>
+      </div>
+      <p role="status">{message}</p>
+      {history && (
+        <div>
+          <h3>Последние события</h3>
+          {history.length ? (
+            <ol>
+              {history.map((e, i) => (
+                <li key={i}>
+                  {new Date(e.at).toLocaleString("ru-RU")} ·{" "}
+                  {eventNames[e.type] ?? "Событие"}
+                  {e.channel ? ` · ${e.channel}` : ""}
+                  {e.result
+                    ? ` · ${e.result === "ACCEPTED" ? "Канал принял сообщение" : "Канал не принял сообщение"}`
+                    : ""}
+                </li>
+              ))}
+            </ol>
+          ) : (
+            <p>Событий пока нет.</p>
+          )}
+        </div>
+      )}
+      {cancel && (
+        <Dialog
+          title="Отменить передачу"
+          onClose={() => {
+            if (!busy) {
+              setCancel(false);
+              setPassword("");
+            }
+          }}
+        >
+          <p>
+            Отмена доступна до окончательной передачи. После неё потребуется
+            обновить ключи капсул.
+          </p>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              const value = password;
+              setPassword("");
+              void run(async () => {
+                await cancelActivation(api, owner, value);
+                setCancel(false);
+                setMessage(
+                  "Передача отменена. Обновите ключи капсул перед новой активацией.",
+                );
+              });
+            }}
+          >
+            <label>
+              Мастер-пароль
+              <PasswordInput
+                autoComplete="current-password"
+                required
+                value={password}
+                disabled={busy}
+                onChange={(e) => setPassword(e.target.value)}
+              />
+            </label>
+            <button className="button primary" disabled={busy}>
+              Подтвердить отмену
+            </button>
+          </form>
+        </Dialog>
+      )}
+    </section>
+  );
+}
