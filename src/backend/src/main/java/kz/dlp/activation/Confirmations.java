@@ -32,10 +32,11 @@ import org.springframework.transaction.annotation.Transactional;
 
 /**
  * The trusted persons' side of AWAITING_CONFIRMATION (contract, "Activation" and {@code Confirmation}; FR-ACT-08,
- * FR-ACT-12, FR-CRY-06, FR-CRY-16, FR-NOT-04). A confirmation counts only if it is signed with the person's current key
- * in the format {@code dl/v2/confirmation}, its {@code issuedAt} is within 10 minutes of the real clock, and its items
- * are exactly the pairs of the current task. The waiting period starts when there are enough distinct
- * confirmations for every capsule ({@link Readiness#confirmationsNeeded}).
+ * FR-ACT-12, FR-CRY-06, FR-CRY-16, FR-NOT-04). A confirmation is accepted only if it is signed with the person's
+ * current key in the format {@code dl/v2/confirmation}, its {@code issuedAt} is within 10 minutes of the real clock,
+ * and its items are exactly the pairs of the current task. It counts only if the person can confirm every capsule at
+ * that moment ({@link Readiness#canConfirm}); otherwise its shares are stored, but it does not bring the waiting
+ * period closer. The waiting period starts when enough confirmations count ({@link Readiness#confirmationsNeeded}).
  */
 @Service
 public class Confirmations {
@@ -160,11 +161,16 @@ public class Confirmations {
         if (me.currentKey() == null || !Signatures.verifyConfirmation(me.currentKey(), signed, signature)) {
             throw new ApiException(HttpStatus.UNPROCESSABLE_CONTENT, SIGNATURE_INVALID, null);
         }
+        boolean counted = readiness.canConfirm(ownerId, me.personId());
+        if (!counted && releases.counted(ownerId, process.activationId(), me.personId())) {
+            // The key changed after a confirmation that counts: that one and its shares stay.
+            return;
+        }
         Instant now = business.now();
         releases.confirm(ownerId, process.activationId(), me.personId(), issuedAt, signature,
                 items.stream().map(item -> new ReleaseStore.Item(item.capsuleId(), item.keyVersion(),
                         item.recipientId(), item.sealedShare())).toList(),
-                now);
+                counted, now);
         store.auditAbout(ownerId, now, "CONFIRMED", null, null, me.personId(), null);
         if (releases.count(ownerId, process.activationId()) >= readiness.confirmationsNeeded(ownerId)) {
             release.startWaiting(process);
@@ -188,7 +194,7 @@ public class Confirmations {
         }
     }
 
-    /** The number of distinct confirmations of the current episode, for the dashboard. */
+    /** The number of confirmations of the current episode that count, for the dashboard. */
     int count(ActivationStore.Process process) {
         return releases.count(process.ownerId(), process.activationId());
     }
