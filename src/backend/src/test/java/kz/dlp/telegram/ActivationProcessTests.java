@@ -397,6 +397,9 @@ class ActivationProcessTests {
         assertThat(codes(state.path("readinessIssues"))).contains("NOT_ENOUGH_TRUSTED_PERSONS");
         EmailMessage notice = only(emails.to("owner-" + id() + "@example.kz"));
         assertThat(notice.subject()).isEqualTo("MURA: проверки остановлены");
+        // What to do is true in every case: comparing codes, or first inviting somebody.
+        assertThat(notice.text()).contains("Откройте кабинет", "сверить коды", "пригласить", "сам обновит ключи капсул")
+                .doesNotContain("запустите проверки снова");
         assertThat(onlyTelegram().getText()).startsWith("MURA: проверки остановлены");
     }
 
