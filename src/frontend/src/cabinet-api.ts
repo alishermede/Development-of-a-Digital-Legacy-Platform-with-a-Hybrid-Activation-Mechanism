@@ -116,23 +116,45 @@ export class CabinetApi {
   }
   approveSplit(token: string) {
     this.approvedToken = token;
+    this.keepOwnK(JSON.parse(token)[0]);
+  }
+  /** Shares with this split are stored now. An older approval of another one is over. */
+  rememberApproval(split: Split, token: string) {
+    this.memory.approve(split);
+    if (this.approvedToken !== token) this.approvedToken = undefined;
+    this.keepOwnK(split.k);
+  }
+  /** The owner's choice of k in this session ends as soon as another k is in force. */
+  private keepOwnK(k: number) {
+    if (this.ownK !== k) this.ownK = undefined;
+  }
+  /**
+   * The server shows another split than the one that the owner chose or approved here: if the
+   * old one comes back later, it is a question again.
+   */
+  private noticeSplit(persons: Person[], k: number) {
+    this.keepOwnK(k);
+    if (this.approvedToken !== splitToken(persons, k))
+      this.approvedToken = undefined;
   }
   /**
    * Whether a new capsule needs the owner's answer about k and the holders first. Without a
    * remembered approval it does when saved capsules exist: then k and the holders were chosen
    * before, and this browser cannot tell whether they are still the same. A new owner has none
-   * and sees both in the form. `ownId`: the capsule that the form itself tries to save.
+   * and sees both in the form. `attempt`: the capsule that the form itself tries to save, with
+   * the split of that attempt, which the server may have stored although the answer was lost.
    */
   needsApproval(
     persons: Person[],
     k: number,
     capsules: Pick<CapsuleMeta, "id" | "keyVersion">[],
-    ownId?: string,
+    attempt?: { capsuleId: string; split?: string },
   ) {
     return (
       !this.isApproved(persons, k) &&
       (!!this.memory.approved() ||
-        capsules.some((c) => c.keyVersion > 0 && c.id !== ownId))
+        (!!attempt?.split && attempt.split !== splitToken(persons, k)) ||
+        capsules.some((c) => c.keyVersion > 0 && c.id !== attempt?.capsuleId))
     );
   }
   /** After a removal; a refused request has changed nothing. */
@@ -199,6 +221,7 @@ export class CabinetApi {
   }
   async load(): Promise<Workspace> {
     this.owner.assertOpen();
+    const chosen = { k: this.ownK, token: this.approvedToken };
     const [capsules, persons, settings, activation] = await Promise.all([
       this.api.request<CapsuleMeta[]>("/capsules"),
       this.api.request<Person[]>("/persons"),
@@ -221,6 +244,9 @@ export class CabinetApi {
     this.owner.assertOpen();
     this.shown = new Map(persons.map((p) => [p.id, p]));
     this.shownSettings = settings;
+    // An answer from before the owner's last decision says nothing about it.
+    if (chosen.k === this.ownK && chosen.token === this.approvedToken)
+      this.noticeSplit(persons, settings.k);
     return { capsules: views, persons, settings, activation };
   }
   /** A capsule is being created; its requests must not be interleaved with a key update. */
@@ -301,7 +327,7 @@ export class CabinetApi {
   async create(
     draft: CapsuleDraft,
     progress: (stage: SaveStage) => void = () => {},
-    retry?: { capsuleId: string; unchanged: boolean },
+    retry?: { capsuleId: string; split?: string; unchanged: boolean },
   ): Promise<string> {
     if (this.saving) throw new CabinetError("SAVE_IN_PROGRESS");
     this.saving = true;
@@ -326,6 +352,7 @@ export class CabinetApi {
         this.api.request<Person[]>("/persons"),
         this.api.request<Settings>("/activation/settings"),
       ]);
+      this.noticeSplit(persons, settings.k);
       if (
         !draft.recipientIds.length ||
         new Set(draft.recipientIds).size !== draft.recipientIds.length ||
@@ -344,7 +371,7 @@ export class CabinetApi {
           persons,
           settings.k,
           await this.api.request<CapsuleMeta[]>("/capsules"),
-          id,
+          retry,
         )
       )
         throw new CabinetError("SPLIT_NOT_APPROVED");
@@ -384,7 +411,7 @@ export class CabinetApi {
         // The previous commit had succeeded, only its answer was lost.
         if (left && left.keyVersion > 0 && retry.unchanged) {
           const split = splitOf(trustees, settings.k);
-          this.memory.approve(split);
+          this.rememberApproval(split, splitToken(trustees, settings.k));
           // A later version may have come from another browser with other holders.
           if (left.keyVersion === 1)
             this.memory.rememberShares(id, split, left);
@@ -446,7 +473,7 @@ export class CabinetApi {
       );
       this.owner.assertOpen();
       const split = splitOf(trustees, settings.k);
-      this.memory.approve(split);
+      this.rememberApproval(split, splitToken(trustees, settings.k));
       // Without an answer the next change of the holders makes a new key, which is always safe.
       await this.api
         .request<CapsuleMeta>(capsulePath(id))

@@ -124,6 +124,7 @@ it("keeps everything after a refusal and an unclear answer, and retries the same
   await click(button("Повторить сохранение"));
   expect(create.mock.calls[2][2]).toEqual({
     capsuleId: "capsule-1",
+    split: expect.any(String),
     unchanged: true,
   });
   await type(field("Сообщение"), "Другой текст");
@@ -131,6 +132,7 @@ it("keeps everything after a refusal and an unclear answer, and retries the same
   await click(button("Повторить сохранение"));
   expect(create.mock.calls[3][2]).toEqual({
     capsuleId: "capsule-1",
+    split: expect.any(String),
     unchanged: false,
   });
   expect(onSaved).toHaveBeenCalledOnce();
@@ -160,6 +162,7 @@ it("sends the split on the screen; after a change it keeps the form and shows th
   expect(create.mock.calls[2][0].split).toBe(splitToken(now, 1));
   expect(create.mock.calls[2][2]).toEqual({
     capsuleId: "capsule-1",
+    split: expect.any(String),
     unchanged: false,
   });
 });

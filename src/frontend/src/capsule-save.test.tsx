@@ -2,7 +2,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MockServer } from "../dev/mock-server.mjs";
 import { CapsuleForm } from "./CapsuleForm";
-import { CabinetApi, type Workspace } from "./cabinet-api";
+import {
+  CabinetApi,
+  splitToken,
+  type Person,
+  type Workspace,
+} from "./cabinet-api";
 import {
   loginOwner,
   registerOwner,
@@ -17,6 +22,7 @@ import {
   click,
   field,
   renderDom,
+  settle,
   text,
   type,
   waitFor,
@@ -261,6 +267,147 @@ describe("saving asks who can open the capsules", () => {
     await click(button("Подтвердить: 2 из 2"));
     await save();
     expect(client.memory.approved()!.holders).toHaveLength(2);
+  }, 30000);
+
+  const setK = async (k: number) => {
+    const { settings } = await client.load();
+    await client.updateSettings({ ...settings, k });
+  };
+  const approveK1 = async () => {
+    await setK(2);
+    mock.settings.k = 1;
+    const { persons } = await client.load();
+    client.approveSplit(splitToken(persons, 1));
+  };
+  const elsewhereK2 = async () => {
+    mock.settings.k = 2;
+  };
+  it.each<[string, () => Promise<unknown>, () => Promise<unknown>]>([
+    ["set, then changed by the owner", () => setK(1), () => setK(2)],
+    ["approved, then changed by the owner", approveK1, () => setK(2)],
+    ["set, then changed on another device", () => setK(1), elsewhereK2],
+    ["approved, then changed on another device", approveK1, elsewhereK2],
+  ])(
+    "asks again about a lower k that was %s and saved with the other k",
+    async (_, choose, change) => {
+      await create("A");
+      await choose();
+      await change();
+      await create("B");
+      expect(client.memory.approved()!.k).toBe(2);
+      mock.settings.k = 1;
+      await expect(create("C")).rejects.toMatchObject({
+        code: "SPLIT_NOT_APPROVED",
+      });
+      await open();
+      await fill();
+      expect(question()!.textContent).toContain("1 из 2");
+      expect(commits()).toBe(2);
+    },
+    30000,
+  );
+
+  it.each<[string, () => Promise<unknown>]>([
+    ["set", () => setK(1)],
+    ["approved", approveK1],
+  ])(
+    "asks again about a lower k that was %s, when the page showed another k since",
+    async (_, choose) => {
+      await create("A");
+      await choose();
+      await elsewhereK2();
+      await client.load();
+      mock.settings.k = 1;
+      await expect(create("B")).rejects.toMatchObject({
+        code: "SPLIT_NOT_APPROVED",
+      });
+    },
+    30000,
+  );
+
+  it("keeps the owner's change of k when an older answer arrives after it", async () => {
+    await create("A");
+    const { settings } = await client.load();
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    browser.hook = async (path, method, when) => {
+      if (method === "GET" && path === "/activation" && when === "after")
+        await held;
+    };
+    const older = client.load();
+    await settle(20);
+    await client.updateSettings({ ...settings, k: 1 });
+    release();
+    expect((await older).settings.k).toBe(2);
+    browser.hook = undefined;
+    await create("B");
+    expect(client.memory.approved()!.k).toBe(1);
+  }, 30000);
+
+  it("forgets an approval of k when the answer to the next change is lost", async () => {
+    await create("A");
+    await setK(1);
+    const { settings } = await client.load();
+    browser.hook = (path, method, when) => {
+      if (method === "PUT" && when === "after") throw new TypeError("lost");
+    };
+    await client.updateSettings({ ...settings, k: 2 }).catch(() => {});
+    browser.hook = undefined;
+    mock.settings.k = 1;
+    await expect(create("B")).rejects.toMatchObject({
+      code: "SPLIT_NOT_APPROVED",
+    });
+  }, 30000);
+
+  it("keeps the owner's change of k after a refused one", async () => {
+    await create("A");
+    await setK(1);
+    const { settings } = await client.load();
+    browser.hook = (_, method, when) =>
+      method === "PUT" && when === "before"
+        ? Response.json({ status: 422 }, { status: 422 })
+        : undefined;
+    await expect(
+      client.updateSettings({ ...settings, k: 2 }),
+    ).rejects.toMatchObject({ status: 422 });
+    browser.hook = undefined;
+    await create("B");
+  }, 30000);
+
+  it("asks after a lost first save when k is not the one of that save", async () => {
+    await open();
+    await fill();
+    mock.failNext = "commit-response";
+    await failedAttempt();
+    mock.settings.k = 1;
+    await click(button("Повторить сохранение"));
+    await waitFor("the question", question);
+    expect(question()!.textContent).toContain("1 из 2");
+    expect(button("Повторить сохранение").disabled).toBe(true);
+    // The client refuses it too, not only the button.
+    await expect(
+      client.create(
+        {
+          title: "x",
+          text: "x",
+          files: [],
+          recipientIds: [mock.persons[0].id],
+          releaseDelayDays: 0,
+        },
+        undefined,
+        {
+          capsuleId: stored().meta.id,
+          split: splitToken(mock.persons as Person[], 2),
+          unchanged: false,
+        },
+      ),
+    ).rejects.toMatchObject({ code: "SPLIT_NOT_APPROVED" });
+    expect(commits()).toBe(1);
+    await click(button("Подтвердить: 1 из 2"));
+    await click(button("Повторить сохранение"));
+    await waitFor("the save", () => onSaved.mock.calls.length);
+    expect(client.memory.approved()!.k).toBe(1);
+    expect(mock.capsules.size).toBe(1);
   }, 30000);
 
   it("does not ask about the owner's own change in this session", async () => {

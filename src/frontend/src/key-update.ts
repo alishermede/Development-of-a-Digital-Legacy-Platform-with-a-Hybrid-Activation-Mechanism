@@ -620,7 +620,7 @@ export class KeyUpdater {
       },
       meta,
     );
-    this.client.memory.approve(split);
+    this.client.rememberApproval(split, splitToken(persons, settings.k));
     return splitView(snapshot);
   }
 

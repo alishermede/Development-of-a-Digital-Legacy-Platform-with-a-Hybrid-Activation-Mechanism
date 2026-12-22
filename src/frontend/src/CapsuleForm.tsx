@@ -122,7 +122,12 @@ export function CapsuleForm({
   };
   const asking =
     trustees.length >= k &&
-    client.needsApproval(persons, k, capsules, attempt?.capsuleId);
+    client.needsApproval(
+      persons,
+      k,
+      capsules,
+      attempt && { capsuleId: attempt.capsuleId, split: attempt.draft.split },
+    );
   const blockers = capsuleSaveBlockers(persons, k, draft.recipientIds, (p) =>
     client.isCompared(p),
   );
@@ -139,6 +144,7 @@ export function CapsuleForm({
         setStage,
         attempt && {
           capsuleId: attempt.capsuleId,
+          split: attempt.draft.split,
           unchanged: sameDraft(attempt.draft, draft),
         },
       );
