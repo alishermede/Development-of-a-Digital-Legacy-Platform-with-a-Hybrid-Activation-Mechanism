@@ -117,7 +117,8 @@ class Readiness {
 
     /**
      * Whether this person can confirm every capsule now, in the sense of {@link #enoughTrustedPersons}. Only such
-     * confirmations count: when as many as needed did, every capsule has at least the k shares of its own.
+     * confirmations count: when as many as needed did, every capsule has at least the k shares of its own for each
+     * recipient whose key stayed VERIFIED meanwhile.
      */
     boolean canConfirm(UUID ownerId, UUID personId) {
         return able(ownerId, committedShares(ownerId)).contains(personId);

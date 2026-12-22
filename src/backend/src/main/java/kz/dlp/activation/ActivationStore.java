@@ -72,7 +72,6 @@ class ActivationStore {
         }
     }
 
-    /** An event whose business time has come. */
     /** An event whose business time has come; {@code capsuleId} only for CAPSULE_AVAILABLE. */
     record Due(UUID ownerId, String event, Instant dueAt, @Nullable UUID capsuleId) {
     }
