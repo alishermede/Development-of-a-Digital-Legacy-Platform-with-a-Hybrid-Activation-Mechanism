@@ -339,21 +339,21 @@ describe("settings that another tab changed meanwhile", () => {
   const isSave = (path: string, method: string) =>
     path === "/activation/settings" && method === "PUT";
 
-  it.each<[string, () => HTMLInputElement, string, string, () => unknown]>([
-    ["k", k, "1", "2", () => mock.settings.k],
+  it.each<[string, () => HTMLInputElement, string[], string, () => unknown]>([
+    ["k", k, ["1", "2", "1", "2"], "2", () => mock.settings.k],
     [
       "the waiting period",
       waiting,
-      "9",
+      ["9", "11", "7", "9", "7"],
       "7",
       () => mock.settings.waitingPeriodDays,
     ],
   ])(
     "saves %s there and back in one form",
-    async (_, input, other, first, server) => {
+    async (_, input, values, first, server) => {
       await open("settings");
       expect(input().value).toBe(first);
-      for (const value of [other, first, other, first]) {
+      for (const value of values) {
         await type(input(), value);
         expect(await save()).toContain(saved);
         expect(String(server())).toBe(value);
@@ -426,6 +426,13 @@ describe("settings that another tab changed meanwhile", () => {
     expect(await save()).toContain(saved);
     // The merged value of the other tab is known from the save itself.
     expect(interval().value).toBe("12");
+    // The page knows them too: the form is opened again without an answer of the server.
+    await click(button("Капсулы"));
+    await click(button("Настройки"));
+    await waitFor("the form", () =>
+      document.querySelector(".activation-settings"),
+    );
+    expect(waiting().value).toBe("9");
     browser.hook = undefined;
     await type(waiting(), "7");
     expect(await save()).toContain(saved);
@@ -474,6 +481,51 @@ describe("settings that another tab changed meanwhile", () => {
     expect(mock.settings.waitingPeriodDays).toBe(7);
     expect(await save()).toContain(saved);
     expect(mock.settings.waitingPeriodDays).toBe(9);
+  }, 30000);
+
+  it("saves a value that another tab has saved too", async () => {
+    await open("settings");
+    await elsewhere({ waitingPeriodDays: 9 });
+    await type(waiting(), "9");
+    await type(interval(), "10");
+    expect(await save()).toContain(saved);
+    expect(mock.settings).toMatchObject({
+      waitingPeriodDays: 9,
+      checkInIntervalDays: 10,
+    });
+  }, 30000);
+
+  it("shows what the server has after the save, not only what was sent", async () => {
+    await open("settings");
+    browser.hook = (path, method, when) => {
+      // Another device saves right after this one.
+      if (isSave(path, method) && when === "after")
+        mock.settings = { ...mock.settings, waitingPeriodDays: 12 };
+    };
+    await type(waiting(), "9");
+    await save();
+    expect(waiting().value).toBe("12");
+  }, 30000);
+
+  it("ignores a read that was started before a save", async () => {
+    await open("settings");
+    const old = { ...mock.settings };
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let first = true;
+    browser.hook = async (path, method, when) => {
+      if (path !== "/activation/settings" || method !== "GET" || !first) return;
+      if (when === "before") return;
+      first = false;
+      await held;
+      return Response.json(old);
+    };
+    await setVisibility("visible");
+    await type(waiting(), "9");
+    expect(await save()).toContain(saved);
+    release();
+    await settle(100);
+    expect(waiting().value).toBe("9");
   }, 30000);
 
   it("shows no intermediate value of another tab after a refresh", async () => {

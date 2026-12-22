@@ -40,7 +40,7 @@ export type SettingsEdit = {
   typed: (keyof Settings)[];
 };
 
-/** Also after a save: `held` are the values that the server has, nothing is edited. */
+/** `held`: the values that the server has. Nothing is edited. */
 export const openSettings = (held: Settings): SettingsEdit => ({
   base: held,
   draft: held,

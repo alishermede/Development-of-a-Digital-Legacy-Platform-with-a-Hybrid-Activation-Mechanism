@@ -382,6 +382,43 @@ describe("new shares after a change of trusted persons or k", () => {
     expect(updater.getState()).toMatchObject({ phase: "done", updated: 1 });
   }, 30000);
 
+  it.each<[string, () => Promise<unknown>]>([
+    [
+      "set",
+      async () => {
+        const { settings } = await client.load();
+        await client.updateSettings({ ...settings, k: 1 });
+      },
+    ],
+    [
+      "approved",
+      async () => {
+        mock.settings.k = 1;
+        const { persons } = await client.load();
+        client.approveSplit(splitToken(persons, 1));
+      },
+    ],
+  ])(
+    "asks again about a lower k that was %s before an update with the other k",
+    async (_, choose) => {
+      await create("A");
+      await addTrustee("Новый");
+      await compareAll();
+      await choose();
+      const shown = await client.load();
+      // Only the update reads the other k, the page does not.
+      mock.settings.k = 2;
+      updater.consider(shown);
+      await finished();
+      expect(updater.getState()).toMatchObject({ phase: "done", updated: 1 });
+      expect([...mock.capsules.values()][0].shares.k).toBe(2);
+      mock.settings.k = 1;
+      const now = await client.load();
+      expect(client.isApproved(now.persons, 1)).toBe(false);
+    },
+    30000,
+  );
+
   it("gives no share to a person without a VERIFIED key and is not blocked by them", async () => {
     await create("A");
     const { settings } = await client.load();

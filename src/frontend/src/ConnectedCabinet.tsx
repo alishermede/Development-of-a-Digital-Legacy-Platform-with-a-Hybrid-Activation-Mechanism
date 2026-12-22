@@ -816,7 +816,7 @@ export function ConnectedCabinet({
                       form.draft,
                       form,
                     );
-                    // Known even when the reload fails.
+                    // Known to the whole page, also when the reload fails.
                     setData((now) => now && { ...now, settings });
                     return settings;
                   }}
@@ -1464,8 +1464,7 @@ function SettingsForm({
         setSaving(true);
         setNote(undefined);
         try {
-          const held = await save(form);
-          setForm(openSettings(held));
+          setForm(openSettings(await save(form)));
           await reload();
           setNote({ text: "Настройки сохранены." });
         } catch (error) {

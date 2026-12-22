@@ -352,7 +352,6 @@ export class CabinetApi {
         this.api.request<Person[]>("/persons"),
         this.api.request<Settings>("/activation/settings"),
       ]);
-      this.noticeSplit(persons, settings.k);
       if (
         !draft.recipientIds.length ||
         new Set(draft.recipientIds).size !== draft.recipientIds.length ||
