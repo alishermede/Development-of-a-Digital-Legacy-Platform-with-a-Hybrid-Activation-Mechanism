@@ -853,6 +853,31 @@ describe("the owner approves who can open the capsules", () => {
     expect(updater.getState()).toMatchObject({ phase: "done", mode: "rotate" });
   }, 30000);
 
+  it("asks when the server shows another name for the person whom the owner made trusted", async () => {
+    await create("A");
+    await client.load();
+    await client.updatePerson(mock.persons[0].id, {
+      roles: ["RECIPIENT", "TRUSTED_PERSON"],
+    });
+    mock.persons[0].name = "Кто-то другой";
+    const start = mock.calls.length;
+    await refresh();
+    expect(waitingSplit()).toMatchObject({ names: { length: 3 } });
+    expect(sealed(start)).toEqual([]);
+  }, 30000);
+
+  it("keeps asking after an answer to an older question", async () => {
+    await create("A");
+    await cancelled();
+    await unlockAgain(testStorage());
+    await refresh();
+    const { token } = waitingSplit();
+    mock.settings.k = 1;
+    await refresh();
+    updater.approve(token);
+    expect(waitingSplit()).toMatchObject({ k: 1 });
+  }, 30000);
+
   it("asks together with the codes when nothing is remembered, in any order", async () => {
     await create("A");
     await cancelled();

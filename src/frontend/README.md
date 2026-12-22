@@ -40,7 +40,7 @@ The Mini App stores its identity only through SecureStorage. Replacement uses a 
 
 ## Validation and remaining evidence
 
-The local suite has 263 tests; TypeScript and production build pass. Frontend CI runs tests and build; simulation CI runs Node tests. The local fixture is loopback-only, in memory, labelled, omitted from production and sends no real notifications. It is not an authorization/security model. It enforces the contract rules for versions, uploads, shares, readiness, arming and cancellation, but has no timers: `POST /__mock__/process` moves the state (`state`), accepts invitations (`acceptAll`), delays writes (`writeDelay`) or fails one (`failNext`).
+The local suite has 265 tests; TypeScript and production build pass. Frontend CI runs tests and build; simulation CI runs Node tests. The local fixture is loopback-only, in memory, labelled, omitted from production and sends no real notifications. It is not an authorization/security model. It enforces the contract rules for versions, uploads, shares, readiness, arming and cancellation, but has no timers: `POST /__mock__/process` moves the state (`state`), accepts invitations (`acceptAll`), delays writes (`writeDelay`) or fails one (`failNext`).
 
 The API migration still needs a full run against Alisher's server and real bots. Android/iPhone SecureStorage, Blob downloads, Telegram links, TalkBack/VoiceOver, native-speaker review and cancellation/key rotation/release remain acceptance evidence. Do not report them as passed from browser fixtures. See docs/verification/dip33/mini-api-checkpoint.md, mini-device-protocol.md and docs/verification/december-24-checkpoint.md.
 
