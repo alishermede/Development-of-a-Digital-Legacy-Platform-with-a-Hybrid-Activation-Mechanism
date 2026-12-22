@@ -1,5 +1,10 @@
 import React, { useState } from "react";
-import { OwnerApi, type UnlockedOwner } from "./owner-api";
+import { ApiError, OwnerApi, type UnlockedOwner } from "./owner-api";
+import {
+  forgetPhoneCode,
+  phoneCodePending,
+  rememberPhoneCode,
+} from "./phone-code";
 import { cabinetMessage, type MessageContext } from "./cabinet-api";
 import { Feedback } from "./components/Feedback";
 import { CopyField } from "./components/CopyField";
@@ -24,7 +29,14 @@ export function OwnerAccountPanel({
   const [phone, setPhone] = useState(""),
     [code, setCode] = useState("");
   const [link, setLink] = useState(""),
-    [codeRequested, setCodeRequested] = useState(false);
+    [codeRequested, setCodeRequested] = useState(() =>
+      phoneCodePending(owner.session.ownerId),
+    );
+  function closeCode() {
+    forgetPhoneCode();
+    setCodeRequested(false);
+    setCode("");
+  }
   const [working, setBusy] = useState(false),
     [note, setNote] = useState<{
       block: Block;
@@ -54,6 +66,9 @@ export function OwnerAccountPanel({
     try {
       await action();
     } catch (e) {
+      // The code has expired or its attempts are used up.
+      if (context === "phoneCode" && e instanceof ApiError && e.status === 410)
+        closeCode();
       setNote({ block, text: cabinetMessage(e, context), error: true });
     } finally {
       setBusy(false);
@@ -166,8 +181,27 @@ export function OwnerAccountPanel({
               className="button secondary"
               onClick={() =>
                 run("telegram", async () => {
-                  await update(await api.session());
-                  setLink("");
+                  const before = session.telegramLinked;
+                  const now = await api.session();
+                  await update(now);
+                  if (!now.telegramLinked)
+                    setNote({
+                      block: "telegram",
+                      text: "Telegram ещё не привязан. Откройте ссылку, нажмите в боте Start и проверьте снова.",
+                    });
+                  else if (before)
+                    // The server only says that some account is linked.
+                    setNote({
+                      block: "telegram",
+                      text: "Telegram привязан. Если вы меняете аккаунт, дождитесь в новом аккаунте ответа бота о привязке: до него проверки приходят в прежний.",
+                    });
+                  else {
+                    setLink("");
+                    setNote({
+                      block: "telegram",
+                      text: "Готово: Telegram подключён к вашему кабинету.",
+                    });
+                  }
                 })
               }
               disabled={busy}
@@ -189,6 +223,7 @@ export function OwnerAccountPanel({
                   true,
                 );
                 await update(await api.session());
+                setLink("");
               })
             }
           >
@@ -205,6 +240,20 @@ export function OwnerAccountPanel({
           </span>
         </div>
         <p>{session.phoneMasked ?? "Номер не подтверждён"}</p>
+        <div className="phone-steps">
+          <p>
+            Пока MURA — прототип, SMS приходят в Telegram: их присылает второй,
+            отдельный бот. До отправки кода:
+          </p>
+          <ol>
+            <li>
+              Откройте бота для SMS в Telegram с этим же номером. Ссылку на него
+              даёт тот, кто прислал вам адрес MURA.
+            </li>
+            <li>Нажмите Start, затем «Поделиться своим номером».</li>
+            <li>Вернитесь сюда и отправьте код.</li>
+          </ol>
+        </div>
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -217,13 +266,21 @@ export function OwnerAccountPanel({
                   { phone },
                   true,
                 );
+                if (!result.smsSent) {
+                  closeCode();
+                  setNote({
+                    block: "phone",
+                    text: "Код не отправлен. Скорее всего, этот номер не подключён к боту, который заменяет SMS. Выполните шаги выше и через минуту запросите код снова.",
+                    error: true,
+                  });
+                  return;
+                }
+                rememberPhoneCode(session.ownerId, result.expiresAt);
                 setCodeRequested(true);
                 setCode("");
                 setNote({
                   block: "phone",
-                  text: result.smsSent
-                    ? "Код принят каналом отправки. Проверьте сообщения."
-                    : "Канал не подтвердил отправку кода. Проверьте подключение эмулятора SMS.",
+                  text: "Код принят каналом отправки. Он придёт от бота с SMS и действует 10 минут.",
                 });
               },
               "phone",
@@ -242,6 +299,7 @@ export function OwnerAccountPanel({
               disabled={busy}
               onChange={(e) => setPhone(e.target.value)}
             />
+            <small>Формат: +7 и 10 цифр без пробелов.</small>
           </label>
           <button className="button secondary" disabled={busy}>
             Отправить код
@@ -264,7 +322,7 @@ export function OwnerAccountPanel({
                       true,
                     ),
                   );
-                  setCodeRequested(false);
+                  closeCode();
                   setPhone("");
                   setNote({ block: "phone", text: "Номер подтверждён." });
                 },
@@ -298,6 +356,7 @@ export function OwnerAccountPanel({
             onClick={() =>
               run("phone", async () => {
                 await api.request("/account/phone", "DELETE", undefined, true);
+                closeCode();
                 await update(await api.session());
               })
             }

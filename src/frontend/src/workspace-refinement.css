@@ -702,12 +702,6 @@
   font-size: 10px;
   color: #7c8970;
 }
-.event-channel {
-  padding: 3px 7px;
-  border: 1px solid #e1e7d9;
-  border-radius: 4px;
-  background: #fafbf7;
-}
 .connected-shell .overlay {
   background: #10291f70;
   backdrop-filter: blur(5px);
@@ -1273,4 +1267,45 @@
 .connected-shell textarea,
 .connected-shell select {
   background: #fff;
+}
+
+/* Helper fields and hidden parts of a dialog stay hidden whatever their own display is. */
+.connected-shell [hidden] {
+  display: none !important;
+}
+
+/* Capsule form: chosen files and recipients. */
+.selected-files .icon-button {
+  flex: 0 0 auto;
+  min-width: 44px;
+  min-height: 44px;
+}
+.connected-shell .selected-files-total {
+  margin: -8px 0 20px;
+}
+.recipient-option {
+  margin-bottom: 8px;
+}
+.connected-shell .recipient-option small {
+  margin: -4px 0 10px;
+}
+
+.connected-shell .button-reasons {
+  list-style: none;
+  margin: 14px 0 0;
+  padding: 0;
+  color: #6b7b61;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.connected-shell .phone-steps {
+  margin: 0 0 18px;
+  color: #6b7b61;
+  font-size: 12px;
+  line-height: 1.6;
+}
+.phone-steps ol {
+  margin: 6px 0 0;
+  padding-left: 18px;
 }

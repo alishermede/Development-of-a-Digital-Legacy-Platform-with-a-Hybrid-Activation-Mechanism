@@ -215,6 +215,7 @@ export async function registerOwner(
   password: string,
   language: "ru" | "kk" = "ru",
 ) {
+  if (isBlankPassword(password)) throw new AccountError("PASSWORD_BLANK");
   const ownerId = crypto.randomUUID();
   const salt = generateSalt();
   const keys = await deriveOwnerKeys(password, salt, DEFAULT_KDF_PARAMS);
@@ -365,10 +366,18 @@ export async function cancelActivation(
 
 /** The browser rule for a new master password (NFR-SEC-11); the server sees only derived keys. */
 export const MIN_PASSWORD_LENGTH = 12;
+/** Only this device sees the password, so only it can refuse a string of spaces. */
+export const isBlankPassword = (password: string) => !password.trim();
+function checkNewPassword(password: string) {
+  if (password.length < MIN_PASSWORD_LENGTH)
+    throw new AccountError("PASSWORD_TOO_SHORT");
+  if (isBlankPassword(password)) throw new AccountError("PASSWORD_BLANK");
+}
 export class AccountError extends Error {
   constructor(
     public code:
       | "PASSWORD_TOO_SHORT"
+      | "PASSWORD_BLANK"
       | "RECOVERY_KEY_INVALID"
       | "RECOVERY_FAILED"
       /** The new password is valid, but the CSRF cookie was lost with the response. */
@@ -389,8 +398,7 @@ async function newPasswordWrap(
   accountKey: Uint8Array,
   ownerId: string,
 ) {
-  if (password.length < MIN_PASSWORD_LENGTH)
-    throw new AccountError("PASSWORD_TOO_SHORT");
+  checkNewPassword(password);
   const salt = generateSalt();
   const keys = await deriveOwnerKeys(password, salt, DEFAULT_KDF_PARAMS);
   try {
@@ -440,8 +448,7 @@ export async function changePassword(
   current: string,
   next: string,
 ) {
-  if (next.length < MIN_PASSWORD_LENGTH)
-    throw new AccountError("PASSWORD_TOO_SHORT");
+  checkNewPassword(next);
   const currentKey = await currentAuthKey(owner, current);
   const wrap = await owner.withAccountKey((account) =>
     newPasswordWrap(next, account, owner.session.ownerId),
@@ -482,8 +489,7 @@ export async function recoverAccount(
   recoveryKey: string,
   next: string,
 ) {
-  if (next.length < MIN_PASSWORD_LENGTH)
-    throw new AccountError("PASSWORD_TOO_SHORT");
+  checkNewPassword(next);
   let recovery: Uint8Array;
   try {
     recovery = parseRecoveryKey(recoveryKey);

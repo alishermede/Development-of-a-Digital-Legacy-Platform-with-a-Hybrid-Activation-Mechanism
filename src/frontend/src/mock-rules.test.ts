@@ -168,6 +168,6 @@ describe("limits", () => {
     const [stored] = mock.capsules.values();
     for (let i = 1; i < 20; i++) mock.capsules.set(`copy-${i}`, stored);
     const more = await create("B").catch((e) => e);
-    expect(more.cause.code).toBe("LIMIT_REACHED");
+    expect(more.code).toBe("LIMIT_REACHED");
   });
 });

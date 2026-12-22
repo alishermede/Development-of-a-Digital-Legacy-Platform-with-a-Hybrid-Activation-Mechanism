@@ -5,6 +5,8 @@ import {
   readinessText,
   refusedReadiness,
   type Activation,
+  type CapsuleView,
+  type Person,
   type MessageContext,
   type ReadinessIssue,
 } from "./cabinet-api";
@@ -13,22 +15,16 @@ import { PasswordInput } from "./components/PasswordInput";
 import { Feedback } from "./components/Feedback";
 import { currentNote, processKey, type ProcessNote } from "./process-note";
 import type { AuditEvent } from "./workspace-loader";
-const eventNames: Record<string, string> = {
-  STATE_CHANGED: "Состояние изменилось",
-  CHECK_IN_SENT: "Проверка отправлена",
-  NOTICE_SENT: "Отправлено уведомление",
-  CHECK_IN_ANSWERED: "Ответ на проверку",
-  CONFIRMED: "Событие подтверждено",
-  WITHDRAWN: "Подтверждение отозвано",
-  CANCELLED: "Передача отменена",
-  CAPSULE_AVAILABLE: "Капсула доступна",
-};
+import { ActivationHistory } from "./ActivationHistory";
+import { buttonReasons } from "./activation-view";
 export function ActivationActions({
   api,
   owner,
   state,
   changed,
   history,
+  persons,
+  capsules,
   refreshing,
   paused,
 }: {
@@ -38,6 +34,8 @@ export function ActivationActions({
   /** Reads the state again; returns the one that the page shows now. */
   changed: () => Promise<Activation | undefined>;
   history?: AuditEvent[];
+  persons: Person[];
+  capsules: CapsuleView[];
   refreshing: boolean;
   /** The capsule keys are being updated: nothing can be changed. */
   paused: boolean;
@@ -46,6 +44,7 @@ export function ActivationActions({
     [note, setNote] = useState<ProcessNote>(),
     [cancel, setCancel] = useState(false),
     [password, setPassword] = useState("");
+  const reasons = buttonReasons(state.state);
   const process = processKey(state);
   // Dropped, not only hidden: the same state may come back later.
   useEffect(() => setNote((n) => currentNote(n, process)), [process]);
@@ -53,7 +52,11 @@ export function ActivationActions({
   // Reasons of a refused start; the next loaded state replaces them.
   const [refused, setRefused] = useState<ReadinessIssue[]>([]);
   useEffect(() => setRefused([]), [state]);
-  const issues = refused.length ? refused : state.readinessIssues;
+  const issues = refused.length
+    ? refused
+    : state.state === "RELEASED"
+      ? []
+      : state.readinessIssues;
   async function run(
     action: () => Promise<unknown>,
     success: string,
@@ -89,7 +92,8 @@ export function ActivationActions({
       <div className="workspace-actions">
         <button
           className="button primary"
-          disabled={busy || paused || state.state !== "NOT_ARMED"}
+          disabled={busy || paused || !!reasons.arm}
+          aria-describedby={reasons.arm ? "arm-reason" : undefined}
           onClick={() =>
             run(
               () => api.request("/activation/arm", "POST", undefined, true),
@@ -101,11 +105,8 @@ export function ActivationActions({
         </button>
         <button
           className="button secondary"
-          disabled={
-            busy ||
-            paused ||
-            !["AWAITING_CONFIRMATION", "WAITING_PERIOD"].includes(state.state)
-          }
+          disabled={busy || paused || !!reasons.cancel}
+          aria-describedby={reasons.cancel ? "cancel-reason" : undefined}
           onClick={() => {
             setNote(undefined);
             setCancel(true);
@@ -121,48 +122,25 @@ export function ActivationActions({
           {refreshing ? "Обновляем историю…" : "Обновить историю"}
         </button>
       </div>
+      <ul className="button-reasons">
+        {reasons.arm && (
+          <li id="arm-reason">«Запустить проверки»: {reasons.arm}</li>
+        )}
+        {reasons.cancel && (
+          <li id="cancel-reason">«Отменить передачу»: {reasons.cancel}</li>
+        )}
+      </ul>
       {shown && !cancel && (
         <Feedback error={shown.error} onClose={() => setNote(undefined)}>
           {shown.text}
         </Feedback>
       )}
       {history && (
-        <div className="activation-history">
-          <h3>История событий</h3>
-          {history.length ? (
-            <ol className="event-list">
-              {history.map((e, i) => (
-                <li key={i}>
-                  <time dateTime={e.at}>
-                    {new Date(e.at).toLocaleDateString("ru-RU")}
-                    <span>
-                      {new Date(e.at).toLocaleTimeString("ru-RU", {
-                        hour: "2-digit",
-                        minute: "2-digit",
-                        second: "2-digit",
-                      })}
-                    </span>
-                  </time>
-                  <div>
-                    <strong>{eventNames[e.type] ?? "Событие"}</strong>
-                    {e.channel && (
-                      <small className="event-channel">{e.channel}</small>
-                    )}
-                    {e.result && (
-                      <small>
-                        {e.result === "ACCEPTED"
-                          ? "Канал принял сообщение"
-                          : "Канал не принял сообщение"}
-                      </small>
-                    )}
-                  </div>
-                </li>
-              ))}
-            </ol>
-          ) : (
-            <p>Событий пока нет.</p>
-          )}
-        </div>
+        <ActivationHistory
+          events={history}
+          persons={persons}
+          capsules={capsules}
+        />
       )}
       {cancel && (
         <Dialog

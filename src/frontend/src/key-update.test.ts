@@ -916,6 +916,28 @@ describe("the owner approves who can open the capsules", () => {
     await client.create({ ...form, split: splitToken(persons, 1) });
   }, 30000);
 
+  it("remembers the shares of a save whose answer was lost", async () => {
+    const { persons } = await client.load();
+    const form = {
+      title: "A",
+      text,
+      files: [],
+      recipientIds: [persons[0].id],
+      releaseDelayDays: 0,
+      split: splitToken(persons, 2),
+    };
+    mock.failNext = "commit-response";
+    const error = await client.create(form).catch((e) => e);
+    const kept = () => new SplitMemory(owner.session.ownerId, storage);
+    expect(kept().approved()).toBeUndefined();
+    const id = await client.create(form, undefined, {
+      capsuleId: error.capsuleId,
+      unchanged: true,
+    });
+    expect(kept().approved()?.k).toBe(2);
+    expect(kept().sharesOf(id, mock.capsules.get(id).meta)?.k).toBe(2);
+  }, 30000);
+
   it("keeps no name, title, password or key in the storage, and nothing after the account", async () => {
     const id = await create("CANARY_TITLE");
     await cancelled();

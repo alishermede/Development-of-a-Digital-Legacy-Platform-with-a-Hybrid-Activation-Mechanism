@@ -1,3 +1,4 @@
+import { dateText } from "./date-text";
 import { CheckInClient } from "./checkin-api";
 import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -8,17 +9,21 @@ import { LegacyLetter } from "./components/LegacyLetter";
 import { Feedback } from "./components/Feedback";
 import { LanguagePicker } from "./components/LanguagePicker";
 import { useTranslation } from "react-i18next";
-import { tr } from "./i18n";
+import i18n, { tr } from "./i18n";
+import { startLanguage } from "./mini-language";
+import { dropToken, keepToken } from "./kept-token";
 import "@fontsource-variable/golos-text";
 import "./styles.css";
 import "./visual.css";
 import "./mini.css";
 import "./mini-design.css";
 import "./editorial-design.css";
-const raw = location.hash.slice(1);
-const token = /^[A-Za-z0-9_-]{1,256}$/.test(raw) ? raw : "";
+const token = keepToken("mura_checkin", location.hash.slice(1));
 if (location.hash)
   history.replaceState(history.state, "", location.pathname + location.search);
+const language = startLanguage("", globalThis.localStorage);
+void i18n.changeLanguage(language);
+document.documentElement.lang = language;
 const api = new OwnerApi();
 const checkins = new CheckInClient(token, api);
 function CheckIn() {
@@ -30,7 +35,7 @@ function CheckIn() {
   const [next, setNext] = useState("");
   async function load() {
     if (!token) {
-      setMessage("Ссылка недействительна.");
+      setMessage("Откройте ссылку из сообщения ещё раз.");
       return;
     }
     setBusy(true);
@@ -39,6 +44,7 @@ function CheckIn() {
       setMessage("");
     } catch (e) {
       setPage(undefined);
+      if (e instanceof ApiError && e.status === 410) dropToken("mura_checkin");
       setMessage(
         e instanceof ApiError && e.status === 410
           ? "Ссылка устарела или уже использована."
@@ -80,6 +86,7 @@ function CheckIn() {
                   const result = await checkins.answer();
                   setNext(result.nextCheckInAt);
                   setAnswered(true);
+                  dropToken("mura_checkin");
                   setMessage("Ответ сохранён.");
                 } catch (e) {
                   setMessage(
@@ -108,10 +115,7 @@ function CheckIn() {
         {message && <Feedback error={!answered}>{tr(message)}</Feedback>}
         {next && (
           <p>
-            {tr("Следующая проверка:")}{" "}
-            {new Date(next).toLocaleString(
-              i18n.language === "kk" ? "kk-KZ" : "ru-RU",
-            )}
+            {tr("Следующая проверка:")} {dateText(next, i18n.language)}
           </p>
         )}
       </section>

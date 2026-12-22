@@ -18,7 +18,6 @@ import {
   LogOut,
   RefreshCw,
   FileText,
-  Upload,
   ShieldCheck,
   Send,
 } from "lucide-react";
@@ -39,24 +38,21 @@ import {
 import { loadWorkspace, type AuditEvent } from "./workspace-loader";
 import {
   CabinetApi,
-  CabinetError,
   cabinetMessage,
-  capsuleSaveBlockers,
   holderNames,
-  splitText,
-  splitToken,
   shareHolders,
   isKnownTimeZone,
   knownTimeZones,
-  IncompleteSave,
   type Workspace,
   type Person,
   type CapsuleView,
-  type SaveStage,
   type Settings,
   type Activation,
 } from "./cabinet-api";
 import { OwnerApi, type UnlockedOwner } from "./owner-api";
+import { activationNotes, buttonReasons, ownerTime } from "./activation-view";
+import { CapsuleForm } from "./CapsuleForm";
+import { changeBlock, sameNameMessage, sameNamePerson } from "./capsule-form";
 import { wipe, type CapsuleBundle } from "../../crypto-core/src/index";
 import "./styles.css";
 import "./motion.css";
@@ -86,12 +82,6 @@ const stateNames: Record<string, string> = {
   RELEASED: "Данные переданы",
   CANCELLED: "Передача отменена",
 };
-const stages: Record<SaveStage, string> = {
-  encrypting: "Шифруем на устройстве",
-  creating: "Создаём капсулу",
-  uploading: "Загружаем зашифрованные данные",
-  committing: "Подтверждаем сохранение",
-};
 export function ConnectedCabinet({
   api,
   owner,
@@ -113,21 +103,36 @@ export function ConnectedCabinet({
       ? requested
       : "capsules";
   });
-  function navigate(next: string) {
+  function show(next: string) {
     setMessage("");
     setMessageError(false);
     setPersonError(undefined);
     setPage(next);
     window.scrollTo({ top: 0, behavior: "auto" });
-    history.replaceState(
-      history.state,
-      "",
-      `${location.pathname}${location.search}#${next}`,
-    );
+  }
+  const address = (section: string) =>
+    `${location.pathname}${location.search}#${section}`;
+  function navigate(next: string) {
+    // Each section is a step of the browser history.
+    if (next !== page) history.pushState(null, "", address(next));
+    show(next);
   }
   const [busy, setBusy] = useState(false);
   // A password change is running: leaving the page would lose its result.
   const [stay, setStay] = useState(false);
+  // Back and Forward move between the sections; a dialog takes the first Back (Dialog.tsx).
+  const showSection = useRef<() => void>(() => {});
+  showSection.current = () => {
+    const section = location.hash.slice(1) || "capsules";
+    if (!Object.hasOwn(pageTitles, section) || section === page) return;
+    if (stay) history.pushState(null, "", address(page));
+    else show(section);
+  };
+  useEffect(() => {
+    const listen = () => showSection.current();
+    window.addEventListener("popstate", listen);
+    return () => window.removeEventListener("popstate", listen);
+  }, []);
   const [loading, setLoading] = useState(true);
   const [message, setMessage] = useState("");
   const [messageError, setMessageError] = useState(false);
@@ -218,6 +223,8 @@ export function ConnectedCabinet({
   }, [updater, data, busy, stay]);
   // Changes wait for the key update; reading does not.
   const blocked = busy || updating;
+  // The server refuses changes of capsules, persons and settings in these states.
+  const stateBlock = data ? changeBlock(data.activation.state) : "";
   useEffect(() => {
     if (page !== "activation") return;
     return watchWorkspaceRefresh(
@@ -389,7 +396,8 @@ export function ConnectedCabinet({
               {page === "capsules" && !!data?.capsules.length && (
                 <button
                   className="button primary"
-                  disabled={!data || blocked}
+                  disabled={!data || blocked || !!stateBlock}
+                  aria-describedby={stateBlock ? "state-block" : undefined}
                   onClick={() => setCreate(true)}
                 >
                   <Plus size={18} />
@@ -418,6 +426,11 @@ export function ConnectedCabinet({
             >
               {message}
             </Feedback>
+          )}
+          {stateBlock && page !== "activation" && (
+            <p className="capsule-save-hint" id="state-block" role="note">
+              {stateBlock}
+            </p>
           )}
           <KeyUpdateNotice
             state={keyUpdate}
@@ -490,7 +503,10 @@ export function ConnectedCabinet({
                     {!data.capsules.length && (
                       <button
                         className="button primary"
-                        disabled={blocked}
+                        disabled={blocked || !!stateBlock}
+                        aria-describedby={
+                          stateBlock ? "state-block" : undefined
+                        }
                         onClick={() => setCreate(true)}
                       >
                         Создать первую капсулу
@@ -543,13 +559,16 @@ export function ConnectedCabinet({
                       {data.activation.nextCheckInAt && (
                         <p>
                           Следующая проверка:{" "}
-                          {new Date(
+                          {ownerTime(
                             data.activation.nextCheckInAt,
-                          ).toLocaleString("ru-RU")}
+                            data.settings.timeZone,
+                          )}
                         </p>
                       )}
-                      {data.activation.deliveryFault && (
-                        <p>Есть проблема с доставкой уведомлений.</p>
+                      {activationNotes(data.activation, data.settings).map(
+                        (note) => (
+                          <p key={note}>{note}</p>
+                        ),
                       )}
                       {data.activation.rekeyRequired && (
                         <p>
@@ -557,10 +576,17 @@ export function ConnectedCabinet({
                           обновлены, передача не начнётся.
                         </p>
                       )}
-                      {data.activation.readinessIssues.length > 0 && (
-                        <p>
-                          Условия передачи ещё не выполнены:{" "}
-                          {data.activation.readinessIssues.length}.
+                      {data.activation.state !== "RELEASED" &&
+                        data.activation.readinessIssues.length > 0 && (
+                          <p>
+                            Условия передачи ещё не выполнены:{" "}
+                            {data.activation.readinessIssues.length}.
+                          </p>
+                        )}
+                      {buttonReasons(data.activation.state).checkIn && (
+                        <p id="check-in-reason">
+                          «Со мной всё хорошо»:{" "}
+                          {buttonReasons(data.activation.state).checkIn}
                         </p>
                       )}
                     </div>
@@ -568,9 +594,12 @@ export function ConnectedCabinet({
                       className="button secondary"
                       disabled={
                         blocked ||
-                        !["ACTIVE", "CHECK_IN_PENDING"].includes(
-                          data.activation.state,
-                        )
+                        !!buttonReasons(data.activation.state).checkIn
+                      }
+                      aria-describedby={
+                        buttonReasons(data.activation.state).checkIn
+                          ? "check-in-reason"
+                          : undefined
                       }
                       onClick={() =>
                         run(() => client.checkIn(), "Ответ сохранён.")
@@ -598,6 +627,8 @@ export function ConnectedCabinet({
                         return shownActivation.current;
                       }}
                       history={events}
+                      persons={data.persons}
+                      capsules={data.capsules}
                       refreshing={loading}
                     />
                   )}
@@ -641,7 +672,10 @@ export function ConnectedCabinet({
                           </button>
                           <button
                             className="text-button"
-                            disabled={blocked}
+                            disabled={blocked || !!stateBlock}
+                            aria-describedby={
+                              stateBlock ? "state-block" : undefined
+                            }
                             onClick={() => setRemove(c)}
                           >
                             Удалить
@@ -759,7 +793,7 @@ export function ConnectedCabinet({
                 <SettingsForm
                   value={data.settings}
                   holders={shareHolders(data.persons).length}
-                  busy={blocked}
+                  busy={blocked || !!stateBlock}
                   save={async (value) => {
                     await client.updateSettings(value);
                     await reload();
@@ -812,25 +846,22 @@ export function ConnectedCabinet({
         </main>
       </div>
       {create && data && (
-        <CreateForm
+        <CapsuleForm
           client={client}
           paused={updating}
           persons={data.persons}
           k={data.settings.k}
-          onClose={() => setCreate(false)}
           refresh={reload}
+          onClose={(failed) => {
+            setCreate(false);
+            if (failed) void reload();
+          }}
           onSaved={async () => {
             setCreate(false);
             await reload();
+            setMessageError(false);
             setMessage(
               `Капсула сохранена. ${whoConfirms({ k: data.settings.k, names: holderNames(data.persons) })}`,
-            );
-          }}
-          onIncomplete={async () => {
-            setCreate(false);
-            await reload();
-            setMessage(
-              "Сохранение не подтверждено. Проверьте черновик в списке.",
             );
           }}
         />
@@ -852,6 +883,7 @@ export function ConnectedCabinet({
         <InviteForm
           client={client}
           paused={updating}
+          persons={data?.persons ?? []}
           close={() => setInvite(false)}
           saved={async (value) => {
             setInvite(false);
@@ -914,222 +946,70 @@ export function ConnectedCabinet({
         </Dialog>
       )}
       {remove && (
-        <Dialog
-          title="Удалить капсулу?"
-          onClose={() => !busy && setRemove(undefined)}
-        >
-          <p>{remove.title}</p>
-          <p>Содержимое и доли ключа будут удалены с сервера.</p>
-          <button
-            className="button secondary"
-            disabled={busy}
-            onClick={() => setRemove(undefined)}
-          >
-            Оставить
-          </button>
-          <button
-            className="button primary"
-            disabled={blocked}
-            onClick={() =>
-              run(async () => {
-                await client.remove(remove.id);
-                setRemove(undefined);
-              }, "Капсула удалена.")
-            }
-          >
-            Удалить капсулу
-          </button>
-        </Dialog>
+        <RemoveCapsuleDialog
+          client={client}
+          paused={updating}
+          capsule={remove}
+          close={(failed) => {
+            setRemove(undefined);
+            if (failed) void reload();
+          }}
+          removed={async () => {
+            setRemove(undefined);
+            await finishPersonChange("Капсула удалена.");
+          }}
+        />
       )}
     </div>
   );
 }
 
-function CreateForm({
+function RemoveCapsuleDialog({
   client,
   paused,
-  persons,
-  k,
-  refresh,
-  onClose,
-  onSaved,
-  onIncomplete,
+  capsule,
+  close,
+  removed,
 }: {
   client: CabinetApi;
   /** The capsule keys are being updated: nothing can be saved. */
   paused: boolean;
-  persons: Person[];
-  k: number;
-  refresh: () => Promise<unknown>;
-  onClose: () => void;
-  onSaved: () => Promise<void>;
-  onIncomplete: () => Promise<void>;
+  capsule: CapsuleView;
+  close: (failed: boolean) => void;
+  removed: () => Promise<void>;
 }) {
-  const [title, setTitle] = useState(""),
-    [text, setText] = useState(""),
-    [files, setFiles] = useState<File[]>([]);
-  const [recipients, setRecipients] = useState<string[]>([]);
-  const trustees = shareHolders(persons);
-  const blockers = capsuleSaveBlockers(persons, k, recipients, (p) =>
-    client.isCompared(p),
-  );
-  const [delay, setDelay] = useState(0),
-    [busy, setBusy] = useState(false),
-    [stage, setStage] = useState<SaveStage>(),
+  const [busy, setBusy] = useState(false),
     [error, setError] = useState("");
-  const people = (
-    role: "RECIPIENT" | "TRUSTED_PERSON",
-    ids: string[],
-    setIds: (v: string[]) => void,
-  ) =>
-    persons
-      .filter((p) => p.roles.includes(role))
-      .map((p) => (
-        <label className="checkbox" key={p.id}>
-          <input
-            type="checkbox"
-            disabled={busy}
-            checked={ids.includes(p.id)}
-            onChange={(e) =>
-              setIds(
-                e.target.checked
-                  ? [...ids, p.id]
-                  : ids.filter((id) => id !== p.id),
-              )
-            }
-          />
-          {p.name}
-        </label>
-      ));
   return (
-    <Dialog title="Новая капсула" wide onClose={() => !busy && onClose()}>
-      <form
-        className="workspace-form"
-        onSubmit={async (e) => {
-          e.preventDefault();
+    <Dialog title="Удалить капсулу?" busy={busy} onClose={() => close(!!error)}>
+      <p>{capsule.title}</p>
+      <p>Содержимое и доли ключа будут удалены с сервера.</p>
+      {error && <Feedback error>{error}</Feedback>}
+      <button
+        className="button secondary"
+        disabled={busy}
+        onClick={() => close(!!error)}
+      >
+        Оставить
+      </button>
+      <button
+        className="button primary"
+        disabled={busy || paused}
+        onClick={async () => {
           setBusy(true);
           setError("");
           try {
-            await client.create(
-              {
-                title,
-                text,
-                files,
-                recipientIds: recipients,
-                releaseDelayDays: delay,
-                split: splitToken(persons, k),
-              },
-              setStage,
-            );
-            await onSaved();
+            await client.remove(capsule.id);
           } catch (e) {
-            if (e instanceof IncompleteSave) await onIncomplete();
-            else {
-              setError(cabinetMessage(e));
-              if (e instanceof CabinetError && e.code === "SPLIT_CHANGED")
-                await refresh();
-            }
-          } finally {
+            setError(cabinetMessage(e));
             setBusy(false);
+            return;
           }
+          await removed();
         }}
       >
-        <label>
-          Название
-          <input
-            required
-            maxLength={80}
-            value={title}
-            disabled={busy}
-            onChange={(e) => setTitle(e.target.value)}
-          />
-        </label>
-        <label>
-          Сообщение
-          <textarea
-            rows={4}
-            value={text}
-            disabled={busy}
-            onChange={(e) => setText(e.target.value)}
-          />
-        </label>
-        <label className="file-picker">
-          <Upload size={23} strokeWidth={1.5} aria-hidden="true" />
-          <span>
-            <strong>Добавить файлы</strong>
-            <small>Сообщение и вложения — до 50 МБ</small>
-          </span>
-          <input
-            type="file"
-            aria-label="Файлы"
-            multiple
-            disabled={busy}
-            onChange={(e) => setFiles(Array.from(e.target.files || []))}
-          />
-        </label>
-        {files.length > 0 && (
-          <ul className="selected-files">
-            {files.map((file, i) => (
-              <li key={i}>
-                <FileText size={16} aria-hidden="true" />
-                <span>{file.name}</span>
-                <small>{(file.size / 1024).toFixed(0)} КБ</small>
-              </li>
-            ))}
-          </ul>
-        )}
-        <fieldset>
-          <legend>Получатели</legend>
-          {persons.some((p) => p.roles.includes("RECIPIENT")) ? (
-            people("RECIPIENT", recipients, setRecipients)
-          ) : (
-            <p>Получателей пока нет.</p>
-          )}
-        </fieldset>
-        <details className="capsule-details">
-          <summary>
-            {trustees.length >= k
-              ? `Подтверждений нужно: ${splitText(k, holderNames(persons))}`
-              : `Доверенных лиц: ${trustees.length} · Подтверждений нужно: ${k}`}
-          </summary>
-          <p>
-            Доверенные лица общие для всех капсул. Каждое из них получит долю
-            ключа.
-          </p>
-        </details>
-        <label>
-          Дополнительная задержка, дней
-          <input
-            type="number"
-            min={0}
-            max={365}
-            required
-            value={delay}
-            disabled={busy}
-            onChange={(e) => setDelay(Number(e.target.value))}
-          />
-          <small>После общего периода ожидания.</small>
-        </label>
-        {error && <p role="alert">{error}</p>}
-        {busy && stage && <p role="status">{stages[stage]}…</p>}
-        {!busy && blockers.length > 0 && (
-          <div className="capsule-save-hint" id="capsule-save-hint" role="note">
-            <strong>Сохранить пока нельзя:</strong>
-            <ul>
-              {blockers.map((reason) => (
-                <li key={reason}>{reason}</li>
-              ))}
-            </ul>
-          </div>
-        )}
-        <button
-          className="button primary"
-          aria-describedby={blockers.length ? "capsule-save-hint" : undefined}
-          disabled={busy || paused || blockers.length > 0}
-        >
-          Сохранить капсулу
-        </button>
-      </form>
+        Удалить капсулу
+      </button>
     </Dialog>
   );
 }
@@ -1168,6 +1048,7 @@ function CompareForm({
         onSubmit={async (e) => {
           e.preventDefault();
           setBusy(true);
+          setError("");
           try {
             await client.comparePerson(person, code);
             await saved();
@@ -1189,7 +1070,7 @@ function CompareForm({
             onChange={(e) => setCode(e.target.value)}
           />
         </label>
-        {error && <p role="alert">{error}</p>}
+        {error && <Feedback error>{error}</Feedback>}
         <button
           className="button primary"
           disabled={busy || paused || code.replace(/[\s-]/g, "").length !== 12}
@@ -1204,12 +1085,14 @@ function CompareForm({
 function InviteForm({
   client,
   paused,
+  persons,
   close,
   saved,
 }: {
   client: CabinetApi;
   /** The capsule keys are being updated: nothing can be saved. */
   paused: boolean;
+  persons: Person[];
   close: () => void;
   saved: (link: string) => Promise<void>;
 }) {
@@ -1224,7 +1107,12 @@ function InviteForm({
       <form
         onSubmit={async (e) => {
           e.preventDefault();
+          if (sameNamePerson(persons, name)) {
+            setError(sameNameMessage(name));
+            return;
+          }
           setBusy(true);
+          setError("");
           try {
             const r = await client.invite({
               name: name.trim(),
@@ -1273,7 +1161,7 @@ function InviteForm({
           busy={busy}
         />
         <p>Человек сам принимает приглашение и даёт согласие.</p>
-        {error && <p role="alert">{error}</p>}
+        {error && <Feedback error>{error}</Feedback>}
         <button
           className="button primary"
           disabled={busy || paused || (!recipient && !trustee)}
@@ -1364,6 +1252,13 @@ function EditPersonForm({
       <form
         onSubmit={async (e) => {
           e.preventDefault();
+          if (
+            name.trim() !== person.name &&
+            sameNamePerson(data.persons, name, person.id)
+          ) {
+            setError(sameNameMessage(name));
+            return;
+          }
           setBusy(true);
           setError("");
           try {

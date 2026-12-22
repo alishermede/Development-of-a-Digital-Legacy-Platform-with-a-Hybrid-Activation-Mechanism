@@ -2,13 +2,31 @@ import {
   AccountError,
   ApiError,
   MIN_PASSWORD_LENGTH,
+  isBlankPassword,
   isConnectionError,
 } from "./owner-api";
 
 const connectionMessage =
   "Не удалось связаться с сервером. Проверьте интернет и попробуйте снова.";
 
+/** Typos that the browser's own check accepts, such as name@gmail. The server decides about the rest. */
+export function emailProblem(email: string): string {
+  return /^[^\s@]+@[^\s@.]+(\.[^\s@.]+)+$/.test(email.trim())
+    ? ""
+    : "Проверьте адрес почты. После @ должен быть полный домен, например gmail.com.";
+}
+
+export function registrationProblem(email: string, password: string): string {
+  return (
+    emailProblem(email) ||
+    (isBlankPassword(password)
+      ? accountMessage(new AccountError("PASSWORD_BLANK"))
+      : "")
+  );
+}
+
 export function ownerMessage(error: unknown): string {
+  if (error instanceof AccountError) return accountMessage(error);
   if (error instanceof ApiError) {
     if (error.status === 401)
       return "Неверная почта или мастер-пароль. Проверьте данные или создайте аккаунт.";
@@ -40,6 +58,8 @@ export function accountMessage(error: unknown): string {
   if (error instanceof AccountError)
     return {
       PASSWORD_TOO_SHORT: `Мастер-пароль должен быть не короче ${MIN_PASSWORD_LENGTH} символов.`,
+      PASSWORD_BLANK:
+        "Мастер-пароль не может состоять из одних пробелов. Добавьте буквы, цифры или знаки.",
       RECOVERY_KEY_INVALID:
         "Ключ восстановления введён не полностью или с ошибкой: в нём 52 буквы и цифры.",
       RECOVERY_FAILED:
