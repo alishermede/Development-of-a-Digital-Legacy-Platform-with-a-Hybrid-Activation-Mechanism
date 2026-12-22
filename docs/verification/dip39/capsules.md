@@ -69,6 +69,7 @@ Accepting an invitation needs the bot and the Mini App (DIP-41, DIP-42). Until t
 | Rule | Source | Tests |
 |---|---|---|
 | Before the first save: 30 days, `"10:00"`, `Asia/Almaty`, Telegram, k = 2 (k = 1 while the owner has exactly one trusted person), waiting period 7 days | FR-ACT-04, FR-NOT-09 | `defaultsBeforeTheFirstSave` |
+| The first commit of shares saves the k in force, the default included: a second trusted person does not turn 1 into 2, and the removal of one of two does not turn 2 into 1. After it only `PUT /activation/settings` changes k. A refused commit saves nothing | FR-ACT-04 | `CapsulesTests.theFirstCommitKeepsTheDefaultKWhenAPersonComesOrGoes`, `CapsulesTests.aRefusedCommitKeepsNoK` |
 | A save returns the total silence before trusted persons are asked: the interval + 3 days | FR-ACT-03 | `savedSettingsComeBackWithTheTotalSilence` |
 | Values out of range, unknown time zones, a repeated channel and `null` among the channels get 422 and change nothing | Contract | `valuesOutOfRangeAreRefused` |
 
@@ -148,6 +149,7 @@ The driver reads a whole `bytea` value into memory even through `getBinaryStream
 - **The upload goes to a temporary file first.** The server checks the capsule and the version before it reads the body. It counts the bytes while it writes the file, then writes the file to the database in one short transaction. A slow client keeps no database connection, and a body above the limit is refused before anything is written to the database.
 - **The download keeps no connection either.** Each slice of 1 MiB is its own query. If the content is replaced during a download, the next slice is missing and the download breaks off. The client sees fewer bytes than `Content-Length` and does not take the content.
 - **Shares follow the verified keys.** A commit gives one share to each trusted person whose key is verified, with the owner's current k. `sharesReady` is computed on every read from the stored set, the settings and the keys, so nothing has to be reset when a person or a key changes.
+- **The default k is fixed by the first commit of shares.** Until then it follows the number of trusted persons (1 with one, otherwise 2). The commit saves the settings in force in its own transaction, under the owner lock. A k larger than the number of trusted persons after a removal stays; it is the owner's to change.
 - **Storage of content behind an interface.** `FileStorage` has one implementation, `DatabaseFileStorage`. Moving content to files or object storage would change only that class.
 - **The bot's name is required.** The backend does not start without `DL_TELEGRAM_BOT_USERNAME`, so an invitation never links to a wrong bot. The stand scripts warn when it is not the name of the bot whose token is in `TELEGRAM_BOT_TOKEN`.
 - **Module dependencies.** `capsules` uses `trust`, `shares` and `activation`; `activation` uses `trust`; `trust` uses `shares`. To refuse the deletion of a person who is a recipient, `trust` reads the table `capsule_recipient` directly instead of calling `capsules`, which would make a cycle.
