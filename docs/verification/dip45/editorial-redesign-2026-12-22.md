@@ -1,14 +1,14 @@
 # Editorial visual redesign, 22 December 2026
 
-The user requested a complete visual pass after sharing three Instagram reels through Alisher. Existing account, capsule, invitation, key and activation operations remain connected to the same API. The branch is stacked on #77; no backend, migrations or account-management forms were changed.
+This is a complete visual pass of the three entries. Three public Instagram reels served as visual references. Existing account, capsule, invitation, key and activation operations remain connected to the same API. The branch is stacked on #77; no backend, migrations or account-management forms were changed.
 
 ## Reference review
 
-The public reel captions and sampled playback frames were inspected in the signed-in browser. No private conversation content, credentials, media downloads or screenshots from Instagram are included in this repository. The full spoken plugin list from the third reel was not transcribed or independently verified.
+The captions and sampled frames of the reels were viewed in a browser. No media or screenshots from Instagram are included in this repository.
 
 - [fifbuilds](https://www.instagram.com/p/Ddh2J6Zppgb/): the caption lists Lenis, GSAP, Vanta and React Bits. Visual examples use depth, moving objects and animated interfaces. React Bits and Lenis repositories were consulted as references. MURA uses original CSS paper layers and finite transitions; none of these packages was installed or copied.
 - [marcelodesignxh](https://www.instagram.com/p/DeM4Xlhhkgu/): hero composition and moving product imagery. Applied as a large editorial entry cover with one relevant paper object and a clear separate sign-in form.
-- [julianames.ai](https://www.instagram.com/p/Dg_mVstMtWf/): the caption discusses five Claude design plugins; sampled frames show contrasting typography, fine divisions, component compositions and 21st.dev. Applied as a consistent visual system, without claiming to have installed the five tools or copying a third-party design.
+- [julianames.ai](https://www.instagram.com/p/Dg_mVstMtWf/): sampled frames show contrasting typography, fine divisions, component compositions and 21st.dev. Applied as a consistent visual system; no third-party design was copied.
 
 ## Implementation
 

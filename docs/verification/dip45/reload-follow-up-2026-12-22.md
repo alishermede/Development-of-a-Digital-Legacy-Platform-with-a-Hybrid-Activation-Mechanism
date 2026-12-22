@@ -2,7 +2,7 @@
 
 A page reload used to treat any failed session lookup as anonymous. Only an explicit 401 now selects normal sign-in. Network, timeout, 403 and server errors show a retry screen; the normal account forms are not displayed while session status is unknown. A successful lookup retains the existing password-only unlock and the URL section hash. No unwrapped key or password is persisted, and no backend session lifetime is changed.
 
-The four transfer stages are numbered 1 to 4. The owner cabinet and account-entry surface use white; green navigation, emphasis and the existing illustrations remain. The layout reference was Linear's interface refresh (https://linear.app/changelog/2026-03-12-ui-refresh), particularly the separation of navigation and working content. No colour is treated as proof of AI authorship.
+The four transfer stages are numbered 1 to 4. The owner cabinet and account-entry surface use white; green navigation, emphasis and the existing illustrations remain. The layout reference was Linear's interface refresh (https://linear.app/changelog/2026-03-12-ui-refresh), particularly the separation of navigation and working content.
 
 ## Verification
 
