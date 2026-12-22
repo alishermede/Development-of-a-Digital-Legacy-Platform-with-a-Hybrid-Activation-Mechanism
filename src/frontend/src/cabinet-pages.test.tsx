@@ -651,3 +651,153 @@ it("names the person whose key is lost", async () => {
   await open("activation");
   expect(text()).toContain("Ключ потерян: Получатель 1");
 }, 30000);
+
+describe("editing a saved capsule", () => {
+  const editButton = () => button(/^Изменить капсулу: /);
+  const stored = () => [...mock.capsules.values()][0];
+  const closed = () => waitFor("the closed dialog", () => !dialog());
+  const loaded = () =>
+    waitFor("the form", () => document.querySelector("textarea"));
+  const refresh = async () => {
+    const before = mock.calls.length;
+    await click(button("Обновить данные"));
+    await waitFor("the refresh", () => mock.calls.length > before);
+    await settle(100);
+  };
+  beforeEach(async () => {
+    const client = new CabinetApi(api, owner);
+    for (const p of mock.persons)
+      await client.comparePerson(p, mock.fixtures()[p.id]);
+    await client.create({
+      title: "Письмо",
+      text: "Старый текст",
+      files: [],
+      recipientIds: [mock.persons[0].id],
+      releaseDelayDays: 0,
+    });
+  }, 30000);
+  /** The codes count only in the session of this page. */
+  async function compareAll() {
+    await click(button("Близкие люди"));
+    await waitFor("the list", () => document.querySelector(".person-card"));
+    for (const p of mock.persons) {
+      const card = Array.from(document.querySelectorAll(".person-card")).find(
+        (c) => c.textContent!.includes(p.name),
+      )!;
+      await click(
+        Array.from(card.querySelectorAll("button")).find(
+          (b) => b.textContent!.trim() === "Повторить сверку",
+        )!,
+      );
+      await type(field("Код с другого устройства"), mock.fixtures()[p.id]);
+      await click(button("Подтвердить совпадение"));
+      await closed();
+      await settle(100);
+    }
+    await click(button("Капсулы"));
+    await waitFor("the capsules", () => document.querySelector("article"));
+    await settle(100);
+  }
+
+  it.each([
+    "CHECK_IN_PENDING",
+    "AWAITING_CONFIRMATION",
+    "WAITING_PERIOD",
+    "RELEASED",
+  ])(
+    "is refused with a reason in %s",
+    async (state) => {
+      mock.activation.state = state;
+      await open();
+      for (const b of [editButton(), button("Удалить")]) {
+        expect(b.disabled).toBe(true);
+        expect(b.getAttribute("aria-describedby")).toBe("state-block");
+      }
+      expect(document.getElementById("state-block")!.textContent).toMatch(
+        /недоступны/,
+      );
+    },
+    30000,
+  );
+
+  it("is not offered for an unfinished first save", async () => {
+    stored().meta.keyVersion = 0;
+    await open();
+    expect(() => editButton()).toThrow();
+    expect(button("Удалить").disabled).toBe(false);
+  }, 30000);
+
+  it("saves a new text, says who confirms and keeps the focus", async () => {
+    await open();
+    await compareAll();
+    const start = editButton();
+    await click(start);
+    await loaded();
+    expect(dialog()!.contains(document.activeElement)).toBe(true);
+    await type(field("Сообщение"), "Новый текст");
+    await click(button("Сохранить изменения"));
+    await closed();
+    await waitFor("the message", () => text().includes("Изменения сохранены."));
+    expect(text()).toContain("Для передачи нужны подтверждения 2 из 2");
+    expect(stored().meta.keyVersion).toBe(2);
+    await settle(100);
+    expect(document.activeElement).toBe(editButton());
+    await click(button(/Письмо/));
+    await waitFor("the new text", () => text().includes("Новый текст"));
+  }, 60000);
+
+  it("asks before a changed form closes, also for Back and for leaving the page", async () => {
+    await open();
+    await click(editButton());
+    await loaded();
+    const leave = () => {
+      const event = new Event("beforeunload", { cancelable: true });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    expect(leave()).toBe(false);
+    await type(field("Сообщение"), "Другой текст");
+    expect(leave()).toBe(true);
+    await goBack();
+    expect(text()).toContain("Сохранённая капсула останется прежней.");
+    await click(button("Закрыть и удалить введённое"));
+    await closed();
+    // The next form starts from the capsule, not from the discarded text.
+    await click(editButton());
+    await loaded();
+    expect(field("Сообщение").value).toBe("Старый текст");
+    await press("Escape");
+    expect(dialog()).toBeNull();
+    expect(document.activeElement).toBe(editButton());
+  }, 30000);
+
+  it("sends nothing without a change and says so", async () => {
+    await open();
+    await click(editButton());
+    await loaded();
+    const before = mock.calls.length;
+    await click(button("Сохранить изменения"));
+    await closed();
+    expect(text()).toContain("Изменений не было");
+    expect(mock.calls).toHaveLength(before);
+  }, 30000);
+
+  it("holds the key update back until the form is closed", async () => {
+    await open();
+    await compareAll();
+    await click(editButton());
+    await loaded();
+    // A cancellation on another device; the page behind the form reads the new state.
+    mock.rekeyBaseline.set(stored().meta.id, 1);
+    await refresh();
+    expect(text()).toContain("нужны новые ключи");
+    expect(stored().meta.keyVersion).toBe(1);
+    expect(stored().meta.uploadPending).toBeFalsy();
+    await press("Escape");
+    await closed();
+    await waitFor("the update", () => stored().meta.keyVersion === 2);
+    await waitFor("the result", () =>
+      text().includes("Ключи капсул обновлены"),
+    );
+  }, 60000);
+});
