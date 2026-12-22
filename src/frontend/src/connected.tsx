@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ApiError, OwnerApi, loginOwner, registerOwner, type UnlockedOwner } from './owner-api';
 import './connected.css';
+import '@fontsource-variable/golos-text';
 const api = new OwnerApi();
 function App() {
   const [register, setRegister] = useState(false);
@@ -24,7 +25,13 @@ function App() {
         setOwner(await loginOwner(api, email.trim(), value, totp || undefined)); setTotp('');
       }
     } catch (error) {
-      setMessage(error instanceof ApiError ? `Ошибка сервера (${error.status}, ${error.code}).` : 'Не удалось открыть ключи или связаться с сервером. Проверьте пароль и подключение.');
+      setMessage(error instanceof ApiError
+        ? error.status === 401 ? 'Проверьте почту, пароль и код 2FA.'
+          : error.status === 403 ? 'Подтвердите почту или проверьте код 2FA.'
+          : error.status === 409 ? 'Не удалось создать аккаунт. Возможно, эта почта уже зарегистрирована.'
+          : error.status === 429 ? 'Слишком много попыток. Попробуйте позже.'
+          : 'Не удалось выполнить действие. Попробуйте ещё раз.'
+        : 'Не удалось войти. Проверьте пароль или попробуйте позже.');
     } finally { setBusy(false); }
   }
   async function logout() {
@@ -34,7 +41,6 @@ function App() {
     finally { setBusy(false); }
   }
   return <main><header><a href="/">MURA</a><span>Аккаунт</span></header>
-    <p>Подключение к API проекта. Методы регистрации и входа должны быть запущены на сервере. Кабинет на главной странице пока работает с демонстрационными данными.</p>
     {owner ? <section><h1>Вы вошли</h1><p>{owner.session.email}</p><p>Ключи открыты в памяти страницы. После перезагрузки потребуется пароль.</p><button disabled={busy} onClick={logout}>Выйти</button></section> :
       <section><h1>{register ? 'Создать аккаунт' : 'Вход в MURA'}</h1><form onSubmit={submit}>
         <label>Почта<input type="email" autoComplete="email" required value={email} onChange={e => setEmail(e.target.value)} disabled={busy}/></label>
@@ -44,7 +50,7 @@ function App() {
       </form><button className="secondary" disabled={busy || !!recovery} onClick={() => { setRegister(!register); setPassword(''); setMessage(''); }}>{register ? 'У меня уже есть аккаунт' : 'Создать аккаунт'}</button></section>}
     {recovery && <section><h2>Сохраните ключ восстановления</h2><p>Перепишите его в безопасное место. После закрытия блока он больше не будет показан.</p><code>{recovery}</code><button onClick={() => { setRecovery(''); setRegister(false); }}>Я сохранил ключ</button></section>}
     {message && <p role="status">{message}</p>}
-    <footer>Пароль не отправляется на сервер. Открытые ключи аккаунта не сохраняются в браузерное хранилище.</footer>
+    <footer>Мастер-пароль открывает ваши данные на этом устройстве.</footer>
   </main>;
 }
 createRoot(document.getElementById('root')!).render(<App/>);
