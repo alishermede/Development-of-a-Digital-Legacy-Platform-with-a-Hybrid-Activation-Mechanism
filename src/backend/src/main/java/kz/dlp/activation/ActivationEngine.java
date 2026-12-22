@@ -18,6 +18,7 @@ import kz.dlp.notifications.TelegramMessenger;
 import kz.dlp.shared.clock.BusinessClock;
 import kz.dlp.shared.clock.SecurityClock;
 import kz.dlp.shared.crypto.Tokens;
+import kz.dlp.shared.data.ActivationPhase;
 import kz.dlp.shared.data.OwnerLock;
 import kz.dlp.shared.error.ApiException;
 import kz.dlp.shared.error.ProblemCodes;
@@ -75,7 +76,7 @@ public class ActivationEngine {
     }
 
     private final ActivationStore store;
-    private final ReleaseStore releases;
+    private final ActivationPhase phase;
     private final Confirmations confirmations;
     private final Release release;
     private final Readiness readiness;
@@ -90,12 +91,12 @@ public class ActivationEngine {
     private final BusinessClock business;
     private final SecurityClock security;
 
-    ActivationEngine(ActivationStore store, ReleaseStore releases, Confirmations confirmations, Release release,
+    ActivationEngine(ActivationStore store, ActivationPhase phase, Confirmations confirmations, Release release,
             Readiness readiness, ActivationSettingsService settings, OwnerChannels channels,
             TelegramMessenger telegram, SmsGateway sms, EmailSender email, WebOrigins origins, OwnerLock ownerLock,
             OwnerKeyCheck keys, BusinessClock business, SecurityClock security) {
         this.store = store;
-        this.releases = releases;
+        this.phase = phase;
         this.confirmations = confirmations;
         this.release = release;
         this.readiness = readiness;
@@ -375,7 +376,7 @@ public class ActivationEngine {
 
     // After a cancellation, until every capsule has a newer key version than it had then (FR-CRY-18).
     private boolean rekeyRequired(ActivationStore.Process process) {
-        return process.rekeyRequired() && releases.rekeyPending(process.ownerId());
+        return process.rekeyRequired() && phase.rekeyPending(process.ownerId());
     }
 
     // The scheduled check-in: checkInIntervalDays after the answer, at checkInTime in the owner's time zone.

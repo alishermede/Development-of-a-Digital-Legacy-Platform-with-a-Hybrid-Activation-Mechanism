@@ -21,6 +21,7 @@ import kz.dlp.shared.clock.BusinessClock;
 import kz.dlp.shared.clock.SecurityClock;
 import kz.dlp.shared.error.ApiException;
 import kz.dlp.shared.security.WebOrigins;
+import kz.dlp.shares.ShareVault;
 import kz.dlp.trust.TrustNetwork;
 import org.jspecify.annotations.Nullable;
 import org.springframework.beans.factory.annotation.Value;
@@ -66,6 +67,7 @@ public class Release {
     private final ActivationSettingsService settings;
     private final OwnerChannels channels;
     private final CapsuleCatalog capsules;
+    private final ShareVault shares;
     private final TrustNetwork trust;
     private final TelegramMessenger telegram;
     private final SmsGateway sms;
@@ -76,14 +78,15 @@ public class Release {
     private final String botUsername;
 
     Release(ActivationStore store, ReleaseStore releases, ActivationSettingsService settings, OwnerChannels channels,
-            CapsuleCatalog capsules, TrustNetwork trust, TelegramMessenger telegram, SmsGateway sms,
-            EmailSender email, WebOrigins origins, BusinessClock business, SecurityClock security,
+            CapsuleCatalog capsules, ShareVault shares, TrustNetwork trust, TelegramMessenger telegram,
+            SmsGateway sms, EmailSender email, WebOrigins origins, BusinessClock business, SecurityClock security,
             @Value("${dl.telegram.bot-username}") String botUsername) {
         this.store = store;
         this.releases = releases;
         this.settings = settings;
         this.channels = channels;
         this.capsules = capsules;
+        this.shares = shares;
         this.trust = trust;
         this.telegram = telegram;
         this.sms = sms;
@@ -94,7 +97,7 @@ public class Release {
         this.botUsername = botUsername;
     }
 
-    /** The k-th confirmation: the waiting period starts with its first notice to the owner. */
+    /** Enough confirmations: the waiting period starts with its first notice to the owner. */
     void startWaiting(ActivationStore.Process process) {
         Instant now = business.now();
         ActivationStore.Process waiting = process.withState("WAITING_PERIOD", null)
@@ -153,9 +156,13 @@ public class Release {
     private void release(ActivationStore.Process process) {
         UUID ownerId = process.ownerId();
         Instant now = business.now();
-        int k = settings.settings(ownerId).k();
-        for (CapsuleCatalog.Committed capsule : capsules.committedOf(ownerId)) {
-            // Only recipients with k shares of their own can rebuild the key; the others get nothing (review of #63).
+        List<CapsuleCatalog.Committed> committed = capsules.committedOf(ownerId);
+        Map<UUID, ShareVault.ShareSetState> sets = shares.find(committed.stream().map(CapsuleCatalog.Committed::id)
+                .toList());
+        for (CapsuleCatalog.Committed capsule : committed) {
+            // Only recipients with enough shares of their own can rebuild the key; the others get nothing (review of
+            // #63). What is enough was fixed when the key was split, whatever the owner's k is now.
+            int k = sets.get(capsule.id()).k();
             List<UUID> eligible = capsule.recipientIds().stream().filter(recipient -> releases.sharesFor(ownerId,
                     process.activationId(), capsule.id(), capsule.keyVersion(), recipient).size() >= k).sorted()
                     .toList();

@@ -262,6 +262,7 @@ class Capsules {
             if (keyVersion != capsule.keyVersion()) {
                 throw ApiException.conflict(CapsuleCodes.STALE_VERSION, null);
             }
+            phase.requireNoRekey(ownerId);
             requireShares(ownerId, k, holders);
         }
         Map<UUID, byte[]> verified = trust.verifiedTrustedPersons(ownerId);

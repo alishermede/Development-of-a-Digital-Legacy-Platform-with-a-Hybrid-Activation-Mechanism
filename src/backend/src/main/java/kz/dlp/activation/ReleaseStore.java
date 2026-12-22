@@ -84,7 +84,7 @@ class ReleaseStore {
                 .query((rs, row) -> rs.getBytes(1)).list();
     }
 
-    /** Releases a capsule to the recipients who have at least k of its shares (review of #63). */
+    /** Releases a capsule to the recipients who have enough of its shares to rebuild the key (review of #63). */
     void release(UUID capsuleId, UUID ownerId, UUID activationId, Instant availableAt, List<UUID> recipients) {
         jdbc.sql("""
                 insert into released_capsule (capsule_id, owner_id, activation_id, available_at) values (?, ?, ?, ?)
@@ -146,14 +146,6 @@ class ReleaseStore {
                 select owner_id, id, key_version from capsule where owner_id = ? and key_version > 0
                 on conflict (owner_id, capsule_id) do update set key_version = excluded.key_version""")
                 .param(ownerId).update();
-    }
-
-    /** Whether a capsule still has the key version it had at the last cancellation. */
-    boolean rekeyPending(UUID ownerId) {
-        return jdbc.sql("""
-                select exists (select 1 from rekey_baseline b join capsule c on c.id = b.capsule_id
-                                where b.owner_id = ? and c.key_version <= b.key_version)""")
-                .param(ownerId).query(Boolean.class).single();
     }
 
     private static OffsetDateTime utc(Instant instant) {
