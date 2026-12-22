@@ -31,6 +31,7 @@ Accepting an invitation needs the bot and the Mini App (DIP-41, DIP-42). Until t
 | A repeated role or more than two roles get 422, never merged | Contract, "Conventions" | `repeatedOrTooManyRolesAreRefused` |
 | `null` among the roles gets 422 and is not dropped | Contract, "Conventions" | `nullInRolesIsRefusedAndNotDropped`, `UniqueItemsTests.nullInASetIsRefusedWithTheStrictTypes` |
 | At most 5 trusted persons and 20 persons; a role change that passes the limit also gets 409 `LIMIT_REACHED` | FR-ACT-04, contract | `fiveTrustedPersonsAndTwentyPersonsAtMost` |
+| A person who declined takes no place among the 5 and the 20 and does not count in the default k. The whole list, with the declined entries the owner has not deleted, has at most 100 entries | FR-ACT-04, contract | `personsWhoDeclinedDoNotCountInTheLimitsNorInTheDefaultK`, `theListOfPersonsIsBoundedWithTheDeclinedOnes` |
 | Two tabs cannot pass the limit together: of four parallel requests for the fifth trusted person, one gets 201 | Contract | `twoTabsCannotPassTheLimitTogether` |
 | At most 20 invitations, new or resent, in 24 hours. Then 429 with `Retry-After` until the oldest of them is 24 hours old | Contract | `twentyInvitationsInTwentyFourHours` |
 | After 14 days the invitation is `EXPIRED`. A resend gives a new link, and the old one stops working | FR-INV-06, FR-INV-07 | `anInvitationExpiresAfterFourteenDaysAndResendGivesANewLink` |
@@ -46,6 +47,7 @@ Accepting an invitation needs the bot and the Mini App (DIP-41, DIP-42). Until t
 |---|---|---|
 | A new capsule has the ID the browser chose, key version 0, no content and no shares. The same ID again gets 409 `CAPSULE_EXISTS` | Contract | `aNewCapsuleHasNoContentAndNoShares` |
 | Recipients must be persons of this owner with the role of recipient, at least one | FR-ACT-14 | `recipientsMustBeTheOwnersRecipients` |
+| A person who declined cannot be made a recipient: 422. A capsule that already has them can still be changed, freed of them and deleted | Contract | `aPersonWhoDeclinedCannotBecomeARecipientButCanBeRemoved` |
 | At most 20 capsules | Contract | `twentyCapsulesAtMost` |
 | The same recipient twice (also in another letter case) or more than 20 recipients get 422, never merged; `null` among them gets 422 too | Contract, "Conventions" | `repeatedOrTooManyRecipientsAreRefused` |
 | An upload without `Content-Type` or with another type gets 415. A missing `X-DL-Key-Version`, or one that is not a whole number of at least 1, gets 422 with the detail `Invalid value: X-DL-Key-Version.` | Contract | `anUploadNeedsOctetStreamAndAValidKeyVersionHeader` |
@@ -86,7 +88,7 @@ Accepting an invitation needs the bot and the Mini App (DIP-41, DIP-42). Until t
 | What | Limit |
 |---|---|
 | Capsules per owner | 20 |
-| Persons per owner | 20, of them at most 5 trusted persons |
+| Persons per owner | 20 who did not decline, of them at most 5 trusted persons; 100 entries with the declined ones |
 | Invitations, new or resent | 20 in 24 hours per owner |
 | Encrypted content | 29 to 50,000,029 bytes (50,000,000 bytes of container and the AES-GCM overhead) |
 | Encrypted title | 29 to 4096 bytes |
@@ -138,6 +140,8 @@ The driver reads a whole `bytea` value into memory even through `getBinaryStream
 **Names with control characters were stored (API testing, 20.12).** A person's name such as `a\nb` or one with the right-to-left override U+202E was accepted. The name goes into messages to the person, where a new line or a change of direction can make the text say something else. A name with a control character (Unicode category Cc) or a bidirectional control (U+202A to U+202E, U+2066 to U+2069) anywhere in it, also at its ends before the spaces are removed, now gets 422 `INVALID` (`shared.text.Names`). The owner's name (DIP-41) already allowed only letters and a few signs.
 
 **Repeated values in arrays were merged (API testing, 20.12).** `roles: ["RECIPIENT", "RECIPIENT"]` and the same recipient twice in `recipientIds` were accepted as one value, and three roles passed `maxItems: 2` the same way. The generator turns arrays with `uniqueItems` into a Java `Set`, which drops a repeated value before the validation sees the array. Every JSON array read into a `Set` is now counted first, and a set smaller than the array gets 422 `INVALID` (`shared.web.UniqueItems`); the same UUID in upper and lower case counts as a repeat. `channels` is a list in the generated model, so the controller refuses a repeated channel itself.
+
+**A person who declined could be chosen as a recipient and held a place in the limits (testing on the stand, 22.12).** The capsule could then never be armed, and the owner could invite only 4 working trusted persons after one decline. Such a person is now refused as a new recipient, is not counted, and can be removed from a capsule that has them.
 
 **`null` in an array gave 500 or was dropped (final review, 22.12).** `shares: [null]` and `channels: [null]` ended in 500, while `roles: ["RECIPIENT", null]` and `channels: ["SMS", null]` were accepted without the `null`. All of them are now 422 `INVALID` (`StrictJson`, DIP-38), and nothing is stored.
 

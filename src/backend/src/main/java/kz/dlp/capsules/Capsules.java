@@ -105,7 +105,7 @@ class Capsules {
         if (capsules.count(ownerId) >= MAX_CAPSULES) {
             throw ApiException.conflict(CapsuleCodes.LIMIT_REACHED, null);
         }
-        requireRecipients(ownerId, recipientIds);
+        requireRecipients(ownerId, recipientIds, List.of());
         Instant now = clock.now();
         capsules.insert(capsuleId, ownerId, encryptedTitle, ownerWrappedKey, releaseDelayDays, now);
         capsules.replaceRecipients(capsuleId, recipientIds);
@@ -133,7 +133,7 @@ class Capsules {
             }
         }
         if (recipientIds != null) {
-            requireRecipients(ownerId, recipientIds);
+            requireRecipients(ownerId, recipientIds, capsule.recipientIds());
             capsules.replaceRecipients(capsuleId, recipientIds);
         }
         capsules.update(capsuleId, encryptedTitle == null ? capsule.encryptedTitle() : encryptedTitle,
@@ -310,8 +310,9 @@ class Capsules {
         return capsules.find(ownerId, capsuleId, clock.now()).orElseThrow(ApiException::notFound);
     }
 
-    private void requireRecipients(UUID ownerId, Set<UUID> recipientIds) {
-        if (recipientIds.isEmpty() || !trust.areRecipients(ownerId, recipientIds)) {
+    // A person who declined cannot be added; one that the capsule already has may stay until the owner removes them.
+    private void requireRecipients(UUID ownerId, Set<UUID> recipientIds, List<UUID> current) {
+        if (recipientIds.isEmpty() || !trust.areRecipients(ownerId, recipientIds, current)) {
             throw ApiException.invalid("Invalid value: recipientIds.");
         }
     }

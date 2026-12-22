@@ -194,7 +194,7 @@ Capsules, persons and shares (DIP-39) implement the `capsules` and `persons` ope
 
 Acceptance of invitations in the Mini App comes with DIP-41 and DIP-42; until then the tests stand in for it.
 
-The build runs 250 tests. What they check is listed in four reports:
+The build runs 253 tests. What they check is listed in four reports:
 - [`docs/verification/dip36/backend-skeleton.md`](verification/dip36/backend-skeleton.md);
 - [`docs/verification/dip37/hashing.md`](verification/dip37/hashing.md): the crypto formats shared with the browser and the slow hash of the authentication key;
 - [`docs/verification/dip39/capsules.md`](verification/dip39/capsules.md): capsules, persons, shares and settings;
