@@ -100,12 +100,12 @@ const create = (recipientIds: string[], releaseDelayDays = 0) =>
     recipientIds,
     releaseDelayDays,
   });
-const element = () => (
+const element = (paused = false) => (
   <CapsuleEditor
     client={client}
     owner={owner}
     capsule={data.capsules.find((c) => c.id === opened)!}
-    paused={false}
+    paused={paused}
     persons={data.persons}
     k={data.settings.k}
     capsules={data.capsules}
@@ -355,6 +355,17 @@ describe("what a recipient opens after the edit", () => {
     await expect(
       keyOfRecipient({ ...now, shares: old.shares }, r1),
     ).rejects.toThrow();
+  }, 30000);
+
+  it("has another key after every edit", async () => {
+    const { CapsuleEdit } = await import("./capsule-edit");
+    const keys = [toBase64(await keyOfRecipient(stored(), r1))];
+    for (const value of ["Второй", "Третий"]) {
+      const next = await CapsuleEdit.open(client, owner, id);
+      expect(await next.save({ ...next.saved, text: value })).toBe("saved");
+      keys.push(toBase64(await keyOfRecipient(stored(), r1)));
+    }
+    expect(new Set(keys).size).toBe(3);
   }, 30000);
 
   it("reaches the server only encrypted, and no storage", async () => {
@@ -720,6 +731,42 @@ describe("another tab or device", () => {
     30000,
   );
 
+  it.each<[string, () => Promise<unknown>, () => Promise<unknown>, RegExp]>([
+    [
+      "the content after a delay without an answer",
+      newVersionElsewhere,
+      () => type(field("Дополнительная задержка"), "5"),
+      PATCH,
+    ],
+    [
+      "the delay after a commit without an answer",
+      () => elsewhere({ releaseDelayDays: 9 }),
+      edit,
+      COMMIT,
+    ],
+  ])(
+    "is not overwritten when it changed %s",
+    async (_, other, change, what) => {
+      await open();
+      await change();
+      // The write is lost on the way, and the capsule cannot be read after it.
+      let lost = false;
+      browser.hook = (path, method, when) => {
+        if (what.test(`${method} ${path}`) && when === "before") lost = true;
+        if (lost) throw new TypeError("offline");
+      };
+      expect(await fails()).toContain("Неизвестно");
+      browser.hook = undefined;
+      await other();
+      const theirs = snapshot();
+      since = mock.calls.length;
+      expect(await fails()).toContain("изменили в другой вкладке");
+      expect(writes()).toEqual([]);
+      expect(stored().meta).toEqual(theirs.meta);
+    },
+    30000,
+  );
+
   it("is not overwritten when it adds a recipient during the upload", async () => {
     id = await create([r1, r2]);
     await open();
@@ -809,6 +856,32 @@ describe("k and the trusted persons", () => {
     30000,
   );
 
+  it("stores nothing when a holder leaves during the upload, because the form showed them", async () => {
+    await client.load();
+    const holder = await client.updatePerson(r2, {
+      roles: ["RECIPIENT", "TRUSTED_PERSON"],
+    });
+    await client.comparePerson(holder, mock.fixtures()[r2]);
+    await client.create({
+      title: "Другая",
+      text: "",
+      files: [],
+      recipientIds: [r1],
+      releaseDelayDays: 0,
+    });
+    await open();
+    await edit();
+    expect(question()).toBeNull();
+    browser.hook = (path, method, when) => {
+      if (UPLOAD.test(`${method} ${path}`) && when === "after")
+        mock.persons.find((p) => p.id === r2)!.roles = ["RECIPIENT"];
+    };
+    expect(await fails()).toContain("Доверенные лица или число подтверждений");
+    expect(writes()).toEqual(["PUT /old/content"]);
+    await saved();
+    expect(stored().shares.shares).toHaveLength(2);
+  }, 30000);
+
   it("keeps the old version when a key is lost during the edit", async () => {
     await open();
     await edit();
@@ -822,6 +895,18 @@ describe("k and the trusted persons", () => {
     expect(outdated()).toContain("Ключ потерян: Доверенное лицо 2");
     expect(saveButton().disabled).toBe(true);
     expect(field("Сообщение").value).toBe("Новый текст");
+  }, 30000);
+
+  it("uploads nothing without an approval, whatever a form sends", async () => {
+    const { CapsuleEdit } = await import("./capsule-edit");
+    const opened = await CapsuleEdit.open(client, owner, id);
+    mock.settings.k = 1;
+    since = mock.calls.length;
+    await expect(
+      opened.save({ ...opened.saved, text: "Новый текст" }),
+    ).rejects.toMatchObject({ cause: { code: "SPLIT_NOT_APPROVED" } });
+    expect(writes()).toEqual([]);
+    expect(client.isKeyUpdateHeld).toBe(false);
   }, 30000);
 
   it("needs the codes compared in this session for a new text", async () => {
@@ -856,6 +941,7 @@ describe("loading", () => {
     };
     await open(id, false);
     await waitFor("the download", () => asked);
+    const decrypted = vi.spyOn(client, "usingCapsuleKey");
     expect(document.querySelector("progress")!.max).toBe(
       stored().meta.sizeBytes,
     );
@@ -870,6 +956,7 @@ describe("loading", () => {
     page = undefined;
     release();
     await settle(100);
+    expect(decrypted).not.toHaveBeenCalled();
     expect(writes()).toEqual([]);
     expect(client.isKeyUpdateHeld).toBe(false);
   }, 30000);
@@ -910,6 +997,18 @@ describe("loading", () => {
     },
     30000,
   );
+
+  it("waits for a key update that is already running", async () => {
+    opened = id;
+    data = await client.load();
+    since = mock.calls.length;
+    page = await renderDom(element(true));
+    await settle(50);
+    expect(text()).toContain("Кабинет обновляет ключи капсул");
+    expect(mock.calls).toHaveLength(since);
+    await page.rerender(element());
+    await waitFor("the form", () => document.querySelector("textarea"));
+  }, 30000);
 
   it("can be tried again after a lost connection", async () => {
     lose(/content$/, "before");

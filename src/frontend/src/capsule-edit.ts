@@ -90,7 +90,9 @@ const sameAccess = (a: Access, b: Access) =>
   a.recipientIds.length === b.recipientIds.length &&
   a.recipientIds.every((id) => b.recipientIds.includes(id));
 const sameKey = (a: VersionCommit, b: VersionCommit) =>
-  a.keyVersion === b.keyVersion && a.ownerWrappedKey === b.ownerWrappedKey;
+  a.keyVersion === b.keyVersion &&
+  a.ownerWrappedKey === b.ownerWrappedKey &&
+  a.encryptedTitle === b.encryptedTitle;
 export const isNothing = (p: EditParts) =>
   !p.content && !p.removed.length && !p.added.length && p.delay === undefined;
 
