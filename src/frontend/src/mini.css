@@ -156,21 +156,50 @@
   background: #edf1e4;
   flex-shrink: 0;
 }
-.mini-consent {
-  display: flex;
+.mini-shell .mini-consent {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
   gap: 12px;
-  align-items: flex-start;
+  align-items: start;
   margin: 22px 0;
-  font-size: 13px;
+  padding: 16px;
+  border: 1px solid #dce2d9;
+  border-radius: 10px;
+  background: #f7f8f3;
+  font-size: 14px;
+  font-weight: 400;
   line-height: 1.5;
   color: #52665c;
+  cursor: pointer;
 }
-.mini-consent input {
-  width: 18px;
-  height: 18px;
+.mini-shell .mini-consent input {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 20px;
+  height: 20px;
+  min-height: 0;
+  padding: 0;
   margin: 2px 0 0;
-  flex-shrink: 0;
-  accent-color: #214d40;
+  border: 1.5px solid #83967f;
+  border-radius: 5px;
+  background: #fff;
+  cursor: pointer;
+}
+.mini-shell .mini-consent input:checked {
+  background: #214d40
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='m5 10 3 3 7-7' fill='none' stroke='white' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")
+    center / 18px no-repeat;
+  border-color: #214d40;
+}
+.mini-shell .mini-consent input:focus-visible {
+  outline: 2px solid #214d40;
+  outline-offset: 4px;
+}
+.mini-shell .mini-consent:has(input:checked) {
+  border-color: #9bb394;
+}
+.mini-shell .mini-consent:has(input:disabled) {
+  cursor: wait;
 }
 .mini-safety {
   display: block;

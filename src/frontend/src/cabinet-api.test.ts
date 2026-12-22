@@ -45,6 +45,32 @@ async function compareAll() {
   const codes = mock.fixtures();
   for (const p of mock.persons) await client.comparePerson(p, codes[p.id]);
 }
+it("retains the first person's comparison when a second person is compared and data refreshes", async () => {
+  const codes = mock.fixtures();
+  const [first, second] = mock.persons;
+  await client.comparePerson(first, codes[first.id]);
+  await client.load();
+  await client.comparePerson(second, codes[second.id]);
+  const view = await client.load();
+  expect(client.isCompared(view.persons.find((p) => p.id === first.id)!)).toBe(
+    true,
+  );
+  expect(client.isCompared(view.persons.find((p) => p.id === second.id)!)).toBe(
+    true,
+  );
+  const reopened = new CabinetApi(api, owner);
+  expect(view.persons.filter((p) => p.keyStatus === "VERIFIED")).toHaveLength(
+    2,
+  );
+  expect(reopened.isCompared(first)).toBe(false);
+});
+it("invalidates only the changed person's local comparison", async () => {
+  await compareAll();
+  const [first, second] = mock.persons;
+  second.keyStatus = "LOST";
+  expect(client.isCompared(first)).toBe(true);
+  expect(client.isCompared(second)).toBe(false);
+});
 const draft = () => ({
   title: "Private title CANARY_TITLE",
   text: "Private note CANARY_TEXT",

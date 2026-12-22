@@ -48,6 +48,7 @@ export class MockServer {
     rekeyRequired: false,
     readinessIssues: [{ code: "NO_CAPSULES" }],
   };
+  auditEvents = [];
   failNext = "";
   wrongContentVersion = false;
   async init() {
@@ -378,6 +379,7 @@ export class MockServer {
         rekeyRequired: false,
       });
     }
+    if (path === "/activation/history") return json(this.auditEvents);
     if (path === "/activation") return json(this.activation);
     if (path === "/activation/check-in" && method === "POST") {
       if (this.activation.state !== "CHECK_IN_PENDING")

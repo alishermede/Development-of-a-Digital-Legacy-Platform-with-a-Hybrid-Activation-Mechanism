@@ -9,7 +9,8 @@ import type { Activation } from "./cabinet-api";
 import { cabinetMessage } from "./cabinet-api";
 import { Dialog } from "./components/Dialog";
 import { PasswordInput } from "./components/PasswordInput";
-import type { components } from "./api.generated";
+import { Feedback } from "./components/Feedback";
+import type { AuditEvent } from "./workspace-loader";
 const eventNames: Record<string, string> = {
   STATE_CHANGED: "Состояние изменилось",
   CHECK_IN_SENT: "Проверка отправлена",
@@ -38,25 +39,30 @@ export function ActivationActions({
   owner,
   state,
   changed,
+  history,
+  refreshing,
 }: {
   api: OwnerApi;
   owner: UnlockedOwner;
   state: Activation;
   changed: () => Promise<void>;
+  history?: AuditEvent[];
+  refreshing: boolean;
 }) {
   const [busy, setBusy] = useState(false),
     [message, setMessage] = useState(""),
     [cancel, setCancel] = useState(false),
     [password, setPassword] = useState("");
-  const [history, setHistory] =
-    useState<components["schemas"]["AuditEvent"][]>();
+  const [messageError, setMessageError] = useState(false);
   async function run(action: () => Promise<void>) {
     setBusy(true);
     setMessage("");
+    setMessageError(false);
     try {
       await action();
       await changed();
     } catch (e) {
+      setMessageError(true);
       setMessage(
         e instanceof ApiError && e.status === 401
           ? "Проверьте мастер-пароль и попробуйте снова."
@@ -106,21 +112,13 @@ export function ActivationActions({
         </button>
         <button
           className="button secondary"
-          disabled={busy}
-          onClick={() =>
-            run(async () => {
-              setHistory(
-                await api.request<components["schemas"]["AuditEvent"][]>(
-                  "/activation/history?limit=50",
-                ),
-              );
-            })
-          }
+          disabled={busy || refreshing}
+          onClick={changed}
         >
-          Показать историю
+          {refreshing ? "Обновляем историю…" : "Обновить историю"}
         </button>
       </div>
-      <p role="status">{message}</p>
+      {message && <Feedback error={messageError}>{message}</Feedback>}
       {history && (
         <div>
           <h3>Последние события</h3>

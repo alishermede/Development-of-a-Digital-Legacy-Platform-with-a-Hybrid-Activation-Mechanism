@@ -6,6 +6,8 @@ import {
   OwnerApi,
   loginOwner,
   registerOwner,
+  unlockOwner,
+  type OwnerSession,
   type UnlockedOwner,
 } from "./owner-api";
 import "./connected.css";
@@ -14,6 +16,8 @@ import { ConnectedCabinet } from "./ConnectedCabinet";
 import { BrandMark } from "./components/BrandMark";
 import { PasswordInput } from "./components/PasswordInput";
 import { LegacyLetter } from "./components/LegacyLetter";
+import { Feedback } from "./components/Feedback";
+import { ownerMessage } from "./owner-messages";
 import "./auth-layout.css";
 const api = new OwnerApi();
 const emailConfirmation = confirmationFromFragment(location.hash);
@@ -27,12 +31,41 @@ function App() {
   const [owner, setOwner] = useState<UnlockedOwner>();
   const [recovery, setRecovery] = useState("");
   const [message, setMessage] = useState("");
+  const [messageError, setMessageError] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [checking, setChecking] = useState(true);
+  const [locked, setLocked] = useState<OwnerSession>();
+  useEffect(() => {
+    if (emailConfirmation) {
+      setChecking(false);
+      return;
+    }
+    let active = true;
+    void api
+      .session()
+      .then((session) => {
+        if (active) {
+          setLocked(session);
+          setEmail(session.email);
+        }
+      })
+      .catch(() => {
+        /* No active server session: show the regular sign-in form. */
+      })
+      .finally(() => {
+        if (active) setChecking(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
   useEffect(() => {
     api.onSessionExpired = owner
       ? () => {
           owner.lock();
           setOwner(undefined);
+          setLocked(undefined);
+          setMessageError(true);
           setMessage("Сессия закончилась. Войдите снова.");
         }
       : undefined;
@@ -45,6 +78,7 @@ function App() {
     event.preventDefault();
     setBusy(true);
     setMessage("");
+    setMessageError(false);
     const value = password;
     setPassword("");
     try {
@@ -58,24 +92,18 @@ function App() {
       } else {
         owner?.lock();
         setOwner(undefined);
-        setOwner(await loginOwner(api, email.trim(), value));
+        if (locked) {
+          const current = await api.session();
+          if (current.ownerId !== locked.ownerId)
+            throw Error("Session changed");
+          setOwner(await unlockOwner(current, value));
+        } else setOwner(await loginOwner(api, email.trim(), value));
       }
     } catch (error) {
-      setMessage(
-        error instanceof ApiError
-          ? error.status === 401
-            ? "Проверьте почту и мастер-пароль."
-            : error.status === 422
-              ? error.fields.includes("email")
-                ? "Проверьте адрес почты: сервер не принял его формат."
-                : `Сервер отклонил данные (${error.status}, ${error.code}${error.fields.length ? ": " + error.fields.join(", ") : ""}). Сообщите этот код при проверке стенда.`
-              : error.status === 403
-                ? "Действие недоступно. Проверьте данные."
-                : error.status === 429
-                  ? "Слишком много попыток. Попробуйте позже."
-                  : `Не удалось выполнить действие (${error.status}, ${error.code}). Сообщите этот код при проверке стенда.`
-          : "Не удалось войти. Проверьте пароль или попробуйте позже.",
-      );
+      if (error instanceof ApiError && error.status === 401)
+        setLocked(undefined);
+      setMessageError(true);
+      setMessage(ownerMessage(error));
     } finally {
       setBusy(false);
     }
@@ -83,12 +111,16 @@ function App() {
   async function logout() {
     owner?.lock();
     setOwner(undefined);
+    setLocked(undefined);
+    setPassword("");
+    setMessageError(false);
     setRecovery("");
     setBusy(true);
     try {
       await api.logout();
       setMessage("Вы вышли из аккаунта.");
     } catch {
+      setMessageError(true);
       setMessage(
         "Ключи удалены из памяти страницы. Сервер не подтвердил выход; повторите выход после восстановления связи.",
       );
@@ -136,12 +168,14 @@ function App() {
               onClick={async () => {
                 setBusy(true);
                 try {
+                  setMessageError(false);
                   await api.confirmEmail(confirmation);
                   setConfirmation("");
                   setMessage(
                     "Почта подтверждена. Теперь войдите с мастер-паролем.",
                   );
                 } catch {
+                  setMessageError(true);
                   setMessage(
                     "Не удалось подтвердить адрес. Ссылка могла устареть или уже использована.",
                   );
@@ -155,28 +189,39 @@ function App() {
           </section>
         )}
         <section className="auth-panel">
-          <div className="auth-switch" aria-label="Действие с аккаунтом">
-            {[false, true].map((mode) => (
-              <button
-                key={String(mode)}
-                type="button"
-                aria-pressed={register === mode}
-                disabled={busy || !!recovery}
-                onClick={() => {
-                  setRegister(mode);
-                  setPassword("");
-                  setMessage("");
-                }}
-              >
-                {mode ? "Регистрация" : "Вход"}
-              </button>
-            ))}
-          </div>
-          <h1>{register ? "Создать аккаунт" : "Вход в MURA"}</h1>
+          {!locked && (
+            <div className="auth-switch" aria-label="Действие с аккаунтом">
+              {[false, true].map((mode) => (
+                <button
+                  key={String(mode)}
+                  type="button"
+                  aria-pressed={register === mode}
+                  disabled={busy || !!recovery}
+                  onClick={() => {
+                    setRegister(mode);
+                    setPassword("");
+                    setMessage("");
+                    setMessageError(false);
+                  }}
+                >
+                  {mode ? "Регистрация" : "Вход"}
+                </button>
+              ))}
+            </div>
+          )}
+          <h1>
+            {locked
+              ? "Открыть кабинет"
+              : register
+                ? "Создать аккаунт"
+                : "Вход в MURA"}
+          </h1>
           <p className="auth-intro">
-            {register
-              ? "Используйте почту, к которой у вас есть доступ."
-              : "Откройте свои капсулы и настройки передачи."}
+            {locked
+              ? "Вы уже вошли. После обновления страницы нужен только мастер-пароль, чтобы открыть данные."
+              : register
+                ? "Используйте почту, к которой у вас есть доступ."
+                : "Откройте свои капсулы и настройки передачи."}
           </p>
           <form onSubmit={submit}>
             <label>
@@ -189,46 +234,82 @@ function App() {
                 required
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                disabled={busy}
+                disabled={busy || checking}
+                readOnly={!!locked}
               />
             </label>
             <label>
               Мастер-пароль
               <PasswordInput
                 name="password"
+                autoCapitalize="none"
+                spellCheck={false}
+                aria-describedby={register ? "master-password-hint" : undefined}
                 autoComplete={register ? "new-password" : "current-password"}
                 minLength={register ? 12 : 1}
                 required
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                disabled={busy}
+                disabled={busy || checking}
               />
             </label>
-            <button disabled={busy || !!recovery}>
-              {busy ? "Подождите…" : register ? "Создать аккаунт" : "Войти"}
+            {register && (
+              <p id="master-password-hint" className="auth-password-hint">
+                Не менее 12 символов. Можно использовать фразу из нескольких
+                слов с пробелами.
+              </p>
+            )}
+            {message && <Feedback error={messageError}>{message}</Feedback>}
+            <button disabled={busy || checking || !!recovery}>
+              {checking
+                ? "Проверяем сессию…"
+                : busy
+                  ? "Подождите…"
+                  : locked
+                    ? "Открыть кабинет"
+                    : register
+                      ? "Создать аккаунт"
+                      : "Войти"}
             </button>
           </form>
-          <button
-            className="secondary"
-            disabled={busy || !email.trim()}
-            onClick={async () => {
-              setBusy(true);
-              try {
-                await api.request<void>("/auth/confirm-email/resend", "POST", {
-                  email: email.trim(),
-                });
-                setMessage(
-                  "Если регистрация ожидает подтверждения, новое письмо отправлено.",
-                );
-              } catch {
-                setMessage("Не удалось запросить письмо. Попробуйте позже.");
-              } finally {
-                setBusy(false);
-              }
-            }}
-          >
-            Отправить письмо подтверждения повторно
-          </button>
+          {locked && (
+            <button className="secondary" disabled={busy} onClick={logout}>
+              Выйти из этого аккаунта
+            </button>
+          )}
+          {!locked && (
+            <>
+              <button
+                className="secondary"
+                disabled={busy || !email.trim()}
+                onClick={async () => {
+                  setBusy(true);
+                  setMessageError(false);
+                  try {
+                    await api.request<void>(
+                      "/auth/confirm-email/resend",
+                      "POST",
+                      {
+                        email: email.trim(),
+                      },
+                    );
+                    setMessage(
+                      "Если регистрация ожидает подтверждения, новое письмо отправлено.",
+                    );
+                  } catch {
+                    setMessageError(true);
+                    setMessage(
+                      "Не удалось запросить письмо. Попробуйте позже.",
+                    );
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+              >
+                Отправить письмо подтверждения повторно
+              </button>
+            </>
+          )}
         </section>
         {recovery && (
           <section>
@@ -248,7 +329,6 @@ function App() {
             </button>
           </section>
         )}
-        {message && <p role="status">{message}</p>}
         <footer>Мастер-пароль открывает ваши данные на этом устройстве.</footer>
       </main>
     </div>
