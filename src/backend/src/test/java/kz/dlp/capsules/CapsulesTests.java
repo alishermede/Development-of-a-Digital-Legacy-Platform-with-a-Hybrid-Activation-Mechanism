@@ -152,6 +152,33 @@ class CapsulesTests {
     }
 
     @Test
+    void aPersonWhoDeclinedCannotBecomeARecipientButCanBeRemoved() {
+        UUID declined = person("RECIPIENT");
+        UUID other = person("RECIPIENT");
+        UUID third = person("RECIPIENT");
+        UUID id = UUID.randomUUID();
+        owner.expect(201, "POST", "/api/v1/capsules", create(id, TestOwners.bytes(45), List.of(declined)));
+        TestOwners.decline(jdbc, declined);
+
+        owner.problem(422, ProblemCodes.INVALID, "POST", "/api/v1/capsules",
+                create(UUID.randomUUID(), TestOwners.bytes(45), List.of(other, declined)));
+        UUID second = capsule(other);
+        owner.problem(422, ProblemCodes.INVALID, "PATCH", "/api/v1/capsules/" + second, recipients(other, declined));
+
+        // The capsule that already has this recipient: other changes, adding someone, removing the person, deleting.
+        owner.expect(200, "PATCH", "/api/v1/capsules/" + id, "{\"releaseDelayDays\":3}");
+        owner.expect(200, "PATCH", "/api/v1/capsules/" + id, recipients(declined, other));
+        assertThat(owner.expect(200, "PATCH", "/api/v1/capsules/" + id, recipients(other, third)).path("recipientIds"))
+                .hasSize(2);
+        owner.problem(422, ProblemCodes.INVALID, "PATCH", "/api/v1/capsules/" + id, recipients(other, declined));
+        owner.expect(204, "DELETE", "/api/v1/persons/" + declined, null);
+
+        UUID deleted = capsule(third);
+        TestOwners.decline(jdbc, third);
+        owner.expect(204, "DELETE", "/api/v1/capsules/" + deleted, null);
+    }
+
+    @Test
     void twentyCapsulesAtMost() {
         UUID recipient = person("RECIPIENT");
         for (int i = 0; i < 20; i++) {
@@ -623,6 +650,10 @@ class CapsulesTests {
                 TestOwners.bytes(100))))).path("uploadId").asString();
         owner.expect(204, "PUT", "/api/v1/capsules/" + id + "/shares",
                 shares(1, uploadId, k, TestOwners.bytes(45), holders));
+    }
+
+    private static String recipients(UUID first, UUID second) {
+        return "{\"recipientIds\":[\"" + first + "\",\"" + second + "\"]}";
     }
 
     private UUID capsule(UUID recipient) {
