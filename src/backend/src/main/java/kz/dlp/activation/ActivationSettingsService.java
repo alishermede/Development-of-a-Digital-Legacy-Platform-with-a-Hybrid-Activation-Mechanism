@@ -62,7 +62,7 @@ public class ActivationSettingsService {
         ownerLock.lock(ownerId);
         phase.requireChangesAllowed(ownerId);
         store.save(ownerId, settings, clock.now());
-        // A larger k may leave ACTIVE with too few trusted persons (section 7.5).
+        // A larger k may leave ACTIVE with too few trusted persons who can confirm (section 7.5).
         events.publishEvent(new TrustChanged(ownerId));
     }
 

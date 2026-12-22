@@ -20,7 +20,7 @@ Confirmations of trusted persons, the waiting period, the release and the recipi
 2. The scheduled check-in is due `checkInIntervalDays` after the last answer, at `checkInTime` in the owner's time zone. Sending it moves the process to CHECK_IN_PENDING. Without an answer, the repeated check-in follows 2 days later and the final one 1 day after that; one hour after the final one, the process moves to AWAITING_CONFIRMATION.
 3. The Telegram check-in has an "I'm OK" button that counts only for the owner's linked account. The SMS check-in has the link `<web origin>/checkin#<token>`; the page shows the check-in and answers only with its button. Each step has a new token.
 4. A step counts as sent only when a chosen channel confirmed transport. Otherwise the process keeps its state, shows `deliveryFault`, and tries the same step again at the next check-in time; the answer window starts at the confirmed send (FR-NOT-13).
-5. ACTIVE needs at least k trusted persons with VERIFIED keys. When that stops, the process returns to NOT_ARMED and the owner gets an email and a Telegram message.
+5. The confirmations needed are the owner's k, or more while a capsule still has shares made with a larger k. ACTIVE needs at least that many trusted persons who can really confirm: their key is VERIFIED, and they hold a share of every committed capsule sealed to exactly this key. When that stops, the process returns to NOT_ARMED and the owner gets an email and a Telegram message.
 
 ## Rules and their tests
 
@@ -43,6 +43,8 @@ The tests are in [`OwnerChannelsTests`](../../../src/backend/src/test/java/kz/dl
 | Without confirmed transport the step is not missed: ACTIVE with `deliveryFault`, one attempt per day, ten days of failures never escalate; after recovery the window starts at the confirmed send | FR-NOT-13 | `aCheckInWithoutConfirmedTransportIsNotMissed` |
 | Cancellation only after trusted persons were asked (`NOTHING_TO_CANCEL` before), needs the authentication key (401), returns to ACTIVE with a new activation ID and `rekeyRequired` | FR-ACT-10, FR-CRY-18 | `onlyAProcessThatAskedTrustedPersonsCanBeCancelled` |
 | During CHECK_IN_PENDING changes get `ACTIVATION_IN_PROGRESS`; a larger k than the verified trusted persons returns ACTIVE to NOT_ARMED, and the owner gets an email and a Telegram message | Contract, section 7.5 | `changesWaitUntilTheOwnerAnswersAndTooFewTrustedPersonsStopTheProcess` |
+| `ActivationState.k` is the number of confirmations needed: the largest of the owner's k and the k of every stored share set. After 3 → 2 it stays 3 until every capsule has new shares or is deleted; a larger k counts at once | FR-ACT-04, FR-CRY-04 | `aLowerKCountsOnlyWhenEveryCapsuleHasNewShares` |
+| ACTIVE returns to NOT_ARMED when too few persons can confirm: a removal after a lowered k; a lost key while another person's share is sealed to a replaced key; a removal while a new person holds shares of only some capsules. A person who is only added never stops the checks | Section 7.5, FR-CRY-17 | `aRemovalStopsTheChecksWhenTheStoredSharesNeedMorePersonsThanTheNewK`, `aPersonWithAReplacedKeyCountsOnlyWithANewShare`, `aNewPersonNeverStopsTheChecksAndCountsOnlyWithAShareOfEveryCapsule` |
 | Two processors at once send every check-in once (ADR 0005, check 3) | ADR 0006 | `twoProcessorsAtOnceSendEveryCheckInOnce` |
 | The periodic Quartz job processes a due event by itself | ADR 0006 | `theJobProcessesAnEventWhoseTimeHasCome` |
 
@@ -60,6 +62,8 @@ The tests are in [`OwnerChannelsTests`](../../../src/backend/src/test/java/kz/dl
 
 ## Found and fixed
 
+**A lowered k gave capsules that nobody could open (testing of the cabinet, 22.12).** The engine counted confirmations with the k of the settings, while the shares of a capsule keep the k they were made with until the owner's browser splits the key again. With k lowered from 3 to 2 and the shares not updated, two confirmations were enough for the process and too few for the capsule. The number needed now covers the stored shares, and ACTIVE counts only persons who hold a current share of every committed capsule. The check runs after a change of k, a role or a removal, a declined role, and a lost or replaced key. A commit of shares, a deleted capsule and a newly verified key can only add persons who can confirm or lower the number needed, so they do not run it.
+
 **The bot's Start could deadlock with a new link (final review, 22.12).** `bindTelegram` deleted the row of the link and then took the owner lock. A request for a new link, or the deletion of the account, takes the owner lock first and then writes the same row, so each waited for the other and PostgreSQL ended one of them with "deadlock detected". Now `bindTelegram` finds the owner of the link, locks the owner and only then uses the link. A link that was replaced or deleted in the meantime is refused like any invalid link.
 
 **`activationId` changed on every read in NOT_ARMED (found by API testing on the stand, 20.12).** An owner who had never armed had no row in `activation_process`, and each read made up a new random ID. The first `GET /activation` now stores a NOT_ARMED row with its ID (`ActivationStore.findOrCreate`); arming keeps it, and only a cancellation starts a new one.
@@ -70,6 +74,7 @@ The tests are in [`OwnerChannelsTests`](../../../src/backend/src/test/java/kz/dl
 
 ## Decisions made in the code
 
+- **The first commit of shares saves the default k** (DIP-39). `capsules` publishes `SharesCommitted`, and `activation` saves its settings in the same transaction.
 - **k moved to the trust module.** Capsules checked their shares against k through the activation module, and the engine needs the capsules, so the dependency is now capsules → trust only.
 - **The check-in page needs no session.** A browser that has the owner's session would otherwise turn the page's POST into a CSRF refusal; like the auth operations without a session, it needs the Origin of the web application.
 - **One token per step** serves the SMS link and the Telegram button. A step that could not be sent keeps the previous token.
