@@ -53,6 +53,7 @@ The server receives only ciphertext, sealed shares, public keys, signatures and 
 | # | Problem | Decision |
 |---|---|---|
 | 1 | The contract mentioned expired invitations "with the name and phone already deleted" but not when that happens or what stays | Within 24 hours after the 14 days of the last link (FR-INV-08); the entry stays with its roles and `EXPIRED`, without `name` and `phoneMasked`, is not counted in the limit of 20 persons, and a resend answers `INVITATION_CLOSED`. No new operations |
+| 2 | Nothing said when the bot asks for the key check of FR-CRY-10, or what the button opens | 180 days after the last proof of the key, one message per Telegram user; one reminder after 7 days; the owners are told once after 7 more days. The button opens `/mini?key-check=1`, and the Mini App runs the check at once. No new operations |
 
 ## Changes in v0.9.0 (the owner's clock, 18.12.2026)
 

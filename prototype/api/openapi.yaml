@@ -114,6 +114,13 @@ info:
       App signs a single-use challenge, valid for 5 minutes of the real clock, with `signKeyCheck`. The Mini App may
       run it every time it opens; the server keeps the time of the last success. A signature that does not verify
       notifies every owner who accepted the person, at most once in 24 hours per person (FR-NOT-05).
+    - The server asks for a key check itself: 180 days after the last successful check or the registration of the
+      key, the bot sends one message per Telegram user, whatever the number of owners, with a button that opens
+      `<web origin>/mini?key-check=1`. With this parameter the Mini App runs the check at once, shows a short
+      confirmation and closes. A check that succeeds earlier moves the request. Without a check, passed or
+      failed, the person is reminded once after 7 days; 7 days later their owners are told once that the key was
+      not checked. The next request comes 180 days after this one. An SMS with the bot link replaces a message that
+      Telegram does not accept. Messages go from 10:00 to 18:00 of Kazakhstan time, by the real clock.
     - A lost key (new phone, reinstalled Telegram, cleared SecureStorage) is reported with `POST /mini/key/lost`.
       Every owner sees `keyStatus` `LOST` and is notified; their shares need a re-split. `PUT /mini/key` then
       registers a new key, never the lost one. It is `UNVERIFIED` for every owner, who are notified again, and no
@@ -121,7 +128,7 @@ info:
     - `POST /mini/owners/{ownerId}/decline-role` ends the person's part for one owner, like a declined invitation:
       the owner's entry becomes `DECLINED`, its name and phone are deleted (FR-INV-08), and the owner is notified
       (FR-TRU-06). Capsules that list the person as a recipient keep the entry until the owner edits them.
-    - Owners are notified by email until their Telegram channel exists. No notification names a capsule or shows
+    - Owners are notified by email, and by Telegram once they linked it. No notification names a capsule or shows
       its content (FR-NOT-07).
 
     **The owner's channels.** Check-ins go by Telegram and SMS only (FR-ACT-02), so the owner links them first:
