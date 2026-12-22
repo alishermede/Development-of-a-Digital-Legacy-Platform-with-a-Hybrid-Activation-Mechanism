@@ -24,31 +24,78 @@ export type Invitation = S["InvitationDetails"];
 export type Task = S["ConfirmationTask"];
 export type ReceivedCapsule = S["RecipientCapsule"];
 const STORAGE_KEY = "mura_identity_v1";
-export class MiniError extends Error {}
+export class MiniError extends Error {
+  constructor(
+    code: string,
+    public diagnostic?: string,
+  ) {
+    super(code);
+  }
+}
 /** SecureStorage only. Missing, corrupt and unavailable are different states. */
 export class MiniKeyStore {
   private creating = false;
-  constructor(private storage: SdkStorage) {}
+  constructor(
+    private storage: SdkStorage,
+    private recordKey = STORAGE_KEY,
+  ) {}
+  pending() {
+    return new MiniKeyStore(this.storage, STORAGE_KEY + "_pending");
+  }
+  async clear() {
+    await this.storage.deleteItem(this.recordKey);
+  }
+  async save(identity: Identity) {
+    await this.storage.setItem(
+      this.recordKey,
+      JSON.stringify({
+        version: 1,
+        publicKey: toBase64(identity.publicKey),
+        secretKey: toBase64(identity.secretKey),
+      }),
+    );
+    const saved = await this.read();
+    try {
+      if (!saved || !constantTimeEqual(saved.publicKey, identity.publicKey))
+        throw new MiniError("STORAGE_NOT_CONFIRMED");
+    } finally {
+      if (saved) wipe(saved.secretKey);
+    }
+  }
   async read(): Promise<Identity | undefined> {
-    const value = (await this.storage.getItem(STORAGE_KEY)).value;
-    if (value === null) return undefined;
+    const result = await this.storage.getItem(this.recordKey);
+    const value = result.value;
+    // Native clients may omit value for an absent key. Do not parse undefined as a saved record.
+    if (value == null || value === "") {
+      // A recoverable key is not a fresh installation: never silently replace it.
+      if (result.canRestore) throw new MiniError("KEY_RESTORE_REQUIRED");
+      return undefined;
+    }
     let secret: Uint8Array | undefined;
+    let stage = "JSON";
     try {
       const record = JSON.parse(value);
+      stage = "FORMAT";
       if (
         record.version !== 1 ||
         typeof record.secretKey !== "string" ||
         typeof record.publicKey !== "string"
       )
         throw Error();
+      stage = "ENCODING";
       secret = fromBase64(record.secretKey);
+      stage = "IDENTITY";
       const identity = await identityFromSecretKey(secret);
+      stage = "MATCH";
       if (!constantTimeEqual(identity.publicKey, fromBase64(record.publicKey)))
         throw Error();
       return identity;
     } catch {
       if (secret) wipe(secret);
-      throw new MiniError("KEY_CORRUPT");
+      throw new MiniError(
+        "KEY_CORRUPT",
+        `${this.recordKey.endsWith("_pending") ? "PENDING" : "KEY"}_${stage}`,
+      );
     }
   }
   async create(): Promise<Identity> {
@@ -60,7 +107,7 @@ export class MiniKeyStore {
       if (existing) return existing;
       generated = await generateIdentity();
       await this.storage.setItem(
-        STORAGE_KEY,
+        this.recordKey,
         JSON.stringify({
           version: 1,
           publicKey: toBase64(generated.publicKey),
@@ -215,6 +262,74 @@ export class MiniClient {
       }
     });
   }
+  /** Reconcile a committed PUT whose response was lost, without generating or submitting another key. */
+  async reconcileKey(me: MiniMe) {
+    const pending = this.keys.pending();
+    const candidate = await pending.read();
+    try {
+      if (
+        !candidate ||
+        me.keyStatus === "LOST" ||
+        !me.publicKey ||
+        !constantTimeEqual(candidate.publicKey, fromBase64(me.publicKey))
+      )
+        return false;
+      await this.keys.save(candidate);
+      await pending.clear();
+      return true;
+    } finally {
+      if (candidate) wipe(candidate.secretKey);
+    }
+  }
+  async reportLost() {
+    return this.serial(async () => {
+      await this.api.request<void>("/key/lost", "POST");
+    });
+  }
+  async replaceLostKey() {
+    return this.serial(async () => {
+      const me = await this.api.me();
+      const pending = this.keys.pending();
+      let candidate = await pending.read();
+      try {
+        if (me.keyStatus !== "LOST") {
+          if (
+            !candidate ||
+            !me.publicKey ||
+            !constantTimeEqual(candidate.publicKey, fromBase64(me.publicKey))
+          )
+            throw new MiniError("KEY_NOT_LOST");
+        } else {
+          candidate ??= await pending.create();
+          const registered = await this.api.request<MiniMe>("/key", "PUT", {
+            publicKey: toBase64(candidate.publicKey),
+          });
+          if (
+            registered.keyStatus === "LOST" ||
+            !registered.publicKey ||
+            !constantTimeEqual(
+              candidate.publicKey,
+              fromBase64(registered.publicKey),
+            )
+          )
+            throw new MiniError("KEY_MISMATCH");
+        }
+        await this.keys.save(candidate!);
+        await pending.clear();
+        return await safetyCode(candidate!.publicKey);
+      } finally {
+        if (candidate) wipe(candidate.secretKey);
+      }
+    });
+  }
+  declineRole(ownerId: string) {
+    return this.serial(() =>
+      this.api.request<void>(
+        "/owners/" + encodeURIComponent(ownerId) + "/decline-role",
+        "POST",
+      ),
+    );
+  }
   async code() {
     const key = await this.identity(await this.api.me());
     try {
@@ -250,8 +365,8 @@ export class MiniClient {
       const key = await this.identity(await this.api.me());
       try {
         const task = await this.api.task(ownerId);
-        if (task.ownerId !== ownerId || !task.capsules.length)
-          throw new MiniError("RECIPIENTS_BLOCKED");
+        if (task.ownerId !== ownerId) throw new MiniError("INVALID_TASK");
+        if (!task.capsules.length) throw new MiniError("EMPTY_TASK");
         const items: S["Confirmation"]["items"] = [];
         const seen = new Set<string>();
         for (const capsule of task.capsules) {
@@ -417,9 +532,15 @@ export function miniMessage(error: unknown): string {
           OPEN_IN_TELEGRAM: "Откройте приложение из бота Telegram.",
           SESSION_EXPIRED:
             "Вход устарел. Закройте приложение и откройте его из бота.",
+          EMPTY_TASK:
+            "Нет доступных пар для подтверждения. Обновите экран или свяжитесь с владельцем.",
+          KEY_NOT_LOST:
+            "Замена доступна только после сообщения о потере ключа.",
           KEY_MISSING:
             "На устройстве нет ключа. Не создавайте новый без восстановления доступа.",
           KEY_CORRUPT: "Сохранённый ключ повреждён. Действие остановлено.",
+          KEY_RESTORE_REQUIRED:
+            "Telegram сообщает, что ключ можно восстановить. Создание нового ключа остановлено.",
           KEY_MISMATCH:
             "Ключ устройства отличается от зарегистрированного. Действие остановлено.",
           KEY_LOST:

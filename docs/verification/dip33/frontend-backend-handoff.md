@@ -7,14 +7,14 @@ Aibyn owns src/frontend: the owner cabinet, Mini App, client cryptography throug
 ## Integration points
 
 - DIP-47-mini-api (#57) is based on DIP-45-cabinet-api (#46). Respect the frontend branch dependencies when merging.
-- connected.html is the API-backed cabinet. index.html is the demonstration entry; a demo session is not a registered backend account.
+- connected.html is the API-backed cabinet. Production index.html uses that same entry; the design demo remains in development/mock mode. A fixture session is not a registered backend account.
 - The bot opens /mini?invitation=<token> with an inline Web App button. The Mini App reads and removes the query parameter before React mounts. The production static server must route /mini to mini.html. start_param is not required for this launch.
 - The Mini App calls same-origin /api/v1/mini/\* with raw X-Telegram-Init-Data. The backend validates it independently. Owner cookies do not replace Telegram authorization.
 - The owner cabinet uses same-origin credentials and the API's CSRF protection.
 - npm run dev proxies /api to http://127.0.0.1:8080. npm run dev:mock uses the local fixture, not Alisher's backend.
 - npm run build produces dist. Production routing must send /api to the backend; Vite's development proxy is not part of dist.
 
-The API has evolved to v0.8.0 through #49, #53, #55, #58 and #61. Bot invitation and initData code is in #56, person-key operations in #59, owner check-ins in #62 and confirmation/release in #63. These are open PRs, not missing implementations. Frontend migration and joint validation remain necessary.
+The API has evolved to v0.8.0 through #49, #53, #55, #58 and #61. Bot invitation and initData code is in #56, person-key operations in #59, owner check-ins in #62 and confirmation/release in #63. These are open PRs, not missing implementations. The follow-up client branch implements the newer screens; joint validation remains necessary.
 
 Before phone checks, record the HTTPS origin, Mini App route, bot username, launch method, frontend/backend commits and API version. Never put bot tokens, initData or private keys in issues or reports. Connect the existing frontend; a separate frontend is unnecessary.
 

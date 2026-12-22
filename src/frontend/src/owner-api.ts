@@ -28,6 +28,7 @@ export class ApiError extends Error {
   constructor(
     public status: number,
     public code: string,
+    public fields: string[] = [],
   ) {
     super(`API ${status}: ${code}`);
   }
@@ -51,7 +52,10 @@ export class OwnerApi {
       method,
       body === undefined ? undefined : JSON.stringify(body),
       csrf,
-      { "Content-Type": "application/json", Accept: "application/json" },
+      {
+        "Content-Type": "application/json",
+        Accept: "application/json, application/problem+json",
+      },
     );
     if (response.status === 204) return undefined as T;
     const text = await response.text();
@@ -79,15 +83,37 @@ export class OwnerApi {
       headers,
       credentials: "same-origin",
       cache: "no-store",
-      signal: AbortSignal.timeout(15000),
+      signal: AbortSignal.timeout(path.endsWith("/content") ? 300000 : 15000),
       body,
     });
     if (!response.ok) {
-      if (response.status === 401) this.onSessionExpired?.();
+      if (response.status === 401) {
+        if (
+          ["/auth/password", "/activation/cancel", "/account"].includes(path)
+        ) {
+          // A wrong reauthentication key is not an expired owner session.
+          try {
+            await this.session();
+          } catch {
+            /* session() handles an actual 401 */
+          }
+        } else this.onSessionExpired?.();
+      }
       const problem = await response.json().catch(() => ({}));
+      const fieldList =
+        typeof problem.detail === "string"
+          ? /^Invalid value: ([A-Za-z][A-Za-z0-9., ]{0,200})\.$/.exec(
+              problem.detail,
+            )?.[1]
+          : undefined;
       throw new ApiError(
         response.status,
         typeof problem.code === "string" ? problem.code : "REQUEST_FAILED",
+        fieldList
+          ? fieldList
+              .split(", ")
+              .filter((field) => /^[A-Za-z][A-Za-z0-9.]*$/.test(field))
+          : [],
       );
     }
     return response;
@@ -125,6 +151,7 @@ export async function registerOwner(
   api: OwnerApi,
   email: string,
   password: string,
+  language: "ru" | "kk" = "ru",
 ) {
   const ownerId = crypto.randomUUID();
   const salt = generateSalt();
@@ -140,7 +167,7 @@ export async function registerOwner(
     const body: Schema["RegisterRequest"] = {
       ownerId,
       email,
-      language: "ru",
+      language,
       timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       kdf: {
         algorithm: "argon2id13",
@@ -246,6 +273,29 @@ export async function loginOwner(
       ...(totp ? { totp } : {}),
     } satisfies Schema["LoginRequest"]);
     return await unlockOwner(session, password);
+  } finally {
+    wipe(keys.authenticationKey);
+  }
+}
+
+export async function cancelActivation(
+  api: OwnerApi,
+  owner: UnlockedOwner,
+  password: string,
+) {
+  owner.assertOpen();
+  const keys = await deriveOwnerKeys(
+    password,
+    checkedKdf(owner.session.kdf),
+    owner.session.kdf,
+  );
+  try {
+    return await api.request<components["schemas"]["ActivationState"]>(
+      "/activation/cancel",
+      "POST",
+      { authKey: toBase64(keys.authenticationKey) },
+      true,
+    );
   } finally {
     wipe(keys.authenticationKey);
   }

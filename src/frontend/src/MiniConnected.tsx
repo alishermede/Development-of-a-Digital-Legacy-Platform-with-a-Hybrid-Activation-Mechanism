@@ -5,6 +5,7 @@ import {
   MiniApi,
   MiniClient,
   MiniKeyStore,
+  MiniError,
   miniMessage,
   type MiniMe,
   type Invitation,
@@ -20,11 +21,9 @@ import {
   FolderLock,
   Info,
   CircleHelp,
-  Check,
-  X,
-  Download,
 } from "lucide-react";
-import { CapsuleArtwork } from "./components/CapsuleArtwork";
+import { LegacyLetter } from "./components/LegacyLetter";
+import { DecryptedFile } from "./components/DecryptedFile";
 export function MiniConnected({
   initData,
   storage,
@@ -71,10 +70,14 @@ export function MiniConnected({
   useEffect(() => {
     if (ownerToConfirm) confirmationPanel.current?.focus();
   }, [ownerToConfirm]);
+  const [lossPrompt, setLossPrompt] = useState(false);
+  const [declinePrompt, setDeclinePrompt] = useState<string>();
   const [keyHelp, setKeyHelp] = useState(false);
   const [token, setToken] = useState(invitationToken);
   const [refreshFailed, setRefreshFailed] = useState(false);
   const [blockedCount, setBlockedCount] = useState(0);
+  const [storageDiagnostic, setStorageDiagnostic] = useState<string>();
+  const [storageBlocked, setStorageBlocked] = useState(false);
   useEffect(() => {
     api.onExpired = () => {
       visibilityEpoch.current++;
@@ -112,6 +115,7 @@ export function MiniConnected({
     };
   }, []);
   async function load(inviteToken = token) {
+    setStorageBlocked(false);
     const current = await api.me();
     setRefreshFailed(false);
     setMe(current);
@@ -127,6 +131,7 @@ export function MiniConnected({
         invitationError = error;
       }
     }
+    await client.reconcileKey(current);
     setCapsules(
       current.roles.some((r) => r.roles.includes("RECIPIENT"))
         ? await api.capsules()
@@ -137,11 +142,20 @@ export function MiniConnected({
   async function run(action: () => Promise<void>, success?: string) {
     setBusy(true);
     setMessage("");
+    setStorageDiagnostic(undefined);
     try {
       await action();
       if (success) setMessage(success);
     } catch (error) {
       setMessage(miniMessage(error));
+      setStorageDiagnostic(
+        error instanceof MiniError ? error.diagnostic : undefined,
+      );
+      if (
+        error instanceof MiniError &&
+        ["KEY_CORRUPT", "KEY_RESTORE_REQUIRED"].includes(error.message)
+      )
+        setStorageBlocked(true);
     } finally {
       setBusy(false);
     }
@@ -149,16 +163,6 @@ export function MiniConnected({
   useEffect(() => {
     void run(load);
   }, []);
-  function download(file: CapsuleBundle["files"][number]) {
-    const url = URL.createObjectURL(
-      new Blob([file.data], { type: "application/octet-stream" }),
-    );
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = file.name.replace(/[\\/]/g, "_");
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-  }
   return (
     <section className="mini-connected">
       <div className="mini-actions">
@@ -180,7 +184,14 @@ export function MiniConnected({
         {message && (
           <>
             <Info size={18} aria-hidden="true" />
-            <p>{tr(message)}</p>
+            <div>
+              <p>{tr(message)}</p>
+              {storageDiagnostic && (
+                <small>
+                  {tr("Код:")} {storageDiagnostic}
+                </small>
+              )}
+            </div>
           </>
         )}
       </div>
@@ -204,14 +215,16 @@ export function MiniConnected({
           {me && (
             <>
               {token && invitation && (
-                <section className="mini-card">
-                  <span className="mini-icon">
-                    <Mail size={22} aria-hidden="true" />
-                  </span>
-                  <h2>
-                    {tr("Приглашение от")} {invitation.ownerName}
-                  </h2>
-                  <p>
+                <section className="mini-card mini-invitation">
+                  <div className="mini-card-heading">
+                    <span className="mini-icon">
+                      <Mail size={22} aria-hidden="true" />
+                    </span>
+                    <h2>
+                      {tr("Приглашение от")} {invitation.ownerName}
+                    </h2>
+                  </div>
+                  <p className="mini-role">
                     {invitation.roles
                       .map((r) =>
                         r === "RECIPIENT"
@@ -234,12 +247,19 @@ export function MiniConnected({
                       disabled={busy}
                       onChange={(e) => setConsent(e.target.checked)}
                     />
-                    {tr(
-                      "Согласен участвовать и передать владельцу мой публичный ключ",
-                    )}
+                    <span>
+                      {tr(
+                        "Согласен участвовать и передать владельцу мой публичный ключ",
+                      )}
+                    </span>
                   </label>
                   <button
-                    disabled={busy || !consent || !invitation.phoneVerified}
+                    disabled={
+                      busy ||
+                      storageBlocked ||
+                      !consent ||
+                      !invitation.phoneVerified
+                    }
                     onClick={() =>
                       run(async () => {
                         const epoch = visibilityEpoch.current;
@@ -264,7 +284,6 @@ export function MiniConnected({
                       }, "Приглашение принято. Сверьте код с владельцем лично или по телефону.")
                     }
                   >
-                    <Check size={18} aria-hidden="true" />
                     {tr("Принять приглашение")}
                   </button>
                   <button
@@ -279,16 +298,22 @@ export function MiniConnected({
                       }, "Приглашение отклонено.")
                     }
                   >
-                    <X size={18} aria-hidden="true" />
                     {tr("Отклонить")}
                   </button>
                 </section>
               )}
-              <section className="mini-card">
-                <span className="mini-icon">
-                  <ShieldCheck size={22} aria-hidden="true" />
-                </span>
-                <h2>{tr("Ключ устройства")}</h2>
+              <section className="mini-card mini-key">
+                <div className="mini-card-heading">
+                  <span className="mini-icon">
+                    <ShieldCheck size={22} aria-hidden="true" />
+                  </span>
+                  <h2>{tr("Ваш ключ")}</h2>
+                </div>
+                <p className="mini-hint">
+                  {tr(
+                    "Ключ подтверждает ваши действия в MURA. Сам ключ не нужно копировать или отправлять владельцу.",
+                  )}
+                </p>
                 <p>
                   {me.keyStatus === "LOST"
                     ? tr("Ключ отмечен как потерянный")
@@ -327,8 +352,78 @@ export function MiniConnected({
                       {code}
                     </output>
                     <p className="mini-hint">
-                      {tr("Сверьте с владельцем лично или по телефону.")}
+                      {tr(
+                        "Прочитайте эти 12 цифр владельцу лично или по телефону. Это постоянный отпечаток ключа, а не код входа из аутентификатора.",
+                      )}
                     </p>
+                  </>
+                )}
+                {me.keyStatus !== "NONE" && me.keyStatus !== "LOST" && (
+                  <button
+                    className="mini-secondary"
+                    disabled={busy}
+                    onClick={() => setLossPrompt(!lossPrompt)}
+                  >
+                    {tr("Сообщить о потере ключа")}
+                  </button>
+                )}
+                {lossPrompt && (
+                  <div
+                    className="mini-confirm"
+                    role="group"
+                    aria-label={tr("Потеря ключа")}
+                  >
+                    <p>
+                      {tr(
+                        "Старый ключ больше не будет приниматься. Владельцам придётся сверить новый код и обновить доли. Старые данные могут стать недоступны.",
+                      )}
+                    </p>
+                    <button
+                      disabled={busy}
+                      onClick={() =>
+                        run(async () => {
+                          await client.reportLost();
+                          setCode("");
+                          setLossPrompt(false);
+                          await load();
+                        }, "Потеря ключа отмечена. Теперь можно зарегистрировать новый ключ.")
+                      }
+                    >
+                      {tr("Подтвердить потерю")}
+                    </button>
+                    <button
+                      className="mini-secondary"
+                      disabled={busy}
+                      onClick={() => setLossPrompt(false)}
+                    >
+                      {tr("Назад")}
+                    </button>
+                  </div>
+                )}
+                {me.keyStatus === "LOST" && (
+                  <>
+                    <p>
+                      {tr(
+                        "Новый ключ сохранится на этом устройстве. После регистрации сверьте новый код с каждым владельцем.",
+                      )}
+                    </p>
+                    <button
+                      disabled={busy}
+                      onClick={() =>
+                        run(async () => {
+                          const epoch = visibilityEpoch.current;
+                          const value = await client.replaceLostKey();
+                          if (
+                            epoch === visibilityEpoch.current &&
+                            document.visibilityState !== "hidden"
+                          )
+                            setCode(value);
+                          await load();
+                        }, "Новый ключ зарегистрирован. Нужна повторная сверка с владельцами.")
+                      }
+                    >
+                      {tr("Создать и зарегистрировать новый ключ")}
+                    </button>
                   </>
                 )}
                 <div className="mini-key-help">
@@ -349,113 +444,148 @@ export function MiniConnected({
                   </p>
                 </div>
               </section>
-              {me.roles
-                .filter((r) => r.roles.includes("TRUSTED_PERSON"))
-                .map((role) => (
-                  <section className="mini-card" key={role.ownerId}>
-                    <h2>{role.ownerName}</h2>
-                    {role.status === "CONFIRMATION_REQUESTED" ? (
-                      <>
-                        <p>
-                          {tr(
-                            "Владелец не ответил на проверки. Подтвердите событие, только если знаете, что оно произошло.",
-                          )}
-                        </p>
-                        <button
-                          disabled={busy}
-                          onClick={(event) => {
-                            actionOrigin.current = event.currentTarget;
-                            void run(async () => {
-                              const task = await api.task(role.ownerId);
-                              setBlockedCount(
-                                new Set(
-                                  task.blockedRecipients.map(
-                                    (r) => r.recipientId,
-                                  ),
-                                ).size,
-                              );
-                              setOwnerToConfirm(role.ownerId);
-                            });
-                          }}
-                        >
-                          {tr("Подтвердить событие")}
-                        </button>
-                      </>
-                    ) : role.status === "CONFIRMED" ? (
-                      <>
-                        <p>{tr("Ваше подтверждение записано.")}</p>
-                        <button
-                          disabled={busy}
-                          onClick={() =>
-                            run(async () => {
-                              const task = await api.task(role.ownerId);
-                              await api.withdraw(
-                                role.ownerId,
-                                task.activationId,
-                              );
-                              await load();
-                            }, "Подтверждение отозвано.")
-                          }
-                        >
-                          {tr("Отозвать подтверждение")}
-                        </button>
-                      </>
-                    ) : (
-                      <p>{tr("Сейчас подтверждение не требуется.")}</p>
-                    )}
-                    {ownerToConfirm === role.ownerId && (
-                      <div
-                        className="mini-confirm"
-                        ref={confirmationPanel}
-                        tabIndex={-1}
-                        role="group"
-                        aria-label={tr("Подтвердить событие")}
-                        onKeyDown={(event) => {
-                          if (event.key === "Escape" && !busy) {
-                            setOwnerToConfirm(undefined);
-                            actionOrigin.current?.focus();
-                          }
+              {me.roles.map((role) => (
+                <section className="mini-card" key={role.ownerId}>
+                  <h2>{role.ownerName}</h2>
+                  {role.roles.includes("TRUSTED_PERSON") &&
+                  role.status === "CONFIRMATION_REQUESTED" ? (
+                    <>
+                      <p>
+                        {tr(
+                          "Владелец не ответил на проверки. Подтвердите событие, только если знаете, что оно произошло.",
+                        )}
+                      </p>
+                      <button
+                        disabled={busy}
+                        onClick={(event) => {
+                          actionOrigin.current = event.currentTarget;
+                          void run(async () => {
+                            const task = await api.task(role.ownerId);
+                            setBlockedCount(
+                              new Set(
+                                task.blockedRecipients.map(
+                                  (r) => r.recipientId,
+                                ),
+                              ).size,
+                            );
+                            setOwnerToConfirm(role.ownerId);
+                          });
                         }}
                       >
-                        {blockedCount > 0 && (
-                          <p>
-                            {tr(
-                              "Получателей без доступного ключа: {{count}}. Они не получат данные в этой активации. Остальные получатели продолжат участие.",
-                              { count: blockedCount },
-                            )}
-                          </p>
-                        )}
+                        {tr("Подтвердить событие")}
+                      </button>
+                    </>
+                  ) : role.status === "CONFIRMED" ? (
+                    <>
+                      <p>{tr("Ваше подтверждение записано.")}</p>
+                      <button
+                        disabled={busy}
+                        onClick={() =>
+                          run(async () => {
+                            const task = await api.task(role.ownerId);
+                            await api.withdraw(role.ownerId, task.activationId);
+                            await load();
+                          }, "Подтверждение отозвано.")
+                        }
+                      >
+                        {tr("Отозвать подтверждение")}
+                      </button>
+                    </>
+                  ) : (
+                    <p>{tr("Сейчас подтверждение не требуется.")}</p>
+                  )}
+                  {ownerToConfirm === role.ownerId && (
+                    <div
+                      className="mini-confirm"
+                      ref={confirmationPanel}
+                      tabIndex={-1}
+                      role="group"
+                      aria-label={tr("Подтвердить событие")}
+                      onKeyDown={(event) => {
+                        if (event.key === "Escape" && !busy) {
+                          setOwnerToConfirm(undefined);
+                          actionOrigin.current?.focus();
+                        }
+                      }}
+                    >
+                      {blockedCount > 0 && (
                         <p>
                           {tr(
-                            "Ваши доли будут зашифрованы для получателей и отправлены с подписью вашего ключа.",
+                            "Получателей без доступного ключа: {{count}}. Они не получат данные в этой активации. Остальные получатели продолжат участие.",
+                            { count: blockedCount },
                           )}
                         </p>
-                        <button
-                          disabled={busy}
-                          onClick={() =>
-                            run(async () => {
-                              await client.confirm(role.ownerId);
-                              setOwnerToConfirm(undefined);
-                              await load();
-                            }, "Подтверждение записано.")
-                          }
-                        >
-                          {tr("Я подтверждаю событие")}
-                        </button>
-                        <button
-                          className="mini-secondary"
-                          disabled={busy}
-                          onClick={() => {
+                      )}
+                      <p>
+                        {tr(
+                          "Ваши доли будут зашифрованы для получателей и отправлены с подписью вашего ключа.",
+                        )}
+                      </p>
+                      <button
+                        disabled={busy}
+                        onClick={() =>
+                          run(async () => {
+                            await client.confirm(role.ownerId);
                             setOwnerToConfirm(undefined);
-                            actionOrigin.current?.focus();
-                          }}
-                        >
-                          {tr("Назад")}
-                        </button>
-                      </div>
-                    )}
-                  </section>
-                ))}
+                            await load();
+                          }, "Подтверждение записано.")
+                        }
+                      >
+                        {tr("Я подтверждаю событие")}
+                      </button>
+                      <button
+                        className="mini-secondary"
+                        disabled={busy}
+                        onClick={() => {
+                          setOwnerToConfirm(undefined);
+                          actionOrigin.current?.focus();
+                        }}
+                      >
+                        {tr("Назад")}
+                      </button>
+                    </div>
+                  )}
+                  <button
+                    className="mini-secondary"
+                    disabled={busy}
+                    onClick={() => setDeclinePrompt(role.ownerId)}
+                  >
+                    {tr("Отказаться от участия")}
+                  </button>
+                  {declinePrompt === role.ownerId && (
+                    <div
+                      className="mini-confirm"
+                      role="group"
+                      aria-label={tr("Отказ от участия")}
+                    >
+                      <p>
+                        {tr(
+                          "Все ваши роли у этого владельца будут прекращены. Владелец получит уведомление. Это не удалит скачанные ранее данные.",
+                        )}
+                      </p>
+                      <button
+                        disabled={busy}
+                        onClick={() =>
+                          run(async () => {
+                            await client.declineRole(role.ownerId);
+                            setDeclinePrompt(undefined);
+                            await load();
+                          }, "Участие прекращено.")
+                        }
+                      >
+                        {tr("Подтвердить отказ")}
+                      </button>
+                      <button
+                        className="mini-secondary"
+                        disabled={busy}
+                        onClick={() => setDeclinePrompt(undefined)}
+                      >
+                        {tr("Назад")}
+                      </button>
+                    </div>
+                  )}
+                </section>
+              ))}
               <section className="mini-card">
                 <div className="mini-section-heading">
                   <span className="mini-icon">
@@ -467,7 +597,7 @@ export function MiniConnected({
                 {!capsules.length && (
                   <div className="mini-empty">
                     <div className="mini-empty-art">
-                      <CapsuleArtwork category="Личное сообщение" />
+                      <LegacyLetter />
                     </div>
                     <h3>{tr("Пока нет капсул")}</h3>
                     <p>{tr("Они появятся здесь после передачи.")}</p>
@@ -515,10 +645,7 @@ export function MiniConnected({
                   <h2>{opened.title}</h2>
                   <p className="mini-plaintext">{opened.bundle.text}</p>
                   {opened.bundle.files.map((f, i) => (
-                    <button key={i} onClick={() => download(f)}>
-                      <Download size={18} aria-hidden="true" />
-                      {f.name}
-                    </button>
+                    <DecryptedFile key={i} file={f} />
                   ))}
                   {opened.invalidShares > 0 && (
                     <p>

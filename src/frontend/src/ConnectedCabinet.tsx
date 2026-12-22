@@ -1,4 +1,7 @@
-import React, { useEffect, useState } from "react";
+import { createWorkspaceActivity, watchWorkspaceRefresh } from "./workspace-activity";
+import { OwnerAccountPanel } from "./OwnerAccountPanel";
+import { ActivationActions } from "./ActivationActions";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Plus,
   FolderLock,
@@ -6,13 +9,19 @@ import {
   Settings2,
   LogOut,
   RefreshCw,
-  Check,
-  ArrowUpRight,
+  FileText,
+  Upload,
   ShieldCheck,
+  Send,
 } from "lucide-react";
 import { Dialog } from "./components/Dialog";
+import { DecryptedFile } from "./components/DecryptedFile";
 import { BrandMark } from "./components/BrandMark";
-import { CapsuleArtwork } from "./components/CapsuleArtwork";
+import { LegacyLetter } from "./components/LegacyLetter";
+import { AddressBook } from "./components/AddressBook";
+import { ActivationJourney } from "./components/ActivationJourney";
+import { Feedback } from "./components/Feedback";
+import { loadWorkspace, type AuditEvent } from "./workspace-loader";
 import {
   CabinetApi,
   cabinetMessage,
@@ -29,10 +38,23 @@ import "./styles.css";
 import "./motion.css";
 import "./visual.css";
 import "./workspace.css";
+import "./workspace-refinement.css";
 
 const mock = import.meta.env.MODE === "mock";
+const pageTitles: Record<string, string> = {
+  capsules: "Капсулы",
+  people: "Близкие люди",
+  activation: "Передача",
+  settings: "Настройки",
+};
+const pageDescriptions: Record<string, string> = {
+  capsules: "Сообщения и файлы для выбранных получателей.",
+  people: "Приглашения, роли и сверка ключей.",
+  activation: "Проверки связи, подтверждения и история передачи.",
+  settings: "Ваш аккаунт и условия передачи данных.",
+};
 const stateNames: Record<string, string> = {
-  NOT_ARMED: "Не готова к передаче",
+  NOT_ARMED: "Передача не запущена",
   ACTIVE: "На связи",
   CHECK_IN_PENDING: "Ждём вашего ответа",
   AWAITING_CONFIRMATION: "Ожидаются подтверждения",
@@ -66,10 +88,40 @@ export function ConnectedCabinet({
 }) {
   const [client] = useState(() => new CabinetApi(api, owner));
   const [data, setData] = useState<Workspace>();
-  const [page, setPage] = useState("capsules");
+  const [page, setPage] = useState(() => {
+    const requested = location.hash.slice(1);
+    return Object.prototype.hasOwnProperty.call(pageTitles, requested)
+      ? requested
+      : "capsules";
+  });
+  function navigate(next: string) {
+    setMessage("");
+    setMessageError(false);
+    setPage(next);
+    window.scrollTo({ top: 0, behavior: "auto" });
+    history.replaceState(
+      history.state,
+      "",
+      `${location.pathname}${location.search}#${next}`,
+    );
+  }
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [message, setMessage] = useState("");
+  const [messageError, setMessageError] = useState(false);
+  const [events, setEvents] = useState<AuditEvent[]>();
+  const [activity] = useState(createWorkspaceActivity);
+  useEffect(() => {
+    const record = (event: Event) => activity.record(event);
+    window.addEventListener("pointerdown", record, true);
+    window.addEventListener("keydown", record, true);
+    return () => {
+      window.removeEventListener("pointerdown", record, true);
+      window.removeEventListener("keydown", record, true);
+    };
+  }, [activity]);
+  const requestVersion = useRef(0);
+  const [refreshedAt, setRefreshedAt] = useState<Date>();
   const [create, setCreate] = useState(false);
   const [invite, setInvite] = useState(false);
   const [compare, setCompare] = useState<Person>();
@@ -80,20 +132,50 @@ export function ConnectedCabinet({
   const [remove, setRemove] = useState<CapsuleView>();
   const [link, setLink] = useState("");
   const [fixtures, setFixtures] = useState<Record<string, string>>();
-  async function reload() {
-    setLoading(true);
-    setMessage("");
-    try {
-      setData(await client.load());
-    } catch (e) {
-      setMessage(cabinetMessage(e));
-    } finally {
-      setLoading(false);
+  function openInvite() {
+    if (!owner.session.name?.trim()) {
+      navigate("settings");
+      setMessageError(true);
+      setMessage(
+        "Сначала сохраните своё имя. Так близкие узнают, кто прислал приглашение.",
+      );
+      return;
     }
+    setInvite(true);
   }
+  const reload = useCallback(async () => {
+    const version = ++requestVersion.current;
+    setLoading(true);
+    try {
+      const result = await loadWorkspace(client, page === "activation");
+      if (version !== requestVersion.current) return false;
+      setData(result.workspace);
+      setEvents(result.events);
+      setRefreshedAt(new Date());
+      return true;
+    } catch (e) {
+      if (version !== requestVersion.current) return false;
+      setMessageError(true);
+      setMessage(cabinetMessage(e));
+      return false;
+    } finally {
+      if (version === requestVersion.current) setLoading(false);
+    }
+  }, [client, page]);
   useEffect(() => {
     void reload();
-  }, [client]);
+    return () => {
+      requestVersion.current++;
+    };
+  }, [reload]);
+  useEffect(() => {
+    if (page !== "activation") return;
+    return watchWorkspaceRefresh(
+      activity,
+      () => { void reload(); },
+      () => !busy && !loading,
+    );
+  }, [page, busy, loading, reload, activity]);
   useEffect(
     () => () => {
       opened?.bundle.files.forEach((f) => wipe(f.data));
@@ -103,11 +185,13 @@ export function ConnectedCabinet({
   async function run(action: () => Promise<unknown>, success?: string) {
     setBusy(true);
     setMessage("");
+    setMessageError(false);
     try {
       await action();
-      await reload();
-      if (success) setMessage(success);
+      const refreshed = await reload();
+      if (success && refreshed) setMessage(success);
     } catch (e) {
+      setMessageError(true);
       setMessage(cabinetMessage(e));
     } finally {
       setBusy(false);
@@ -116,10 +200,12 @@ export function ConnectedCabinet({
   async function open(capsule: CapsuleView) {
     setBusy(true);
     setMessage("");
+    setMessageError(false);
     try {
       const result = await client.open(capsule.id);
       setOpened({ capsule, bundle: result.bundle });
     } catch (e) {
+      setMessageError(true);
       setMessage(cabinetMessage(e));
     } finally {
       setBusy(false);
@@ -127,6 +213,9 @@ export function ConnectedCabinet({
   }
   return (
     <div className="shell connected-shell">
+      <a className="workspace-skip" href="#workspace-content">
+        К содержимому
+      </a>
       <aside className="sidebar">
         <a className="brand" href="./">
           <BrandMark />
@@ -135,6 +224,7 @@ export function ConnectedCabinet({
           {[
             ["capsules", "Капсулы", FolderLock],
             ["people", "Близкие люди", Users],
+            ["activation", "Передача", Send],
             ["settings", "Настройки", Settings2],
           ].map(([id, label, Icon]) => {
             const Glyph = Icon as typeof FolderLock;
@@ -143,15 +233,18 @@ export function ConnectedCabinet({
                 key={String(id)}
                 className={page === id ? "selected" : ""}
                 aria-current={page === id ? "page" : undefined}
-                onClick={() => setPage(String(id))}
+                onClick={() => navigate(String(id))}
               >
-                <Glyph size={19} />
+                <Glyph size={19} aria-hidden="true" />
                 {String(label)}
               </button>
             );
           })}
         </nav>
         <div className="sidebar-bottom">
+          <span className="workspace-account-name">
+            {owner.session.name || "Ваш аккаунт"}
+          </span>
           <p className="workspace-email">{owner.session.email}</p>
           <button className="help-link" onClick={onLogout}>
             <LogOut size={18} />
@@ -160,7 +253,18 @@ export function ConnectedCabinet({
         </div>
       </aside>
       <div className="main-shell">
-        <main>
+        <div className="workspace-topbar">
+          <span>
+            Ваше пространство{" "}
+            <span className="workspace-breadcrumb">/ {pageTitles[page]}</span>
+          </span>
+          <span>Личный кабинет</span>
+        </div>
+        <main
+          id="workspace-content"
+          className={`workspace-page page-${page}`}
+          tabIndex={-1}
+        >
           {mock && (
             <p className="test-server-banner">
               Тестовый сервер. Данные хранятся только до его перезапуска.
@@ -168,23 +272,32 @@ export function ConnectedCabinet({
             </p>
           )}
           <div className="page-heading">
-            <h1>
-              {page === "capsules"
-                ? "Капсулы"
-                : page === "people"
-                  ? "Близкие люди"
-                  : "Настройки"}
-            </h1>
+            <div>
+              <h1>{pageTitles[page]}</h1>
+              <p className="workspace-page-description">
+                {pageDescriptions[page]}
+              </p>
+            </div>
             <div className="workspace-actions">
               <button
                 className="icon-button"
                 aria-label="Обновить данные"
-                onClick={reload}
+                onClick={() => {
+                  setMessage("");
+                  void reload();
+                }}
                 disabled={loading || busy}
               >
                 <RefreshCw size={19} />
               </button>
-              {page === "capsules" && (
+              <span className="workspace-sync" role="status">
+                {loading
+                  ? "Обновляем…"
+                  : refreshedAt
+                    ? `Обновлено в ${refreshedAt.toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit", second: "2-digit" })}`
+                    : ""}
+              </span>
+              {page === "capsules" && !!data?.capsules.length && (
                 <button
                   className="button primary"
                   disabled={!data || busy}
@@ -198,7 +311,7 @@ export function ConnectedCabinet({
                 <button
                   className="button primary"
                   disabled={busy}
-                  onClick={() => setInvite(true)}
+                  onClick={openInvite}
                 >
                   <Plus size={18} />
                   Пригласить
@@ -206,12 +319,30 @@ export function ConnectedCabinet({
               )}
             </div>
           </div>
-          {message && (
-            <p className="workspace-message" role="status">
-              {message}
-            </p>
+          {message && <Feedback error={messageError}>{message}</Feedback>}
+          {page !== "settings" && !owner.session.name && (
+            <div className="workspace-name-prompt">
+              <p>Укажите имя, чтобы близкие узнали ваше приглашение.</p>
+              <button
+                className="button secondary"
+                onClick={() => navigate("settings")}
+              >
+                Добавить имя
+              </button>
+            </div>
           )}
-          {loading && <p role="status">Загружаем данные…</p>}
+          {page === "settings" && (
+            <OwnerAccountPanel
+              api={api}
+              owner={owner}
+              changed={async () => {
+                setMessage("");
+                setMessageError(false);
+                await reload();
+              }}
+            />
+          )}
+          {loading && !data && <p role="status">Загружаем данные…</p>}
           {!loading && !data && (
             <section className="empty">
               <h2>Данные недоступны</h2>
@@ -223,8 +354,62 @@ export function ConnectedCabinet({
           {data && (
             <>
               {page === "capsules" && (
+                <section className="workspace-story">
+                  <div className="workspace-story__copy">
+                    <span className="workspace-eyebrow">Письма и файлы</span>
+                    <h2>
+                      {data.capsules.length
+                        ? "Ваши письма и документы"
+                        : "Подготовьте письмо близким"}
+                    </h2>
+                    <p>Добавьте сообщение или файлы и выберите получателей.</p>
+                    {!data.capsules.length && (
+                      <button
+                        className="button primary"
+                        disabled={busy}
+                        onClick={() => setCreate(true)}
+                      >
+                        Создать первую капсулу
+                      </button>
+                    )}
+                    {!!data.capsules.length && (
+                      <span className="workspace-story__count">
+                        Капсул в хранилище{" "}
+                        <strong>{data.capsules.length}</strong>
+                      </span>
+                    )}
+                  </div>
+                  <div className="workspace-story__art">
+                    <LegacyLetter />
+                  </div>
+                </section>
+              )}
+              {page === "people" && (
+                <section className="workspace-story workspace-story--people">
+                  <div className="workspace-story__copy">
+                    <span className="workspace-eyebrow">Люди рядом</span>
+                    <h2>Доверенные лица и получатели</h2>
+                    <p>
+                      Доверенные лица подтверждают событие. Получатели открывают
+                      переданные им капсулы.
+                    </p>
+                    <span className="workspace-story__count">
+                      Добавлено людей <strong>{data.persons.length}</strong>
+                    </span>
+                  </div>
+                  <div className="workspace-story__art">
+                    <AddressBook />
+                  </div>
+                </section>
+              )}
+              {(page === "capsules" || page === "activation") && (
                 <>
-                  <section className="workspace-activation">
+                  {page === "activation" && (
+                    <ActivationJourney state={data.activation.state} />
+                  )}
+                  <section
+                    className={`workspace-activation ${page === "capsules" ? "is-compact" : ""}`}
+                  >
                     <ShieldCheck size={24} />
                     <div>
                       <strong>
@@ -257,7 +442,10 @@ export function ConnectedCabinet({
                     <button
                       className="button secondary"
                       disabled={
-                        busy || data.activation.state !== "CHECK_IN_PENDING"
+                        busy ||
+                        !["ACTIVE", "CHECK_IN_PENDING"].includes(
+                          data.activation.state,
+                        )
                       }
                       onClick={() =>
                         run(() => client.checkIn(), "Ответ сохранён.")
@@ -265,105 +453,151 @@ export function ConnectedCabinet({
                     >
                       Со мной всё хорошо
                     </button>
+                    {page === "capsules" && (
+                      <button
+                        className="button secondary"
+                        onClick={() => navigate("activation")}
+                      >
+                        Управление передачей
+                      </button>
+                    )}
                   </section>
-                  {data.capsules.length === 0 && (
+                  {page === "activation" && (
+                    <ActivationActions
+                      api={api}
+                      owner={owner}
+                      state={data.activation}
+                      changed={async () => {
+                        await reload();
+                      }}
+                      history={events}
+                      refreshing={loading}
+                    />
+                  )}
+                  {page === "capsules" && data.capsules.length > 0 && (
+                    <div className="capsule-grid">
+                      {data.capsules.map((c) => (
+                        <article className="capsule-card" key={c.id}>
+                          <button
+                            className="workspace-card-open"
+                            disabled={
+                              busy || c.keyVersion === 0 || c.unreadable
+                            }
+                            onClick={() => open(c)}
+                          >
+                            <span className="capsule-file-mark">
+                              <FileText
+                                size={26}
+                                strokeWidth={1.4}
+                                aria-hidden="true"
+                              />
+                            </span>
+                            <span
+                              className={`status ${c.keyVersion === 0 ? "draft" : ""}`}
+                            >
+                              {c.keyVersion === 0
+                                ? "Сохранение не завершено"
+                                : c.sharesReady
+                                  ? "Данные сохранены"
+                                  : "Нужны доли ключа"}
+                            </span>
+                            <h3>{c.title}</h3>
+                            <p>
+                              {c.recipientIds
+                                .map(
+                                  (id) =>
+                                    data.persons.find((p) => p.id === id)
+                                      ?.name || "Получатель недоступен",
+                                )
+                                .join(", ")}
+                            </p>
+                          </button>
+                          <button
+                            className="text-button"
+                            disabled={busy}
+                            onClick={() => setRemove(c)}
+                          >
+                            Удалить
+                          </button>
+                        </article>
+                      ))}
+                    </div>
+                  )}
+                </>
+              )}
+              {page === "people" && (
+                <>
+                  {data.persons.length === 0 && (
                     <section className="empty">
-                      <FolderLock size={32} />
-                      <h2>Пока нет капсул</h2>
-                      <p>Добавьте сообщение или файлы для получателя.</p>
+                      <h2>Пригласите близкого человека</h2>
+                      <p>Назначьте доверенное лицо или получателя капсулы.</p>
+                      <button
+                        className="button primary"
+                        disabled={busy}
+                        onClick={openInvite}
+                      >
+                        Создать приглашение
+                      </button>
                     </section>
                   )}
-                  <div className="capsule-grid">
-                    {data.capsules.map((c) => (
-                      <article className="capsule-card" key={c.id}>
-                        <button
-                          className="workspace-card-open"
-                          disabled={busy || c.keyVersion === 0 || c.unreadable}
-                          onClick={() => open(c)}
-                        >
-                          <div className="capsule-cover">
-                            <CapsuleArtwork category="Инструкции" />
-                            <span className="cover-open">
-                              <ArrowUpRight size={22} />
-                            </span>
-                          </div>
-                          <span
-                            className={`status ${c.keyVersion === 0 ? "draft" : ""}`}
-                          >
-                            {c.keyVersion === 0
-                              ? "Сохранение не завершено"
-                              : c.sharesReady
-                                ? "Данные сохранены"
-                                : "Нужны доли ключа"}
+                  <div className="people-grid">
+                    {data.persons.map((p) => (
+                      <article className="person-card" key={p.id}>
+                        <div className="person-card__heading">
+                          <span className="avatar large">
+                            {initials(p.name ?? "")}
                           </span>
-                          <h3>{c.title}</h3>
-                          <p>
-                            {c.recipientIds
-                              .map(
-                                (id) =>
-                                  data.persons.find((p) => p.id === id)?.name ||
-                                  "Получатель недоступен",
-                              )
-                              .join(", ")}
-                          </p>
-                        </button>
-                        <button
-                          className="text-button"
-                          disabled={busy}
-                          onClick={() => setRemove(c)}
+                          <h3>{p.name}</h3>
+                        </div>
+                        <div className="person-roles" aria-label="Роли">
+                          {p.roles.map((r) => (
+                            <span key={r}>
+                              {r === "RECIPIENT"
+                                ? "Получатель"
+                                : "Доверенное лицо"}
+                            </span>
+                          ))}
+                        </div>
+                        <p
+                          className={`person-invitation ${p.invitation === "ACCEPTED" ? "is-accepted" : ""}`}
                         >
-                          Удалить
-                        </button>
+                          {p.invitation === "ACCEPTED"
+                            ? "Приглашение принято"
+                            : p.invitation === "EXPIRED"
+                              ? "Приглашение истекло"
+                              : "Ожидает ответа"}
+                        </p>
+                        {p.keyStatus === "VERIFIED" && (
+                          <p className="person-key-status">
+                            Код сверен
+                            {!client.isCompared(p) && (
+                              <small>
+                                После обновления страницы сверка нужна ещё раз
+                                перед записью новых данных.
+                              </small>
+                            )}
+                          </p>
+                        )}
+                        {!client.isCompared(p) && (
+                          <button
+                            className="button secondary"
+                            disabled={
+                              busy ||
+                              p.invitation !== "ACCEPTED" ||
+                              !p.publicKey ||
+                              p.keyStatus === "LOST"
+                            }
+                            onClick={() => setCompare(p)}
+                          >
+                            {p.keyStatus === "VERIFIED"
+                              ? "Повторить сверку"
+                              : "Сверить код"}
+                          </button>
+                        )}
                       </article>
                     ))}
                   </div>
                 </>
-              )}
-              {page === "people" && (
-                <div className="people-grid">
-                  {data.persons.map((p) => (
-                    <article className="person-card" key={p.id}>
-                      <span className="avatar large">
-                        {initials(p.name ?? "")}
-                      </span>
-                      <h3>{p.name}</h3>
-                      <p>
-                        {p.roles
-                          .map((r) =>
-                            r === "RECIPIENT"
-                              ? "Получатель"
-                              : "Доверенное лицо",
-                          )
-                          .join(", ")}
-                      </p>
-                      <p>
-                        {p.invitation === "ACCEPTED"
-                          ? "Приглашение принято"
-                          : p.invitation === "EXPIRED"
-                            ? "Приглашение истекло"
-                            : "Ожидает ответа"}
-                      </p>
-                      {client.isCompared(p) ? (
-                        <span>
-                          <Check size={16} /> Код сверен
-                        </span>
-                      ) : (
-                        <button
-                          className="button secondary"
-                          disabled={
-                            busy ||
-                            p.invitation !== "ACCEPTED" ||
-                            !p.publicKey ||
-                            p.keyStatus === "LOST"
-                          }
-                          onClick={() => setCompare(p)}
-                        >
-                          Сверить код
-                        </button>
-                      )}
-                    </article>
-                  ))}
-                </div>
               )}
               {page === "settings" && (
                 <SettingsForm
@@ -470,22 +704,7 @@ export function ConnectedCabinet({
         >
           <p className="opened-text">{opened.bundle.text}</p>
           {opened.bundle.files.map((f, i) => (
-            <button
-              className="button secondary"
-              key={i}
-              onClick={() => {
-                const url = URL.createObjectURL(
-                  new Blob([f.data], { type: "application/octet-stream" }),
-                );
-                const a = document.createElement("a");
-                a.href = url;
-                a.download = f.name.replace(/[\\/]/g, "_");
-                a.click();
-                setTimeout(() => URL.revokeObjectURL(url), 1000);
-              }}
-            >
-              {f.name}
-            </button>
+            <DecryptedFile key={i} file={f} />
           ))}
         </Dialog>
       )}
@@ -622,24 +841,45 @@ function CreateForm({
             onChange={(e) => setText(e.target.value)}
           />
         </label>
-        <label>
-          Файлы
+        <label className="file-picker">
+          <Upload size={23} strokeWidth={1.5} aria-hidden="true" />
+          <span>
+            <strong>Добавить файлы</strong>
+            <small>Сообщение и вложения — до 50 МБ</small>
+          </span>
           <input
             type="file"
+            aria-label="Файлы"
             multiple
             disabled={busy}
             onChange={(e) => setFiles(Array.from(e.target.files || []))}
           />
         </label>
+        {files.length > 0 && (
+          <ul className="selected-files">
+            {files.map((file, i) => (
+              <li key={i}>
+                <FileText size={16} aria-hidden="true" />
+                <span>{file.name}</span>
+                <small>{(file.size / 1024).toFixed(0)} КБ</small>
+              </li>
+            ))}
+          </ul>
+        )}
         <fieldset>
           <legend>Получатели</legend>
           {people("RECIPIENT", recipients, setRecipients)}
         </fieldset>
-        <p>
-          Доверенные лица общие для владельца. Доли получат все{" "}
-          {trustees.length} доверенных лиц со сверенными ключами. Порог
-          подтверждений: {k}.
-        </p>
+        <details className="capsule-details">
+          <summary>
+            Доверенных лиц: {trustees.length} · Подтверждений нужно: {k}
+          </summary>
+          <p>
+            Доверенные лица общие для владельца. Доли получат все{" "}
+            {trustees.length} доверенных лиц со сверенными ключами. Порог
+            подтверждений: {k}.
+          </p>
+        </details>
         <label>
           Дополнительная задержка, дней
           <input
@@ -655,6 +895,18 @@ function CreateForm({
         </label>
         {error && <p role="alert">{error}</p>}
         {busy && stage && <p role="status">{stages[stage]}…</p>}
+        {!busy &&
+          (!recipients.length ||
+            trustees.length < k ||
+            trustees.some((p) => !client.isCompared(p))) && (
+            <div className="capsule-save-hint" role="note">
+              {!recipients.length
+                ? "Выберите хотя бы одного получателя."
+                : trustees.length < k
+                  ? `Для сохранения нужны доверенные лица со сверенными ключами: ${trustees.length} из ${k}.`
+                  : "Перед сохранением повторите сверку кодов доверенных лиц в разделе «Близкие люди»."}
+            </div>
+          )}
         <button
           className="button primary"
           disabled={
@@ -683,15 +935,8 @@ function CompareForm({
   saved: () => Promise<void>;
 }) {
   const [code, setCode] = useState(""),
-    [expected, setExpected] = useState(""),
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
-  useEffect(() => {
-    client
-      .codeFor(person)
-      .then(setExpected)
-      .catch((e) => setError(cabinetMessage(e)));
-  }, [person]);
   return (
     <Dialog
       title={`Код безопасности: ${person.name}`}
@@ -701,7 +946,10 @@ function CompareForm({
         Попросите человека прочитать код со своего устройства по телефону или
         лично. Не используйте код из присланной ссылки.
       </p>
-      <p className="safety-code">{expected}</p>
+      <p>
+        В Mini App человек нажимает «Проверить ключ» и читает вам 12 цифр. Это
+        отпечаток его ключа, а не одноразовый пароль.
+      </p>
       <form
         onSubmit={async (e) => {
           e.preventDefault();
@@ -728,7 +976,10 @@ function CompareForm({
           />
         </label>
         {error && <p role="alert">{error}</p>}
-        <button className="button primary" disabled={busy || !expected}>
+        <button
+          className="button primary"
+          disabled={busy || code.replace(/[\s-]/g, "").length !== 12}
+        >
           Подтвердить совпадение
         </button>
       </form>
@@ -840,12 +1091,14 @@ function SettingsForm({
   useEffect(() => setDraft(value), [value]);
   return (
     <form
-      className="settings-panel"
+      className="workspace-form activation-settings"
       onSubmit={(e) => {
         e.preventDefault();
         void save(draft);
       }}
     >
+      <h2>Условия передачи</h2>
+      <p>Когда проверять связь и сколько подтверждений ждать.</p>
       <label>
         Проверять раз в, дней
         <input
@@ -905,24 +1158,27 @@ function SettingsForm({
           onChange={(e) => setDraft({ ...draft, k: Number(e.target.value) })}
         />
       </label>
-      {(["TELEGRAM", "SMS"] as const).map((channel) => (
-        <label className="checkbox" key={channel}>
-          <input
-            type="checkbox"
-            disabled={busy}
-            checked={draft.channels.includes(channel)}
-            onChange={(e) =>
-              setDraft({
-                ...draft,
-                channels: e.target.checked
-                  ? [...draft.channels, channel]
-                  : draft.channels.filter((c) => c !== channel),
-              })
-            }
-          />
-          {channel === "TELEGRAM" ? "Telegram" : "SMS"}
-        </label>
-      ))}
+      <fieldset>
+        <legend>Каналы проверки связи</legend>
+        {(["TELEGRAM", "SMS"] as const).map((channel) => (
+          <label className="checkbox" key={channel}>
+            <input
+              type="checkbox"
+              disabled={busy}
+              checked={draft.channels.includes(channel)}
+              onChange={(e) =>
+                setDraft({
+                  ...draft,
+                  channels: e.target.checked
+                    ? [...draft.channels, channel]
+                    : draft.channels.filter((c) => c !== channel),
+                })
+              }
+            />
+            {channel === "TELEGRAM" ? "Telegram" : "SMS"}
+          </label>
+        ))}
+      </fieldset>
       <button
         className="button primary"
         disabled={busy || !draft.channels.length}

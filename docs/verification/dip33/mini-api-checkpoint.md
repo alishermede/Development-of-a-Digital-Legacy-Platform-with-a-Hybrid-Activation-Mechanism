@@ -6,7 +6,7 @@ The frontend types are generated with openapi-typescript 7.13.0 from contract v0
 
 ## Implemented client behavior
 
-- Inline launch reads invitation from the URL query and immediately removes that parameter with history.replaceState before rendering. Telegram initData remains an opaque credential passed only to same-origin /api/v1/mini/*; the server authorizes operations.
+- Inline launch reads invitation from the URL query and immediately removes that parameter with history.replaceState before rendering. Telegram initData remains an opaque credential passed only to same-origin /api/v1/mini/\*; the server authorizes operations.
 - Acceptance requires consent and bot-verified own contact. SecureStorage record mura_identity_v1 is written and read back before the public key is submitted. Existing, missing, corrupt, lost and mismatched keys are distinguished; no localStorage fallback or silent replacement is used.
 - Key possession uses crypto-core signKeyCheck. The client validates the challenge shape and date syntax; the server decides expiry so phone clock skew cannot reject a valid challenge locally.
 - Confirmation reloads the task, opens only this trustee's shares, re-seals to the listed recipients and signs v2. blockedRecipients are shown as a count of distinct recipients; they do not prevent confirming available pairs. issuedAt is sent as exactly the string supplied to signConfirmation. Withdrawal sends activationId.
@@ -24,9 +24,15 @@ Browser checks to date used the fixture: invitation acceptance, key possession s
 
 ## Remaining
 
-- Complete the new client screens for explicit key-loss/replacement and role decline. Recovery must preserve a staged replacement across ambiguous responses rather than silently losing the only registered private key.
-- Finish owner UI migration to the v0.8.0 account/channel/activation flows and the SMS check-in page.
+- Test explicit loss/replacement and role decline against the real backend. The new screens persist mura_identity_v1_pending before PUT /mini/key and reconcile it against /mini/me after an ambiguous response; they are locally tested, not device-verified.
+- Verify the new owner v0.8.0 account/channel/activation screens and SMS check-in page on the stand. Production index.html now uses the API cabinet entry; the design demo remains available in development/mock mode.
 - Native-speaker review, TalkBack/VoiceOver, real bot launch, SecureStorage persistence and Blob download behavior on Android/iPhone.
 - Full server/client cancellation, key rotation, withdrawal, waiting and release checks using mini-device-protocol.md.
 
 Use one active instance for initial key creation: SecureStorage has no compare-and-swap here, so concurrent first registration across windows is not proven safe. A blocked recipient gets nothing from that activation, as decided in v0.8.0. Do not claim a completed end-to-end demonstration until the stand checks pass.
+
+## Additional client v0.8 screens
+
+The follow-up branch adds email-fragment handling and resend, owner name, Telegram linking, SMS verification, readiness/arming, history, password-authenticated cancellation, the click-only SMS check-in page, role decline and staged key replacement. A wrong reauthentication key triggers a separate session probe rather than immediate logout. No backend source is changed. The local fixture supports only the client scenarios explicitly labelled as mock; it is not the activation engine.
+
+Latest local run before final validation: 82 frontend tests, TypeScript and production build passed. Browser fixture checks covered registration/login, owner-name save, key loss/replacement, recipient-role decline and a single-use SMS answer. Telegram/SMS channel setup, complete activation/rotation and real-device behavior still require the stand.
