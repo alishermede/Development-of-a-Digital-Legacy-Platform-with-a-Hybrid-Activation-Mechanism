@@ -258,3 +258,48 @@ it("uses the complete owner-wide verified trustee set, ignoring a per-capsule su
       .sort(),
   );
 });
+
+it("retries an unfinished save under the same ID, whatever the first attempt left", async () => {
+  await compareAll();
+  for (const failure of ["upload", "commit", "commit-response"]) {
+    mock.capsules.clear();
+    mock.failNext = failure;
+    const error = await client.create(draft()).catch((e) => e);
+    expect(error).toBeInstanceOf(IncompleteSave);
+    const changed = { ...draft(), text: "second version" };
+    const retried = await client.create(changed, undefined, {
+      capsuleId: error.capsuleId,
+      unchanged: false,
+    });
+    expect(retried).toBe(error.capsuleId);
+    expect(mock.capsules.size).toBe(1);
+    expect((await client.open(retried)).bundle.text).toBe("second version");
+  }
+});
+it("does not write again when the lost answer was a success and nothing changed", async () => {
+  await compareAll();
+  mock.failNext = "commit-response";
+  const error = await client.create(draft()).catch((e) => e);
+  const before = mock.calls.length;
+  await client.create(draft(), undefined, {
+    capsuleId: error.capsuleId,
+    unchanged: true,
+  });
+  expect(mock.calls.slice(before).some((c) => c.method !== "GET")).toBe(false);
+  expect(mock.capsules.size).toBe(1);
+});
+it("reports a refused creation as a refusal, not as an unfinished save", async () => {
+  await compareAll();
+  mock.activation.state = "AWAITING_CONFIRMATION";
+  await expect(client.create(draft())).rejects.toMatchObject({
+    code: "ACTIVATION_IN_PROGRESS",
+  });
+  expect(mock.capsules.size).toBe(0);
+});
+it("refuses a recipient who declined", async () => {
+  await compareAll();
+  mock.persons[0].invitation = "DECLINED";
+  await expect(client.create(draft())).rejects.toMatchObject({
+    code: "INVALID_PEOPLE",
+  });
+});

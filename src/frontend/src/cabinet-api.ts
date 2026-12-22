@@ -199,15 +199,20 @@ export class CabinetApi {
     this.owner.assertOpen();
     return { meta, bundle };
   }
+  /**
+   * After an IncompleteSave the owner may retry with its capsule ID. The capsule of the failed
+   * attempt is then reused or replaced under the same ID, so a retry never makes a second one.
+   */
   async create(
     draft: CapsuleDraft,
     progress: (stage: SaveStage) => void = () => {},
+    retry?: { capsuleId: string; unchanged: boolean },
   ): Promise<string> {
     if (this.saving) throw new CabinetError("SAVE_IN_PROGRESS");
     this.saving = true;
     let stage: SaveStage = "encrypting";
-    let created = false;
-    const id = crypto.randomUUID();
+    let started = false;
+    const id = retry?.capsuleId ?? crypto.randomUUID();
     const key = generateCapsuleKey();
     const fileBytes: Uint8Array[] = [];
     try {
@@ -230,8 +235,7 @@ export class CabinetApi {
         !draft.recipientIds.length ||
         new Set(draft.recipientIds).size !== draft.recipientIds.length ||
         draft.recipientIds.some(
-          (id) =>
-            !persons.some((p) => p.id === id && p.roles.includes("RECIPIENT")),
+          (id) => !recipientCandidates(persons).some((p) => p.id === id),
         )
       )
         throw new CabinetError("INVALID_PEOPLE");
@@ -266,6 +270,14 @@ export class CabinetApi {
       this.owner.assertOpen();
       stage = "creating";
       progress(stage);
+      if (retry) {
+        started = true;
+        const left = await this.leftover(id);
+        // The previous commit had succeeded, only its answer was lost.
+        if (left && left.keyVersion > 0 && retry.unchanged) return id;
+        if (left) await this.remove(id);
+        started = false;
+      }
       await this.api.request<CapsuleMeta>(
         "/capsules",
         "POST",
@@ -278,7 +290,7 @@ export class CabinetApi {
         } satisfies S["CapsuleCreate"],
         true,
       );
-      created = true;
+      started = true;
       this.owner.assertOpen();
       stage = "uploading";
       progress(stage);
@@ -321,13 +333,24 @@ export class CabinetApi {
       return id;
     } catch (error) {
       // A network failure can be ambiguous even before the POST response arrived. Never retry writes automatically.
-      if (created || stage !== "encrypting")
+      // A refused POST has created nothing.
+      const refused = error instanceof ApiError && error.status < 500;
+      if (started || (stage !== "encrypting" && !refused))
         throw new IncompleteSave(id, stage, error);
       throw error;
     } finally {
       this.saving = false;
       wipe(key);
       fileBytes.forEach(wipe);
+    }
+  }
+  /** What an unfinished save left on the server under this ID. */
+  private async leftover(id: string): Promise<CapsuleMeta | undefined> {
+    try {
+      return await this.api.request<CapsuleMeta>(capsulePath(id));
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 404) return undefined;
+      throw error;
     }
   }
   invite(input: S["PersonCreate"]) {
@@ -393,6 +416,14 @@ export function shareHolders(persons: Person[]) {
       !!p.publicKey,
   );
 }
+/** Persons who can become recipients: a declined or expired invitation gives nobody a key. */
+export function recipientCandidates(persons: Person[]) {
+  return persons.filter(
+    (p) =>
+      p.roles.includes("RECIPIENT") &&
+      (p.invitation === "ACCEPTED" || p.invitation === "SENT"),
+  );
+}
 const listNames = (persons: Person[]) =>
   persons.map((p) => p.name || "без имени").join(", ");
 
@@ -408,7 +439,7 @@ export function capsuleSaveBlockers(
   isCompared: (p: Person) => boolean,
 ): string[] {
   const blockers: string[] = [];
-  if (!persons.some((p) => p.roles.includes("RECIPIENT")))
+  if (!recipientCandidates(persons).length)
     blockers.push(
       "Добавьте получателя в разделе «Близкие люди»: капсулу получат только выбранные получатели.",
     );
@@ -558,8 +589,13 @@ export function cabinetMessage(
   error: unknown,
   context: MessageContext = "default",
 ): string {
-  if (error instanceof IncompleteSave)
-    return "Сохранение не подтверждено. Обновите список и проверьте черновик, прежде чем повторять.";
+  if (error instanceof IncompleteSave) {
+    const { cause } = error;
+    const known = cause instanceof ApiError && cause.status < 500;
+    return known
+      ? `Капсула не сохранена. ${cabinetMessage(cause)}`
+      : "Сервер не подтвердил сохранение капсулы. Повторите попытку: вторая капсула не появится.";
+  }
   if (error instanceof ApiError) {
     if (error.status === 401)
       return context === "reauth"
@@ -595,6 +631,8 @@ export function cabinetMessage(
           CONTENT_NOT_COMMITTED: "Сохранение этой капсулы ещё не завершено.",
           NOT_ENOUGH_TRUSTED_PERSONS:
             "Недостаточно выбранных доверенных лиц для этого порога.",
+          INVALID_PEOPLE:
+            "Проверьте получателей и доверенных лиц: кто-то из них больше не участвует.",
           INVALID_DRAFT: "Проверьте название и задержку капсулы.",
           CAPSULE_TOO_LARGE: "Общий размер капсулы не должен превышать 50 МБ.",
           UNKNOWN_TIME_ZONE:

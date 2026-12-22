@@ -1274,3 +1274,24 @@
 .connected-shell select {
   background: #fff;
 }
+
+/* Helper fields and hidden parts of a dialog stay hidden whatever their own display is. */
+.connected-shell [hidden] {
+  display: none !important;
+}
+
+/* Capsule form: chosen files and recipients. */
+.selected-files .icon-button {
+  flex: 0 0 auto;
+  min-width: 44px;
+  min-height: 44px;
+}
+.connected-shell .selected-files-total {
+  margin: -8px 0 20px;
+}
+.recipient-option {
+  margin-bottom: 8px;
+}
+.connected-shell .recipient-option small {
+  margin: -4px 0 10px;
+}
