@@ -156,7 +156,11 @@ describe("the transport keeps the problem body", () => {
       .request("/activation/arm", "POST", undefined, true)
       .catch((e) => e);
     expect(error).toBeInstanceOf(ApiError);
-    expect(refusedReadiness(error).map((i) => i.code)).toEqual(["NO_CAPSULES"]);
+    expect(refusedReadiness(error).map((i) => i.code)).toEqual([
+      "NO_CAPSULES",
+      "NOT_ENOUGH_TRUSTED_PERSONS",
+      "CHANNEL_NOT_LINKED",
+    ]);
   });
   it("reports a duplicate phone and a missing owner name by code", async () => {
     const person = {

@@ -19,6 +19,8 @@ export function AccountSecurity({
   onDeleted,
   onLoginAgain,
   onBusy,
+  paused,
+  beforeDelete,
 }: {
   api: OwnerApi;
   owner: UnlockedOwner;
@@ -27,6 +29,10 @@ export function AccountSecurity({
   onLoginAgain: (message: string, error?: boolean) => void;
   /** Leaving the page would hide the result of a running change. */
   onBusy: (busy: boolean) => void;
+  /** The capsule keys are being updated: the password change waits, the deletion does not. */
+  paused: boolean;
+  /** Stops a running key update before the account is deleted. */
+  beforeDelete: () => Promise<void>;
 }) {
   const [current, setCurrent] = useState(""),
     [next, setNext] = useState(""),
@@ -72,11 +78,9 @@ export function AccountSecurity({
         >
           {/* Lets a password manager update the entry of this account. */}
           <input
-            className="sr-only"
+            hidden
             type="text"
             autoComplete="username"
-            aria-hidden="true"
-            tabIndex={-1}
             readOnly
             value={owner.session.email}
           />
@@ -128,6 +132,7 @@ export function AccountSecurity({
             className="button secondary"
             disabled={
               busy ||
+              paused ||
               !current ||
               next.length < MIN_PASSWORD_LENGTH ||
               next !== repeat
@@ -158,6 +163,7 @@ export function AccountSecurity({
           close={() => setRemove(false)}
           onDeleted={onDeleted}
           onLoginAgain={onLoginAgain}
+          beforeDelete={beforeDelete}
         />
       )}
     </>
@@ -170,12 +176,14 @@ function DeleteAccountDialog({
   close,
   onDeleted,
   onLoginAgain,
+  beforeDelete,
 }: {
   api: OwnerApi;
   owner: UnlockedOwner;
   close: () => void;
   onDeleted: () => void;
   onLoginAgain: (message: string, error?: boolean) => void;
+  beforeDelete: () => Promise<void>;
 }) {
   const [email, setEmail] = useState(""),
     [password, setPassword] = useState(""),
@@ -196,6 +204,7 @@ function DeleteAccountDialog({
           setBusy(true);
           setError("");
           try {
+            await beforeDelete();
             await deleteAccount(api, owner, value);
             onDeleted();
           } catch (e) {

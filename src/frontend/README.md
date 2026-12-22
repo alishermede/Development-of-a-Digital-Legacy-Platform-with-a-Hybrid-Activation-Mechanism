@@ -32,10 +32,14 @@ The owner UI includes registration/login/logout, email confirmation/resend, name
 
 Client cryptography uses crypto-core. Passwords and unwrapped keys are not sent to the server. Owner keys stay in memory. Recipient selection belongs to a capsule; trusted persons and k belong to the owner. Share packages go to the complete VERIFIED trustee set, pinned by safety-code comparison in the current unlocked session.
 
+The cabinet updates capsule keys by itself (`src/key-update.ts`, texts in `src/key-update-messages.ts`, view in `src/KeyUpdateNotice.tsx`): new capsule keys after a cancelled activation, new shares after a change of the trusted persons or k, and a restart of checks that the system had stopped. It works capsule by capsule, only with compared keys, and never retries by itself after a failure. While it runs, `OwnerApi` refuses every other write except logout and account deletion. The rules and the evidence are in docs/verification/dip47/automatic-key-update.md.
+
+A timeout, a network error or a 5xx after a password change or an account deletion means that the result is unknown. The client reads `/auth/session` and tells the owner what is known; it does not report a failure.
+
 The Mini App stores its identity only through SecureStorage. Replacement uses a separate pending record before PUT /mini/key; reopening reconciles an ambiguous response against /mini/me before promotion. Loss and role decline are explicit actions. Missing/corrupt keys stop the operation rather than trigger silent replacement. Confirmations cover available recipient pairs even when other recipients are blocked and send exactly the issuedAt string that was signed.
 
 ## Validation and remaining evidence
 
-The local suite has 142 tests; TypeScript and production build pass. Frontend CI runs tests and build; simulation CI runs Node tests. The local fixture is loopback-only, in memory, labelled, omitted from production and sends no real notifications. It is not an authorization/security model and has no activation engine.
+The local suite has 168 tests; TypeScript and production build pass. Frontend CI runs tests and build; simulation CI runs Node tests. The local fixture is loopback-only, in memory, labelled, omitted from production and sends no real notifications. It is not an authorization/security model. It enforces the contract rules for versions, uploads, shares, readiness, arming and cancellation, but has no timers: `POST /__mock__/process` moves the state (`state`), accepts invitations (`acceptAll`), delays writes (`writeDelay`) or fails one (`failNext`).
 
 The API migration still needs a full run against Alisher's server and real bots. Android/iPhone SecureStorage, Blob downloads, Telegram links, TalkBack/VoiceOver, native-speaker review and cancellation/key rotation/release remain acceptance evidence. Do not report them as passed from browser fixtures. See docs/verification/dip33/mini-api-checkpoint.md, mini-device-protocol.md and docs/verification/december-24-checkpoint.md.

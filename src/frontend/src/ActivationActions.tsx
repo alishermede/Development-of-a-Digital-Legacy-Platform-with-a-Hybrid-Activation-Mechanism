@@ -29,6 +29,7 @@ export function ActivationActions({
   changed,
   history,
   refreshing,
+  paused,
 }: {
   api: OwnerApi;
   owner: UnlockedOwner;
@@ -36,6 +37,8 @@ export function ActivationActions({
   changed: () => Promise<void>;
   history?: AuditEvent[];
   refreshing: boolean;
+  /** The capsule keys are being updated: nothing can be changed. */
+  paused: boolean;
 }) {
   const [busy, setBusy] = useState(false),
     [message, setMessage] = useState(""),
@@ -81,7 +84,7 @@ export function ActivationActions({
       <div className="workspace-actions">
         <button
           className="button primary"
-          disabled={busy || state.state !== "NOT_ARMED"}
+          disabled={busy || paused || state.state !== "NOT_ARMED"}
           onClick={() =>
             run(async () => {
               await api.request("/activation/arm", "POST", undefined, true);
@@ -95,6 +98,7 @@ export function ActivationActions({
           className="button secondary"
           disabled={
             busy ||
+            paused ||
             !["AWAITING_CONFIRMATION", "WAITING_PERIOD"].includes(state.state)
           }
           onClick={() => {
@@ -165,8 +169,9 @@ export function ActivationActions({
           }}
         >
           <p>
-            Отмена доступна до окончательной передачи. После неё потребуется
-            обновить ключи капсул.
+            Отмена доступна до окончательной передачи. После неё кабинет сам
+            обновит ключи капсул. Для этого сверьте коды безопасности доверенных
+            лиц в этом входе.
           </p>
           <form
             onSubmit={(e) => {
@@ -177,7 +182,7 @@ export function ActivationActions({
                 await cancelActivation(api, owner, value);
                 setCancel(false);
                 setMessage(
-                  "Передача отменена. Обновите ключи капсул перед новой активацией.",
+                  "Передача отменена. Теперь капсулам нужны новые ключи, кабинет обновит их сам.",
                 );
               }, "reauth");
             }}
@@ -193,7 +198,7 @@ export function ActivationActions({
               />
             </label>
             {message && <Feedback error={messageError}>{message}</Feedback>}
-            <button className="button primary" disabled={busy}>
+            <button className="button primary" disabled={busy || paused}>
               Подтвердить отмену
             </button>
           </form>

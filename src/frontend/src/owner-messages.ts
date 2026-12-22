@@ -62,6 +62,8 @@ export function accountMessage(error: unknown): string {
       return "Слишком много попыток. Подождите немного и попробуйте снова.";
     if (error.status === 403 || error.code === "CSRF_MISSING")
       return "Сессия устарела. Войдите снова.";
+    if (error.code === "KEY_UPDATE_RUNNING")
+      return "Кабинет обновляет ключи капсул. Дождитесь окончания и повторите.";
     if (error.status === 422) return "Проверьте заполненные поля.";
     return "Сервис временно недоступен. Попробуйте ещё раз позже.";
   }

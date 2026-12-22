@@ -42,14 +42,17 @@ export class MockServer {
     k: 2,
     waitingPeriodDays: 7,
   };
+  // k, rekeyRequired and readinessIssues are computed for every answer, see activationView().
   activation = {
     state: "NOT_ARMED",
-    k: 2,
+    activationId: randomUUID(),
     confirmations: 0,
     deliveryFault: false,
-    rekeyRequired: false,
-    readinessIssues: [{ code: "NO_CAPSULES" }],
   };
+  /** Key versions at the last cancellation (FR-CRY-18). */
+  rekeyBaseline = new Map();
+  /** Milliseconds before each answer to an upload or a commit, to see the progress in a browser. */
+  writeDelay = 0;
   // A display fixture for the event list, not evidence of an actual activation or message delivery.
   auditEvents = [{ at: new Date().toISOString(), type: "STATE_CHANGED" }];
   failNext = "";
@@ -103,6 +106,121 @@ export class MockServer {
   expire() {
     this.sessions.clear();
   }
+  /** Every invited person accepts with a new key. */
+  acceptAll() {
+    for (const p of this.persons.filter((p) => p.invitation === "SENT")) {
+      const identity = sodium.crypto_sign_keypair();
+      this.identities.set(p.id, identity);
+      p.invitation = "ACCEPTED";
+      p.keyStatus = "UNVERIFIED";
+      p.publicKey = Buffer.from(identity.publicKey).toString("base64");
+    }
+  }
+  audit(event) {
+    this.auditEvents.unshift({ at: new Date().toISOString(), ...event });
+  }
+  moveTo(state) {
+    this.audit({
+      type: "STATE_CHANGED",
+      from: this.activation.state,
+      to: state,
+    });
+    this.activation.state = state;
+  }
+  verifiedTrustees() {
+    return this.persons.filter(
+      (p) =>
+        p.roles.includes("TRUSTED_PERSON") &&
+        p.invitation === "ACCEPTED" &&
+        p.keyStatus === "VERIFIED",
+    );
+  }
+  ownCapsules(owner) {
+    return [...this.capsules.values()].filter(
+      (c) => c.ownerId === owner.ownerId,
+    );
+  }
+  /** Current shares: this version, this k, exactly the VERIFIED persons with the same keys. */
+  sharesReady(c) {
+    const trustees = this.verifiedTrustees();
+    return (
+      c.meta.keyVersion > 0 &&
+      c.shares?.keyVersion === c.meta.keyVersion &&
+      c.shares.k === this.settings.k &&
+      c.shares.shares.length === trustees.length &&
+      trustees.every((p) => c.sealedTo?.get(p.id) === p.publicKey)
+    );
+  }
+  capsuleView(c) {
+    return {
+      ...c.meta,
+      sharesReady: this.sharesReady(c),
+      uploadPending: !!c.pending,
+    };
+  }
+  rekeyRequired(owner) {
+    return this.ownCapsules(owner).some(
+      (c) => c.meta.keyVersion <= (this.rekeyBaseline.get(c.meta.id) ?? -1),
+    );
+  }
+  readiness(owner) {
+    const issues = [];
+    const capsules = this.ownCapsules(owner);
+    if (this.rekeyRequired(owner)) issues.push({ code: "REKEY_REQUIRED" });
+    if (!capsules.length) issues.push({ code: "NO_CAPSULES" });
+    const recipients = new Set();
+    for (const c of capsules) {
+      const capsuleId = c.meta.id;
+      if (c.pending) issues.push({ code: "UPLOAD_PENDING", capsuleId });
+      if (c.meta.keyVersion === 0)
+        issues.push({ code: "SHARES_MISSING", capsuleId });
+      else if (!this.sharesReady(c))
+        issues.push({ code: "SHARES_OUTDATED", capsuleId });
+      c.meta.recipientIds.forEach((id) => recipients.add(id));
+    }
+    if (this.verifiedTrustees().length < this.settings.k)
+      issues.push({ code: "NOT_ENOUGH_TRUSTED_PERSONS" });
+    for (const personId of recipients) {
+      const p = this.persons.find((p) => p.id === personId);
+      if (p?.invitation !== "ACCEPTED")
+        issues.push({ code: "INVITATION_NOT_ACCEPTED", personId });
+      else if (p.keyStatus === "LOST")
+        issues.push({ code: "KEY_LOST", personId });
+      else if (p.keyStatus !== "VERIFIED")
+        issues.push({ code: "KEY_NOT_VERIFIED", personId });
+    }
+    for (const channel of this.settings.channels)
+      if (!(channel === "SMS" ? owner.phoneMasked : owner.telegramLinked))
+        issues.push({ code: "CHANNEL_NOT_LINKED", channel });
+    return issues;
+  }
+  activationView(owner) {
+    return {
+      ...this.activation,
+      k: this.settings.k,
+      rekeyRequired: this.rekeyRequired(owner),
+      readinessIssues: this.readiness(owner),
+    };
+  }
+  /** ACTIVE needs k trusted persons with VERIFIED keys; otherwise the system stops the checks. */
+  trustChanged() {
+    if (
+      this.activation.state === "ACTIVE" &&
+      this.verifiedTrustees().length < this.settings.k
+    ) {
+      this.moveTo("NOT_ARMED");
+      this.audit({ type: "NOTICE_SENT", channel: "EMAIL" });
+    }
+  }
+  changesRefused() {
+    if (
+      ["CHECK_IN_PENDING", "AWAITING_CONFIRMATION", "WAITING_PERIOD"].includes(
+        this.activation.state,
+      )
+    )
+      return problem(409, "ACTIVATION_IN_PROGRESS");
+    if (this.activation.state === "RELEASED") return problem(409, "RELEASED");
+  }
   fetch = async (input, init = {}) => {
     const url = new URL(String(input), "http://127.0.0.1");
     const path = url.pathname.replace(/^\/api\/v1/, "");
@@ -127,6 +245,14 @@ export class MockServer {
     if (url.pathname === "/__mock__/fixtures") return json(this.fixtures());
     if (url.pathname === "/__mock__/expire" && method === "POST") {
       this.expire();
+      return new Response(null, { status: 204 });
+    }
+    // Switches for a manual or automated check in the browser.
+    if (url.pathname === "/__mock__/process" && method === "POST") {
+      if (body?.state) this.moveTo(body.state);
+      if (body?.acceptAll) this.acceptAll();
+      if (body?.failNext !== undefined) this.failNext = body.failNext;
+      if (body?.writeDelay !== undefined) this.writeDelay = body.writeDelay;
       return new Response(null, { status: 204 });
     }
     if (path === "/health")
@@ -383,6 +509,16 @@ export class MockServer {
       session.owner.name = body.name.trim();
       return json(this.ownerSession(session.owner));
     }
+    // Contract, "Conflicts with the activation process".
+    if (
+      method !== "GET" &&
+      ((path.startsWith("/persons") && !/\/(resend|verify-key)$/.test(path)) ||
+        path.startsWith("/capsules") ||
+        path === "/activation/settings")
+    ) {
+      const refused = this.changesRefused();
+      if (refused) return refused;
+    }
     if (path === "/persons" && method === "GET") return json(this.persons);
     if (path === "/persons" && method === "POST") {
       if (
@@ -450,11 +586,13 @@ export class MockServer {
           return problem(409, "RECIPIENT_IN_USE");
         if (body.name !== undefined) p.name = body.name.trim();
         if (body.roles) p.roles = body.roles;
+        this.trustChanged();
         return json(p);
       }
       if (!personRoute[2] && method === "DELETE") {
         if (listed) return problem(409, "RECIPIENT_IN_USE");
         this.persons = this.persons.filter((x) => x !== p);
+        this.trustChanged();
         return new Response(null, { status: 204 });
       }
     }
@@ -462,7 +600,7 @@ export class MockServer {
     if (verify && method === "POST") {
       const p = this.persons.find((p) => p.id === verify[1]);
       if (!p || p.publicKey !== body.publicKey || p.invitation !== "ACCEPTED")
-        return problem(409, "KEY_NOT_VERIFIED");
+        return problem(409, "KEY_CHANGED");
       p.keyStatus = "VERIFIED";
       return new Response(null, { status: 204 });
     }
@@ -487,26 +625,47 @@ export class MockServer {
         return problem(422, "INVALID", { detail: "Invalid value: timeZone." });
       }
       this.settings = { ...body };
-      this.activation.k = body.k;
+      this.trustChanged();
       return json({
         totalSilenceDays: body.checkInIntervalDays + 3 + 1 / 24,
-        rekeyRequired: false,
+        rekeyRequired: this.rekeyRequired(session.owner),
       });
     }
     if (path === "/activation/history") return json(this.auditEvents);
-    if (path === "/activation") return json(this.activation);
+    if (path === "/activation") return json(this.activationView(session.owner));
     if (path === "/activation/arm" && method === "POST") {
-      if (this.activation.readinessIssues.length)
-        return problem(409, "NOT_READY", {
-          readinessIssues: this.activation.readinessIssues,
-        });
-      this.activation.state = "ACTIVE";
-      return json(this.activation);
+      if (this.activation.state !== "ACTIVE") {
+        const refused = this.changesRefused();
+        if (refused) return refused;
+        const readinessIssues = this.readiness(session.owner);
+        if (readinessIssues.length)
+          return problem(409, "NOT_READY", { readinessIssues });
+        this.moveTo("ACTIVE");
+        this.rekeyBaseline.clear();
+      }
+      if (this.failNext === "arm-response") {
+        this.failNext = "";
+        return problem(503, "UNAVAILABLE");
+      }
+      return json(this.activationView(session.owner));
     }
     if (path === "/activation/cancel" && method === "POST") {
       if (body?.authKey !== session.owner.authKey)
         return problem(401, "UNAUTHENTICATED");
-      return problem(409, "NOTHING_TO_CANCEL");
+      if (
+        !["AWAITING_CONFIRMATION", "WAITING_PERIOD"].includes(
+          this.activation.state,
+        )
+      )
+        return problem(409, "NOTHING_TO_CANCEL");
+      this.moveTo("CANCELLED");
+      this.audit({ type: "CANCELLED", channel: "WEB" });
+      this.moveTo("ACTIVE");
+      this.activation.activationId = randomUUID();
+      for (const c of this.ownCapsules(session.owner))
+        if (c.meta.keyVersion > 0)
+          this.rekeyBaseline.set(c.meta.id, c.meta.keyVersion);
+      return json(this.activationView(session.owner));
     }
     if (path === "/account/phone" && method === "PUT") {
       if (!/^\+7\d{10}$/.test(body?.phone ?? ""))
@@ -534,16 +693,18 @@ export class MockServer {
       return json(this.ownerSession(session.owner));
     }
     if (path === "/activation/check-in" && method === "POST") {
-      if (this.activation.state !== "CHECK_IN_PENDING")
-        return problem(409, "INVALID_STATE");
-      this.activation.state = "ACTIVE";
-      return json(this.activation);
+      if (this.activation.state === "NOT_ARMED")
+        return problem(409, "NOT_ARMED");
+      if (this.activation.state === "RELEASED") return problem(409, "RELEASED");
+      if (!["ACTIVE", "CHECK_IN_PENDING"].includes(this.activation.state))
+        return problem(409, "CANCEL_REQUIRED");
+      this.audit({ type: "CHECK_IN_ANSWERED", channel: "WEB" });
+      if (this.activation.state !== "ACTIVE") this.moveTo("ACTIVE");
+      return json(this.activationView(session.owner));
     }
     if (path === "/capsules" && method === "GET")
       return json(
-        [...this.capsules.values()]
-          .filter((c) => c.ownerId === session.owner.ownerId)
-          .map((c) => c.meta),
+        this.ownCapsules(session.owner).map((c) => this.capsuleView(c)),
       );
     if (path === "/capsules" && method === "POST") {
       if (this.capsules.has(body.id)) return problem(409, "CONFLICT");
@@ -567,11 +728,13 @@ export class MockServer {
       const capsule = this.capsules.get(m[1]);
       if (!capsule || capsule.ownerId !== session.owner.ownerId)
         return problem(404, "NOT_FOUND");
-      if (!m[2] && method === "GET") return json(capsule.meta);
+      if (!m[2] && method === "GET") return json(this.capsuleView(capsule));
       if (!m[2] && method === "DELETE") {
         this.capsules.delete(m[1]);
         return new Response(null, { status: 204 });
       }
+      if (m[2] && method === "PUT" && this.writeDelay)
+        await new Promise((done) => setTimeout(done, this.writeDelay));
       if (m[2] === "content" && method === "PUT") {
         if (this.failNext === "upload") {
           this.failNext = "";
@@ -597,33 +760,49 @@ export class MockServer {
           this.failNext = "";
           return problem(503, "UNAVAILABLE");
         }
-        if (body.keyVersion !== capsule.meta.keyVersion + 1)
-          return problem(409, "STALE_VERSION");
-        if (!capsule.pending || body.uploadId !== capsule.pending.uploadId)
-          return problem(409, "STALE_UPLOAD");
         if (
-          body.k !== this.settings.k ||
+          body.k < 1 ||
           body.n !== body.shares.length ||
           body.k > body.n ||
           body.n > 5 ||
+          (body.scheme === "copy") !== (body.k === 1) ||
+          !body.encryptedTitle ||
+          !body.ownerWrappedKey ||
           new Set(body.shares.map((s) => s.trustedPersonId)).size !== body.n
         )
           return problem(422, "INVALID");
-        if (
-          body.shares.some(
-            (s) =>
-              !this.persons.find(
-                (p) =>
-                  p.id === s.trustedPersonId &&
-                  p.roles.includes("TRUSTED_PERSON") &&
-                  p.keyStatus === "VERIFIED",
-              ),
-          )
-        )
+        const current = capsule.meta.keyVersion;
+        if (body.uploadId !== undefined) {
+          if (body.keyVersion !== current + 1)
+            return problem(409, "STALE_VERSION");
+          if (!capsule.pending || body.uploadId !== capsule.pending.uploadId)
+            return problem(409, "STALE_UPLOAD");
+        } else {
+          // Re-split of the current key.
+          if (body.keyVersion === current + 1) return problem(422, "INVALID");
+          if (body.keyVersion !== current) return problem(409, "STALE_VERSION");
+          if (this.rekeyRequired(session.owner))
+            return problem(409, "REKEY_REQUIRED");
+        }
+        const trustees = this.verifiedTrustees();
+        const holders = body.shares.map((s) =>
+          this.persons.find(
+            (p) =>
+              p.id === s.trustedPersonId && p.roles.includes("TRUSTED_PERSON"),
+          ),
+        );
+        if (body.k !== this.settings.k || holders.includes(undefined))
+          return problem(409, "SHARES_MISMATCH");
+        if (holders.some((p) => !trustees.includes(p)))
           return problem(409, "KEY_NOT_VERIFIED");
-        capsule.content = capsule.pending.bytes;
+        if (holders.length !== trustees.length)
+          return problem(409, "SHARES_MISMATCH");
+        if (body.uploadId !== undefined) {
+          capsule.content = capsule.pending.bytes;
+          delete capsule.pending;
+        }
         capsule.shares = body;
-        delete capsule.pending;
+        capsule.sealedTo = new Map(trustees.map((p) => [p.id, p.publicKey]));
         capsule.meta = {
           ...capsule.meta,
           encryptedTitle: body.encryptedTitle,
@@ -673,6 +852,7 @@ export class MockServer {
       language: language || "ru",
       name: owner.name,
       phoneMasked: owner.phoneMasked,
+      telegramLinked: !!owner.telegramLinked,
       totpEnabled: false,
     };
   }

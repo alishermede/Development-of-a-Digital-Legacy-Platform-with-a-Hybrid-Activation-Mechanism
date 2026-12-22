@@ -59,7 +59,8 @@ export class IncompleteSave extends Error {
   }
 }
 const personPath = (id: string) => `/persons/${encodeURIComponent(id)}`;
-const capsulePath = (id: string) => `/capsules/${encodeURIComponent(id)}`;
+export const capsulePath = (id: string) =>
+  `/capsules/${encodeURIComponent(id)}`;
 
 /** Keys compared in this unlocked session. Server VERIFIED alone is not a client key pin. */
 export class CabinetApi {
@@ -127,7 +128,26 @@ export class CabinetApi {
     this.owner.assertOpen();
     return { capsules: views, persons, settings, activation };
   }
-  private async usingCapsuleKey<T>(
+  /** A capsule is being created; its requests must not be interleaved with a key update. */
+  get isSaving() {
+    return this.saving;
+  }
+  /**
+   * The persons who get a share of a capsule key: exactly the trusted persons with VERIFIED
+   * keys, as PUT /shares requires. Each key must be the one whose code the owner compared in
+   * this session (FR-CRY-17).
+   */
+  trusteesForShares(persons: Person[], k: number): Person[] {
+    const trustees = shareHolders(persons);
+    if (!trustees.length) throw new CabinetError("INVALID_PEOPLE");
+    if (trustees.some((p) => !this.isCompared(p)))
+      throw new CabinetError("KEY_NOT_COMPARED");
+    if (trustees.length > 5 || k < 1 || k > trustees.length)
+      throw new CabinetError("NOT_ENOUGH_TRUSTED_PERSONS");
+    return trustees;
+  }
+  /** Runs `work` with the unwrapped capsule key and wipes the key afterwards. */
+  async usingCapsuleKey<T>(
     meta: CapsuleMeta,
     work: (key: Uint8Array) => Promise<T>,
   ) {
@@ -206,22 +226,6 @@ export class CabinetApi {
         this.api.request<Person[]>("/persons"),
         this.api.request<Settings>("/activation/settings"),
       ]);
-      const select = (ids: string[], role: S["Role"]) => {
-        if (!ids.length || new Set(ids).size !== ids.length)
-          throw new CabinetError("INVALID_PEOPLE");
-        return ids.map((id) => {
-          const p = persons.find((p) => p.id === id);
-          if (
-            !p ||
-            !p.roles.includes(role) ||
-            p.invitation !== "ACCEPTED" ||
-            p.keyStatus !== "VERIFIED" ||
-            !this.isCompared(p)
-          )
-            throw new CabinetError("KEY_NOT_COMPARED");
-          return p;
-        });
-      };
       if (
         !draft.recipientIds.length ||
         new Set(draft.recipientIds).size !== draft.recipientIds.length ||
@@ -231,10 +235,7 @@ export class CabinetApi {
         )
       )
         throw new CabinetError("INVALID_PEOPLE");
-      const trusteeIds = shareHolders(persons).map((p) => p.id);
-      const trustees = select(trusteeIds, "TRUSTED_PERSON");
-      if (trustees.length > 5 || settings.k < 1 || settings.k > trustees.length)
-        throw new CabinetError("NOT_ENOUGH_TRUSTED_PERSONS");
+      const trustees = this.trusteesForShares(persons, settings.k);
       progress(stage);
       const files = [];
       for (const file of draft.files) {
@@ -456,11 +457,11 @@ export function capsuleSaveBlockers(
 }
 
 const readinessTexts: Record<string, string> = {
-  REKEY_REQUIRED: "Нужно обновить ключи капсул",
+  REKEY_REQUIRED: "Нужны новые ключи капсул, кабинет обновит их сам",
   UPLOAD_PENDING: "Есть незавершённая загрузка",
   NO_CAPSULES: "Добавьте капсулу",
   SHARES_MISSING: "Нет долей ключа",
-  SHARES_OUTDATED: "Нужно обновить доли",
+  SHARES_OUTDATED: "Нужны новые доли ключа, кабинет обновит их сам",
   NOT_ENOUGH_TRUSTED_PERSONS:
     "Недостаточно доверенных лиц со сверенными ключами",
   INVITATION_NOT_ACCEPTED: "Приглашение ещё не принято",
@@ -522,6 +523,8 @@ const codeMessages: Record<string, string> = {
     "Отменять пока нечего: доверенных лиц ещё не спрашивали. Ответьте на проверку связи.",
   CSRF: "Сессия устарела. Войдите снова.",
   CSRF_MISSING: "Сессия устарела. Войдите снова.",
+  KEY_UPDATE_RUNNING:
+    "Кабинет обновляет ключи капсул. Дождитесь окончания и повторите.",
 };
 
 function invalidMessage(context: MessageContext, detail = "") {

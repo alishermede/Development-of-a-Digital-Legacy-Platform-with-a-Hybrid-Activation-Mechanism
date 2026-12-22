@@ -1,8 +1,19 @@
-import { createWorkspaceActivity, watchWorkspaceRefresh } from "./workspace-activity";
+import {
+  createWorkspaceActivity,
+  watchWorkspaceRefresh,
+} from "./workspace-activity";
 import { OwnerAccountPanel } from "./OwnerAccountPanel";
 import { ActivationActions } from "./ActivationActions";
 import { AccountSecurity } from "./AccountSecurity";
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import { KeyUpdateNotice } from "./KeyUpdateNotice";
+import { KeyUpdater } from "./key-update";
+import React, {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import {
   Plus,
   FolderLock,
@@ -185,14 +196,30 @@ export function ConnectedCabinet({
       requestVersion.current++;
     };
   }, [reload]);
+  // One updater for the unlocked cabinet, independent of pages, refreshes and renders.
+  const reloadLatest = useRef(reload);
+  reloadLatest.current = reload;
+  const [updater] = useState(
+    () => new KeyUpdater(client, owner, () => void reloadLatest.current()),
+  );
+  const keyUpdate = useSyncExternalStore(updater.subscribe, updater.getState);
+  const updating = useSyncExternalStore(updater.subscribe, updater.isRunning);
+  useEffect(() => () => void updater.dispose(), [updater]);
+  useEffect(() => {
+    if (data && !busy && !stay) updater.consider(data);
+  }, [updater, data, busy, stay]);
+  // Changes wait for the key update; reading does not.
+  const blocked = busy || updating;
   useEffect(() => {
     if (page !== "activation") return;
     return watchWorkspaceRefresh(
       activity,
-      () => { void reload(); },
-      () => !busy && !loading,
+      () => {
+        void reload();
+      },
+      () => !busy && !loading && !updating,
     );
-  }, [page, busy, loading, reload, activity]);
+  }, [page, busy, loading, updating, reload, activity]);
   useEffect(
     () => () => {
       opened?.bundle.files.forEach((f) => wipe(f.data));
@@ -339,7 +366,7 @@ export function ConnectedCabinet({
               {page === "capsules" && !!data?.capsules.length && (
                 <button
                   className="button primary"
-                  disabled={!data || busy}
+                  disabled={!data || blocked}
                   onClick={() => setCreate(true)}
                 >
                   <Plus size={18} />
@@ -349,7 +376,7 @@ export function ConnectedCabinet({
               {page === "people" && (
                 <button
                   className="button primary"
-                  disabled={busy}
+                  disabled={blocked}
                   onClick={openInvite}
                 >
                   <Plus size={18} />
@@ -359,6 +386,15 @@ export function ConnectedCabinet({
             </div>
           </div>
           {message && <Feedback error={messageError}>{message}</Feedback>}
+          <KeyUpdateNotice
+            state={keyUpdate}
+            disabled={blocked}
+            onRetry={() => updater.retry()}
+            onCompare={setCompare}
+            onActivation={
+              page === "activation" ? undefined : () => navigate("activation")
+            }
+          />
           {page !== "settings" && !owner.session.name && (
             <div className="workspace-name-prompt">
               <p>Укажите имя, чтобы близкие узнали ваше приглашение.</p>
@@ -372,6 +408,7 @@ export function ConnectedCabinet({
           )}
           {page === "settings" && (
             <OwnerAccountPanel
+              paused={updating}
               api={api}
               owner={owner}
               changed={async () => {
@@ -405,7 +442,7 @@ export function ConnectedCabinet({
                     {!data.capsules.length && (
                       <button
                         className="button primary"
-                        disabled={busy}
+                        disabled={blocked}
                         onClick={() => setCreate(true)}
                       >
                         Создать первую капсулу
@@ -468,7 +505,8 @@ export function ConnectedCabinet({
                       )}
                       {data.activation.rekeyRequired && (
                         <p>
-                          Перед новой активацией нужно обновить ключи капсул.
+                          После отмены капсулам нужны новые ключи. Кабинет
+                          обновит их сам.
                         </p>
                       )}
                       {data.activation.readinessIssues.length > 0 && (
@@ -481,7 +519,7 @@ export function ConnectedCabinet({
                     <button
                       className="button secondary"
                       disabled={
-                        busy ||
+                        blocked ||
                         !["ACTIVE", "CHECK_IN_PENDING"].includes(
                           data.activation.state,
                         )
@@ -506,6 +544,7 @@ export function ConnectedCabinet({
                       api={api}
                       owner={owner}
                       state={data.activation}
+                      paused={updating}
                       changed={async () => {
                         await reload();
                       }}
@@ -553,7 +592,7 @@ export function ConnectedCabinet({
                           </button>
                           <button
                             className="text-button"
-                            disabled={busy}
+                            disabled={blocked}
                             onClick={() => setRemove(c)}
                           >
                             Удалить
@@ -572,7 +611,7 @@ export function ConnectedCabinet({
                       <p>Назначьте доверенное лицо или получателя капсулы.</p>
                       <button
                         className="button primary"
-                        disabled={busy}
+                        disabled={blocked}
                         onClick={openInvite}
                       >
                         Создать приглашение
@@ -624,7 +663,7 @@ export function ConnectedCabinet({
                         {!client.isCompared(p) && !compareBlocker(p) && (
                           <button
                             className="button secondary"
-                            disabled={busy}
+                            disabled={blocked}
                             onClick={() => setCompare(p)}
                           >
                             {p.keyStatus === "VERIFIED"
@@ -636,7 +675,7 @@ export function ConnectedCabinet({
                           {canResend(p) && (
                             <button
                               className="text-button"
-                              disabled={busy}
+                              disabled={blocked}
                               onClick={() => void resend(p)}
                             >
                               Новая ссылка
@@ -645,7 +684,7 @@ export function ConnectedCabinet({
                           {p.name && p.invitation !== "DECLINED" && (
                             <button
                               className="text-button"
-                              disabled={busy}
+                              disabled={blocked}
                               onClick={() => setEditPerson(p)}
                             >
                               Изменить
@@ -653,7 +692,7 @@ export function ConnectedCabinet({
                           )}
                           <button
                             className="text-button"
-                            disabled={busy}
+                            disabled={blocked}
                             onClick={() => setRemovePerson(p)}
                           >
                             Удалить
@@ -671,7 +710,7 @@ export function ConnectedCabinet({
                 <SettingsForm
                   value={data.settings}
                   holders={shareHolders(data.persons).length}
-                  busy={busy}
+                  busy={blocked}
                   save={async (value) => {
                     await client.updateSettings(value);
                     await reload();
@@ -686,6 +725,8 @@ export function ConnectedCabinet({
               owner={owner}
               onDeleted={onDeleted}
               onLoginAgain={onLoginAgain}
+              paused={updating}
+              beforeDelete={() => updater.stop()}
               onBusy={setStay}
             />
           )}
@@ -724,6 +765,7 @@ export function ConnectedCabinet({
       {create && data && (
         <CreateForm
           client={client}
+          paused={updating}
           persons={data.persons}
           k={data.settings.k}
           onClose={() => setCreate(false)}
@@ -744,6 +786,7 @@ export function ConnectedCabinet({
       {compare && (
         <CompareForm
           client={client}
+          paused={updating}
           person={compare}
           close={() => setCompare(undefined)}
           saved={async () => {
@@ -755,6 +798,7 @@ export function ConnectedCabinet({
       {invite && (
         <InviteForm
           client={client}
+          paused={updating}
           close={() => setInvite(false)}
           saved={async (value) => {
             setInvite(false);
@@ -782,6 +826,7 @@ export function ConnectedCabinet({
       {editPerson && data && (
         <EditPersonForm
           client={client}
+          paused={updating}
           person={editPerson}
           data={data}
           close={() => setEditPerson(undefined)}
@@ -794,6 +839,7 @@ export function ConnectedCabinet({
       {removePerson && data && (
         <RemovePersonDialog
           client={client}
+          paused={updating}
           person={removePerson}
           data={data}
           close={() => setRemovePerson(undefined)}
@@ -830,7 +876,7 @@ export function ConnectedCabinet({
           </button>
           <button
             className="button primary"
-            disabled={busy}
+            disabled={blocked}
             onClick={() =>
               run(async () => {
                 await client.remove(remove.id);
@@ -848,6 +894,7 @@ export function ConnectedCabinet({
 
 function CreateForm({
   client,
+  paused,
   persons,
   k,
   onClose,
@@ -855,6 +902,8 @@ function CreateForm({
   onIncomplete,
 }: {
   client: CabinetApi;
+  /** The capsule keys are being updated: nothing can be saved. */
+  paused: boolean;
   persons: Person[];
   k: number;
   onClose: () => void;
@@ -1017,7 +1066,7 @@ function CreateForm({
         <button
           className="button primary"
           aria-describedby={blockers.length ? "capsule-save-hint" : undefined}
-          disabled={busy || blockers.length > 0}
+          disabled={busy || paused || blockers.length > 0}
         >
           Сохранить капсулу
         </button>
@@ -1028,11 +1077,14 @@ function CreateForm({
 
 function CompareForm({
   client,
+  paused,
   person,
   close,
   saved,
 }: {
   client: CabinetApi;
+  /** The capsule keys are being updated: nothing can be saved. */
+  paused: boolean;
   person: Person;
   close: () => void;
   saved: () => Promise<void>;
@@ -1081,7 +1133,7 @@ function CompareForm({
         {error && <p role="alert">{error}</p>}
         <button
           className="button primary"
-          disabled={busy || code.replace(/[\s-]/g, "").length !== 12}
+          disabled={busy || paused || code.replace(/[\s-]/g, "").length !== 12}
         >
           Подтвердить совпадение
         </button>
@@ -1092,10 +1144,13 @@ function CompareForm({
 
 function InviteForm({
   client,
+  paused,
   close,
   saved,
 }: {
   client: CabinetApi;
+  /** The capsule keys are being updated: nothing can be saved. */
+  paused: boolean;
   close: () => void;
   saved: (link: string) => Promise<void>;
 }) {
@@ -1162,7 +1217,7 @@ function InviteForm({
         {error && <p role="alert">{error}</p>}
         <button
           className="button primary"
-          disabled={busy || (!recipient && !trustee)}
+          disabled={busy || paused || (!recipient && !trustee)}
         >
           Создать приглашение
         </button>
@@ -1214,12 +1269,15 @@ function RoleFields({
 
 function EditPersonForm({
   client,
+  paused,
   person,
   data,
   close,
   saved,
 }: {
   client: CabinetApi;
+  /** The capsule keys are being updated: nothing can be saved. */
+  paused: boolean;
   person: Person;
   data: Workspace;
   close: () => void;
@@ -1293,6 +1351,7 @@ function EditPersonForm({
           className="button primary"
           disabled={
             busy ||
+            paused ||
             !name.trim() ||
             !roles.length ||
             (!rolesChanged && name.trim() === person.name)
@@ -1307,12 +1366,15 @@ function EditPersonForm({
 
 function RemovePersonDialog({
   client,
+  paused,
   person,
   data,
   close,
   removed,
 }: {
   client: CabinetApi;
+  /** The capsule keys are being updated: nothing can be saved. */
+  paused: boolean;
   person: Person;
   data: Workspace;
   close: () => void;
@@ -1351,7 +1413,7 @@ function RemovePersonDialog({
         </button>
         <button
           className="button primary"
-          disabled={busy}
+          disabled={busy || paused}
           onClick={async () => {
             setBusy(true);
             setError("");
@@ -1388,7 +1450,9 @@ function SettingsForm({
   const [saving, setSaving] = useState(false);
   const [note, setNote] = useState<{ text: string; error?: boolean }>();
   const [zones] = useState(knownTimeZones);
-  useEffect(() => setDraft(value), [value]);
+  // A refresh with the same saved values keeps what the owner is typing.
+  const saved = JSON.stringify(value);
+  useEffect(() => setDraft(JSON.parse(saved) as Settings), [saved]);
   const busy = pageBusy || saving;
   const edit = (next: Settings) => {
     setDraft(next);

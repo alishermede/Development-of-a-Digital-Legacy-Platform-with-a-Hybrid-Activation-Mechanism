@@ -51,9 +51,22 @@ export const isConnectionError = (error: unknown) =>
 export const isResultUnknown = (error: unknown) =>
   error instanceof ApiError ? error.status >= 500 : isConnectionError(error);
 
+export type RequestOptions = {
+  signal?: AbortSignal;
+  /** Sent by the automatic key update, which blocks every other write while it runs. */
+  keyUpdate?: boolean;
+};
+/** These end the session, so they must work at any time. */
+const isLeaving = (path: string, method: string) =>
+  path === "/auth/logout" || (path === "/account" && method === "DELETE");
+
 /** Same-origin only. Passwords and unwrapped keys never enter this transport. */
 export class OwnerApi {
   onSessionExpired?: () => void;
+  /** Set by KeyUpdater for the whole run. */
+  keyUpdateRunning = false;
+  /** Writes of the owner that have no answer yet. */
+  writesInFlight = 0;
   constructor(
     private transport: typeof fetch = (...args) => fetch(...args),
     private cookies = () => document.cookie,
@@ -63,6 +76,7 @@ export class OwnerApi {
     method = "GET",
     body?: unknown,
     csrf = false,
+    options: RequestOptions = {},
   ): Promise<T> {
     const response = await this.raw(
       path,
@@ -73,6 +87,7 @@ export class OwnerApi {
         "Content-Type": "application/json",
         Accept: "application/json, application/problem+json",
       },
+      options,
     );
     if (response.status === 204) return undefined as T;
     const text = await response.text();
@@ -84,6 +99,26 @@ export class OwnerApi {
     body?: BodyInit,
     csrf = false,
     extraHeaders: Record<string, string> = {},
+    options: RequestOptions = {},
+  ): Promise<Response> {
+    if (!csrf || options.keyUpdate)
+      return this.send(path, method, body, csrf, extraHeaders, options);
+    if (this.keyUpdateRunning && !isLeaving(path, method))
+      throw new ApiError(0, "KEY_UPDATE_RUNNING");
+    this.writesInFlight++;
+    try {
+      return await this.send(path, method, body, csrf, extraHeaders, options);
+    } finally {
+      this.writesInFlight--;
+    }
+  }
+  private async send(
+    path: string,
+    method: string,
+    body: BodyInit | undefined,
+    csrf: boolean,
+    extraHeaders: Record<string, string>,
+    { signal }: RequestOptions,
   ): Promise<Response> {
     const headers = new Headers(extraHeaders);
     if (csrf) {
@@ -95,12 +130,19 @@ export class OwnerApi {
       if (!token) throw new ApiError(0, "CSRF_MISSING");
       headers.set("X-DL-CSRF", decodeURIComponent(token));
     }
+    const timeout = AbortSignal.timeout(
+      path.endsWith("/content") ? 300000 : 15000,
+    );
     const response = await this.transport(`/api/v1${path}`, {
       method,
       headers,
       credentials: "same-origin",
       cache: "no-store",
-      signal: AbortSignal.timeout(path.endsWith("/content") ? 300000 : 15000),
+      // Without AbortSignal.any (before Safari 17.4) a stop takes effect at the next request.
+      signal:
+        signal && "any" in AbortSignal
+          ? AbortSignal.any([signal, timeout])
+          : timeout,
       body,
     });
     if (!response.ok) {

@@ -11,10 +11,13 @@ export function OwnerAccountPanel({
   api,
   owner,
   changed,
+  paused,
 }: {
   api: OwnerApi;
   owner: UnlockedOwner;
   changed: () => Promise<void>;
+  /** The capsule keys are being updated: nothing can be saved. */
+  paused: boolean;
 }) {
   const [session, setSession] = useState(owner.session);
   const [name, setName] = useState(session.name ?? "");
@@ -22,12 +25,13 @@ export function OwnerAccountPanel({
     [code, setCode] = useState("");
   const [link, setLink] = useState(""),
     [codeRequested, setCodeRequested] = useState(false);
-  const [busy, setBusy] = useState(false),
+  const [working, setBusy] = useState(false),
     [note, setNote] = useState<{
       block: Block;
       text: string;
       error?: boolean;
     }>();
+  const busy = working || paused;
   const [nameSaved, setNameSaved] = useState(false);
   async function update(value: S["OwnerSession"]) {
     Object.assign(owner.session, value, {
