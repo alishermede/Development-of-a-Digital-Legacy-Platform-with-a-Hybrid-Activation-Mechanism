@@ -1298,3 +1298,14 @@
   font-size: 12px;
   line-height: 1.6;
 }
+
+.connected-shell .phone-steps {
+  margin: 0 0 18px;
+  color: #6b7b61;
+  font-size: 12px;
+  line-height: 1.6;
+}
+.phone-steps ol {
+  margin: 6px 0 0;
+  padding-left: 18px;
+}

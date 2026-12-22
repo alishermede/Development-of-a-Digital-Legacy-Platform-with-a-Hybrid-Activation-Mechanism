@@ -21,7 +21,12 @@ import { BrandMark } from "./components/BrandMark";
 import { PasswordInput } from "./components/PasswordInput";
 import { LegacyLetter } from "./components/LegacyLetter";
 import { Feedback } from "./components/Feedback";
-import { ownerMessage } from "./owner-messages";
+import {
+  emailProblem,
+  ownerMessage,
+  registrationProblem,
+} from "./owner-messages";
+import { RecoveryKeyCard } from "./RecoveryKeyCard";
 import "./auth-layout.css";
 const api = new OwnerApi();
 const emailConfirmation = confirmationFromFragment(location.hash);
@@ -81,6 +86,12 @@ function App() {
   useEffect(() => () => owner?.lock(), [owner]);
   async function submit(event: React.FormEvent) {
     event.preventDefault();
+    const problem = register ? registrationProblem(email, password) : "";
+    if (problem) {
+      setMessageError(true);
+      setMessage(problem);
+      return;
+    }
     setBusy(true);
     setMessage("");
     setMessageError(false);
@@ -88,12 +99,8 @@ function App() {
     setPassword("");
     try {
       if (register) {
-        setRecovery(await registerOwner(api, email.trim(), value));
-        setMessage(
-          import.meta.env.MODE === "mock"
-            ? "Тестовый аккаунт создан. Сохраните ключ и войдите. Письмо в этом режиме не отправляется."
-            : "Проверьте почту. Аккаунт будет создан после подтверждения адреса.",
-        );
+        const key = await registerOwner(api, email.trim(), value);
+        setRecovery(key);
       } else {
         owner?.lock();
         setOwner(undefined);
@@ -194,7 +201,7 @@ function App() {
             пароль.
           </p>
         )}
-        {confirmation && (
+        {confirmation && !recovery && (
           <section>
             <h2>Подтверждение почты</h2>
             <button
@@ -225,7 +232,21 @@ function App() {
         {recovering && message && (
           <Feedback error={messageError}>{message}</Feedback>
         )}
-        {recovering ? (
+        {recovery ? (
+          <RecoveryKeyCard
+            recoveryKey={recovery}
+            onSaved={() => {
+              setRecovery("");
+              setRegister(false);
+              setMessageError(false);
+              setMessage(
+                import.meta.env.MODE === "mock"
+                  ? "Тестовый аккаунт создан, войдите. Письмо в этом режиме не отправляется."
+                  : `Теперь проверьте почту ${email.trim()} и подтвердите адрес по ссылке из письма. Аккаунт будет создан после этого.`,
+              );
+            }}
+          />
+        ) : recovering ? (
           <RecoveryPanel
             api={api}
             email={email}
@@ -253,7 +274,7 @@ function App() {
                     key={String(mode)}
                     type="button"
                     aria-pressed={register === mode}
-                    disabled={busy || !!recovery}
+                    disabled={busy}
                     onClick={() => {
                       setRegister(mode);
                       setPassword("");
@@ -319,7 +340,7 @@ function App() {
                 </p>
               )}
               {message && <Feedback error={messageError}>{message}</Feedback>}
-              <button disabled={busy || checking || !!recovery}>
+              <button disabled={busy || checking}>
                 {checking
                   ? "Проверяем сессию…"
                   : busy
@@ -334,7 +355,7 @@ function App() {
             {!register && (
               <button
                 className="secondary"
-                disabled={busy || checking || !!recovery}
+                disabled={busy || checking}
                 onClick={() => {
                   setRecovering(true);
                   setPassword("");
@@ -356,6 +377,12 @@ function App() {
                   className="secondary"
                   disabled={busy || !email.trim()}
                   onClick={async () => {
+                    setMessage("");
+                    if (emailProblem(email)) {
+                      setMessageError(true);
+                      setMessage(emailProblem(email));
+                      return;
+                    }
                     setBusy(true);
                     setMessageError(false);
                     try {
@@ -369,10 +396,13 @@ function App() {
                       setMessage(
                         "Если регистрация ожидает подтверждения, новое письмо отправлено.",
                       );
-                    } catch {
+                    } catch (error) {
                       setMessageError(true);
                       setMessage(
-                        "Не удалось запросить письмо. Попробуйте позже.",
+                        error instanceof ApiError &&
+                          [422, 429].includes(error.status)
+                          ? ownerMessage(error)
+                          : "Не удалось запросить письмо. Попробуйте позже.",
                       );
                     } finally {
                       setBusy(false);
@@ -383,24 +413,6 @@ function App() {
                 </button>
               </>
             )}
-          </section>
-        )}
-        {recovery && (
-          <section>
-            <h2>Сохраните ключ восстановления</h2>
-            <p>
-              Перепишите его в безопасное место. После закрытия блока он больше
-              не будет показан.
-            </p>
-            <code>{recovery}</code>
-            <button
-              onClick={() => {
-                setRecovery("");
-                setRegister(false);
-              }}
-            >
-              Я сохранил ключ
-            </button>
           </section>
         )}
         <footer>Мастер-пароль открывает ваши данные на этом устройстве.</footer>
