@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { OwnerApi, type UnlockedOwner } from "./owner-api";
 import { cabinetMessage } from "./cabinet-api";
+import { Feedback } from "./components/Feedback";
 import type { components } from "./api.generated";
 type S = components["schemas"];
 export function OwnerAccountPanel({
@@ -20,6 +21,8 @@ export function OwnerAccountPanel({
     [codeRequested, setCodeRequested] = useState(false);
   const [busy, setBusy] = useState(false),
     [message, setMessage] = useState("");
+  const [messageError, setMessageError] = useState(false);
+  const [nameSaved, setNameSaved] = useState(false);
   async function update(value: S["OwnerSession"]) {
     Object.assign(owner.session, value, {
       name: value.name,
@@ -32,9 +35,11 @@ export function OwnerAccountPanel({
   async function run(action: () => Promise<void>) {
     setBusy(true);
     setMessage("");
+    setMessageError(false);
     try {
       await action();
     } catch (e) {
+      setMessageError(true);
       setMessage(cabinetMessage(e));
     } finally {
       setBusy(false);
@@ -44,6 +49,7 @@ export function OwnerAccountPanel({
     <section className="workspace-form" aria-label="Аккаунт и каналы связи">
       <h2>Имя и связь</h2>
       <p>Имя будет видно людям, которых вы приглашаете.</p>
+      {message && <Feedback error={messageError}>{message}</Feedback>}
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -57,6 +63,7 @@ export function OwnerAccountPanel({
               ),
             );
             setMessage("Имя сохранено.");
+            setNameSaved(true);
           });
         }}
       >
@@ -67,13 +74,22 @@ export function OwnerAccountPanel({
             minLength={1}
             maxLength={60}
             value={name}
-            onChange={(e) => setName(e.target.value)}
+            autoComplete="name"
+            onChange={(e) => {
+              setName(e.target.value);
+              setNameSaved(false);
+            }}
             disabled={busy}
           />
         </label>
         <button className="button secondary" disabled={busy || !name.trim()}>
           Сохранить имя
         </button>
+        {nameSaved && (
+          <p className="name-saved" role="status">
+            Имя сохранено. Можно продолжить в разделе «Близкие люди».
+          </p>
+        )}
       </form>
       <h3>Telegram</h3>
       <p>
@@ -231,9 +247,6 @@ export function OwnerAccountPanel({
           Удалить номер
         </button>
       )}
-      <p role="status" aria-atomic="true">
-        {message}
-      </p>
     </section>
   );
 }

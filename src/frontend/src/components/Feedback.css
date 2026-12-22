@@ -1,0 +1,23 @@
+.feedback {
+  border: 1px solid #bdccbc;
+  border-left: 4px solid #436751;
+  border-radius: 8px;
+  padding: 14px 16px;
+  margin: 16px 0;
+  background: #edf2e9;
+  color: #214d40;
+  font-size: 14px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  scroll-margin: 20px;
+}
+.feedback--error {
+  background: #fff5f1;
+  color: #843c29;
+  border-color: #dfbbac;
+  border-left-color: #a65036;
+}
+.feedback:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 3px;
+}

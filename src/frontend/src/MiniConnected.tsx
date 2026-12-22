@@ -21,8 +21,6 @@ import {
   FolderLock,
   Info,
   CircleHelp,
-  Check,
-  X,
 } from "lucide-react";
 import { CapsuleArtwork } from "./components/CapsuleArtwork";
 import { DecryptedFile } from "./components/DecryptedFile";
@@ -188,7 +186,11 @@ export function MiniConnected({
             <Info size={18} aria-hidden="true" />
             <div>
               <p>{tr(message)}</p>
-              {storageDiagnostic && <small>Код: {storageDiagnostic}</small>}
+              {storageDiagnostic && (
+                <small>
+                  {tr("Код:")} {storageDiagnostic}
+                </small>
+              )}
             </div>
           </>
         )}
@@ -243,9 +245,11 @@ export function MiniConnected({
                       disabled={busy}
                       onChange={(e) => setConsent(e.target.checked)}
                     />
-                    {tr(
-                      "Согласен участвовать и передать владельцу мой публичный ключ",
-                    )}
+                    <span>
+                      {tr(
+                        "Согласен участвовать и передать владельцу мой публичный ключ",
+                      )}
+                    </span>
                   </label>
                   <button
                     disabled={
@@ -278,7 +282,6 @@ export function MiniConnected({
                       }, "Приглашение принято. Сверьте код с владельцем лично или по телефону.")
                     }
                   >
-                    <Check size={18} aria-hidden="true" />
                     {tr("Принять приглашение")}
                   </button>
                   <button
@@ -293,7 +296,6 @@ export function MiniConnected({
                       }, "Приглашение отклонено.")
                     }
                   >
-                    <X size={18} aria-hidden="true" />
                     {tr("Отклонить")}
                   </button>
                 </section>
@@ -302,7 +304,12 @@ export function MiniConnected({
                 <span className="mini-icon">
                   <ShieldCheck size={22} aria-hidden="true" />
                 </span>
-                <h2>{tr("Ключ устройства")}</h2>
+                <h2>{tr("Ваш ключ")}</h2>
+                <p className="mini-hint">
+                  {tr(
+                    "Ключ подтверждает ваши действия в MURA. Сам ключ не нужно копировать или отправлять владельцу.",
+                  )}
+                </p>
                 <p>
                   {me.keyStatus === "LOST"
                     ? tr("Ключ отмечен как потерянный")
@@ -341,7 +348,9 @@ export function MiniConnected({
                       {code}
                     </output>
                     <p className="mini-hint">
-                      {tr("Сверьте с владельцем лично или по телефону.")}
+                      {tr(
+                        "Прочитайте эти 12 цифр владельцу лично или по телефону. Это постоянный отпечаток ключа, а не код входа из аутентификатора.",
+                      )}
                     </p>
                   </>
                 )}

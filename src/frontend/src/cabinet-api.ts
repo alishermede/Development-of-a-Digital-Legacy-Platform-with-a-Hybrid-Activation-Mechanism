@@ -71,7 +71,10 @@ export class CabinetApi {
   ) {}
   isCompared(person: Person) {
     return (
-      !!person.publicKey && this.verified.get(person.id) === person.publicKey
+      person.invitation === "ACCEPTED" &&
+      person.keyStatus !== "LOST" &&
+      !!person.publicKey &&
+      this.verified.get(person.id) === person.publicKey
     );
   }
   async codeFor(person: Person) {
@@ -379,7 +382,7 @@ export function cabinetMessage(error: unknown): string {
         PERSON_EXISTS:
           "Человек с таким номером уже добавлен. Проверьте список близких людей.",
         LIMIT_REACHED:
-          "Достигнут лимит людей или приглашений. Проверьте список и попробуйте позже.",
+          "Достигнут лимит для этого действия. Проверьте число капсул, людей и приглашений.",
         KEY_CHANGED:
           "Ключ человека изменился. Обновите данные и заново сверьте код безопасности.",
         ACTIVATION_IN_PROGRESS:

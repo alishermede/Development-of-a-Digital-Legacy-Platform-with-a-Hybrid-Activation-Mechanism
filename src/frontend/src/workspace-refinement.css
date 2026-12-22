@@ -227,6 +227,64 @@
   font-size: 13px;
   line-height: 1.6;
 }
+.connected-shell .person-roles {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin: 12px 0 20px;
+}
+.connected-shell .person-roles span {
+  color: #3d5849;
+  background: #edf1e6;
+  border-radius: 5px;
+  padding: 5px 9px;
+  font-size: 11px;
+  font-weight: 500;
+}
+.connected-shell .person-card .person-invitation {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: #717c72;
+}
+.connected-shell .person-invitation::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #a4ac9c;
+  flex-shrink: 0;
+}
+.connected-shell .person-card .person-invitation.is-accepted {
+  color: #365d42;
+}
+.connected-shell .person-invitation.is-accepted::before {
+  background: #5e8156;
+}
+.connected-shell .person-card .person-key-status {
+  font-size: 13px;
+  font-weight: 500;
+  color: #214d40;
+}
+.connected-shell .person-key-status small {
+  display: block;
+  font-weight: 400;
+  line-height: 1.5;
+  color: #627569;
+  margin-top: 7px;
+}
+.workspace-sync {
+  font-size: 11px;
+  color: #627569;
+  min-width: 118px;
+}
+.name-saved {
+  color: #214d40;
+  border-left: 3px solid #7f9d6f;
+  padding: 8px 12px;
+  font-size: 13px;
+}
 .connected-shell .person-card > span:last-child {
   display: inline-flex;
   align-items: center;

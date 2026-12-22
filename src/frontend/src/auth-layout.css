@@ -140,6 +140,12 @@
 .account-gate code {
   font-size: 14px;
 }
+.account-gate .auth-password-hint {
+  margin: -10px 0 22px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #627569;
+}
 @media (max-width: 760px) {
   .account-gate {
     display: block;
