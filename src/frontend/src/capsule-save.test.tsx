@@ -344,6 +344,32 @@ describe("saving asks who can open the capsules", () => {
     expect(client.memory.approved()!.k).toBe(1);
   }, 30000);
 
+  it.each([false, true])(
+    "asks about a lower k right after a larger one was saved, answer lost: %s",
+    async (lost) => {
+      await setK(1);
+      await create("A");
+      expect(client.memory.approved()!.k).toBe(1);
+      const { settings } = await client.load();
+      if (lost)
+        browser.hook = (_, method, when) => {
+          if (method === "PUT" && when === "after") throw new TypeError("lost");
+        };
+      await client.updateSettings({ ...settings, k: 2 }).catch(() => {});
+      browser.hook = undefined;
+      mock.settings.k = 1;
+      await expect(create("B")).rejects.toMatchObject({
+        code: "SPLIT_NOT_APPROVED",
+      });
+      // Also after the next unlock.
+      await unlock();
+      await expect(create("B")).rejects.toMatchObject({
+        code: "SPLIT_NOT_APPROVED",
+      });
+    },
+    30000,
+  );
+
   it("forgets an approval of k when the answer to the next change is lost", async () => {
     await create("A");
     await setK(1);

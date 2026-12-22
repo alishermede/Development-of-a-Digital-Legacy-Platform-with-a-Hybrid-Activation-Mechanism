@@ -70,16 +70,14 @@ export function mergeSettings(
 }
 
 /**
- * New values of the server in an open form. Only a field that still differs from both stays an
- * edit, with its old base; every other field shows what the server has.
+ * New values of the server in an open form. A typed field with another value stays an edit,
+ * with its old base; every other field shows what the server has.
  */
 export function refreshSettings(
-  { base, draft }: SettingsEdit,
+  { base, draft, typed }: SettingsEdit,
   now: Settings,
 ): SettingsEdit {
-  const kept = editedSettings(base, draft).filter(
-    (field) => !same(draft, now, field),
-  );
+  const kept = typed.filter((field) => !same(draft, now, field));
   return {
     base: take(base, now, kept),
     draft: take(draft, now, kept),
@@ -99,10 +97,19 @@ export function resolveConflicts(
 }
 
 const channelNames = { TELEGRAM: "Telegram", SMS: "SMS" };
-export const conflictText = (now: Settings, conflicts: (keyof Settings)[]) =>
-  `Настройки не сохранены: их уже изменили в другой вкладке или на другом устройстве. Сейчас в форме новые значения: ${conflicts
+const valuesText = (now: Settings, names: (keyof Settings)[]) =>
+  names
     .map(
       (field) =>
         `«${settingNames[field]}»: ${field === "channels" ? now.channels.map((c) => channelNames[c]).join(", ") : now[field]}`,
     )
-    .join("; ")}. Проверьте их и сохраните снова.`;
+    .join("; ");
+export const conflictText = (now: Settings, conflicts: (keyof Settings)[]) =>
+  `Настройки не сохранены: их уже изменили в другой вкладке или на другом устройстве. Сейчас в форме новые значения: ${valuesText(now, conflicts)}. Проверьте их и сохраните снова.`;
+/** `shown`: the form at the click. A value of another tab that stayed is named. */
+export function savedText(shown: Settings, held: Settings) {
+  const others = editedSettings(shown, held);
+  return others.length
+    ? `Настройки сохранены. В другой вкладке или на другом устройстве изменили ещё и это, новые значения теперь в форме: ${valuesText(held, others)}.`
+    : "Настройки сохранены.";
+}

@@ -573,6 +573,10 @@ export class CabinetApi {
       if (!changed) return;
       this.ownK = undefined;
       this.approvedToken = undefined;
+      // From now on a lower k is a question, also before shares with the larger one exist.
+      const known = this.memory.approved();
+      if (known && value.k > known.k)
+        this.memory.approve({ ...known, k: value.k });
     };
     try {
       await this.api.request<S["ActivationSettingsResult"]>(

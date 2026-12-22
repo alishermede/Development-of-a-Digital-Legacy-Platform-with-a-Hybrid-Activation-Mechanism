@@ -56,10 +56,10 @@ import { activationNotes, buttonReasons, ownerTime } from "./activation-view";
 import { CapsuleForm } from "./CapsuleForm";
 import {
   conflictText,
-  editedSettings,
   openSettings,
   refreshSettings,
   resolveConflicts,
+  savedText,
   typeSettings,
   type SettingsEdit,
 } from "./settings-merge";
@@ -1420,7 +1420,7 @@ function SettingsForm({
   reload: () => Promise<unknown>;
 }) {
   const [form, setForm] = useState(() => openSettings(value));
-  const { base, draft } = form;
+  const { draft } = form;
   const [saving, setSaving] = useState(false);
   const [note, setNote] = useState<{ text: string; error?: boolean }>();
   const [zones] = useState(knownTimeZones);
@@ -1437,11 +1437,7 @@ function SettingsForm({
   const saves = useRef(0);
   const refreshForm = useRef(async () => {});
   refreshForm.current = async () => {
-    if (
-      document.visibilityState !== "visible" ||
-      busy ||
-      editedSettings(base, draft).length
-    )
+    if (document.visibilityState !== "visible" || busy || form.typed.length)
       return;
     const save = saves.current;
     // Without an answer the values are read again before the save.
@@ -1464,9 +1460,10 @@ function SettingsForm({
         setSaving(true);
         setNote(undefined);
         try {
-          setForm(openSettings(await save(form)));
+          const held = await save(form);
+          setForm(openSettings(held));
           await reload();
-          setNote({ text: "Настройки сохранены." });
+          setNote({ text: savedText(draft, held) });
         } catch (error) {
           if (error instanceof SettingsChanged) {
             const { now, conflicts } = error;

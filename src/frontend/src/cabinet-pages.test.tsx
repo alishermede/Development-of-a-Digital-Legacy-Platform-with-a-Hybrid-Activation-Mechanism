@@ -483,6 +483,32 @@ describe("settings that another tab changed meanwhile", () => {
     expect(mock.settings.waitingPeriodDays).toBe(9);
   }, 30000);
 
+  it("keeps a value that was typed back when the tab returns or is refreshed", async () => {
+    await open("settings");
+    await elsewhere({ waitingPeriodDays: 9 });
+    await type(waiting(), "8");
+    await type(waiting(), "7");
+    await setVisibility("visible");
+    expect(waiting().value).toBe("7");
+    await refresh();
+    expect(waiting().value).toBe("7");
+    expect(await save()).toContain("«Период ожидания, дней»: 9");
+    expect(mock.settings.waitingPeriodDays).toBe(9);
+  }, 30000);
+
+  it("names a value of another tab that a save left as it was", async () => {
+    await open("settings");
+    loseAnswers(isSave);
+    await type(waiting(), "9");
+    expect(await save()).not.toContain(saved);
+    browser.hook = undefined;
+    await elsewhere({ waitingPeriodDays: 3 });
+    expect(await save()).toContain("«Период ожидания, дней»: 3");
+    expect(waiting().value).toBe("3");
+    await type(interval(), "10");
+    expect(await save()).toBe(saved);
+  }, 30000);
+
   it("saves a value that another tab has saved too", async () => {
     await open("settings");
     await elsewhere({ waitingPeriodDays: 9 });
