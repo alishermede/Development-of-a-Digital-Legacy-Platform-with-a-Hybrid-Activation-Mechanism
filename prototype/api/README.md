@@ -80,6 +80,16 @@ Corrections of 22.12.2026, after the final review of the backend (no new operati
 | 14 | `updatePerson` said that a role change always sends the process back to NOT_ARMED | As in "Activation": ACTIVE returns to NOT_ARMED only when fewer than k trusted persons with VERIFIED keys remain; other readiness issues are only shown |
 | 15 | Paths that the firewall refuses, a slash at the end, undefined paths under `/dev/clock` and the webhook without a controller answer in their own way | "Known limits" |
 
+Corrections of 22.12.2026, after testing the cabinet on a stand (no new operations, fields or codes):
+
+| # | Problem | Decision |
+|---|---|---|
+| 16 | A smaller k counted at once, while the stored shares still needed the larger one: two confirmations started a release that nobody could open | `ActivationState.k` is the number of confirmations needed: the largest of the owner's k and the k of the stored shares of every capsule. It may differ from `ActivationSettings.k`, which stays the value to split new shares with |
+| 17 | ACTIVE counted every trusted person with a VERIFIED key, also one whose share was sealed to an older key or missing | Only persons who hold a current share of every capsule with shares count. `NOT_ENOUGH_TRUSTED_PERSONS` follows the same rule, so it can appear together with `SHARES_OUTDATED` when only new shares are missing |
+| 18 | The default k moved with every invitation and removal | The first commit of shares saves the k in force |
+| 19 | A re-split while `rekeyRequired` was set was accepted | `409` `REKEY_REQUIRED`, as the operation already declared |
+| 20 | A person who declined could be chosen as a recipient and took a place in the limits | `422` for a new recipient who declined; not counted in the limits of 5 and 20 nor in the default k; at most 100 entries in the list |
+
 ## Changes in v0.8.0 (activation, 17.12.2026)
 
 Decided before the code of DIP-43. Three paths and five operations are added for the owner's channels; the rules of the activation engine are in the new "The owner's channels" and "Activation" parts of the description.

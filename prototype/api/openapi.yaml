@@ -52,7 +52,7 @@ info:
       `ACTIVATION_IN_PROGRESS` in CHECK_IN_PENDING, AWAITING_CONFIRMATION and WAITING_PERIOD (the owner first
       answers the check-in or cancels), and `409` `RELEASED` after the release.
     - Limits per owner: at most 20 capsules and 20 persons, at most 5 of them trusted persons (FR-ACT-04).
-      An operation that would go beyond them answers `409` `LIMIT_REACHED`.
+      Persons who declined are not counted; the whole list, with these entries, has at most 100. An operation that would go beyond them answers `409` `LIMIT_REACHED`.
     - Sizes of encrypted capsule values: `encryptedTitle` 29 to 4,096 bytes, `ownerWrappedKey` 29 to 1,024 bytes,
       `sealedShare` 1 to 1,024 bytes, content 29 to 50,000,029 bytes. A smaller or larger value gets `422`; content
       above the limit gets `413`.
@@ -134,8 +134,12 @@ info:
 
     **Activation.** One process per owner (FR-ACT-14), on the business clock; every transition is in the history.
     - `arm` starts it from NOT_ARMED when the configuration is ready; arming counts as an answer. In ACTIVE the
-      process needs at least k trusted persons whose keys are VERIFIED. When that stops (a decline, a removal, a lost
-      key, a larger k), it returns to NOT_ARMED and the owner is notified. Other readiness issues are only shown.
+      process needs enough trusted persons who can confirm (next point). When that stops (a decline, a removal, a
+      lost key, a larger k), it returns to NOT_ARMED and the owner is notified. Other readiness issues are only shown.
+    - Confirmations needed (`ActivationState.k`): the largest of the owner's k and the k of the stored shares of every
+      capsule. After a smaller k is saved, a capsule keeps the shares of the larger k until the cabinet commits new
+      ones, and fewer confirmations could not open it. A trusted person can confirm when their key is VERIFIED and
+      they hold a share of every capsule with shares, sealed to exactly this key.
     - Check-ins: the scheduled one is due `checkInIntervalDays` after the last answer, at `checkInTime` in
       `timeZone`. Sending it moves ACTIVE to CHECK_IN_PENDING with stage SCHEDULED. Without an answer, the repeated
       one follows 2 days later (REPEATED) and the final one 1 day after that (FINAL), at the same time of day. One
@@ -152,8 +156,8 @@ info:
       or the SMS gateway accepted the SMS. Otherwise `deliveryFault` is true, the step is sent again at the next
       `checkInTime`, and its answer window starts only after a confirmed send (FR-NOT-13).
     - In AWAITING_CONFIRMATION every trusted person gets a Telegram message with a button to the Mini App, or an SMS
-      with the bot link when Telegram does not accept it (FR-NOT-04). The k-th distinct valid confirmation starts
-      WAITING_PERIOD. The owner is notified on every channel (SMS, Telegram, email) at its start and every 24 hours
+      with the bot link when Telegram does not accept it (FR-NOT-04). WAITING_PERIOD starts
+      with the distinct valid confirmation that reaches the number needed. The owner is notified on every channel (SMS, Telegram, email) at its start and every 24 hours
       (FR-ACT-09). When none of the owner's channels confirms a notice, the countdown pauses, and the next confirmed
       notice starts the full waiting period again (FR-NOT-14).
     - `POST /activation/cancel` works in AWAITING_CONFIRMATION and WAITING_PERIOD: CANCELLED is recorded, the process
@@ -161,7 +165,8 @@ info:
       and `rekeyRequired` is set until every capsule has committed a new key version (FR-ACT-10, FR-CRY-18).
     - When the waiting period ends, the process is RELEASED. Each capsule becomes AVAILABLE to its recipients at
       once, or stays SCHEDULED until its release delay ends (FR-ACT-15); recipients are notified when it becomes
-      AVAILABLE (FR-NOT-06). A recipient gets the shares that the confirmations sealed to their key.
+      AVAILABLE (FR-NOT-06). A recipient gets the shares that the confirmations sealed to their key,
+      if there are at least as many as the k the capsule's shares were made with.
     - A recipient whose key is not VERIFIED when a trusted person confirms is left out of that confirmation
       (`blockedRecipients`) and gets nothing from this activation: a new key could be trusted only after the owner
       compared its safety code. The owner is warned as soon as such a key appears (readiness issue and email).
@@ -646,7 +651,8 @@ paths:
         content and shares of version 1 are committed.
 
         Every ID in `recipientIds` must be one of the owner's persons with the role RECIPIENT, otherwise `422`.
-        The recipient does not need to have accepted yet; `arm` checks that later.
+        The recipient does not need to have accepted yet; `arm` checks that later. A person who declined is refused
+        with `422`.
       requestBody:
         required: true
         content:
@@ -685,7 +691,8 @@ paths:
         A new `encryptedTitle` must be encrypted with the current capsule key and sent together with `keyVersion`
         equal to the current version; while an upload is pending the title changes only through `PUT /shares`.
         Changing recipients invalidates readiness (see `ActivationState.readinessIssues`). Recipients follow the
-        rule of `createCapsule`.
+        rule of `createCapsule`, but a person who declined and is already a recipient of this capsule may stay in
+        the list until the owner removes them.
       requestBody:
         required: true
         content:
@@ -782,7 +789,10 @@ paths:
           `encryptedTitle`, `ownerWrappedKey` and shares in one transaction. No reader ever sees a title, wrapped key,
           content or shares of different versions.
         - **Re-split of the current key** (`keyVersion` = current, no `uploadId`): replaces the shares after adding a
-          trusted person or changing k. Not allowed while `rekeyRequired` is set.
+          trusted person or changing k. While `rekeyRequired` is set it answers `409` `REKEY_REQUIRED`; a new key
+          version is accepted.
+
+        The first commit of an owner saves the k in force, also the default one (see `getActivationSettings`).
 
         Validation: 1 ≤ k ≤ n ≤ 5; `shares` has exactly n items with distinct `trustedPersonId`; `scheme` is `copy`
         exactly when k = 1 (otherwise `422`). The shares go exactly to the owner's trusted persons whose keys are
@@ -867,8 +877,7 @@ paths:
       description: |
         When the person's key is VERIFIED, a change of the role TRUSTED_PERSON takes `sharesReady` from the capsules
         until the owner re-splits their keys; `readinessIssues` shows it. In ACTIVE the process returns to NOT_ARMED
-        only when fewer than k trusted persons with VERIFIED keys remain (see "Activation"); otherwise it goes on. The
-        role RECIPIENT cannot be removed while a capsule lists the person (`RECIPIENT_IN_USE`): the owner first
+        only when too few trusted persons who can confirm remain (see "Activation"); otherwise it goes on. The role RECIPIENT cannot be removed while a capsule lists the person (`RECIPIENT_IN_USE`): the owner first
         changes the recipients of that capsule.
       requestBody:
         required: true
@@ -942,7 +951,10 @@ paths:
       operationId: getActivationSettings
       tags: [activation]
       summary: Owner-level activation settings (FR-OWN-07, FR-ACT-14)
-      description: Before the first save the defaults are returned, with the channel TELEGRAM; the default k is 1 while the owner has one trusted person, otherwise 2 (FR-ACT-04).
+      description: |
+        Before the first save the defaults are returned, with the channel TELEGRAM. The default k is 1 while the owner
+        has one trusted person who did not decline, otherwise 2 (FR-ACT-04). The first commit of capsule shares saves
+        the k in force: after it only `updateActivationSettings` changes k, not an invitation or a removal.
       responses:
         '200': { description: Settings, content: { application/json: { schema: { $ref: '#/components/schemas/ActivationSettings' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
@@ -952,7 +964,8 @@ paths:
       summary: Update activation settings (FR-ACT-01, FR-ACT-02, FR-ACT-04, FR-ACT-05, FR-NOT-09)
       description: |
         A change of k has the same effect on `sharesReady` and the process as a role change in `updatePerson`. k may
-        be larger than the current number of trusted persons; `arm` then reports NOT_ENOUGH_TRUSTED_PERSONS. A channel
+        be larger than the current number of trusted persons; `arm` then reports NOT_ENOUGH_TRUSTED_PERSONS. A smaller k
+        lowers the confirmations needed only when every capsule has new shares (see "Activation"). A channel
         needs no link to be saved; `arm` reports a channel without its link as CHANNEL_NOT_LINKED. A new interval or
         time of day applies from the next scheduled check-in.
       requestBody:
@@ -991,14 +1004,15 @@ paths:
       description: |
         Refused with the list of `readinessIssues` unless all of the following hold: `rekeyRequired` is false; no upload
         is pending; every capsule has title, content, wrapped key and shares of the same current key version; the
-        shares follow the current k and trusted persons; at least k distinct trusted persons have accepted with
-        VERIFIED keys; every recipient of every capsule has accepted with a VERIFIED key; every chosen check-in
+        shares follow the current k and trusted persons; there are enough trusted persons who can confirm (see
+        "Activation"); every recipient of every capsule has accepted with a VERIFIED key; every chosen check-in
         channel is linked. Accepted invitations alone are not enough. Arming counts as an answer: the first check-in
         is due `checkInIntervalDays` later. In ACTIVE it changes nothing.
 
         Reasons about persons: `INVITATION_NOT_ACCEPTED`, `KEY_NOT_VERIFIED` and `KEY_LOST` name one recipient each
-        (`personId`) and are reported for recipients only. Trusted persons are counted instead: fewer than k trusted
-        persons who accepted with VERIFIED keys is one `NOT_ENOUGH_TRUSTED_PERSONS` without `personId`.
+        (`personId`) and are reported for recipients only. Trusted persons are counted instead: fewer of them who
+        can confirm than confirmations needed (see "Activation") is one `NOT_ENOUGH_TRUSTED_PERSONS` without
+        `personId`. Together with `SHARES_OUTDATED` it may mean that only new shares are missing, not persons.
       responses:
         '200': { description: ACTIVE, content: { application/json: { schema: { $ref: '#/components/schemas/ActivationState' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
@@ -1890,7 +1904,7 @@ components:
         state: { type: string, enum: [NOT_ARMED, ACTIVE, CHECK_IN_PENDING, AWAITING_CONFIRMATION, WAITING_PERIOD, RELEASED, CANCELLED] }
         stage: { type: string, enum: [SCHEDULED, REPEATED, FINAL], description: "Only in CHECK_IN_PENDING" }
         activationId: { type: string, format: uuid, description: "Current activation episode. Every read returns the same value in every state, NOT_ARMED included, and arming keeps it; only a cancellation starts a new episode with a new value" }
-        k: { type: integer }
+        k: { type: integer, description: "Confirmations needed to start the waiting period: the largest of the owner's k and the k of the stored shares of every capsule; may be larger than ActivationSettings.k until every capsule has new shares" }
         confirmations: { type: integer }
         lastCheckInAnsweredAt: { type: string, format: date-time }
         nextCheckInAt: { type: string, format: date-time }
@@ -2036,7 +2050,7 @@ components:
         id: { type: string, format: uuid }
         keyVersion: { type: integer, minimum: 1 }
         encryptedTitle: { type: string, format: byte }
-        sealedShares: { type: array, minItems: 1, items: { type: string, format: byte }, description: "Shares of keyVersion sealed to this recipient, at least k" }
+        sealedShares: { type: array, minItems: 1, items: { type: string, format: byte }, description: "Shares of keyVersion sealed to this recipient, at least as many as the k they were made with" }
     DemoClock:
       type: object
       required: [now, speed]
