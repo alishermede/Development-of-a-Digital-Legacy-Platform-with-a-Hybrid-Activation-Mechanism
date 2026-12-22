@@ -1,3 +1,5 @@
+import { restoreOwnerSession } from "./restore-owner-session";
+import { SessionRestoreScreen } from "./components/SessionRestoreScreen";
 import { confirmationFromFragment } from "./owner-launch";
 import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -38,30 +40,30 @@ function App() {
   const [busy, setBusy] = useState(false);
   const [checking, setChecking] = useState(true);
   const [locked, setLocked] = useState<OwnerSession>();
+  const [sessionUnavailable, setSessionUnavailable] = useState(false);
+  const [sessionAttempt, setSessionAttempt] = useState(0);
   useEffect(() => {
     if (emailConfirmation) {
       setChecking(false);
       return;
     }
     let active = true;
-    void api
-      .session()
-      .then((session) => {
-        if (active) {
-          setLocked(session);
-          setEmail(session.email);
-        }
-      })
-      .catch(() => {
-        /* No active server session: show the regular sign-in form. */
-      })
-      .finally(() => {
-        if (active) setChecking(false);
-      });
+    setChecking(true);
+    setSessionUnavailable(false);
+    void restoreOwnerSession(api).then((result) => {
+      if (!active) return;
+      if (result.state === "active") {
+        setLocked(result.session);
+        setEmail(result.session.email);
+      } else if (result.state === "anonymous") {
+        setLocked(undefined);
+      } else setSessionUnavailable(true);
+      setChecking(false);
+    });
     return () => {
       active = false;
     };
-  }, []);
+  }, [sessionAttempt]);
   useEffect(() => {
     api.onSessionExpired = owner
       ? () => {
@@ -131,6 +133,13 @@ function App() {
       setBusy(false);
     }
   }
+  if (checking || sessionUnavailable)
+    return (
+      <SessionRestoreScreen
+        unavailable={sessionUnavailable}
+        onRetry={() => setSessionAttempt((attempt) => attempt + 1)}
+      />
+    );
   if (owner)
     return (
       <ConnectedCabinet

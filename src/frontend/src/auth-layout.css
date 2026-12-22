@@ -197,3 +197,14 @@
     transform: none;
   }
 }
+
+.account-gate {
+  background: #fff;
+}
+.session-gate {
+  grid-template-columns: minmax(0, 1fr);
+}
+.session-gate > main {
+  width: min(100%, 620px);
+  margin: auto;
+}
