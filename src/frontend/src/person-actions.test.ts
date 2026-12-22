@@ -74,21 +74,60 @@ describe("what a change of trusted persons means", () => {
       keyStatus,
       publicKey: "AAAA",
     }) as Person;
-  it("warns when fewer than k share holders remain", () => {
-    const [a, b, c] = [trustee("a"), trustee("b"), trustee("c", "UNVERIFIED")];
-    const text = trustChangeNotes([a, b, c], a, 2, true, "lost").join(" ");
-    expect(text).toContain("останется 1, а подтверждений нужно 2");
-    expect(text).toContain("кабинет разошлёт новые доли сам");
-    expect(trustChangeNotes([a, b, c], a, 1, true, "lost").join()).not.toMatch(
-      /останется/,
-    );
+  const state = (
+    persons: Person[],
+    k: number,
+    process = "ACTIVE",
+    {
+      stored = k,
+      committed = true,
+    }: { stored?: number; committed?: boolean } = {},
+  ) => ({
+    persons,
+    capsules: [{ keyVersion: committed ? 1 : 0 }],
+    settings: { k },
+    activation: { state: process as "ACTIVE", k: Math.max(k, stored) },
+  });
+  const [a, b, c] = [trustee("a"), trustee("b"), trustee("c", "UNVERIFIED")];
+  const lost = (...args: Parameters<typeof state>) =>
+    trustChangeNotes(state(...args), a, "lost").join(" ");
+
+  it("warns when fewer than k share holders remain, by the state of the checks", () => {
+    const text = lost([a, b, c], 2);
+    expect(text).toContain("останется 1, а подтверждений по-прежнему нужно 2");
+    expect(text).toContain("Проверки связи остановятся");
+    expect(text).toContain("когда доверенных лиц станет достаточно");
+    // Minor 9: checks that do not run cannot stop.
+    const idle = lost([a, b, c], 2, "NOT_ARMED");
+    expect(idle).not.toContain("остановятся");
+    expect(idle).toContain("Проверки связи нельзя запустить");
     // Someone without a share changes nothing for the capsules or the checks.
-    expect(trustChangeNotes([a, b, c], c, 2, true, "lost")).toEqual([]);
+    expect(trustChangeNotes(state([a, b, c], 2), c, "lost")).toEqual([]);
+  });
+  it("says that the old shares do not open the new versions and names the true k", () => {
+    const text = lost([a, b, trustee("d")], 2);
+    expect(text).toContain("нужны подтверждения: 2 из 2");
+    expect(text).toContain("кабинет создаст новые ключи");
+    expect(text).not.toMatch(/останов|нельзя запустить/);
+  });
+  it("uses the k of the stored shares while they are not updated", () => {
+    const text = lost([a, b, trustee("d")], 2, "ACTIVE", { stored: 3 });
+    expect(text).toContain("останется 2, а подтверждений по-прежнему нужно 3");
+    expect(text).toContain("остановятся, пока кабинет не обновит доли");
+  });
+  it("promises nothing about k before the first saved capsule", () => {
+    expect(lost([a, b], 2, "NOT_ARMED", { committed: false })).toBe("");
   });
   it("says when a new trusted person gets a share", () => {
-    const a = trustee("a", "UNVERIFIED");
-    expect(trustChangeNotes([a], a, 1, true, "gained")).toHaveLength(1);
-    expect(trustChangeNotes([a], a, 1, false, "gained")).toEqual([]);
+    const d = trustee("a", "UNVERIFIED");
+    expect(trustChangeNotes(state([d], 1), d, "gained")).toHaveLength(1);
+    expect(
+      trustChangeNotes(
+        state([d], 1, "NOT_ARMED", { committed: false }),
+        d,
+        "gained",
+      ),
+    ).toEqual([]);
   });
 });
 

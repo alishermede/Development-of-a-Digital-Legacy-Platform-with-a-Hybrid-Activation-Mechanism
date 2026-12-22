@@ -11,6 +11,10 @@ export class MockServer {
   persons: Array<any>;
   identities: Map<string, { publicKey: Uint8Array; privateKey: Uint8Array }>;
   settings: any;
+  settingsSaved: boolean;
+  confirmed: Map<string, string[]>;
+  released: Set<string>;
+  now: () => number;
   auditEvents: Array<any>;
   rekeyBaseline: Map<string, number>;
   writeDelay: number;
@@ -22,7 +26,10 @@ export class MockServer {
   expire(): void;
   acceptAll(): void;
   moveTo(state: string): void;
-  trustChanged(): void;
+  trustChanged(owner?: any): void;
+  k(): number;
+  confirm(personId: string): void;
+  release(): void;
   fetch: typeof fetch;
 }
 export function mockPlugin(): any;

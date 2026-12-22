@@ -1,4 +1,4 @@
-import { shareHolders, type Person } from "./cabinet-api";
+import { shareHolders, type Activation, type Person } from "./cabinet-api";
 
 /** Up to two initials by user-perceived characters, so an emoji or surrogate pair is never split. */
 export function initials(name: string) {
@@ -40,34 +40,56 @@ export function compareBlocker(p: Person) {
 }
 
 /**
- * What losing or gaining a trusted person means for the saved capsules and the checks:
- * the shares follow the trusted persons with VERIFIED keys, and the process needs k of them.
+ * What losing or gaining a trusted person means for the saved capsules and the checks: the
+ * shares follow the trusted persons with VERIFIED keys, and the process needs k of them. The k
+ * is fixed by the first saved capsule, so nothing is said about it before that.
  */
 export function trustChangeNotes(
-  persons: Person[],
+  {
+    persons,
+    capsules,
+    settings,
+    activation,
+  }: {
+    persons: Person[];
+    capsules: { keyVersion: number }[];
+    settings: { k: number };
+    activation: Pick<Activation, "state" | "k">;
+  },
   person: Person,
-  k: number,
-  hasCapsules: boolean,
   change: "lost" | "gained",
 ): string[] {
-  const notes: string[] = [];
+  if (!capsules.some((c) => c.keyVersion > 0)) return [];
+  if (change === "gained")
+    return [
+      "Доверенное лицо получит доли ключей, когда примет приглашение и вы сверите его код безопасности. Доли капсул кабинет обновит сам.",
+    ];
   const holders = shareHolders(persons);
-  const isHolder = holders.some((p) => p.id === person.id);
-  if (change === "gained") {
-    if (hasCapsules)
-      notes.push(
-        "Доверенное лицо получит доли ключей, когда примет приглашение и вы сверите его код безопасности. Доли капсул кабинет обновит сам.",
-      );
-    return notes;
-  }
-  if (isHolder && hasCapsules)
-    notes.push(
-      "Доли ключей этого человека перестанут действовать. Остальным доверенным лицам кабинет разошлёт новые доли сам, если их коды безопасности сверены в этом входе.",
-    );
-  const left = holders.length - (isHolder ? 1 : 0);
-  if (isHolder && left < k)
-    notes.push(
-      `Доверенных лиц со сверенными ключами останется ${left}, а подтверждений нужно ${k}. Проверки связи остановятся, пока вы не добавите доверенное лицо или не уменьшите число подтверждений.`,
-    );
-  return notes;
+  if (!holders.some((p) => p.id === person.id)) return [];
+  const left = holders.length - 1;
+  // Until every capsule has new shares, the server needs the k of the stored ones.
+  const needed = Math.max(settings.k, activation.k ?? 0);
+  const count = `Доверенных лиц со сверенными ключами останется ${left}, а подтверждений по-прежнему нужно ${needed}.`;
+  const access =
+    "Доли этого человека не откроют новые версии капсул: кабинет создаст новые ключи";
+  if (left >= needed)
+    return [
+      `Для передачи по-прежнему нужны подтверждения: ${needed} из ${left}.`,
+      `${access} и разошлёт доли остальным доверенным лицам сам, если их коды безопасности сверены в этом входе.`,
+    ];
+  const what =
+    left < settings.k
+      ? "вы не добавите доверенное лицо или не уменьшите число подтверждений"
+      : "кабинет не обновит доли капсул";
+  return [
+    count +
+      (activation.state === "ACTIVE"
+        ? ` Проверки связи остановятся, пока ${what}.`
+        : activation.state === "NOT_ARMED"
+          ? ` Проверки связи нельзя запустить, пока ${what}.`
+          : ""),
+    left < settings.k
+      ? `${access}, когда доверенных лиц станет достаточно.`
+      : `${access} и разошлёт доли сам, если коды безопасности остальных сверены в этом входе.`,
+  ];
 }

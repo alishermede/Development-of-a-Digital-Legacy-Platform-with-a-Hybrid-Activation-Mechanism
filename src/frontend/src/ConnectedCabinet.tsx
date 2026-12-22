@@ -1299,13 +1299,7 @@ function EditPersonForm({
   const notes =
     trustee === wasTrustee
       ? []
-      : trustChangeNotes(
-          data.persons,
-          person,
-          data.settings.k,
-          data.capsules.length > 0,
-          trustee ? "gained" : "lost",
-        );
+      : trustChangeNotes(data, person, trustee ? "gained" : "lost");
   return (
     <Dialog title="Изменить данные человека" onClose={() => !busy && close()}>
       <form
@@ -1391,13 +1385,7 @@ function RemovePersonDialog({
       {person.invitation === "SENT" && (
         <p>Ссылка приглашения перестанет действовать.</p>
       )}
-      {trustChangeNotes(
-        data.persons,
-        person,
-        data.settings.k,
-        data.capsules.length > 0,
-        "lost",
-      ).map((note) => (
+      {trustChangeNotes(data, person, "lost").map((note) => (
         <p key={note}>{note}</p>
       ))}
       {person.roles.includes("RECIPIENT") && (

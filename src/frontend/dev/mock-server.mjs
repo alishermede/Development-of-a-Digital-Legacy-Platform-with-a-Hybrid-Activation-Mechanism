@@ -39,22 +39,28 @@ export class MockServer {
     checkInTime: "10:00",
     timeZone: "Asia/Almaty",
     channels: ["TELEGRAM"],
-    k: 2,
     waitingPeriodDays: 7,
   };
+  /** False until the owner saves the settings or commits the first shares: then k is the default, see k(). */
+  settingsSaved = false;
+  /** Real clock; a test may move it. */
+  now = () => Date.now();
+  /** Who confirmed and with the shares of which capsules. */
+  confirmed = new Map();
+  /** Capsules that a recipient can open after release(). */
+  released = new Set();
   // k, rekeyRequired and readinessIssues are computed for every answer, see activationView().
   activation = {
     state: "NOT_ARMED",
     activationId: randomUUID(),
-    confirmations: 0,
     deliveryFault: false,
   };
   /** Key versions at the last cancellation (FR-CRY-18). */
   rekeyBaseline = new Map();
   /** Milliseconds before each answer to an upload or a commit, to see the progress in a browser. */
   writeDelay = 0;
-  // A display fixture for the event list, not evidence of an actual activation or message delivery.
-  auditEvents = [{ at: new Date().toISOString(), type: "STATE_CHANGED" }];
+  // Newest first; a new account has no events. Not evidence of an actual message delivery.
+  auditEvents = [];
   failNext = "";
   wrongContentVersion = false;
   async init() {
@@ -135,6 +141,82 @@ export class MockServer {
         p.keyStatus === "VERIFIED",
     );
   }
+  /** FR-ACT-04: 1 while the owner has one trusted person, otherwise 2; fixed by the first commit of shares. */
+  k() {
+    if (this.settingsSaved) return this.settings.k;
+    return this.persons.filter((p) => p.roles.includes("TRUSTED_PERSON"))
+      .length === 1
+      ? 1
+      : 2;
+  }
+  trustedPersonsFull() {
+    return (
+      this.persons.filter((p) => p.roles.includes("TRUSTED_PERSON")).length >= 5
+    );
+  }
+  committed() {
+    return [...this.capsules.values()].filter((c) => c.shares);
+  }
+  /** The largest k of the settings and the stored shares: fewer confirmations could open nothing. */
+  confirmationsNeeded() {
+    return Math.max(this.k(), ...this.committed().map((c) => c.shares.k));
+  }
+  holdsShare(p, c) {
+    return !!p.publicKey && c.sealedTo.get(p.id) === p.publicKey;
+  }
+  /** Trusted persons with a VERIFIED key and a current share of every capsule. */
+  canConfirm() {
+    return this.verifiedTrustees().filter((p) =>
+      this.committed().every((c) => this.holdsShare(p, c)),
+    );
+  }
+  confirm(personId) {
+    const p = this.verifiedTrustees().find((p) => p.id === personId);
+    if (
+      !p ||
+      !["AWAITING_CONFIRMATION", "WAITING_PERIOD"].includes(
+        this.activation.state,
+      )
+    )
+      throw new Error("This person cannot confirm now");
+    this.confirmed.set(
+      p.id,
+      this.committed()
+        .filter((c) => this.holdsShare(p, c))
+        .map((c) => c.meta.id),
+    );
+    this.audit({ type: "CONFIRMED", personId });
+    if (
+      this.activation.state === "AWAITING_CONFIRMATION" &&
+      this.confirmed.size >= this.confirmationsNeeded()
+    )
+      this.moveTo("WAITING_PERIOD");
+  }
+  /** Every capsule needs the k of its own shares. */
+  release() {
+    if (this.activation.state !== "WAITING_PERIOD")
+      throw new Error("Nothing to release");
+    this.moveTo("RELEASED");
+    for (const c of this.committed()) {
+      const shares = [...this.confirmed.values()].filter((ids) =>
+        ids.includes(c.meta.id),
+      ).length;
+      if (shares < c.shares.k) continue;
+      this.released.add(c.meta.id);
+      this.audit({ type: "CAPSULE_AVAILABLE", capsuleId: c.meta.id });
+    }
+  }
+  /** An upload that was not committed is deleted after 24 hours. */
+  pendingOf(c) {
+    if (c.pending && Date.parse(c.pending.expiresAt) <= this.now())
+      delete c.pending;
+    return c.pending;
+  }
+  /** Changes with every commit, also with two in the same millisecond. */
+  stamp() {
+    this.lastStamp = Math.max(this.now(), (this.lastStamp ?? 0) + 1);
+    return new Date(this.lastStamp).toISOString();
+  }
   ownCapsules(owner) {
     return [...this.capsules.values()].filter(
       (c) => c.ownerId === owner.ownerId,
@@ -146,7 +228,7 @@ export class MockServer {
     return (
       c.meta.keyVersion > 0 &&
       c.shares?.keyVersion === c.meta.keyVersion &&
-      c.shares.k === this.settings.k &&
+      c.shares.k === this.k() &&
       c.shares.shares.length === trustees.length &&
       trustees.every((p) => c.sealedTo?.get(p.id) === p.publicKey)
     );
@@ -155,7 +237,7 @@ export class MockServer {
     return {
       ...c.meta,
       sharesReady: this.sharesReady(c),
-      uploadPending: !!c.pending,
+      uploadPending: !!this.pendingOf(c),
     };
   }
   rekeyRequired(owner) {
@@ -171,14 +253,14 @@ export class MockServer {
     const recipients = new Set();
     for (const c of capsules) {
       const capsuleId = c.meta.id;
-      if (c.pending) issues.push({ code: "UPLOAD_PENDING", capsuleId });
+      if (this.pendingOf(c)) issues.push({ code: "UPLOAD_PENDING", capsuleId });
       if (c.meta.keyVersion === 0)
         issues.push({ code: "SHARES_MISSING", capsuleId });
       else if (!this.sharesReady(c))
         issues.push({ code: "SHARES_OUTDATED", capsuleId });
       c.meta.recipientIds.forEach((id) => recipients.add(id));
     }
-    if (this.verifiedTrustees().length < this.settings.k)
+    if (this.verifiedTrustees().length < this.confirmationsNeeded())
       issues.push({ code: "NOT_ENOUGH_TRUSTED_PERSONS" });
     for (const personId of recipients) {
       const p = this.persons.find((p) => p.id === personId);
@@ -197,19 +279,26 @@ export class MockServer {
   activationView(owner) {
     return {
       ...this.activation,
-      k: this.settings.k,
+      k: this.confirmationsNeeded(),
+      confirmations: this.confirmed.size,
       rekeyRequired: this.rekeyRequired(owner),
       readinessIssues: this.readiness(owner),
     };
   }
-  /** ACTIVE needs k trusted persons with VERIFIED keys; otherwise the system stops the checks. */
-  trustChanged() {
+  /** ACTIVE needs enough trusted persons who can confirm; otherwise the system stops the checks. */
+  trustChanged(owner) {
     if (
       this.activation.state === "ACTIVE" &&
-      this.verifiedTrustees().length < this.settings.k
+      this.canConfirm().length < this.confirmationsNeeded()
     ) {
       this.moveTo("NOT_ARMED");
       this.audit({ type: "NOTICE_SENT", channel: "EMAIL" });
+      if (owner?.telegramLinked)
+        this.audit({
+          type: "NOTICE_SENT",
+          channel: "TELEGRAM",
+          result: "ACCEPTED",
+        });
     }
   }
   changesRefused() {
@@ -251,6 +340,12 @@ export class MockServer {
     if (url.pathname === "/__mock__/process" && method === "POST") {
       if (body?.state) this.moveTo(body.state);
       if (body?.acceptAll) this.acceptAll();
+      if (body?.trustChanged) this.trustChanged();
+      if (body?.confirm)
+        this.confirm(
+          this.canConfirm().find((p) => !this.confirmed.has(p.id))?.id,
+        );
+      if (body?.release) this.release();
       if (body?.failNext !== undefined) this.failNext = body.failNext;
       if (body?.writeDelay !== undefined) this.writeDelay = body.writeDelay;
       return new Response(null, { status: 204 });
@@ -512,7 +607,7 @@ export class MockServer {
     // Contract, "Conflicts with the activation process".
     if (
       method !== "GET" &&
-      ((path.startsWith("/persons") && !/\/(resend|verify-key)$/.test(path)) ||
+      (path.startsWith("/persons") ||
         path.startsWith("/capsules") ||
         path === "/activation/settings")
     ) {
@@ -531,6 +626,11 @@ export class MockServer {
       if (!session.owner.name) return problem(409, "NAME_REQUIRED");
       if (this.persons.some((p) => p.phoneMasked === maskPhone(body.phone)))
         return problem(409, "PERSON_EXISTS");
+      if (
+        this.persons.length >= 20 ||
+        (body.roles.includes("TRUSTED_PERSON") && this.trustedPersonsFull())
+      )
+        return problem(409, "LIMIT_REACHED");
       const p = {
         id: randomUUID(),
         name: body.name.trim(),
@@ -584,15 +684,24 @@ export class MockServer {
           return problem(422, "INVALID");
         if (body.roles && !body.roles.includes("RECIPIENT") && listed)
           return problem(409, "RECIPIENT_IN_USE");
+        if (
+          body.roles?.includes("TRUSTED_PERSON") &&
+          !p.roles.includes("TRUSTED_PERSON") &&
+          this.trustedPersonsFull()
+        )
+          return problem(409, "LIMIT_REACHED");
         if (body.name !== undefined) p.name = body.name.trim();
         if (body.roles) p.roles = body.roles;
-        this.trustChanged();
+        if (!p.roles.includes("TRUSTED_PERSON"))
+          this.committed().forEach((c) => c.sealedTo.delete(p.id));
+        this.trustChanged(session.owner);
         return json(p);
       }
       if (!personRoute[2] && method === "DELETE") {
         if (listed) return problem(409, "RECIPIENT_IN_USE");
         this.persons = this.persons.filter((x) => x !== p);
-        this.trustChanged();
+        this.committed().forEach((c) => c.sealedTo.delete(p.id));
+        this.trustChanged(session.owner);
         return new Response(null, { status: 204 });
       }
     }
@@ -605,7 +714,7 @@ export class MockServer {
       return new Response(null, { status: 204 });
     }
     if (path === "/activation/settings" && method === "GET")
-      return json(this.settings);
+      return json({ ...this.settings, k: this.k() });
     if (path === "/activation/settings" && method === "PUT") {
       if (
         !Number.isInteger(body.k) ||
@@ -625,13 +734,24 @@ export class MockServer {
         return problem(422, "INVALID", { detail: "Invalid value: timeZone." });
       }
       this.settings = { ...body };
-      this.trustChanged();
+      this.settingsSaved = true;
+      this.trustChanged(session.owner);
       return json({
         totalSilenceDays: body.checkInIntervalDays + 3 + 1 / 24,
         rekeyRequired: this.rekeyRequired(session.owner),
       });
     }
-    if (path === "/activation/history") return json(this.auditEvents);
+    if (path === "/activation/history") {
+      const limit = Number(url.searchParams.get("limit") ?? 50);
+      if (!Number.isInteger(limit) || limit < 1 || limit > 200)
+        return problem(422, "INVALID");
+      const before = url.searchParams.get("before");
+      return json(
+        this.auditEvents
+          .filter((e) => !before || Date.parse(e.at) < Date.parse(before))
+          .slice(0, limit),
+      );
+    }
     if (path === "/activation") return json(this.activationView(session.owner));
     if (path === "/activation/arm" && method === "POST") {
       if (this.activation.state !== "ACTIVE") {
@@ -661,6 +781,7 @@ export class MockServer {
       this.moveTo("CANCELLED");
       this.audit({ type: "CANCELLED", channel: "WEB" });
       this.moveTo("ACTIVE");
+      this.confirmed.clear();
       this.activation.activationId = randomUUID();
       for (const c of this.ownCapsules(session.owner))
         if (c.meta.keyVersion > 0)
@@ -711,14 +832,18 @@ export class MockServer {
       if (
         !body.encryptedTitle ||
         !body.ownerWrappedKey ||
-        !body.recipientIds?.length
+        !body.recipientIds?.length ||
+        Buffer.from(body.encryptedTitle, "base64").length < 29
       )
         return problem(422, "INVALID");
+      if (this.ownCapsules(session.owner).length >= 20)
+        return problem(409, "LIMIT_REACHED");
       const meta = {
         ...body,
         keyVersion: 0,
         sharesReady: false,
         uploadPending: false,
+        updatedAt: this.stamp(),
       };
       this.capsules.set(body.id, { ownerId: session.owner.ownerId, meta });
       return json(meta, 201);
@@ -731,6 +856,7 @@ export class MockServer {
       if (!m[2] && method === "GET") return json(this.capsuleView(capsule));
       if (!m[2] && method === "DELETE") {
         this.capsules.delete(m[1]);
+        this.trustChanged(session.owner);
         return new Response(null, { status: 204 });
       }
       if (m[2] && method === "PUT" && this.writeDelay)
@@ -745,11 +871,12 @@ export class MockServer {
           return problem(409, "STALE_VERSION");
         if (!(body instanceof Uint8Array) || body.length > 50000029)
           return problem(413, "TOO_LARGE");
+        if (body.length < 29) return problem(422, "INVALID");
         const pending = {
           uploadId: randomUUID(),
           keyVersion: version,
           sizeBytes: body.length,
-          expiresAt: new Date(Date.now() + 86400000).toISOString(),
+          expiresAt: new Date(this.now() + 86400000).toISOString(),
         };
         capsule.pending = { ...pending, bytes: body };
         capsule.meta.uploadPending = true;
@@ -775,7 +902,7 @@ export class MockServer {
         if (body.uploadId !== undefined) {
           if (body.keyVersion !== current + 1)
             return problem(409, "STALE_VERSION");
-          if (!capsule.pending || body.uploadId !== capsule.pending.uploadId)
+          if (this.pendingOf(capsule)?.uploadId !== body.uploadId)
             return problem(409, "STALE_UPLOAD");
         } else {
           // Re-split of the current key.
@@ -791,7 +918,7 @@ export class MockServer {
               p.id === s.trustedPersonId && p.roles.includes("TRUSTED_PERSON"),
           ),
         );
-        if (body.k !== this.settings.k || holders.includes(undefined))
+        if (body.k !== this.k() || holders.includes(undefined))
           return problem(409, "SHARES_MISMATCH");
         if (holders.some((p) => !trustees.includes(p)))
           return problem(409, "KEY_NOT_VERIFIED");
@@ -801,6 +928,8 @@ export class MockServer {
           capsule.content = capsule.pending.bytes;
           delete capsule.pending;
         }
+        this.settings.k = this.k();
+        this.settingsSaved = true;
         capsule.shares = body;
         capsule.sealedTo = new Map(trustees.map((p) => [p.id, p.publicKey]));
         capsule.meta = {
@@ -811,7 +940,9 @@ export class MockServer {
           sizeBytes: capsule.content.length,
           sharesReady: true,
           uploadPending: false,
+          updatedAt: this.stamp(),
         };
+        this.trustChanged(session.owner);
         if (this.failNext === "commit-response") {
           this.failNext = "";
           return problem(503, "UNAVAILABLE");
