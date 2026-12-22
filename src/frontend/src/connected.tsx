@@ -19,10 +19,11 @@ import { ConnectedCabinet } from "./ConnectedCabinet";
 import { RecoveryPanel } from "./RecoveryPanel";
 import { BrandMark } from "./components/BrandMark";
 import { PasswordInput } from "./components/PasswordInput";
-import { LegacyLetter } from "./components/LegacyLetter";
+import { ArchiveScene } from "./components/ArchiveScene";
 import { Feedback } from "./components/Feedback";
 import { ownerMessage } from "./owner-messages";
 import "./auth-layout.css";
+import "./editorial-design.css";
 const api = new OwnerApi();
 const emailConfirmation = confirmationFromFragment(location.hash);
 if (location.hash.startsWith("#confirm-email="))
@@ -170,12 +171,14 @@ function App() {
         <BrandMark />
         <div className="auth-story__content">
           <h2>
-            Письма и файлы
+            Сохраните важное.
             <br />
-            для близких
+            Для своих.
           </h2>
-          <p>Подготовьте то, что хотите передать выбранным людям.</p>
-          <LegacyLetter />
+          <p>
+            Письма, документы и личные сообщения для тех, кому вы доверяете.
+          </p>
+          <ArchiveScene />
         </div>
         <p className="auth-story__note">
           Вы выбираете получателей и условия передачи.

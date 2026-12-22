@@ -25,8 +25,7 @@ import {
 import { Dialog } from "./components/Dialog";
 import { DecryptedFile } from "./components/DecryptedFile";
 import { BrandMark } from "./components/BrandMark";
-import { LegacyLetter } from "./components/LegacyLetter";
-import { AddressBook } from "./components/AddressBook";
+import { ArchiveScene } from "./components/ArchiveScene";
 import { ActivationJourney } from "./components/ActivationJourney";
 import { Feedback } from "./components/Feedback";
 import { CopyField } from "./components/CopyField";
@@ -505,7 +504,7 @@ export function ConnectedCabinet({
                     )}
                   </div>
                   <div className="workspace-story__art">
-                    <LegacyLetter />
+                    <ArchiveScene />
                   </div>
                 </section>
               )}
@@ -523,7 +522,7 @@ export function ConnectedCabinet({
                     </span>
                   </div>
                   <div className="workspace-story__art">
-                    <AddressBook />
+                    <ArchiveScene kind="people" />
                   </div>
                 </section>
               )}
