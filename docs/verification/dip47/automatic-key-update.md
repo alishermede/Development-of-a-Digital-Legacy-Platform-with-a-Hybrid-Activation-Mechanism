@@ -46,11 +46,12 @@ Rules:
 
 ## How it was checked
 
-- Unit tests on the contract fixture, `key-update.test.ts` (63): rotation, re-split, missing comparison, all waiting states, partial failure and resume, lost answers, two tabs, a key replaced during the upload, a lock and a stop during the run, blocked writes, restart only after a stop by the system.
+- Unit tests on the contract fixture, `key-update.test.ts` (65): rotation, re-split, missing comparison, all waiting states, partial failure and resume, lost answers, two tabs, a key replaced during the upload, a lock and a stop during the run, blocked writes, restart only after a stop by the system.
 - The rotation test opens the new version with k new shares through crypto-core. It also rebuilds the old key from the old shares and shows that this key does not open the new ciphertext. With k = 1 the share of a removed person does not open the new version.
 - The dishonest answers found in the review (k = 1, a compared recipient listed as a trusted person) lead to a question and to no request that changes a capsule.
 - `capsule-save.test.tsx` (22): the real form with the real client. An edit between two lost answers is stored, and the question about k and the holders is asked in each case of the table above.
 - `mock-rules.test.ts` (11): the fixture follows the backend for the default k (1 with one trusted person, otherwise 2, fixed by the first commit of shares), confirmations with the k of the stored shares, the stop when too few persons with current shares remain, refusals during the process, the history limit, the 24 hours of an upload, and the limits; persons who declined and confirmations without a share of every capsule do not count.
+- Ten more in the end of an old approval (a changed, lost or refused k, an older answer of the server, a stored split, a retry after a lost first save): the tests catch all of them.
 - Sixteen deliberate faults, each made the tests fail: six in the approval (for example any lower k accepted, any settings save taken as a decision about k, no second check before the split), four in the choice between a new key and new shares, and six in the rest (forgotten versions, start without an update, no check of the new version, no new offer after `NOT_READY`, an old result kept, a leftover upload ignored).
 - Chrome on the fixture at 390 and 1440 px: messages that disappear with the next state and by the close button, a capsule that fails and the retry, codes and approval in one notice after the browser data was cleared, removal with the true k, automatic and offered restart, focus after every button of the notice, no name in the storage, an empty storage after the account deletion, no horizontal overflow.
 
