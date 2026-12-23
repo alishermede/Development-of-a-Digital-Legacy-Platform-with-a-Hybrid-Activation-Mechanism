@@ -25,6 +25,7 @@ Requests to `/api/v1/dev/**` through the web server get 404 in every spelling: u
    - `DL_TELEGRAM_BOT_USERNAME`: the username of **your own** test bot, without `@`. Invitation links open it; the backend does not start without it.
    - `DL_DEMO_TOKEN`: at least 32 random characters, needed only with the demo clock.
    - `TELEGRAM_BOT_TOKEN`: the token of **your own** test bot from BotFather (DIP-46), the bot of `DL_TELEGRAM_BOT_USERNAME`. The backend polls it for invitations (DIP-41) and the script sets its menu button. Without it the stand runs, but invitations cannot be accepted. Only one process may poll a bot, so two stands never share a bot.
+   - `SMS_EMULATOR_BOT_TOKEN`, optional: the token of your **second** test bot, the SMS emulator (DIP-42). Each test phone starts it once and shares its own number; invitation SMS for that number then arrive there. Without it no SMS is sent and the owner shares the bot link from their own Telegram. `SMS_EMULATOR_DROP_RATE` (0 to 1) drops that share of messages on purpose.
 
    Never commit `.env`. Tokens are passed in person, never through the repository.
 3. **Tailscale**, for the permanent address:

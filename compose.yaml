@@ -41,6 +41,10 @@ services:
       # The same bot's token: the bot answers invitations and the Mini App's initData is checked with it. Without a
       # token (or with the placeholder) the bot is off and the Mini App gets 401.
       DL_TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      # The stand's second test bot, the SMS emulator: invitation SMS arrive there for numbers that subscribed.
+      # Without it no SMS is sent. DL_SMS_EMULATOR_DROP_RATE drops that share of messages on purpose (0 to 1).
+      DL_SMS_EMULATOR_BOT_TOKEN: ${SMS_EMULATOR_BOT_TOKEN:-}
+      DL_SMS_EMULATOR_DROP_RATE: ${SMS_EMULATOR_DROP_RATE:-0}
       # The address of the web application: login and registration accept only its Origin, emails link to it.
       DL_WEB_ORIGINS: ${DL_WEB_ORIGINS:-http://127.0.0.1:8088}
       DL_SMTP_HOST: mailpit

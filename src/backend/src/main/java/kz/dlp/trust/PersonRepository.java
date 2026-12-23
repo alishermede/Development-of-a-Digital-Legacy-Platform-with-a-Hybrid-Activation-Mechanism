@@ -137,6 +137,11 @@ class PersonRepository {
         jdbc.sql("insert into invitation_send (owner_id, sent_at) values (?, ?)").params(ownerId, utc(now)).update();
     }
 
+    /** The owner's language, for the invitation SMS: the invited person's language is not known yet. */
+    String ownerLanguage(UUID ownerId) {
+        return jdbc.sql("select language from owner where id = ?").param(ownerId).query(String.class).single();
+    }
+
     /** The owner's name for invited persons, or null before the owner sets it (FR-INV-04). */
     @Nullable String ownerName(UUID ownerId) {
         return jdbc.sql("select name from owner where id = ?").param(ownerId).query(String.class).optional()
