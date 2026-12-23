@@ -185,11 +185,15 @@ info:
       The owner is notified on every channel (SMS, Telegram, email) at its start and every 24 hours (FR-ACT-09). When none of the owner's channels confirms a notice, the countdown pauses, and the next confirmed
       notice starts the full waiting period again (FR-NOT-14).
     - In AWAITING_CONFIRMATION the owner is notified on every channel when a trusted person confirms or withdraws
-      (FR-NOT-05): who it was, as in the history, how many confirmations count and how many are needed, and that
-      `cancel` stops the process. The message goes after the answer to the person. A repeated confirmation that
-      changes nothing sends nothing. Further changes by the same person are told after an hour, and after 5 messages
-      in one activation after 24 hours (real clock), always with the state of that moment. A message that no channel
-      took is tried again after the same time. The confirmation that starts the waiting period sends only the notice
+      (FR-NOT-05): how many confirmations count and how many are needed, that `cancel` stops the process, and whether
+      the confirmation does not count. Only the email names the person, as the history does; the Telegram message and
+      the SMS say "a trusted person", because someone else may hold the owner's phone. The message goes after the
+      answer to the person. A repeated confirmation that changes nothing sends nothing. Further changes by the same
+      person are told after an hour, and after 5 messages in one activation after 24 hours (real clock), always with
+      the state of that moment. Only messages that a channel took count towards the 5; one that no channel took is
+      tried again after an hour. After a crash during the sending the message may come a second time. A confirmation
+      withdrawn before its message was tried sends nothing; if the message was tried but reached no channel, the
+      owner may be told of the withdrawal only. The confirmation that starts the waiting period sends only the notice
       of the waiting period. Every attempt is a `NOTICE_SENT` in the history, without a `personId`.
     - `POST /activation/cancel` works in AWAITING_CONFIRMATION and WAITING_PERIOD: CANCELLED is recorded, the process
       returns to ACTIVE with a new `activationId`, submitted confirmations are deleted, trusted persons are notified,
