@@ -64,6 +64,10 @@
         </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-mail</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-jdbc</artifactId>
         </dependency>
         <dependency>
@@ -185,6 +189,8 @@
                 <configuration>
                     <systemPropertyVariables>
                         <dl.openapi.spec>${dl.openapi.spec}</dl.openapi.spec>
+                        <!-- DL_SERVER_SECRET of the tests; the application refuses to start without one. -->
+                        <dl.auth.server-secret>test-only-server-secret-0123456789</dl.auth.server-secret>
                     </systemPropertyVariables>
                 </configuration>
             </plugin>

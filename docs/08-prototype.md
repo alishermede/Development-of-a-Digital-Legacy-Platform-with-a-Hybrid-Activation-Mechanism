@@ -160,12 +160,13 @@ The examples follow the scenarios above: registration (S1) sends only the authen
 
 ## 8.3 Backend skeleton
 
-The backend ([`src/backend`](../src/backend/)) implements the contract of section 8.2 one task at a time; its modules and rules are described in section 7.3 and in the [architecture decision records](adr/). On 11.12.2026 it answers as follows:
+The backend ([`src/backend`](../src/backend/)) implements the contract of section 8.2 one task at a time; its modules and rules are described in section 7.3 and in the [architecture decision records](adr/). It answers as follows:
 
 | Request | Answer |
 |---|---|
 | `GET /api/v1/health` | 200, for example `{"status": "UP", "version": "0beb36d", "clock": {"demo": false}}`: `version` is the commit the backend was built from, `clock.demo` is `true` in the `demo` profile |
-| Any other path, in the contract or not | 401 `UNAUTHENTICATED` until the task that implements the path opens it (deny by default) |
+| An operation that needs a session, without a valid one | 401 `UNAUTHENTICATED` (deny by default) |
+| A path or method outside the contract, or an operation that is not implemented yet | 404 `NOT_FOUND`, with or without a session; a change with a session but without its CSRF token gets 403 `CSRF` first |
 | `GET/PUT /api/v1/dev/clock`, `POST /api/v1/dev/clock/advance` | Only in the `demo` profile, only on port 8081, which is reachable only from this machine, and only with the header `X-DL-Demo-Token`; on the main port they get the same 401 as above |
 
 Every error has the format of the contract, for example:
@@ -177,12 +178,18 @@ Content-Type: application/problem+json
 {"type": "about:blank", "title": "Unauthorized", "status": 401, "code": "UNAUTHENTICATED"}
 ```
 
-The database schema starts with the tables `owner` and `owner_session` (migration `V1__owner_and_session.sql`). It already follows two decisions on registration; the next change of the contract describes them before the code of DIP-38:
+Owner registration and login (DIP-38) implement the `auth` operations of the contract:
 
-- An owner row exists only for a confirmed email. Registration first creates a pending application (its table comes with DIP-38), and the account is created when the email is confirmed. The confirmation email can be sent again.
-- An email is stored as typed, without spaces at the ends. The part before `@` keeps its case, so `Owner@example.kz` and `owner@example.kz` are two accounts; the domain is stored in lower case. Only printable ASCII is accepted.
+- **Registration.** An owner row exists only for a confirmed email. Registration stores a pending registration for 24 hours (`V2__pending_registration.sql`) and sends a link through Mailpit; the link creates the account. The confirmation email can be sent again, and the new link replaces the old one.
+- **Email.** An address is stored as typed, without spaces at the ends. The part before `@` keeps its case, so `Owner@example.kz` and `owner@example.kz` are two accounts; the domain is stored in lower case. Only printable ASCII is accepted.
+- **The same answers for any address** (NFR-SEC-13). Registration, resend, login, prelogin and recovery answer in the same way whether or not the address has an account. If someone registers an address that has an account, its owner gets an email.
+- **Sessions** (NFR-SEC-12). A session ends after 30 minutes without a request and 12 hours after login, by the real clock. Every change needs the CSRF token of the session, and requests without a session need the `Origin` of the web application.
+- **Rate limits** (NFR-SEC-05). 10 failed attempts a minute block an account or a client address.
 
-The build runs 105 tests; what they check is listed in [`docs/verification/dip36/backend-skeleton.md`](verification/dip36/backend-skeleton.md) and, for the crypto formats shared with the browser and the slow hash of the authentication key, in [`docs/verification/dip37/hashing.md`](verification/dip37/hashing.md). `docker compose up --build` in the repository root starts the backend with PostgreSQL and Mailpit, every port on `127.0.0.1` only ([backend README](../src/backend/README.md#run-with-docker)).
+The build runs 203 tests. What they check is listed in three reports:
+- [`docs/verification/dip36/backend-skeleton.md`](verification/dip36/backend-skeleton.md);
+- [`docs/verification/dip37/hashing.md`](verification/dip37/hashing.md): the crypto formats shared with the browser and the slow hash of the authentication key;
+- [`docs/verification/dip38/owner-auth.md`](verification/dip38/owner-auth.md): registration, login and sessions. `docker compose up --build` in the repository root starts the backend with PostgreSQL and Mailpit, every port on `127.0.0.1` only ([backend README](../src/backend/README.md#run-with-docker)).
 
 ## 8.4 Development stand
 

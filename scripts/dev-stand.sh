@@ -85,6 +85,13 @@ open_quick_tunnel() {
   sleep 5
 }
 
+# Login and registration accept only the Origin of the web application, and emails link to its first address
+# (DIP-38), so the backend restarts with the public address; the local one stays allowed.
+use_public_origin() {
+  echo "Restarting the backend with the public address"
+  DL_WEB_ORIGINS="$url,http://127.0.0.1:$port" "${compose[@]}" up --detach --wait --wait-timeout 300 backend
+}
+
 check_public() {
   echo "Checking $url"
   local code=000
@@ -139,6 +146,7 @@ up() {
   esac
   bot=""
   if [[ $tunnel != none ]]; then
+    use_public_origin
     check_public
     set_menu_button
   fi

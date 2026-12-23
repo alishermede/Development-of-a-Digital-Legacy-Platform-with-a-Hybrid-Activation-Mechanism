@@ -14,6 +14,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.AuthenticationException;
 import org.springframework.validation.method.ParameterValidationResult;
+import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingRequestHeaderException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
@@ -30,7 +31,8 @@ import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExcep
  * <ul>
  *   <li>{@link ApiException} is returned as it is.</li>
  *   <li>Errors of Spring MVC get the generic code of their status. The contract has no 400: malformed or invalid
- *       input is 422 {@code INVALID}.</li>
+ *       input is 422 {@code INVALID}. It has no 405 either: a method that a path does not have is 404
+ *       {@code NOT_FOUND}, like a path that does not exist.</li>
  *   <li>Generic errors get no {@code detail}, except the names of invalid fields, so that submitted values never
  *       appear in a response (contract, NFR-SEC-07).</li>
  *   <li>Anything unexpected is 500 {@code INTERNAL}; the exception is logged, the response says nothing more.</li>
@@ -59,6 +61,14 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
     @ExceptionHandler(ConstraintViolationException.class)
     @Nullable ResponseEntity<Object> constraintViolation(ConstraintViolationException ex, WebRequest request) {
         return handleExceptionInternal(ex, null, new HttpHeaders(), INVALID, request);
+    }
+
+    @Override
+    protected @Nullable ResponseEntity<Object> handleHttpRequestMethodNotSupported(
+            HttpRequestMethodNotSupportedException ex, HttpHeaders headers, HttpStatusCode status,
+            WebRequest request) {
+        // Without the Allow header of a 405.
+        return handleExceptionInternal(ex, null, new HttpHeaders(), HttpStatus.NOT_FOUND, request);
     }
 
     @ExceptionHandler(Exception.class)
