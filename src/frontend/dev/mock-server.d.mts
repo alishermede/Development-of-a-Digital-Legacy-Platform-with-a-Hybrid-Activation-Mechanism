@@ -14,6 +14,7 @@ export class MockServer {
   settingsSaved: boolean;
   miniPublicKey: string;
   miniKeyLost: boolean;
+  miniInvitationUsed: boolean;
   miniCapsule: any;
   miniTrusted: any;
   miniSetup(setup: {
@@ -27,7 +28,7 @@ export class MockServer {
     };
     trusted?: {
       personId: string;
-      state: "AWAITING_CONFIRMATION" | "RELEASED";
+      state: "AWAITING_CONFIRMATION" | "WAITING_PERIOD" | "RELEASED";
       activationId: string;
       capsules: unknown[];
     };

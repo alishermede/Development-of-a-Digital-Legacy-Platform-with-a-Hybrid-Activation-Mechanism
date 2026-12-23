@@ -148,7 +148,7 @@ export class MockServer {
    * capsule: { id, keyVersion, encryptedTitle, content, k, persons: [{ id, sealedShare?, canSend }] }, where
    *   canSend is a VERIFIED key and a current share sealed to it.
    * trusted: { personId, state, activationId, capsules }, where capsules are those of the task and state is
-   *   AWAITING_CONFIRMATION or RELEASED (then the shares are requested).
+   *   AWAITING_CONFIRMATION, WAITING_PERIOD or RELEASED (then the shares are requested).
    */
   miniSetup({ capsule, trusted, verified = true }) {
     this.miniKeyVerified = verified;
@@ -202,6 +202,7 @@ export class MockServer {
     );
     if (!askable.length || askable.length + usable.length < capsule.k)
       return json({ outcome: "NOT_ENOUGH_PERSONS" });
+    capsule.reports = capsule.reports.filter((at) => at > now - 30 * 86400000);
     if (capsule.reports.length >= 5) return problem(409, "REPORT_LIMIT");
     const left = (capsule.reports.at(-1) ?? -Infinity) + 86400000 - now;
     if (left > 0) return limited(left);
@@ -226,6 +227,17 @@ export class MockServer {
       blockedRecipients: [],
       ...(t.state === "RELEASED" ? { afterRelease: true } : {}),
     };
+  }
+  miniWithdraw(activationId) {
+    const t = this.miniTrusted;
+    if (!t) return problem(404, "NOT_FOUND");
+    if (activationId !== t.activationId)
+      return problem(409, "STALE_ACTIVATION");
+    if (t.state !== "AWAITING_CONFIRMATION")
+      return problem(409, "WAITING_PERIOD");
+    if (t.confirmed) this.audit({ type: "WITHDRAWN", personId: t.personId });
+    t.confirmed = false;
+    return new Response(null, { status: 204 });
   }
   miniSubmit(body) {
     const task = this.miniTask();
@@ -265,15 +277,15 @@ export class MockServer {
     const t = this.miniTrusted;
     const task = t && this.miniTask();
     const status =
-      t?.state === "AWAITING_CONFIRMATION"
-        ? t.confirmed
-          ? "CONFIRMED"
-          : "CONFIRMATION_REQUESTED"
-        : task && !(task instanceof Response)
-          ? "SHARE_REQUESTED"
-          : this.miniCapsule
-            ? "CAPSULES_AVAILABLE"
-            : "ACCEPTED";
+      t?.confirmed && t.state !== "RELEASED"
+        ? "CONFIRMED"
+        : t?.state === "AWAITING_CONFIRMATION"
+          ? "CONFIRMATION_REQUESTED"
+          : task && !(task instanceof Response)
+            ? "SHARE_REQUESTED"
+            : this.miniCapsule
+              ? "CAPSULES_AVAILABLE"
+              : "ACCEPTED";
     return {
       ownerId: MINI_OWNER,
       ownerName: "Тестовый владелец",
@@ -700,6 +712,8 @@ export class MockServer {
       }
       if (path === "/mini/confirmations/" + MINI_OWNER) {
         if (method === "POST") return this.miniSubmit(body);
+        if (method === "DELETE")
+          return this.miniWithdraw(url.searchParams.get("activationId"));
         const task = this.miniTask();
         return task instanceof Response ? task : json(task);
       }
