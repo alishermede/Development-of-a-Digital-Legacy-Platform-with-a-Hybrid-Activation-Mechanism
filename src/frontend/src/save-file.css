@@ -1,0 +1,9 @@
+:root { font-family: "Golos Text Variable", sans-serif; color: #173c31; background: white; }
+body { margin: 0; }
+.file-save { max-width: 520px; padding: 40px 24px; margin: 0 auto; overflow-wrap: anywhere; }
+.file-save__brand { letter-spacing: .2em; font-size: 20px; font-weight: 650; margin-bottom: 48px; }
+.file-save h1 { font-size: 30px; line-height: 1.2; }
+.file-save p { line-height: 1.6; }
+.file-save__name { font-weight: 550; }
+.file-save a { display: block; box-sizing: border-box; text-align: center; background: #214d40; color: white; text-decoration: none; padding: 16px; border-radius: 5px; margin: 24px 0; }
+.file-save a:focus-visible { outline: 3px solid #77906b; outline-offset: 4px; }

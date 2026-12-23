@@ -51,6 +51,7 @@ export default defineConfig(({ mode }) => ({
         mini: "mini.html",
         connected: "connected.html",
         checkin: "checkin.html",
+        saveFile: "save-file.html",
       },
     },
   },

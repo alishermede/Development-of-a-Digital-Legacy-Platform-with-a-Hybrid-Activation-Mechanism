@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Digital Legacy Platform API
-  version: 0.9.0
+  version: 0.9.1
   description: |
     Contract between the owner web application, the Telegram Mini App and the backend (DIP-35).
     This is the working contract for implementation: the backend (DIP-31) and both clients
@@ -232,6 +232,8 @@ tags:
     description: Check-in page opened from an SMS link
   - name: mini-app
     description: Telegram Mini App for trusted persons and recipients
+  - name: file-exports
+    description: Short-lived opaque selected-file export from Mini App to a browser
   - name: telegram
     description: Telegram bot updates
   - name: system
@@ -1429,6 +1431,71 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { description: "SCHEDULED, not AVAILABLE yet (code NOT_AVAILABLE)", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
         '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Invalid' }
+
+  /mini/file-exports:
+    post:
+      operationId: prepareFileExport
+      tags: [file-exports]
+      summary: Relay separately encrypted selected-file bytes to an external browser
+      description: |
+        The Mini App encrypts just the selected file with a fresh export-only key before upload.
+        No plaintext, filename, device key, capsule key or export key is sent to this endpoint.
+        Temporary ciphertext files only; five minutes of real time, one GET, latest export per Telegram user.
+        At most four stored/in-flight exports globally and six creation attempts per user per minute.
+        Restart drops exports. A lost download requires preparing a new export in the Mini App.
+      security:
+        - telegramInitData: []
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: { type: string, format: binary, minLength: 29, maxLength: 50000029 }
+      responses:
+        '201':
+          description: One-read capability, never the encryption key; Cache-Control no-store
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [token, expiresAt]
+                properties:
+                  token: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' }
+                  expiresAt: { type: string, format: date-time }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '413': { description: Encrypted export exceeds the limit, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '415': { description: Content-Type must be application/octet-stream, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '422': { $ref: '#/components/responses/Invalid' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /mini/file-exports/{token}:
+    parameters:
+      - in: path
+        name: token
+        required: true
+        schema: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' }
+    get:
+      operationId: consumeFileExport
+      tags: [file-exports]
+      summary: Consume a one-read encrypted export capability
+      description: |
+        The random token authorizes ciphertext only. No cookies or Telegram initData are required.
+        The export key travels separately in the static save page's URL fragment, which is cleared
+        before fetching this endpoint. HEAD checks existence/size without consuming the export.
+      security: []
+      responses:
+        '200':
+          description: Opaque ciphertext; Cache-Control no-store
+          content: { application/octet-stream: { schema: { type: string, format: binary } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Invalid' }
+    delete:
+      operationId: discardFileExport
+      tags: [file-exports]
+      summary: Discard an encrypted export capability (idempotent)
+      security: []
+      responses:
+        '204': { description: Discarded or already absent }
         '422': { $ref: '#/components/responses/Invalid' }
 
   /telegram/webhook:

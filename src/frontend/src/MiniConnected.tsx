@@ -27,6 +27,8 @@ import {
 } from "lucide-react";
 import { LegacyLetter } from "./components/LegacyLetter";
 import { DecryptedFile } from "./components/DecryptedFile";
+import { prepareFileExport } from "./file-export";
+import { openLink } from "@tma.js/sdk-react";
 export function MiniConnected({
   initData,
   storage,
@@ -700,7 +702,13 @@ export function MiniConnected({
                   <h2>{opened.title}</h2>
                   <p className="mini-plaintext">{opened.bundle.text}</p>
                   {opened.bundle.files.map((f, i) => (
-                    <DecryptedFile key={i} file={f} />
+                    <DecryptedFile key={i} file={f}
+                      browserExport={(signal) => prepareFileExport(f,
+                        (ciphertext) => api.exportFile(ciphertext, signal), location.origin)}
+                      openBrowser={(url) => {
+                        if (!openLink.isAvailable()) throw new Error("BROWSER_UNAVAILABLE");
+                        openLink(url, { tryBrowser: "chrome" });
+                      }} />
                   ))}
                   {opened.invalidShares > 0 && (
                     <p>
