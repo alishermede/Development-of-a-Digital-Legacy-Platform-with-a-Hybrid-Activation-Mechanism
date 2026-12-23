@@ -1,0 +1,98 @@
+@startuml 13-domain-model
+' DIP-53 — Domain model: concepts of the subject area, not Java classes. Table names are in section 7.9.
+hide circle
+hide methods
+skinparam shadowing false
+skinparam nodesep 60
+skinparam ranksep 60
+skinparam class {
+  BackgroundColor #FFFFFF
+  BorderColor #444444
+  ArrowColor #444444
+}
+title Domain model — Digital Legacy Platform
+
+class Owner {
+  email
+  name
+  public key
+}
+class Capsule {
+  encrypted title
+  key version
+  {field} release delay (0-365 days)
+}
+class "Capsule content" as Content {
+  {field} ciphertext (up to 50 MB)
+  key version
+  committed
+}
+class "Share set" as ShareSet {
+  {field} k, n (1 <= k <= n <= 5)
+  scheme: shamir / copy
+  key version
+}
+class "Sealed share" as SealedShare {
+  share sealed to the
+  trusted person's key
+}
+class Person {
+  name, phone
+  roles: trusted person, recipient
+  invitation: SENT, ACCEPTED, DECLINED
+  verified key
+}
+class Contact {
+  Telegram user
+  public key
+  key lost
+}
+class "Activation settings" as Settings {
+  check-in interval and time
+  channels
+  k
+  waiting period
+}
+class "Activation process" as Process {
+  state
+  activation ID
+  next due event and its time
+  rekey required
+}
+class Confirmation {
+  signature
+  time of signing
+  counted
+}
+class "Recipient share" as RecipientShare {
+  share sealed to the
+  recipient's key
+}
+class "Released capsule" as Released {
+  available at
+}
+class "History event" as Event {
+  time, type
+  from state, to state
+  channel, result
+}
+
+Owner "1" *-- "0..20" Capsule : creates >
+Owner "1" *-- "0..*" Person : invites >
+Owner "1" *-- "1" Settings
+Owner "1" *-- "1" Process
+Owner "1" *-- "0..*" Event
+Person "0..*" --> "0..1" Contact : accepted as >
+Capsule "0..*" --> "1..*" Person : recipients >
+Capsule "1" *-- "0..2" Content
+Capsule "1" *-- "0..1" ShareSet
+ShareSet "1" *-- "0..5" SealedShare
+SealedShare "0..*" --> "1" Person : held by >
+Process "1" *-- "0..5" Confirmation
+Confirmation "0..*" --> "1" Person : given by >
+Confirmation "1" *-- "1..*" RecipientShare
+RecipientShare "0..*" --> "1" Person : for recipient >
+RecipientShare "0..*" --> "1" Capsule : of >
+Capsule "1" -- "0..1" Released : after release >
+Released "0..*" --> "1..*" Person : may be opened by >
+@enduml

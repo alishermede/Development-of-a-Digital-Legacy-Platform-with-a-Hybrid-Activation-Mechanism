@@ -5,6 +5,7 @@
 | 7.1 System context | Alisher Medebaev (DIP-16) |
 | 7.2 Use cases | Aibyn Samat (DIP-17) |
 | 7.3 Components, 7.4 Trust boundaries and data protection, 7.5 Activation state machine | Alisher Medebaev (DIP-18; backend modules in 7.3: DIP-36) |
+| 7.6 Deployment, 7.7 Key scenarios, 7.8 Database schema, 7.9 Domain model | Alisher Medebaev (DIP-53) |
 
 ## 7.1 System context
 
@@ -186,3 +187,181 @@ After RELEASED, each capsule follows its own release delay (FR-ACT-15): **LOCKED
 Notification transition guards: [section 13](13-notification-reliability.md) applies in addition to the table. A check-in cannot be missed without confirmed transport; total check-in-channel failure holds ACTIVE/CHECK-IN PENDING with a persisted delivery-fault flag. WAITING PERIOD pauses when every permitted owner channel fails; recovery delivers a fresh notice and restarts the full waiting period (FR-NOT-13/14). Existing diagram transitions are conditional on those guards; the delivery fault is metadata, not an extra activation state.
 
 Any transition not listed in the table is rejected. In particular, an SMS check-in link cannot leave WAITING PERIOD (FR-ACT-16), and missed check-ins can never lead to RELEASED without *k* confirmations (FR-ACT-07).
+
+## 7.6 Deployment
+
+![Deployment diagram](../diagrams/export/06-deployment.png)
+
+Source: [`diagrams/src/06-deployment.puml`](../diagrams/src/06-deployment.puml) (C4 model, deployment)
+
+**Purpose.** The diagram shows where each part of the system runs, which connections leave the machine and what is reachable from the internet. It describes the development stand, the only environment that exists now.
+
+| Node | What runs there | Reachable from |
+|---|---|---|
+| Owner's phone or laptop | Owner web application with the crypto core; the master password and the plaintext stay here | — |
+| Phone of a trusted person or recipient | Mini App with the crypto core; private key in Telegram SecureStorage | — |
+| Tunnel provider | Public HTTPS address: Tailscale Funnel, or a Cloudflare quick tunnel as the fallback | Internet |
+| `web` | Caddy: static files, security headers, `/api/v1` passed to the backend | The tunnel and this machine, port 8088 |
+| `backend` | Spring Boot application with the periodic job | This machine, port 8080; the demo clock on 8081 only with the `demo` profile |
+| `postgres` | PostgreSQL 18 with the volume `postgres-data` | Only the Compose network |
+| `mailpit` | Catches emails unless `.env` names a real SMTP server | This machine, port 8025 |
+
+**Decisions and alternatives**
+
+| Decision | Alternative | Reason | Recorded in |
+|---|---|---|---|
+| One web server in front of the backend; the backend serves no files | The backend also serves the web application | A compromised backend application cannot change the code that runs in the browser | NFR-SEC-08, section 14 (RR-2) |
+| One address for the cabinet, the Mini App and the API | Separate addresses | The session cookie stays `SameSite=Strict` | [`Caddyfile`](../deploy/web/Caddyfile) |
+| Tailscale Funnel | Cloudflare quick tunnel | The address is permanent, so the bot's menu button is set once; the quick tunnel gives a new one at every start and stays as the fallback | section 8.4, [`scripts/README.md`](../scripts/README.md) |
+| PostgreSQL also stores the encrypted files | Files on the server, S3-compatible storage | A capsule and its content change in one transaction; one backup; no extra service | section 5.2 |
+| Long polling for the bots | Webhook | Used in development; the webhook is planned for deployment | ADR 0004 |
+
+**Limits.** The stand runs on one laptop: when it sleeps, nothing is sent and nothing is released, and due events are processed after it wakes up. There are no replicas and no automatic backups. The production environment is not built. It must keep personal data in Kazakhstan (LD-01, section 12.3), and the provider is not chosen yet, so no real personal data may be used on the stand.
+
+**In the code:** [`compose.yaml`](../compose.yaml), [`compose.stand.yaml`](../compose.stand.yaml), [`compose.demo.yaml`](../compose.demo.yaml), [`deploy/web/`](../deploy/web/), [`src/backend/Dockerfile`](../src/backend/Dockerfile). How the stand was checked: [DIP-40 report](verification/dip40/stand.md).
+
+## 7.7 Key scenarios
+
+Four sequence diagrams show the scenarios where keys and shares move between devices or where a failure could release data too early or lose it. Green marks the devices that may see plaintext; grey marks the server, which sees only ciphertext. The other use cases (section 7.2) are ordinary requests to the API and are described by the contract.
+
+UML sequence diagrams were chosen because the order of the messages and the place of each cryptographic step matter here. The state machine (section 7.5) shows the same process as states, but not who does what.
+
+The diagrams follow contract v0.9.0, the backend and the client code. The automatic key update after a cancellation, the retry of an unfinished save and the message about a replaced key are in PR #80.
+
+### 7.7.1 Capsule creation and distribution of key shares
+
+![Capsule creation](../diagrams/export/07-sequence-capsule-creation.png)
+
+Source: [`diagrams/src/07-sequence-capsule-creation.puml`](../diagrams/src/07-sequence-capsule-creation.puml)
+
+**What it shows.** The capsule key exists in plain form only in the owner's browser. The server receives the ciphertext, the capsule key wrapped with the account key, and shares that only their trusted persons can open.
+
+**Main decision.** The content is uploaded first and becomes valid only together with the shares, in one transaction. A capsule therefore never has content without shares that fit it. Two commits of one upload cannot both succeed (ADR 0005, check 2).
+
+| Failure | Result |
+|---|---|
+| The upload expires after 24 hours or is replaced | 409 `STALE_UPLOAD`; the committed version stays |
+| Another tab has saved a newer version | 409 `STALE_VERSION`; nothing is overwritten |
+| The answer is lost | The client does not repeat a write by itself; on a retry it first reads what the server has |
+
+**Requirements:** FR-OWN-02, FR-OWN-03, FR-CRY-01, FR-CRY-04, FR-CRY-05, FR-CRY-17, NFR-CAP-01. **In the code:** `cabinet-api.ts` (`create`), `Capsules` (`create`, `upload`, `commit`), `ShareVault`.
+
+### 7.7.2 Unanswered check-ins and confirmation
+
+![Confirmation by trusted persons](../diagrams/export/08-sequence-confirmation.png)
+
+Source: [`diagrams/src/08-sequence-confirmation.puml`](../diagrams/src/08-sequence-confirmation.puml)
+
+**What it shows.** Silence alone releases nothing: it only leads to the question to the trusted persons. Each of them opens the own share on the phone, seals it to every recipient and signs the whole confirmation.
+
+**Main decision.** The share is sealed again on the phone, not on the server, so the server never sees an open share (FR-CRY-06). The signature is checked with the key registered for this person, so access to the Telegram account without the key is not enough (FR-CRY-16).
+
+| Failure | Result |
+|---|---|
+| No channel accepts a check-in | The step does not count as missed; it is sent again at the next check-in time (FR-NOT-13) |
+| Telegram does not accept the request to a trusted person | An SMS with the bot link is sent (FR-NOT-04) |
+| The confirmation belongs to an earlier activation, or its time or items do not match | 409 or 422; nothing is stored |
+| The person has no verified key or no current share of some capsule | The confirmation is stored but does not count (FR-ACT-08) |
+
+**Requirements:** FR-ACT-03, FR-ACT-07, FR-ACT-08, FR-CRY-06, FR-CRY-16, FR-NOT-04, FR-NOT-13. **In the code:** `ActivationEngine` (`send`, `awaitConfirmation`), `Confirmations`, `Readiness`, `mini-api.ts` (`confirm`).
+
+### 7.7.3 Cancellation in the waiting period
+
+![Cancellation by the owner](../diagrams/export/09-sequence-cancellation.png)
+
+Source: [`diagrams/src/09-sequence-cancellation.puml`](../diagrams/src/09-sequence-cancellation.puml)
+
+**What it shows.** The owner is told at the start of the waiting period and every 24 hours, and can stop the release with the master password. After that every capsule gets a new key.
+
+**Main decision.** Deleting the confirmations on the server is not enough, because trusted persons may already have opened their shares on their phones. So the old keys count as exposed, and the server asks nobody for a new confirmation until every capsule has a newer key version (FR-CRY-18, threat T-12).
+
+| Failure | Result |
+|---|---|
+| No channel accepts the notice | The countdown stops; a new attempt every hour; after an accepted notice the full waiting period starts again (FR-NOT-14) |
+| Wrong master password | 401; the process goes on |
+| The waiting period has already ended | 409 `RELEASED`; the cancellation is too late |
+| The key update is interrupted | The old version of each capsule stays valid until its new one is committed; the update continues later |
+
+**Requirements:** FR-ACT-09, FR-ACT-10, FR-CRY-18, FR-NOT-14. **In the code:** `Release` (`notice`), `ActivationEngine` (`cancel`), `Confirmations` (`cancelled`), `key-update.ts` (PR #80).
+
+### 7.7.4 Release and opening by the recipient
+
+![Release and opening](../diagrams/export/10-sequence-release.png)
+
+Source: [`diagrams/src/10-sequence-release.puml`](../diagrams/src/10-sequence-release.puml)
+
+**What it shows.** After the waiting period the server decides who may open each capsule. The recipient's phone rebuilds the key and decrypts the content; the server only delivers sealed shares and ciphertext.
+
+**Main decision.** A recipient gets access only when at least *k* shares are sealed to this recipient, with the *k* the capsule was split with. Otherwise the recipient would see a capsule that cannot be opened. The list of these recipients is fixed at the moment of the release (table `released_recipient`).
+
+| Failure | Result |
+|---|---|
+| The server restarts | The due event is a row of the database and is processed after the start (ADR 0006) |
+| No channel accepts the notice to the recipient | A new attempt every hour for 7 days; the capsule is visible in the Mini App in any case |
+| A share is damaged | The Mini App tries other sets of *k* shares (FR-CRY-15) |
+| The recipient's key was replaced after the confirmations | The capsule cannot be opened; known limit, see the [DIP-43 report](verification/dip43/activation.md#known-limits) |
+
+**Requirements:** FR-ACT-11, FR-ACT-15, FR-CRY-07, FR-CRY-15, FR-NOT-06, FR-TRU-08, FR-TRU-09. **In the code:** `DueEvents`, `Release`, `ReleaseStore`, `mini-api.ts` (`open`).
+
+**Limits of the four diagrams.** They show the messages between the parts, not the classes inside the backend. Registration, invitations and the comparison of safety codes come before them and are not drawn. The order of time is enforced by the server: a compromised server could skip the waiting period after *k* confirmations (residual risk RR-1, section 14).
+
+## 7.8 Database schema
+
+![ER diagram, part 1](../diagrams/export/11-er-accounts-capsules.png)
+
+Source: [`diagrams/src/11-er-accounts-capsules.puml`](../diagrams/src/11-er-accounts-capsules.puml)
+
+![ER diagram, part 2](../diagrams/export/12-er-activation.png)
+
+Source: [`diagrams/src/12-er-activation.puml`](../diagrams/src/12-er-activation.puml)
+
+**Purpose.** The diagrams show the PostgreSQL schema after migrations V1–V10: 28 tables. It is split into two parts to stay readable on a page. An asterisk marks a column that cannot be null; PK, FK and UQ mark primary, foreign and unique keys. Two groups of columns are shortened: the four KDF columns of `owner` are on one line, and `pending_registration` repeats the key columns of `owner`.
+
+| Module | Tables | What they hold |
+|---|---|---|
+| `auth` | `owner`, `owner_session`, `pending_registration` | Accounts, wrapped keys, slow hashes; sessions and tokens only as SHA-256 |
+| `trust` | `person`, `contact`, `invitation_send`, `lost_key`, `key_change` | `person` is one owner's entry; `contact` is the Telegram user with one key, shared by all owners who invited them |
+| `capsules` | `capsule`, `capsule_recipient`, `capsule_content` | Encrypted title and content; at most one committed and one pending version of the content |
+| `shares` | `share_set`, `sealed_share` | Shares of the current key version with the key each was sealed to |
+| `activation` | `activation_settings`, `owner_telegram`, `owner_telegram_link`, `owner_phone`, `owner_phone_code`, `owner_channel_request`, `activation_process`, `audit_event`, `confirmation`, `confirmation_share`, `released_capsule`, `released_recipient`, `rekey_baseline`, `owner_clock` | Settings, channels, the state with its only timer, history, confirmations, release |
+| `telegram` | `sms_emulator_number` | Numbers of the SMS emulator, development only |
+
+**Decisions and alternatives**
+
+| Decision | Alternative | Reason | Recorded in |
+|---|---|---|---|
+| Relational schema with explicit SQL and Flyway | JPA entities, jOOQ | Secrets are opaque bytes; compare-and-write and ordered events are easiest to check as SQL | ADR 0005 |
+| The timer is a pair of columns of `activation_process` | Quartz JDBC JobStore | It changes in the same transaction as the state, without 11 more tables | ADR 0006 |
+| Content in `bytea`, stored outside the row | Files, object storage | One transaction with the shares | section 5.2, ADR 0005 |
+
+**Limits.** `audit_event.person_id` and `capsule_id` have no foreign key. `confirmation.activation_id` is not a foreign key to `activation_process` either: it names one episode of the process and changes after a cancellation. Rules that need several rows, such as the limits per owner, are checked in the code under the lock of the owner's row, not by the schema.
+
+**In the code:** [`db/migration`](../src/backend/src/main/resources/db/migration). The diagrams were compared with the schema that the ten migrations create in PostgreSQL: tables, columns, types, null constraints, keys and all 33 relations match.
+
+## 7.9 Domain model
+
+![Domain model](../diagrams/export/13-domain-model.png)
+
+Source: [`diagrams/src/13-domain-model.puml`](../diagrams/src/13-domain-model.puml) (UML class diagram without operations)
+
+**Purpose.** The model names the concepts of the subject area and their relations, without tables, tokens and technical counters. It gives the text of the thesis, the interface and the code one vocabulary.
+
+| Concept | Meaning | Table |
+|---|---|---|
+| Owner | Registered user who creates capsules | `owner` |
+| Person | One owner's entry for an invited person: trusted person, recipient or both | `person` |
+| Contact | The Telegram user behind the entry, with one key for all owners | `contact` |
+| Capsule, Capsule content | Data for certain recipients; the title and the content are encrypted | `capsule`, `capsule_recipient`, `capsule_content` |
+| Share set, Sealed share | The capsule key split *k* of *n*, one share per trusted person | `share_set`, `sealed_share` |
+| Activation settings, Activation process | Rules chosen by the owner; the state machine of section 7.5 | `activation_settings`, `activation_process` |
+| Confirmation, Recipient share | Signed statement of a trusted person with shares sealed to the recipients | `confirmation`, `confirmation_share` |
+| Released capsule | Which recipients may open a capsule, and from when | `released_capsule`, `released_recipient` |
+| History event | Entry of the owner's history | `audit_event` |
+
+**Decisions and alternatives**
+
+- *Person* and *Contact* are separate because one Telegram user can be invited by several owners but has one key (CON-02).
+- *Trusted person* and *recipient* are roles of a person, not two classes, because one person can have both.
+- There is one activation process per owner, not per capsule (FR-ACT-14). The capsules differ only in their release delay (FR-ACT-15).
+
+**Limits.** The model is not a diagram of Java classes: the backend works with records and SQL (ADR 0005) and has no class for every concept. At most 5 persons of one owner can be trusted persons, and at most 20 persons are active (contract, "Limits per owner"); the multiplicity `0..*` also covers those who declined.
