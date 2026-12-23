@@ -118,7 +118,7 @@ Each run is a pair of living owners, one in each design, with the same absence a
 
 ## Findings
 
-1. **Fixed: the time in which the server was down counted against the owner.** The TLA+ model of the process (DIP-30) and the first runs of E8 found the same fault on 23.12.2026. After 8 days without the server the owner got the second notice at the same instant as the release, so there was no time to cancel (FR-ACT-09). When the server was down for the whole final window, the baseline released and the proposed system asked the trusted persons at once after the restart, although the owner could not have answered. The timers fired only once, so M6 alone did not show it. The branch `DIP-43-late-events` corrects this for both designs, and E8 now asserts the new behaviour.
+1. **Fixed: the time in which the server was down counted against the owner.** The TLA+ model of the process (DIP-30) and the first runs of E8 found the same fault on 23.12.2026. After 8 days without the server the owner got the second notice at the same instant as the release, so there was no time to cancel (FR-ACT-09). When the server was down for the whole final window, the baseline released and the proposed system asked the trusted persons at once after the restart, although the owner could not have answered. The timers fired only once, so M6 alone did not show it. The branch `DIP-43-late-events` corrects this for both designs when an event is more than an hour late, and E8 now asserts the new behaviour.
 2. **Open: no email warns the owner while the check-in channels fail.** FR-NOT-13 and E10 ask for a warning by email when email is available. In E10 email worked for all 60 days and the owner got none: `ActivationEngine.send` stores `deliveryFault`, which only the dashboard shows. The safe part of the requirement holds: no escalation and no release.
 
 ### Did the fix change the baseline?
@@ -127,7 +127,7 @@ Not its figures. The baseline is still the same engine with the same schedule, a
 
 ## Limits
 
-- **A downtime of less than an hour past a due time changes nothing.** The engine sees the delay of an event, not the outage. In the extreme almost the whole final window can pass in this way; then the trusted persons are asked, and the owner still has the waiting period to cancel (section 13.4).
+- **A downtime of less than an hour past a due time changes nothing.** The engine sees the delay of an event, not the outage. An outage that begins just after one event and ends within an hour after the next one is not noticed, although the owner could not act in that time. The final window can pass almost completely in this way, and so can the 24 hours between two notices. E8 does not test this case.
 - **The test moves the clock.** Months pass in seconds, event by event, each at its own due time. Only E8 runs in real time between the jumps.
 - **Telegram, SMS and email are test doubles.** They accept or refuse a message; no provider was used. "Accepted" is not proof that a person read it.
 - **k trusted persons who act together rebuild the capsule key.** E5 shows it: after the request, two of them combine their shares and get the key. The server refuses them the ciphertext, so they would need a copy of it. After the cancellation the owner has to make a new key (FR-CRY-18). If the owner does not cancel within the waiting period, their confirmations release the capsule to its recipients.
