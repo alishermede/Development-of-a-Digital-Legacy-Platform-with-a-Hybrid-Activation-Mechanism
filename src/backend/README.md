@@ -132,7 +132,14 @@ Every error is `application/problem+json` with a `code` (contract, "Conventions"
 - `InvalidShares` asks trusted persons for new shares when a released capsule does not open (FR-CRY-15); they answer through `Confirmations`, and `ReleaseStore.sharesFor` puts a new share in the place of the reported one. The Quartz job `ShareRequestsJob` (every minute) sends the messages that did not go at once. Design: [`invalid-shares.md`](../../docs/verification/dip43/invalid-shares.md).
 - `ConfirmationNotices` tells the owner of a confirmation or withdrawal on every channel (FR-NOT-05). What is due is the difference between `confirmation` and `confirmation_notice`. A message counts as told only after a channel took it, and `ShareRequestsJob` sends what did not go. The other notices of FR-NOT-05 are in `PersonNotices` of the `trust` module.
 - Changes of capsules, persons, settings and channels call `ActivationPhase.requireChangesAllowed` after the owner lock.
-- Other modules do not depend on the bot: messages to people go through `TelegramMessenger` and `SmsGateway` of the `notifications` module. Do not call them inside a transaction in new code: `MessageQueue.sendAfterCommit` sends after the commit on threads of its own. It is bounded and in memory, so a message that must not be lost needs a row in the database that a job finds again. Tests wait with `Settled.await`. A change of trusted persons publishes `TrustChanged`, and the engine checks after the commit whether ACTIVE still has k trusted persons with VERIFIED keys.
+- Other modules do not depend on the bot: messages to people go through `TelegramMessenger` and `SmsGateway` of the `notifications` module. New code does not call them itself but gives the message to `Outbox` (next section). A change of trusted persons publishes `TrustChanged`, and the engine checks after the commit whether ACTIVE still has k trusted persons with VERIFIED keys.
+
+### Messages and retries (DIP-27)
+
+- `Outbox` of the `notifications` module sends every message to an owner or a person, stores each attempt and repeats transient failures 1, 5 and 15 minutes after the first attempt, by the real clock. `enqueue` stores the message in the current transaction and sends it after the commit; `store` and `send` do the same when the caller needs the result; `sendNow` makes the first attempt inside the transaction, only for a step whose state depends on it. A new kind of message needs a line in the `DeliveryListener` of its module (`ProcessDeliveries`, `TrustDeliveries`): whether a retry still makes sense.
+- The retries run in one Quartz job per channel (`dl.notifications.tick`, 5 seconds). Tests do not run the jobs: they move the clock and call `Outbox.sendDue`. After an `enqueue` they wait with `Settled.await`.
+- The text waits encrypted under a key from `DL_SERVER_SECRET`. After a change of the secret the waiting texts cannot be read, and those messages fail.
+- Design, the table of every place that sends, and limits: [`delivery-attempts.md`](../../docs/verification/dip27/delivery-attempts.md).
 
 ### SMS emulator (DIP-42)
 

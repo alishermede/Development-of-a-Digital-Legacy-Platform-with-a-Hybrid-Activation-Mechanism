@@ -2,7 +2,7 @@
 
 Task: DIP-27. Specification owner: Aibyn Samat. Reviewer and integration-test owner (M6/M8/M12): Alisher Medebaev. Version: 24.10.2026, pre-defense 1.
 
-This specification completes the design deliverable now. Live gateway, restart, browser and device tests remain implementation work; no production delivery measurements are claimed.
+This specification was written before the implementation. What the server does today is in section 13.7; no production delivery measurements are claimed.
 
 ## 13.1 Event, channel and fallback matrix
 
@@ -13,13 +13,13 @@ Only channels configured for that recipient and covered by the applicable consen
 | Invitation | Invited person | SMS in the synthetic-data prototype (FR-INV-02) | Owner shares a prepared Telegram message (FR-INV-03); real-data use is gated by legal analysis 12.4 | Invitation stays SENT/failed-delivery; never accepted automatically; owner sees failure. |
 | Scheduled, repeated and final check-in | Owner | Configured SMS and Telegram, independently | Use the remaining configured check-in channel; email is an operational warning only | Freeze this escalation step; do not count it as missed or enter AWAITING CONFIRMATION. Retry next configured daily check-in time. |
 | Event-confirmation request | Each accepted trusted person | Telegram | SMS after explicit Telegram failure or 60 seconds without confirmation | Keep the request pending; no confirmation is invented and k cannot be bypassed. |
-| A failed key check; a trusted person or recipient gives up the role or declines the invitation | Owner | Email, Telegram once linked and SMS once the number is verified, independently | The other channels | Each message is tried once; one that no channel took is not repeated. The cabinet shows the status of the key and of the invitation; the attempts are not in the history. |
-| A missed key check; a lost or new key | Owner | Email, and Telegram once linked, independently; no SMS | None | Each message is tried once. The cabinet shows the key status. |
+| A failed key check; a trusted person or recipient gives up the role or declines the invitation | Owner | Email, Telegram once linked and SMS once the number is verified, independently | The other channels | Each channel has the retries of 13.3. The cabinet shows the status of the key and of the invitation; the attempts are not in the history. |
+| A missed key check; a lost or new key | Owner | Email, and Telegram once linked, independently; no SMS | None | Each channel has the retries of 13.3. The cabinet shows the key status. |
 | A trusted person confirms or withdraws before the waiting period | Owner | Email, Telegram once linked and SMS once the number is verified, independently | The other channels | Tried again after an hour with the state of that moment, while the process waits for confirmations. Later changes by the same person are told after an hour, and after 5 messages that a channel took after 24 hours. Every attempt is in the history. |
 | Waiting period start and each 24-hour notice | Owner | All configured SMS, Telegram and email independently | The other configured channels | Pause the release countdown; do not enter RELEASED on an unnotified waiting-period deadline. |
 | Cancellation | Trusted persons | Telegram | SMS if Telegram fails and contact use is permitted | Cancellation takes effect immediately; queue the notice. Notification failure never undoes an owner's veto. |
 | Capsule becomes AVAILABLE | Assigned recipients | Telegram | SMS if permitted and Telegram fails | Queue the notice, show status on next Mini App visit; do not revoke access already correctly released. |
-| Released capsule does not open (FR-CRY-15) | Trusted persons who can send a new share; the recipient when one arrives; the owner | Telegram; the owner on all configured channels | SMS if Telegram fails | The Mini App shows the request. A person and an owner get at most one message in 24 hours; a message the server could not send, or that no channel accepted, is tried again for 7 days (a refused one after an hour), except the one to the recipient about a new share, which is tried once. |
+| Released capsule does not open (FR-CRY-15) | Trusted persons who can send a new share; the recipient when one arrives; the owner | Telegram; the owner on all configured channels | SMS if Telegram fails | The Mini App shows the request. A person and an owner get at most one message in 24 hours; a message the server could not send, or that no channel accepted, is tried again for 7 days (a refused one after an hour), except the one to the recipient about a new share, which has only the retries of 13.3. |
 | Periodic key check | Trusted persons and recipients | Telegram | SMS reminder/link if Telegram fails and consent permits | One reminder after 7 days, and after 7 more a notice to the owner by email and Telegram; the key status does not change. Never count silence as a confirmation. |
 
 **FR-NOT-05 is met by the server since 23.12.2026.** All four events go to every configured channel: email always, Telegram once the owner linked it, SMS once the owner verified a number. The channels of the check-ins (`ActivationSettings.channels`) do not limit these notices. An email names the person as the owner typed the name, which the cabinet shows the owner too; an SMS names nobody and fits in two segments. The Telegram message about a confirmation or withdrawal says "a trusted person" without the name: the owner has not answered for days, someone else may hold the phone, and the preview is on the locked screen. In the other notices Telegram names the person like the email. The confirmation that starts the waiting period causes only the notice of the waiting period, and an answer to a request for a new share after the release is not a confirmation. Rules, limits and tests: [`dip43/activation.md`](verification/dip43/activation.md). Delivery by a real SMS provider is not checked: SMS goes to the emulator.
@@ -79,3 +79,19 @@ Specification review and a standalone model can be run for pre-defense 1. Backen
 ## 13.6 Operations and alerting
 
 Monitor failed/pending attempts by channel, oldest outbox age, delayed Quartz jobs and paused processes. Alert the operator via a separate operational route after a failed retry batch; expose the same fault at next login. Acknowledging an operational alert does not mark a user message delivered. Store alert/contact metadata in the Kazakhstan deployment and assess third-party transfers under section 12.3. Before a pilot, set thresholds from actual provider behavior and document rate limits; no delivery percentage is claimed from the present mockups.
+
+## 13.7 What is implemented
+
+State of 23.12.2026, contract v0.11.0. Design, the table of every place that sends, and the tests: [`dip27/delivery-attempts.md`](verification/dip27/delivery-attempts.md).
+
+| Part | State |
+|---|---|
+| Record of every attempt (13.2, FR-NOT-12) | Done: tables `delivery` and `delivery_attempt`; the owner's history shows the number and the result of each attempt. Not recorded: registration emails, which have no owner yet, and the bots' answers in a chat |
+| Retries at +1, +5 and +15 minutes, `Retry-After`, no retry of a permanent failure (13.3, NFR-REL-02) | Done for every message except the code for a phone number, registration emails and answers in a chat, which the person asks for again |
+| Channels independent of each other | Done for retries: one job per channel. The first attempts of one step still go one after the other inside its transaction, each call with a time limit |
+| Fallback of a person's message to SMS within 60 seconds (13.1) | Done: at once after a failed or timed-out Telegram call, which ends within 5 seconds |
+| Outbox in the transaction of the event, restart (13.3) | Done. The jobs are found by their time in the tables, not in a Quartz job store ([ADR 0006](adr/0006-due-events.md)) |
+| Guards of 13.4 with a late success | Done: the window or the waiting period starts at the confirmed attempt |
+| NR-01, NR-04, NR-05, NR-06 | Tested with gateway doubles. NR-04 replaces the restart by a new worker on the same database |
+| Delivery reports of SMS, callbacks, a bounce after SMTP accepted an email (NR-08) | Not implemented: they need a real provider |
+| Circuit breakers (13.3), an operational alert route (13.6) | Not implemented. A failed batch of retries is one warning in the log, without the receiver |

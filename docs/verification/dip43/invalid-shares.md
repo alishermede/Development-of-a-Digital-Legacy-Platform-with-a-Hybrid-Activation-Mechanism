@@ -25,8 +25,9 @@ Nothing is sent inside the transaction of a report or an answer. The rows are co
 | The queue is full, or the server restarts before the right was taken | Not lost. The job `ShareRequestsJob` (every minute, `dl.activation.share-requests-tick`) finds the open requests and reports nobody was told of, for 7 days |
 | A report within 24 hours of the last message | The job sends one message when the 24 hours are over: to a trusted person only if a request is still open, to the owner in any case, because the notice is about the report. Without a new report there are no reminders |
 | The server stops between taking the right and the end of the sending | Not lost. The message counts as told only after a channel took it, so the job sends it again an hour after the restart. If a channel had already taken it, it comes a second time |
-| No channel accepts it | Not lost. The job tries again after an hour, until one message is accepted or 7 days after the last report are over: at most 168 attempts for a report, however many capsules it concerns. A refused attempt does not use up the 24 hours. The history shows every attempt |
-| The message to the recipient about a new share finds the queue full, or a restart cuts it off | Lost. The recipient finds the share with the next try to open the capsule |
+| A channel fails for a while | It is tried again 1, 5 and 15 minutes later ([`delivery-attempts.md`](../dip27/delivery-attempts.md)) |
+| No channel accepts it | Not lost. The job sends a new message after an hour, until one message is accepted or 7 days after the last report are over: at most 168 messages for a report, however many capsules it concerns. A refused attempt does not use up the 24 hours. The history shows every attempt |
+| The message to the recipient about a new share finds the queue full, or a restart cuts it off | Not lost: it is stored, and a worker sends it after a minute |
 
 **What is kept.** Every answer stays whole in `share_answer` and `share_answer_item`: the signed time, the signature, and all shares in the order they were signed. The recipient gets the newest share of each person. So every stored signature can be checked later (T-19), also when only one pair was requested again. For the same reason `confirmation_share` now has the position of each share.
 
