@@ -28,6 +28,8 @@ class EvaluationRestartTests {
     private static final int INTERVAL = 7;
     /** NFR-REL-01: a timer fires no later than this after its due time, or after the start if that is later. */
     private static final Duration ALLOWED_DELAY = ofHours(1);
+    /** The server comes back this long after a due time that passed while it was down. */
+    private static final Duration DOWN_AFTER_DUE = ofMinutes(40);
     private static EvaluationResults results;
 
     @BeforeAll
@@ -54,7 +56,7 @@ class EvaluationRestartTests {
 
             // Down over the repeated check-in, due on day 9.
             server.stop();
-            running.tickTo(start.plus(ofDays(9)).plus(ofHours(5)));
+            running.tickTo(start.plus(ofDays(9)).plus(DOWN_AFTER_DUE));
             Instant started = clock.now();
             EvaluationServer second = server.start();
             both.forEach(owner -> owner.on(second));
@@ -67,7 +69,7 @@ class EvaluationRestartTests {
             second.tickTo(start.plus(ofDays(10)));
             await(() -> both.stream().allMatch(owner -> sent(second, owner).size() == 3));
             server.stop();
-            second.tickTo(start.plus(ofDays(10)).plus(ofHours(5)));
+            second.tickTo(sent(second, baseline).getLast().plus(OwnerCase.FINAL_WINDOW).plus(DOWN_AFTER_DUE));
             started = clock.now();
             EvaluationServer third = server.start();
             both.forEach(owner -> owner.on(third));
@@ -84,7 +86,7 @@ class EvaluationRestartTests {
             Instant waiting = hybrid.reached("WAITING_PERIOD").getFirst();
             assertThat(notices(third, hybrid)).hasSize(1);
             server.stop();
-            third.tickTo(waiting.plus(ofDays(1)).plus(ofHours(3)));
+            third.tickTo(waiting.plus(ofDays(1)).plus(DOWN_AFTER_DUE));
             started = clock.now();
             EvaluationServer fourth = server.start();
             hybrid.on(fourth);
@@ -99,7 +101,7 @@ class EvaluationRestartTests {
             // Down over the end of the waiting period.
             hybrid.assertNobodyCanRead();
             server.stop();
-            fourth.tickTo(waiting.plus(ofDays(7)).plus(ofHours(5)));
+            fourth.tickTo(waiting.plus(ofDays(7)).plus(DOWN_AFTER_DUE));
             started = clock.now();
             EvaluationServer fifth = server.start();
             both.forEach(owner -> owner.on(fifth));
@@ -130,8 +132,9 @@ class EvaluationRestartTests {
     }
 
     /**
-     * What happens when the server is down longer than the waiting period. The plan has no expected result for it, so
-     * the notices and the release are only recorded; what must hold is that nothing happens twice.
+     * A server that is down much longer than an hour past a due time. What the engine then does is only recorded, not
+     * claimed to be right: the owner could neither be warned, nor answer, nor cancel in that time (findings 2 and 3 of
+     * the report). What must hold in any case is that no step happens twice.
      */
     @Test
     void e8ADowntimeLongerThanTheWaitingPeriodIsRecorded() {
@@ -144,18 +147,34 @@ class EvaluationRestartTests {
             running.moveTo(asked);
             owner.confirm(owner.trusted.get(0));
             owner.confirm(owner.trusted.get(1));
-            server.stop();
-            running.tickTo(asked.plus(ofDays(8)));
-            EvaluationServer restarted = server.start();
-            owner.on(restarted);
-            // What the job does in its first second.
-            restarted.dueEvents().processDue();
+            EvaluationServer restarted = restartAt(server, running, asked.plus(ofDays(8)), owner);
             List<Instant> notices = notices(restarted, owner);
             assertThat(notices).doesNotHaveDuplicates();
             assertThat(owner.reached("RELEASED").size()).isLessThanOrEqualTo(1);
             results.row("E8 down for 8 days from the start of the waiting period", Design.HYBRID,
                     "notices at " + notices.stream().map(owner::elapsed).toList() + ", releases at "
                             + owner.reached("RELEASED").stream().map(owner::elapsed).toList());
+        }
+    }
+
+    /** As above, for the hour in which the owner may answer the final check-in. */
+    @Test
+    void e8ADowntimeOverTheWholeFinalWindowIsRecorded() {
+        MutableSecurityClock clock = new MutableSecurityClock(START);
+        try (RestartableServer server = new RestartableServer(clock, false)) {
+            EvaluationServer running = server.start();
+            running.begin();
+            OwnerCase baseline = new OwnerCase(running, Design.BASELINE, INTERVAL);
+            OwnerCase hybrid = new OwnerCase(running, Design.HYBRID, INTERVAL);
+            running.moveTo(hybrid.day(10));
+            EvaluationServer restarted = restartAt(server, running, hybrid.day(10).plus(ofHours(5)), baseline,
+                    hybrid);
+            for (OwnerCase owner : List.of(baseline, hybrid)) {
+                assertThat(sent(restarted, owner)).doesNotHaveDuplicates();
+                results.row("E8 down from the final check-in for 5 hours", owner.design, "check-ins at "
+                        + sent(restarted, owner).stream().map(owner::elapsed).toList() + ", then " + owner.state()
+                        + " at " + owner.elapsed(clock.now()));
+            }
         }
     }
 
@@ -224,6 +243,19 @@ class EvaluationRestartTests {
     }
 
     // Helpers
+
+    /** Stops the server, starts it at this time and lets it do what the job does in its first second. */
+    private static EvaluationServer restartAt(RestartableServer server, EvaluationServer running, Instant time,
+            OwnerCase... owners) {
+        server.stop();
+        running.tickTo(time);
+        EvaluationServer restarted = server.start();
+        for (OwnerCase owner : owners) {
+            owner.on(restarted);
+        }
+        restarted.dueEvents().processDue();
+        return restarted;
+    }
 
     private static void assertPaused(OwnerCase owner) {
         JsonNode state = owner.activation();

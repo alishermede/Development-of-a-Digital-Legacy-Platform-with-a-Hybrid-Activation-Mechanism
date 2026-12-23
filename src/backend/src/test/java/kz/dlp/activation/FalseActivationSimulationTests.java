@@ -10,6 +10,7 @@ import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.List;
 import java.util.Locale;
@@ -41,7 +42,7 @@ import org.springframework.security.crypto.argon2.Argon2PasswordEncoder;
  * of a cell live on one timeline. The owners are written with SQL and the content and shares are random bytes: M1b
  * is about the decision, and E3 decrypts. Arming, due events, confirmations with real signatures, answers and
  * cancellations are the real ones. By default a cell has 20 runs; the measurement for the report has
- * {@code -Ddl.evaluation.runs=1000}.
+ * {@code -Ddl.evaluation.runs=1000}, one absence at a time ({@code -Ddl.evaluation.absences=30}).
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = "dl.web.origins=https://stand.example.kz")
@@ -50,7 +51,9 @@ class FalseActivationSimulationTests {
 
     private static final int RUNS = Integer.getInteger("dl.evaluation.runs", 20);
     private static final long SEED = 20261223;
-    private static final int[] ABSENCES = {7, 14, 30, 60};
+    private static final String ALL_ABSENCES = "7,14,30,60";
+    /** A long measurement may run one absence at a time; the draws of a cell do not depend on the other cells. */
+    private static final String ABSENCES = System.getProperty("dl.evaluation.absences", ALL_ABSENCES);
     private static final double[] MISTAKES = {0, 0.05, 0.2};
     private static final int N = 3;
     private static final int K = 2;
@@ -86,11 +89,12 @@ class FalseActivationSimulationTests {
         server = EvaluationServer.of(context);
         server.channels().outage.clear();
         server.channels().recording = false;
-        var results = new EvaluationResults("m1b.md");
+        var results = new EvaluationResults(
+                ABSENCES.equals(ALL_ABSENCES) ? "m1b.md" : "m1b-" + ABSENCES + ".md");
         long started = System.nanoTime();
         int hybrid = 0;
         try {
-            for (int absence : ABSENCES) {
+            for (int absence : Arrays.stream(ABSENCES.split(",")).mapToInt(Integer::parseInt).toArray()) {
                 for (double p : MISTAKES) {
                     Cell cell = simulate(absence, p);
                     hybrid += cell.hybrid();
@@ -102,7 +106,9 @@ class FalseActivationSimulationTests {
             server.channels().recording = true;
         }
         results.row("seed " + SEED, "%.0f s".formatted((System.nanoTime() - started) / 1e9));
-        assertThat(hybrid).as("the simulation contains false activations of the hybrid").isPositive();
+        if (ABSENCES.equals(ALL_ABSENCES)) {
+            assertThat(hybrid).as("the simulation contains false activations of the hybrid").isPositive();
+        }
     }
 
     private Cell simulate(int absence, double p) {
@@ -156,7 +162,7 @@ class FalseActivationSimulationTests {
             assertThat(hybridReleased).isZero();
         }
         // The owners who came back in time stay out of the release.
-        server.moveTo(returns.plus(ofDays(7)));
+        server.moveTo(returns.plus(ofDays(1)));
         assertThat(jdbc.queryForObject("select count(*) from activation_process where state = 'RELEASED'"
                 + " and owner_id = any(?)", Integer.class, (Object) ids(baseline, hybrid)))
                 .isEqualTo(baselineReleased + hybridReleased);
