@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Digital Legacy Platform API
-  version: 0.10.0
+  version: 0.11.0
   description: |
     Contract between the owner web application, the Telegram Mini App and the backend (DIP-35).
     This is the working contract for implementation: the backend (DIP-31) and both clients
@@ -172,8 +172,9 @@ info:
       the fragment, shows `GET /checkins/{token}` and calls `POST /checkins/{token}/answer` only when the button is
       pressed (FR-ACT-16). Every step has new tokens; a token stops working at the next step or after an answer.
     - A step counts as sent only when at least one chosen channel confirmed transport: Telegram accepted the message,
-      or the SMS gateway accepted the SMS. Otherwise `deliveryFault` is true, the step is sent again at the next
-      `checkInTime`, and its answer window starts only after a confirmed send (FR-NOT-13).
+      or the SMS gateway accepted the SMS. Otherwise `deliveryFault` is true and the step is sent again: on a channel
+      that failed for a while in the next 15 minutes (see "Delivery"), then at the next `checkInTime`. Its full answer
+      window starts at the first confirmed send, also when that is a retry (FR-NOT-13).
     - In AWAITING_CONFIRMATION every trusted person gets a Telegram message with a button to the Mini App, or an SMS
       with the bot link when Telegram does not accept it (FR-NOT-04).
     - A valid confirmation counts only when the person, at the moment of confirming, can confirm in the sense above: a
@@ -190,8 +191,8 @@ info:
       "a trusted person" and the SMS mentions nobody, because someone else may hold the owner's phone. The message goes after the
       answer to the person. A repeated confirmation that changes nothing sends nothing. Further changes by the same
       person are told after an hour, and after 5 messages in one activation after 24 hours (real clock), always with
-      the state of that moment. Only messages that a channel took count towards the 5; one that no channel took is
-      tried again after an hour. After a crash during the sending the message may come a second time. A confirmation
+      the state of that moment. Only messages that a channel took count towards the 5; one that no channel took, also after its retries, is
+      sent again after an hour. After a crash during the sending the message may come a second time. A confirmation
       withdrawn before its message was tried sends nothing; if the message was tried but reached no channel, the
       owner may be told of the withdrawal only. The confirmation that starts the waiting period sends only the notice
       of the waiting period. Every attempt is a `NOTICE_SENT` in the history, without a `personId`.
@@ -214,8 +215,21 @@ info:
       `Confirmation`. The recipient is told about every new share, which replaces the reported one of the same person.
       The owner is notified on every channel. A trusted person gets at most one message for an owner in 24 hours, and
       the owner at most one notice, whatever the number of capsules and reports; the task covers all open requests.
-      Messages are sent after the answer to the report. One that no channel took is tried again after an hour, for 7
+      Messages are sent after the answer to the report. One that no channel took, also after its retries, is sent again after an hour, for 7
       days; after a crash during the sending it may come a second time. The release, k and the recipients never change.
+
+    **Delivery.** Every message to an owner or a person is recorded with its attempts (FR-NOT-12, NFR-REL-02).
+    - An attempt that failed for a while (no answer, an overloaded or unreachable provider) is repeated on the same
+      channel 1, 5 and 15 minutes after the first attempt, by the real clock and never before the time the provider
+      asked for. A final refusal (a blocked bot, an unknown chat or address) is not repeated.
+    - The channels of an owner are independent: each is tried until it takes the message. A person is told by Telegram,
+      and by SMS as soon as a Telegram attempt fails; the first channel that takes the message ends the other.
+    - A message that lost its meaning is not sent any more: a check-in that was answered, a request after a
+      cancellation, a message to a deleted account or person.
+    - The SMS of an invitation is repeated in the same way while the invitation is open. `Person.invitationSms` shows
+      the result. The code for a phone number and the emails of registration are tried once: the person waits at the
+      screen and can ask for a new one.
+    - The history of the activation (`GET /activation/history`) has one line per attempt with its number (`attempt`).
 
     **Two clocks.** The server uses two `java.time.Clock` instances.
     - The *business clock* drives only the activation process: check-in schedule and stages, answer windows,
@@ -1105,8 +1119,8 @@ paths:
       tags: [activation]
       summary: Audit log of transitions and notifications (FR-ACT-13, FR-OWN-10)
       description: |
-        Types: `STATE_CHANGED` (from, to), `CHECK_IN_SENT` and `NOTICE_SENT` (channel, result), `CHECK_IN_ANSWERED`
-        (channel), `CONFIRMED` and `WITHDRAWN` (personId), `CANCELLED`, `CAPSULE_AVAILABLE` (capsuleId),
+        Types: `STATE_CHANGED` (from, to), `CHECK_IN_SENT` and `NOTICE_SENT` (channel, result, attempt; one event per
+        attempt), `CHECK_IN_ANSWERED` (channel), `CONFIRMED` and `WITHDRAWN` (personId), `CANCELLED`, `CAPSULE_AVAILABLE` (capsuleId),
         `SHARES_REQUESTED` (capsuleId, personId of the recipient whose capsule did not open) and `SHARE_SENT`
         (personId of the trusted person who answered such a request). Times are
         business times. No event names a capsule title or shows content.
@@ -1883,6 +1897,7 @@ components:
         name: { type: string, description: "Absent, like phoneMasked, once the name and phone were deleted after a decline or expiry (FR-INV-08)" }
         phoneMasked: { type: string, example: "+7 701 *** ** 00" }
         invitation: { type: string, enum: [SENT, ACCEPTED, DECLINED, EXPIRED] }
+        invitationSms: { type: string, enum: [ACCEPTED, RETRYING, FAILED], description: "Only while `invitation` is SENT: the SMS with the last link. ACCEPTED: the SMS gateway took it, which is not proof of delivery; RETRYING: it did not yet, and the server tries again; FAILED: no attempt is left, so share the bot link or resend the invitation" }
         publicKey: { type: string, format: byte, description: "Current Ed25519 public key, when one is registered" }
         safetyCode: { type: string, pattern: '^[0-9]{12}$', description: "Computed by the server from publicKey for display; the browser recomputes it before verify-key" }
         keyStatus: { $ref: '#/components/schemas/KeyStatus' }
@@ -1910,7 +1925,7 @@ components:
       properties:
         personId: { type: string, format: uuid }
         botLink: { type: string, example: "https://t.me/dl_test_bot?start=inv_q8Zr…", description: "Contains the single-use token; shown once" }
-        smsSent: { type: boolean, description: "The SMS gateway accepted the message; not proof of delivery" }
+        smsSent: { type: boolean, description: "The SMS gateway accepted the message at the first attempt; not proof of delivery. After false see `Person.invitationSms`" }
         expiresAt: { type: string, format: date-time, description: "Real clock; 14 days (FR-INV-06)" }
     OwnerName:
       type: string
@@ -2014,6 +2029,7 @@ components:
         to: { type: string }
         channel: { type: string, enum: [SMS, TELEGRAM, EMAIL, WEB] }
         result: { type: string, enum: [ACCEPTED, FAILED], description: "For CHECK_IN_SENT and NOTICE_SENT: transport confirmation of FR-NOT-12, not reading" }
+        attempt: { type: integer, minimum: 1, description: "For CHECK_IN_SENT and NOTICE_SENT: the number of the attempt on this channel, 1 for the first. Absent in events before v0.11.0" }
         personId: { type: string, format: uuid }
         capsuleId: { type: string, format: uuid }
     CheckInPage:
