@@ -1077,7 +1077,8 @@ export interface paths {
          *     `REQUESTED` says that enough trusted persons were asked, not that they will answer; the bot tells the
          *     recipient when a new share arrives. `NOT_ENOUGH_PERSONS` says that no person is left who could send a new
          *     share, or that they and the shares left out of the report cannot reach k: nobody was asked. Neither answer tells how many persons there
-         *     are or who sent a share. A capsule and recipient have one `REQUESTED` in 24 hours of the real clock and 5 in total.
+         *     are or who sent a share. A capsule and recipient have at most one `REQUESTED` in 24 hours
+         *     and 5 in 30 days of the real clock.
          */
         post: operations["miniReportInvalidShares"];
         delete?: never;
@@ -3944,7 +3945,7 @@ export interface operations {
                 };
             };
             404: components["responses"]["NotFound"];
-            /** @description A value is not a share this recipient has now, for example because a new one arrived (code SHARES_CHANGED; load the shares and try again), this recipient's key is not VERIFIED (KEY_NOT_VERIFIED), or 5 requests were made (REPORT_LIMIT) */
+            /** @description A value is not a share this recipient has now, for example because a new one arrived (code SHARES_CHANGED; load the shares and try again), this recipient's key is not VERIFIED (KEY_NOT_VERIFIED), or 5 requests were made in the last 30 days (REPORT_LIMIT) */
             409: {
                 headers: {
                     [name: string]: unknown;
