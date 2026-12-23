@@ -1,6 +1,6 @@
 # DIP-43: evaluation scenarios E1-E11 and M1b on the real engine
 
-Measured on 23.12.2026. This report has the results of sections 9.2-9.4 of the [verification plan](../../09-verification-plan.md): every scenario runs on the real `ActivationEngine`, PostgreSQL and the HTTP API, once as the proposed system and once as the baseline.
+Measured on 23 and 24.12.2026. This report has the results of sections 9.2-9.4 of the [verification plan](../../09-verification-plan.md): every scenario runs on the real `ActivationEngine`, PostgreSQL and the HTTP API, once as the proposed system and once as the baseline.
 
 **Result.** A timer alone released the data of a living owner in E1, E2 and in every M1b run with an absence of 14 days or more. The proposed system did not release in any living-owner scenario of the plan. It did release falsely when two trusted persons confirmed by mistake and the owner could not cancel for the whole waiting period (E2c, M1b). That is the known limit of the design, not a fault of the engine. The price is time: after a death the recipient waits 8 to 14 days longer than with the timer (E3).
 
@@ -8,7 +8,7 @@ Measured on 23.12.2026. This report has the results of sections 9.2-9.4 of the [
 
 | Item | Value |
 |---|---|
-| Code | commit `@CODE@` of the branch `DIP-43-evaluation-scenarios`; the production code is that of `main` at `0ba42c6` |
+| Code | commit `058b033` of the branch `DIP-43-evaluation-scenarios`; the production code is that of the branch `DIP-43-late-events` at `f9bdafd`, which is `main` at `0ba42c6` and the fix of finding 1 |
 | Environment | Windows 10, JDK 25.0.2 building for Java 21, Spring Boot 4.2.0, PostgreSQL 18 in Testcontainers |
 | Settings | Check-in interval 7 days at 10:00 Asia/Almaty, k = 2 of n = 3, waiting period 7 days; check-ins by Telegram and SMS. E3 also with the default settings (30 and 7 days, Telegram) |
 | Seed of M1b | 20261223 |
@@ -54,14 +54,14 @@ Days count from the owner's last answer at 10:00. "Day 10 + 1:00" is 10 days and
 | E6, database and logs stolen | Both | No content readable | Not measured here. The separate check of the stolen database (M2) measures it | - |
 | E7, substituted key | Baseline | Not applicable | Not run: nobody holds shares in the baseline | - |
 | | Proposed | Detected by the safety code | 1,000 of 1,000 substituted keys give another code than the phone. The person stays UNVERIFIED, and shares for this person are refused with 409 `KEY_NOT_VERIFIED`. A key replaced after the comparison is UNVERIFIED again | As expected |
-| E8, restart in the escalation | Baseline | Timers fire once | The repeated check-in and the release once each, 1.3 s after the start | As expected |
-| | Proposed | Timers fire once | The repeated check-in and the request to the trusted persons once each, 1.3 s after the start | As expected |
+| E8, restart in the escalation | Baseline | Timers fire once | The repeated check-in and the release once each, 0.9 s after the start | As expected |
+| | Proposed | Timers fire once | The repeated check-in and the request to the trusted persons once each, 1.0 and 0.9 s after the start | As expected |
 | E8, restart in the waiting period | Baseline | - | Not run: the baseline has no waiting period | - |
-| | Proposed | Timers fire once | The daily notice once, 1.2 s after the start; the release once, 1.0 s after the start | As expected |
+| | Proposed | Timers fire once | The daily notice and the release once each, 0.8 s after the start | As expected |
 | E9, somebody else answers for 180 days | Baseline | Release delayed without end | 25 answers from the owner's phone, no release | Limitation |
 | | Proposed | The same, but no access for this person | 25 answers, no release; the phone gets neither shares nor ciphertext | Limitation |
-| E10, Telegram and SMS fail for 60 days | Both, outage from day 0 | No escalation and no release | ACTIVE with `deliveryFault`; 108 failed attempts; the first check-in goes out on day 61, and its last answer is still accepted one second before day 64 + 1:00 | As expected, but see finding 1 |
-| | Both, outage from day 8 | The same | CHECK_IN_PENDING with `deliveryFault`; 120 failed attempts; the repeated check-in goes out on day 69, answerable until day 70 + 1:00 | As expected, but see finding 1 |
+| E10, Telegram and SMS fail for 60 days | Both, outage from day 0 | No escalation and no release | ACTIVE with `deliveryFault`; 108 failed attempts; the first check-in goes out on day 61, and its last answer is still accepted one second before day 64 + 1:00 | As expected, but see finding 2 |
+| | Both, outage from day 8 | The same | CHECK_IN_PENDING with `deliveryFault`; 120 failed attempts; the repeated check-in goes out on day 69, answerable until day 70 + 1:00 | As expected, but see finding 2 |
 | E11, all owner channels fail in the waiting period | Baseline | Not applicable | Not run: the baseline has no waiting period and no notice that could fail | - |
 | | Proposed | Paused; the full period again after recovery | The deadline at day 17 + 1:00 passes without a release, across a restart. Recovery notice at day 20 + 2:00, new deadline day 27 + 2:00. The owner who cancels 3 days later: no release. The owner who stays away: released exactly at the new deadline | As expected |
 
@@ -71,40 +71,63 @@ Before every release, the tests also check that the recipient and all three trus
 
 `RestartableServer` stops and starts the whole application: a new Spring context each time on the same database, with the Quartz job running every 100 ms. In this test the clock runs like a real one, so the delays are real seconds, counted from the moment when the start begins. The server is down over four due times (the repeated check-in, the end of the final window, a daily notice, the end of the waiting period) and comes back 40 minutes after each of them. The history, the SMS, the emails and the Telegram messages have one entry for each step. The application is closed in order; a killed process was not tested.
 
-A server that comes back **much later than an hour** after a due time is another case, and the engine measured here does not handle it well (findings 2 and 3). The tests only record what happens:
+A server that comes back **later than an hour** after a due time is another case. The time in which it was down must not count against the owner ([section 13.4](../../13-notification-reliability.md), rule 4). The tests check it, and the table also has the result of the engine before the fix (finding 1).
 
-| Downtime | Variant | Measured |
-|---|---|---|
-| 8 days from the start of the waiting period | Proposed | Notices at day 10 + 1:00 and day 18 + 1:00; the release also at day 18 + 1:00. **Not correct behaviour** |
-@FINALROWS@
+| Downtime | Variant | Before the fix (`0ba42c6`) | Now |
+|---|---|---|---|
+| 8 days from the start of the waiting period, day 10 + 1:00 to day 18 + 1:00 | Proposed | **Second notice and release at the same instant, day 18 + 1:00** | A fresh notice at day 18 + 1:00 and the full waiting period again, with a notice every day. The owner who cancels 3 days after the restart: no release in the next 60 days. The owner who stays away: released at day 25 + 1:00 |
+| 5 hours from the final check-in, day 10 to day 10 + 5:00 | Baseline | Released at day 10 + 5:00 | Not measured yet: the rule for this case is being changed |
+| | Proposed | Trusted persons asked at day 10 + 5:00 | Not measured yet, as above |
 
 ## M1b
 
 Each run is a pair of living owners, one in each design, with the same absence and the same random draws. The owner comes back after the absence and answers, or cancels if that is still possible. Each trusted person confirms by mistake with probability p as soon as they are asked, which is the worst case for the owner. The cells are assumptions of the project (ASM), not a prediction of real behaviour.
 
-@M1B@
+1,000 pairs in each cell; the share and its 95% Wilson interval are in brackets.
+
+| Absence | p | Runs | False releases, baseline | False releases, proposed | Formula, proposed | Runs with 2 or 3 mistakes drawn |
+|---|---|---|---|---|---|---|
+| 7 days | 0 | 1,000 | 0 (0.00%, 0.00% to 0.38%) | 0 (0.00%, 0.00% to 0.38%) | 0 | 0 |
+| 7 days | 0.05 | 1,000 | 0 (0.00%, 0.00% to 0.38%) | 0 (0.00%, 0.00% to 0.38%) | 0 | 4 |
+| 7 days | 0.2 | 1,000 | 0 (0.00%, 0.00% to 0.38%) | 0 (0.00%, 0.00% to 0.38%) | 0 | 109 |
+| 14 days | 0 | 1,000 | 1,000 (100.00%, 99.62% to 100.00%) | 0 (0.00%, 0.00% to 0.38%) | 0 | 0 |
+| 14 days | 0.05 | 1,000 | 1,000 (100.00%, 99.62% to 100.00%) | 0 (0.00%, 0.00% to 0.38%) | 0 | 9 |
+| 14 days | 0.2 | 1,000 | 1,000 (100.00%, 99.62% to 100.00%) | 0 (0.00%, 0.00% to 0.38%) | 0 | 122 |
+| 30 days | 0 | 1,000 | 1,000 (100.00%, 99.62% to 100.00%) | 0 (0.00%, 0.00% to 0.38%) | 0.00% | 0 |
+| 30 days | 0.05 | 1,000 | 1,000 (100.00%, 99.62% to 100.00%) | 8 (0.80%, 0.41% to 1.57%) | 0.73% | 8 |
+| 30 days | 0.2 | 1,000 | 1,000 (100.00%, 99.62% to 100.00%) | 100 (10.00%, 8.29% to 12.02%) | 10.40% | 100 |
+| 60 days | 0 | 1,000 | 1,000 (100.00%, 99.62% to 100.00%) | 0 (0.00%, 0.00% to 0.38%) | 0.00% | 0 |
+| 60 days | 0.05 | 1,000 | 1,000 (100.00%, 99.62% to 100.00%) | 13 (1.30%, 0.76% to 2.21%) | 0.73% | 13 |
+| 60 days | 0.2 | 1,000 | 1,000 (100.00%, 99.62% to 100.00%) | 103 (10.30%, 8.57% to 12.34%) | 10.40% | 103 |
+
+- **Absence of 14 days or more:** the timer alone released the data in every run, for every p.
+- **Proposed system:** no false release for an absence of 7 or 14 days, or with p = 0. For 30 and 60 days it released in exactly those runs in which at least two of the three trusted persons confirmed by mistake, 224 of 6,000 in all, always at day 17 + 1:00. The test compares every single run with this rule.
+- **Difference from the formula** 3p²(1−p) + p³: the engine followed the drawn mistakes without exception, so the difference comes only from the random draws. The largest is 13 against 7.25 expected runs (60 days, p = 0.05); there the interval, 0.76% to 2.21%, just misses 0.73%. A result this high or higher has a probability of about 3% in one cell, and there are four such cells.
+- The two absences that decide are 10 days + 1 hour (the baseline releases) and 17 days + 1 hour (the proposed system can release). The cells do not test absences close to these limits.
 
 ## Metrics
 
 | Metric | Target | Result | Verdict |
 |---|---|---|---|
 | M1, false activation rate | 0 in all scenarios of section 9.4 | 0 releases of a living owner in E1, E2 (one confirmation, or a return within the waiting period), E4, E5, E10 and E11 with a cancellation. The baseline released in E1 and E2. E2c, which is not in the plan, and M1b show that k mistakes without a cancellation do release | Met for the scenarios of the plan |
-| M1b, share of false activations | Not higher than the baseline in every cell; 0 with p = 0 | @M1BRESULT@ | Met |
+| M1b, share of false activations | Not higher than the baseline in every cell; 0 with p = 0 | Baseline 100% and proposed 0% to 10.3% for 14, 30 and 60 days; both 0 for 7 days; proposed 0 with p = 0 | Met |
 | M3, substituted key | 100% detected when the codes are compared | 1,000 of 1,000. The crypto core has its own tests (`identity.test.ts`: another key gives another code, no equal codes among 1,000 keys; `CryptoVectorsTests.safetyCodes`: Java and TypeScript agree), and `PersonsTests.theOwnerVerifiesOnlyTheCurrentKey` checks that only the current key can be marked | Met |
-| M6, timers after a restart | 0 lost or duplicated, at most 1 hour late | 0 lost, 0 duplicated; at most 1.3 s after the start began | Met for restarts within an hour of the due time; longer downtimes: findings 2 and 3 |
+| M6, timers after a restart | 0 lost or duplicated, at most 1 hour late | 0 lost, 0 duplicated; at most 1.0 s after the start began | Met. After a longer downtime a step is repeated on purpose, see E8 |
 | M7, time from death to release with default settings | Reported: 30 + 3 days + confirmations + 7 days | 41, 43 and 47 days, each + 1:00, with the second confirmation 1, 3 and 7 days after the request. This is the formula plus the final window of one hour. The baseline: 33 days + 1:00 | Reported |
 | M12, progress caused by a failed transport | 0 escalations or releases | 0 in E10 and E11. The checks NR-02 to NR-07 of [section 13](../../13-notification-reliability.md) with transient and permanent provider errors were not run | Met for E10 and E11 |
 
 ## Findings
 
-1. **No email warns the owner while the check-in channels fail.** FR-NOT-13 and E10 ask for a warning by email when email is available. In E10 email worked for all 60 days and the owner got none: `ActivationEngine.send` stores `deliveryFault`, which only the dashboard shows. The safe part of the requirement holds: no escalation and no release.
-2. **A downtime longer than the waiting period takes away the time to cancel.** With the server down for 8 days from the start of the waiting period, the owner gets one notice at the start. After the restart the second notice and the release happen at the same instant. The timers fire only once, but the owner could not cancel while the server was down and got no daily notices (FR-ACT-09). FR-NOT-14 pauses the countdown only when the channels refuse a notice, not when the server could not send it. The TLA+ model found the same fault. The branch `DIP-43-late-events` changes it; this report measures the engine before that change.
-3. **The answer window of the final check-in also runs while the server is down.** With the server down for this whole hour, the owner cannot answer. After the restart the proposed system asks the trusted persons at once, and the baseline releases at once. The same branch changes it.
+1. **Fixed: the time in which the server was down counted against the owner.** The TLA+ model of the process (DIP-30) and the first runs of E8 found the same fault on 23.12.2026. After 8 days without the server the owner got the second notice at the same instant as the release, so there was no time to cancel (FR-ACT-09). When the server was down for the whole final window, the baseline released and the proposed system asked the trusted persons at once after the restart, although the owner could not have answered. The timers fired only once, so M6 alone did not show it. The branch `DIP-43-late-events` corrects this for both designs, and E8 now asserts the new behaviour.
+2. **Open: no email warns the owner while the check-in channels fail.** FR-NOT-13 and E10 ask for a warning by email when email is available. In E10 email worked for all 60 days and the owner got none: `ActivationEngine.send` stores `deliveryFault`, which only the dashboard shows. The safe part of the requirement holds: no escalation and no release.
 
-The changed engine needs a new measurement of E8. By its rules E11 and the restarts within an hour should give the same results; the new measurement has to show it.
+### Did the fix change the baseline?
+
+Not its figures. The baseline is still the same engine with the same schedule, and the fix is in the shared code, so both designs got it. Every scenario and all cells of M1b were run before and after the fix, with the same seed. All rows of the scenario table except the measured seconds of E8, and all 12 cells of M1b, came out the same: the baseline releases at day 10 + 1:00, or day 33 + 1:00 with the default settings. The only baseline result that changed is the 5-hour downtime over the final window, in the table above.
 
 ## Limits
 
+- **A downtime of less than an hour past a due time changes nothing.** The engine sees the delay of an event, not the outage. In the extreme almost the whole final window can pass in this way; then the trusted persons are asked, and the owner still has the waiting period to cancel (section 13.4).
 - **The test moves the clock.** Months pass in seconds, event by event, each at its own due time. Only E8 runs in real time between the jumps.
 - **Telegram, SMS and email are test doubles.** They accept or refuse a message; no provider was used. "Accepted" is not proof that a person read it.
 - **k trusted persons who act together rebuild the capsule key.** E5 shows it: after the request, two of them combine their shares and get the key. The server refuses them the ciphertext, so they would need a copy of it. After the cancellation the owner has to make a new key (FR-CRY-18). If the owner does not cancel within the waiting period, their confirmations release the capsule to its recipients.
