@@ -128,8 +128,10 @@ info:
     - `POST /mini/owners/{ownerId}/decline-role` ends the person's part for one owner, like a declined invitation:
       the owner's entry becomes `DECLINED`, its name and phone are deleted (FR-INV-08), and the owner is notified
       (FR-TRU-06). Capsules that list the person as a recipient keep the entry until the owner edits them.
-    - Owners are notified by email, and by Telegram once they linked it. No notification names a capsule or shows
-      its content (FR-NOT-07).
+    - A declined invitation notifies the owner like a role given up (FR-NOT-05); the notice names the person as the
+      owner typed it, because the entry has no name afterwards.
+    - Owners are notified on the channels of "The owner's channels". No notification names a capsule or shows its
+      content (FR-NOT-07), and an SMS names no person.
 
     **The owner's channels.** Check-ins go by Telegram and SMS only (FR-ACT-02), so the owner links them first:
     - Telegram: `POST /account/telegram-link` gives a single-use bot link `https://t.me/<bot>?start=own_<token>`,
@@ -144,7 +146,10 @@ info:
       of such SMS from one account; a mistyped number costs one minute, not a day. A refused request answers `429`
       with `Retry-After` in seconds and sends nothing.
     - A channel of `ActivationSettings.channels` that is not linked is the readiness issue `CHANNEL_NOT_LINKED`.
-    - Once Telegram is linked, notices to the owner go by Telegram as well as by email.
+    - Notices to the owner always go by email, and also by Telegram once it is linked. The notices of FR-NOT-05 (a
+      confirmation, a withdrawal, a declined invitation or role, a failed key check) and those of the waiting period
+      and of invalid shares also go by SMS once the number is verified. `ActivationSettings.channels` chooses the
+      channels of check-ins only, never those of notices.
 
     **Activation.** One process per owner (FR-ACT-14), on the business clock; every transition is in the history.
     - `arm` starts it from NOT_ARMED when the configuration is ready; arming counts as an answer. In ACTIVE the
@@ -179,6 +184,13 @@ info:
       least the k shares it was split with for each recipient whose key stayed VERIFIED while the persons confirmed.
       The owner is notified on every channel (SMS, Telegram, email) at its start and every 24 hours (FR-ACT-09). When none of the owner's channels confirms a notice, the countdown pauses, and the next confirmed
       notice starts the full waiting period again (FR-NOT-14).
+    - In AWAITING_CONFIRMATION the owner is notified on every channel when a trusted person confirms or withdraws
+      (FR-NOT-05): who it was, as in the history, how many confirmations count and how many are needed, and that
+      `cancel` stops the process. The message goes after the answer to the person. A repeated confirmation that
+      changes nothing sends nothing. Further changes by the same person are told after an hour, and after 5 messages
+      in one activation after 24 hours (real clock), always with the state of that moment. A message that no channel
+      took is tried again after the same time. The confirmation that starts the waiting period sends only the notice
+      of the waiting period. Every attempt is a `NOTICE_SENT` in the history, without a `personId`.
     - `POST /activation/cancel` works in AWAITING_CONFIRMATION and WAITING_PERIOD: CANCELLED is recorded, the process
       returns to ACTIVE with a new `activationId`, submitted confirmations are deleted, trusted persons are notified,
       and `rekeyRequired` is set until every capsule has committed a new key version (FR-ACT-10, FR-CRY-18).
@@ -1223,7 +1235,7 @@ paths:
       summary: Decline the invitation; name and phone are deleted (FR-INV-08)
       description: |
         Needs no shared contact, so a person who does not want to share the number can still decline. The owner sees
-        `DECLINED` and no name or phone.
+        `DECLINED` and no name or phone, and is notified (FR-NOT-05).
       security:
         - telegramInitData: []
       responses:
