@@ -342,6 +342,22 @@ class ConfirmationReleaseTests {
         assertThat(subjects().getLast()).isEqualTo("MURA: подтверждение отозвано: 1 из 3");
     }
 
+    @Test
+    void theHourBetweenTwoMessagesIsRealTime() {
+        ready(3, 0);
+        armAndEscalate();
+        emails.sent.clear();
+        confirmNow(trusted.get(0));
+        business.lead(Duration.ofDays(3));
+        try {
+            withdraw(trusted.get(0));
+            noticesWaiting();
+            assertThat(subjects()).hasSize(1);
+        } finally {
+            business.lead(Duration.ZERO);
+        }
+    }
+
     /** No channel works: nothing is lost, the state of the moment goes when one works again. */
     @Test
     void aMessageNoChannelTookIsTriedAgainWithTheStateOfThen() {
