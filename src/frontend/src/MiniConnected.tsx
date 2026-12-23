@@ -76,6 +76,7 @@ export function MiniConnected({
   const [ownerToConfirm, setOwnerToConfirm] = useState<string>();
   useEffect(() => {
     if (ownerToConfirm) confirmationPanel.current?.focus();
+    else if (document.visibilityState === "visible") actionOrigin.current?.focus();
   }, [ownerToConfirm]);
   const [lossPrompt, setLossPrompt] = useState(false);
   const [declinePrompt, setDeclinePrompt] = useState<string>();
@@ -479,6 +480,7 @@ export function MiniConnected({
                         )}
                       </p>
                       <button
+                        hidden={ownerToConfirm === role.ownerId}
                         disabled={busy}
                         onClick={(event) => {
                           actionOrigin.current = event.currentTarget;
@@ -553,7 +555,6 @@ export function MiniConnected({
                       onKeyDown={(event) => {
                         if (event.key === "Escape" && !busy) {
                           setOwnerToConfirm(undefined);
-                          actionOrigin.current?.focus();
                         }
                       }}
                     >
@@ -571,6 +572,7 @@ export function MiniConnected({
                         )}
                       </p>
                       <button
+                        className="mini-confirm-action"
                         disabled={busy}
                         onClick={() =>
                           run(async () => {
@@ -583,19 +585,19 @@ export function MiniConnected({
                         {tr("Я подтверждаю событие")}
                       </button>
                       <button
-                        className="mini-secondary"
+                        className="mini-secondary mini-confirm-action"
                         disabled={busy}
                         onClick={() => {
                           setOwnerToConfirm(undefined);
-                          actionOrigin.current?.focus();
                         }}
                       >
-                        {tr("Назад")}
+                        {tr("Пока не подтверждать")}
                       </button>
                     </div>
                   )}
                   <button
                     className="mini-secondary"
+                    hidden={ownerToConfirm === role.ownerId}
                     disabled={busy}
                     onClick={() => setDeclinePrompt(role.ownerId)}
                   >

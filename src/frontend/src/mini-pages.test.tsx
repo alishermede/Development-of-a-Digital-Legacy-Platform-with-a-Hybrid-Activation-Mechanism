@@ -12,7 +12,7 @@ import {
   type ReceivedCapsule,
 } from "./mini-api";
 import { act } from "react";
-import { button, click, renderDom, text, waitFor } from "./test-dom";
+import { button, click, press, renderDom, text, waitFor } from "./test-dom";
 
 const ownerId = "a3073587-5d12-4b96-94c8-1bfc7ea77879";
 const initData = (language_code?: string) =>
@@ -101,6 +101,34 @@ it("offers no withdrawal in the waiting period and says what to do", async () =>
   expect(has("Отозвать подтверждение")).toBe(false);
   expect(text()).toContain("Отозвать его уже нельзя");
   expect(text()).toContain("«Отменить передачу»");
+});
+
+it("shows one confirmation step and cancels without confirming or leaving the role", async () => {
+  me.roles[0].status = "CONFIRMATION_REQUESTED";
+  taskAnswer = () => Response.json({
+    ownerId, activationId: "a1", personId: "p1", capsules: [], blockedRecipients: [],
+  });
+  await open();
+  const start = button("Подтвердить событие");
+  const leave = button("Отказаться от участия");
+  await click(start);
+  await waitFor("confirmation step", () => document.querySelector('.mini-confirm'));
+  expect(start.hidden).toBe(true);
+  expect(leave.hidden).toBe(true);
+  expect(button("Я подтверждаю событие").classList.contains("mini-confirm-action")).toBe(true);
+  await click(button("Пока не подтверждать"));
+  expect(start.hidden).toBe(false);
+  expect(leave.hidden).toBe(false);
+  expect(document.activeElement).toBe(start);
+  expect(document.querySelector('.mini-confirm')).toBeNull();
+  await click(start);
+  await press("Escape");
+  expect(document.activeElement).toBe(start);
+  expect(document.querySelector('.mini-confirm')).toBeNull();
+  expect(calls.some((c) => c.method !== "GET")).toBe(false);
+  await click(start);
+  await act(async () => void (await i18n.changeLanguage("kk")));
+  expect(button("Әзірге растамау")).toBeTruthy();
 });
 
 it("switches to that explanation when the period begins after the screen was loaded", async () => {
