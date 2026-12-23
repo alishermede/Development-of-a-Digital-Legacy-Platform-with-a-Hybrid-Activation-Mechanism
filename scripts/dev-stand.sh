@@ -122,6 +122,9 @@ set_menu_button() {
   answer=$(telegram getMe '{}')
   [[ $answer == *'"ok":true'* ]] || die "Telegram does not accept TELEGRAM_BOT_TOKEN: $answer"
   bot=$(jq -r '.result.username' <<< "$answer")
+  links=$(env_value DL_TELEGRAM_BOT_USERNAME)
+  [[ ${links,,} == "${bot,,}" ]] \
+    || echo "Warning: invitation links open @$links (DL_TELEGRAM_BOT_USERNAME), but TELEGRAM_BOT_TOKEN is the token of @$bot."
   body=$(jq -n -c --arg text "$menu_text" --arg url "$url/mini" \
     '{menu_button: {type: "web_app", text: $text, web_app: {url: $url}}}')
   answer=$(telegram setChatMenuButton "$body")

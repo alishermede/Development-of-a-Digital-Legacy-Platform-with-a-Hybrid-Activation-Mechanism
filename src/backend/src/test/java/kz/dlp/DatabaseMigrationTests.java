@@ -45,7 +45,7 @@ class DatabaseMigrationTests {
                 .allSatisfy(migration -> assertThat(migration.getState().isFailed()).isFalse())
                 .extracting(MigrationInfo::getVersion)
                 .extracting(version -> version.getVersion())
-                .contains("1", "2");
+                .contains("1", "2", "3");
     }
 
     @Test
@@ -154,6 +154,103 @@ class DatabaseMigrationTests {
         long sessions = jdbc.sql("select count(*) from owner_session where owner_id = :id")
                 .param("id", owner).query(Long.class).single();
         assertThat(sessions).isZero();
+    }
+
+    @Test
+    void aPersonKeepsBothNameAndPhoneOrNeitherAndOnePhonePerOwner() {
+        UUID owner = UUID.randomUUID();
+        insertOwner(owner, uniqueEmail(), Map.of());
+        insertPerson(owner, Map.of("phone", "+77010000000"));
+        assertThatThrownBy(() -> insertPerson(owner, Map.of("phone", "+77010000000")))
+                .isInstanceOf(DuplicateKeyException.class).hasMessageContaining("person_owner_phone_key")
+                .hasMessageNotContaining("+77010000000");
+        assertThatThrownBy(() -> insertPerson(owner, Map.of("name", "")))
+                .isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> insertPerson(owner, Map.of("phone", "87010000000")))
+                .isInstanceOf(DataIntegrityViolationException.class);
+        Map<String, Object> erasedName = new HashMap<>();
+        erasedName.put("name", null);
+        assertThatThrownBy(() -> insertPerson(owner, erasedName))
+                .isInstanceOf(DataIntegrityViolationException.class).hasMessageContaining("person_erasure_check");
+        assertThatThrownBy(() -> insertPerson(owner, Map.of("trusted_person", false, "recipient", false)))
+                .isInstanceOf(DataIntegrityViolationException.class).hasMessageContaining("person_role_check");
+        assertThatThrownBy(() -> insertPerson(owner, Map.of("invitation", "ACCEPTED")))
+                .as("an accepted invitation has a contact").isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    void aCapsuleHasOneCommittedAndOnePendingContentAtMost() {
+        UUID owner = UUID.randomUUID();
+        insertOwner(owner, uniqueEmail(), Map.of());
+        UUID capsule = UUID.randomUUID();
+        insert("capsule", Map.of("id", capsule, "owner_id", owner, "encrypted_title", new byte[29],
+                "owner_wrapped_key", new byte[61], "key_version", 0, "release_delay_days", 0, "created_at", CREATED,
+                "updated_at", CREATED));
+        insertContent(capsule, true, 100);
+        insertContent(capsule, false, 100);
+        assertThatThrownBy(() -> insertContent(capsule, true, 100)).isInstanceOf(DuplicateKeyException.class);
+        assertThatThrownBy(() -> insertContent(capsule, false, 100)).isInstanceOf(DuplicateKeyException.class);
+        jdbc.sql("delete from capsule_content where capsule_id = :id").param("id", capsule).update();
+        assertThatThrownBy(() -> insertContent(capsule, false, 28))
+                .isInstanceOf(DataIntegrityViolationException.class).hasMessageContaining("capsule_content_size");
+        String storage = jdbc.sql("""
+                select attstorage from pg_attribute
+                 where attrelid = 'capsule_content'::regclass and attname = 'content'""").query(String.class).single();
+        assertThat(storage).as("content outside the row and uncompressed, for 1 MiB slices").isEqualTo("e");
+    }
+
+    @Test
+    void aShareSetUsesCopiesExactlyWhenKIsOne() {
+        UUID owner = UUID.randomUUID();
+        insertOwner(owner, uniqueEmail(), Map.of());
+        UUID capsule = UUID.randomUUID();
+        insert("capsule", Map.of("id", capsule, "owner_id", owner, "encrypted_title", new byte[29],
+                "owner_wrapped_key", new byte[61], "key_version", 1, "release_delay_days", 0, "created_at", CREATED,
+                "updated_at", CREATED));
+        assertThatThrownBy(() -> insertShareSet(capsule, 1, 2, "shamir"))
+                .isInstanceOf(DataIntegrityViolationException.class).hasMessageContaining("share_set_copy_check");
+        assertThatThrownBy(() -> insertShareSet(capsule, 2, 2, "copy"))
+                .isInstanceOf(DataIntegrityViolationException.class).hasMessageContaining("share_set_copy_check");
+        assertThatThrownBy(() -> insertShareSet(capsule, 3, 2, "shamir"))
+                .isInstanceOf(DataIntegrityViolationException.class);
+        insertShareSet(capsule, 2, 3, "shamir");
+        jdbc.sql("delete from owner where id = :id").param("id", owner).update();
+        assertThat(jdbc.sql("select count(*) from share_set where capsule_id = :id").param("id", capsule)
+                .query(Long.class).single()).as("deleting the account deletes everything of it (FR-OWN-11)").isZero();
+    }
+
+    private void insertPerson(UUID owner, Map<String, Object> overrides) {
+        Map<String, Object> values = new LinkedHashMap<>();
+        values.put("id", UUID.randomUUID());
+        values.put("owner_id", owner);
+        values.put("name", "Person");
+        values.put("phone", "+7701" + String.format(Locale.ROOT, "%07d", ThreadLocalRandom.current().nextInt(10_000_000)));
+        values.put("trusted_person", true);
+        values.put("recipient", false);
+        values.put("invitation", "SENT");
+        values.put("invitation_token_hash", randomHash());
+        values.put("invitation_expires_at", CREATED.plusDays(14));
+        values.put("created_at", CREATED);
+        values.putAll(overrides);
+        insert("person", values);
+    }
+
+    private void insertContent(UUID capsule, boolean committed, int size) {
+        Map<String, Object> values = new LinkedHashMap<>();
+        values.put("id", UUID.randomUUID());
+        values.put("capsule_id", capsule);
+        values.put("key_version", 1);
+        values.put("content", new byte[size]);
+        values.put("size_bytes", size);
+        values.put("committed", committed);
+        values.put("created_at", CREATED);
+        values.put("expires_at", committed ? null : CREATED.plusHours(24));
+        insert("capsule_content", values);
+    }
+
+    private void insertShareSet(UUID capsule, int k, int n, String scheme) {
+        insert("share_set", Map.of("capsule_id", capsule, "key_version", 1, "k", k, "n", n, "scheme", scheme,
+                "created_at", CREATED));
     }
 
     private void insertOwner(UUID id, String email, Map<String, Object> overrides) {

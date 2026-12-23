@@ -70,6 +70,20 @@ class SecurityConfiguration {
                         .requestMatchers(HttpMethod.GET, "/api/v1/auth/session").hasRole(OwnerAuthentication.ROLE)
                         .requestMatchers(HttpMethod.PUT, "/api/v1/auth/password").hasRole(OwnerAuthentication.ROLE)
                         .requestMatchers(HttpMethod.DELETE, "/api/v1/account").hasRole(OwnerAuthentication.ROLE)
+                        // Capsules, persons and activation settings (DIP-39).
+                        .requestMatchers(HttpMethod.GET, "/api/v1/capsules", "/api/v1/capsules/*",
+                                "/api/v1/capsules/*/content", "/api/v1/persons", "/api/v1/activation/settings")
+                        .hasRole(OwnerAuthentication.ROLE)
+                        .requestMatchers(HttpMethod.POST, "/api/v1/capsules", "/api/v1/persons",
+                                "/api/v1/persons/*/resend", "/api/v1/persons/*/verify-key")
+                        .hasRole(OwnerAuthentication.ROLE)
+                        .requestMatchers(HttpMethod.PUT, "/api/v1/capsules/*/content", "/api/v1/capsules/*/shares",
+                                "/api/v1/activation/settings")
+                        .hasRole(OwnerAuthentication.ROLE)
+                        .requestMatchers(HttpMethod.PATCH, "/api/v1/capsules/*", "/api/v1/persons/*")
+                        .hasRole(OwnerAuthentication.ROLE)
+                        .requestMatchers(HttpMethod.DELETE, "/api/v1/capsules/*", "/api/v1/persons/*")
+                        .hasRole(OwnerAuthentication.ROLE)
                         .requestMatchers("/api/v1/dev/clock", "/api/v1/dev/clock/**").denyAll()
                         .anyRequest().access(unmapped))
                 .build();

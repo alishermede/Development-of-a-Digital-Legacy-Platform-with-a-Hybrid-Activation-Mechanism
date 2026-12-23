@@ -4,7 +4,8 @@
 # token, and no files of the web application. Web server on 8088, the address a tunnel points at: the pages with
 # their security headers, /api/v1 passed to the backend, /dev/clock never passed in any spelling. Then headless
 # Chrome opens the pages and fails on a CSP violation or a script error (csp-check.mjs).
-# Run from the repository root with a .env that has DL_DB_PASSWORD, DL_SERVER_SECRET and DL_DEMO_TOKEN, or with
+# Run from the repository root with a .env that has DL_DB_PASSWORD, DL_SERVER_SECRET, DL_DEMO_TOKEN and
+# DL_TELEGRAM_BOT_USERNAME, or with
 # them exported, after `npm ci --prefix tests/docker`; needs Chrome. It is a separate Compose project, so the
 # database of your own stand is never used or deleted; stop that stand first, because the ports are the same. At the
 # end it deletes its own containers and data.
@@ -69,8 +70,12 @@ done
 # Owner login through the web server (DIP-38): the confirmation link of a registration arrives in Mailpit, the link
 # creates the account, and login sets the session cookies. Requests without a session need the web origin.
 random64() { openssl rand "$1" | base64 | tr -d '\n'; }
-hex=$(openssl rand -hex 16)
-owner_id="${hex:0:8}-${hex:8:4}-4${hex:13:3}-$(printf '%x' $(( (16#${hex:16:1} & 3) | 8 )))${hex:17:3}-${hex:20:12}"
+uuid4() {
+  local hex
+  hex=$(openssl rand -hex 16)
+  echo "${hex:0:8}-${hex:8:4}-4${hex:13:3}-$(printf '%x' $(( (16#${hex:16:1} & 3) | 8 )))${hex:17:3}-${hex:20:12}"
+}
+owner_id=$(uuid4)
 email="smoke-$(openssl rand -hex 4)@example.kz"
 auth_key=$(random64 32)
 registration=$(jq -n -c --arg id "$owner_id" --arg email "$email" --arg auth "$auth_key" --arg recovery "$(random64 32)" \
@@ -102,6 +107,25 @@ grep -qi '^set-cookie: DL_SESSION=.*; Path=/api/v1; Secure; HttpOnly; SameSite=S
   || fail "login sets no session cookie"
 grep -qi '^set-cookie: DL_CSRF=.*; Path=/; Secure; SameSite=Strict$' <<< "$cookies" || fail "login sets no CSRF cookie"
 
+# Persons and capsules through the web server (DIP-39): an invitation opens the stand's bot, and 5 MB of encrypted
+# content pass the web server to the backend.
+bot=${DL_TELEGRAM_BOT_USERNAME:-$(sed -n 's/^DL_TELEGRAM_BOT_USERNAME=//p' .env 2> /dev/null | tr -d '\r')}
+session=$(sed -n 's/^set-cookie: DL_SESSION=\([^;]*\);.*/\1/Ip' <<< "$cookies")
+csrf=$(sed -n 's/^set-cookie: DL_CSRF=\([^;]*\);.*/\1/Ip' <<< "$cookies")
+owner_curl() { curl -s -H "Cookie: DL_SESSION=$session; DL_CSRF=$csrf" -H "X-DL-CSRF: $csrf" "$@"; }
+invitation=$(owner_curl -H 'Content-Type: application/json' \
+  -d '{"roles":["RECIPIENT"],"name":"Smoke","phone":"+77010000000"}' $web/api/v1/persons)
+[[ $(jq -r .botLink <<< "$invitation") == "https://t.me/$bot?start=inv_"* ]] \
+  || fail "the invitation does not open the stand's bot: $(jq -r .code <<< "$invitation")"
+capsule=$(uuid4)
+created=$(owner_curl -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' \
+  -d "{\"id\":\"$capsule\",\"encryptedTitle\":\"$(random64 45)\",\"ownerWrappedKey\":\"$(random64 61)\",\"recipientIds\":[$(jq .personId <<< "$invitation")]}" \
+  $web/api/v1/capsules)
+[[ $created == 201 ]] || fail "creating a capsule is $created"
+upload=$(openssl rand 5000000 | owner_curl -X PUT -H 'Content-Type: application/octet-stream' -H 'X-DL-Key-Version: 1' \
+  --data-binary @- "$web/api/v1/capsules/$capsule/content")
+[[ $(jq -r .sizeBytes <<< "$upload") == 5000000 ]] || fail "5 MB of content do not pass the web server: $upload"
+
 node tests/docker/csp-check.mjs "$web" || fail "the pages do not work under their Content-Security-Policy"
 
-echo "OK: backend $version, owner login and the web server in Docker"
+echo "OK: backend $version, owner login, persons, capsules and the web server in Docker"

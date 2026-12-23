@@ -178,6 +178,9 @@
                                 <generateJsonSetterNullsAnnotations>true</generateJsonSetterNullsAnnotations>
                                 <optionalNonNullPropertyJsonSetterNulls>FAIL</optionalNonNullPropertyJsonSetterNulls>
                                 <hideGenerationTimestamp>true</hideGenerationTimestamp>
+                                <!-- An absent optional list stays null; otherwise PATCH without recipientIds or roles
+                                     would arrive as an empty list and fail minItems. -->
+                                <containerDefaultToNull>true</containerDefaultToNull>
                             </configOptions>
                         </configuration>
                     </execution>
@@ -191,6 +194,7 @@
                         <dl.openapi.spec>${dl.openapi.spec}</dl.openapi.spec>
                         <!-- DL_SERVER_SECRET of the tests; the application refuses to start without one. -->
                         <dl.auth.server-secret>test-only-server-secret-0123456789</dl.auth.server-secret>
+                        <dl.telegram.bot-username>example_test_bot</dl.telegram.bot-username>
                     </systemPropertyVariables>
                 </configuration>
             </plugin>
