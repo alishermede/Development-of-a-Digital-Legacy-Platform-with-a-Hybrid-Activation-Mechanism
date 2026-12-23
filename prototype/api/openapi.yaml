@@ -186,8 +186,8 @@ info:
       notice starts the full waiting period again (FR-NOT-14).
     - In AWAITING_CONFIRMATION the owner is notified on every channel when a trusted person confirms or withdraws
       (FR-NOT-05): how many confirmations count and how many are needed, that `cancel` stops the process, and whether
-      the confirmation does not count. Only the email names the person, as the history does; the Telegram message and
-      the SMS say "a trusted person", because someone else may hold the owner's phone. The message goes after the
+      the confirmation does not count. Only the email names the person, as the history does; the Telegram message says
+      "a trusted person" and the SMS mentions nobody, because someone else may hold the owner's phone. The message goes after the
       answer to the person. A repeated confirmation that changes nothing sends nothing. Further changes by the same
       person are told after an hour, and after 5 messages in one activation after 24 hours (real clock), always with
       the state of that moment. Only messages that a channel took count towards the 5; one that no channel took is
@@ -214,7 +214,8 @@ info:
       `Confirmation`. The recipient is told about every new share, which replaces the reported one of the same person.
       The owner is notified on every channel. A trusted person gets at most one message for an owner in 24 hours, and
       the owner at most one notice, whatever the number of capsules and reports; the task covers all open requests.
-      Messages are sent after the answer to the report. The release, k and the recipients never change.
+      Messages are sent after the answer to the report. One that no channel took is tried again after an hour, for 7
+      days; after a crash during the sending it may come a second time. The release, k and the recipients never change.
 
     **Two clocks.** The server uses two `java.time.Clock` instances.
     - The *business clock* drives only the activation process: check-in schedule and stages, answer windows,
