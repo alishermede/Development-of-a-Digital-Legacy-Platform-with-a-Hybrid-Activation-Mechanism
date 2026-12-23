@@ -115,6 +115,7 @@ class ActivationController implements ActivationApi {
         event.setTo(audit.to());
         event.setChannel(audit.channel() == null ? null : AuditEvent.ChannelEnum.fromValue(audit.channel()));
         event.setResult(audit.result() == null ? null : AuditEvent.ResultEnum.fromValue(audit.result()));
+        event.setAttempt(audit.attempt());
         event.setPersonId(audit.personId());
         event.setCapsuleId(audit.capsuleId());
         return event;

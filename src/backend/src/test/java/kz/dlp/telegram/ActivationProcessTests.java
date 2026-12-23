@@ -34,6 +34,7 @@ import kz.dlp.TestOwners;
 import kz.dlp.TestcontainersConfiguration;
 import kz.dlp.auth.AuthKeyHasher;
 import kz.dlp.notifications.EmailMessage;
+import kz.dlp.notifications.MessageQueue;
 import kz.dlp.shared.clock.DueEventProcessor;
 import kz.dlp.shared.clock.MutableSecurityClock;
 import kz.dlp.shared.error.ProblemCodes;
@@ -93,6 +94,9 @@ class ActivationProcessTests {
 
     @Autowired
     PersonKeys personKeys;
+
+    @Autowired
+    MessageQueue messages;
 
     @Autowired
     TelegramTestConfiguration.RecordingGateway telegram;
@@ -406,11 +410,13 @@ class ActivationProcessTests {
         JsonNode state = owner.expect(200, "GET", "/api/v1/activation", null);
         assertThat(state.path("state").asString()).as("k = 2 with one trusted person").isEqualTo("NOT_ARMED");
         assertThat(codes(state.path("readinessIssues"))).contains("NOT_ENOUGH_TRUSTED_PERSONS");
+        Settled.await(messages);
         EmailMessage notice = only(emails.to("owner-" + id() + "@example.kz"));
         assertThat(notice.subject()).isEqualTo("MURA: проверки остановлены");
         // What to do is true in every case: comparing codes, or first inviting somebody.
         assertThat(notice.text()).contains("Откройте кабинет", "сверить коды", "пригласить", "сам обновит ключи капсул")
                 .doesNotContain("запустите проверки снова");
+        Settled.await(messages);
         assertThat(onlyTelegram().getText()).startsWith("MURA: проверки остановлены");
     }
 
@@ -445,6 +451,7 @@ class ActivationProcessTests {
         JsonNode state = owner.expect(200, "GET", "/api/v1/activation", null);
         assertThat(state.path("state").asString()).as("two persons hold shares that need three").isEqualTo("NOT_ARMED");
         assertThat(codes(state.path("readinessIssues"))).contains("NOT_ENOUGH_TRUSTED_PERSONS", "SHARES_OUTDATED");
+        Settled.await(messages);
         assertThat(onlyTelegram().getText()).startsWith("MURA: проверки остановлены");
 
         resplit(capsuleIds().getFirst(), 2, holders.subList(0, 2));

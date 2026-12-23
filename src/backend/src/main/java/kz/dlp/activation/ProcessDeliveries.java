@@ -1,0 +1,108 @@
+package kz.dlp.activation;
+
+import java.util.Objects;
+import java.util.Set;
+import java.util.UUID;
+import kz.dlp.notifications.Channel;
+import kz.dlp.notifications.DeliveryListener;
+import kz.dlp.notifications.Message;
+import kz.dlp.notifications.Outbox;
+import kz.dlp.shared.clock.BusinessClock;
+import org.springframework.stereotype.Component;
+
+/**
+ * The messages of the activation as {@link kz.dlp.notifications.Outbox} sees them: which are still wanted, what a
+ * delivery changes, and the line of each attempt in the owner's history.
+ */
+@Component
+class ProcessDeliveries implements DeliveryListener {
+
+    /** To the owner. */
+    static final String CHECK_IN = "CHECK_IN";
+    static final String WAITING_NOTICE = "WAITING_NOTICE";
+    static final String CHECKS_STOPPED = "CHECKS_STOPPED";
+    static final String CONFIRMATION_CHANGED = "CONFIRMATION_CHANGED";
+    static final String SHARES_REPORTED = "SHARES_REPORTED";
+    static final String PHONE_CODE = "PHONE_CODE";
+    /** To trusted persons. */
+    static final String CONFIRMATION_REQUEST = "CONFIRMATION_REQUEST";
+    static final String CANCELLED = "CANCELLED";
+    static final String SHARE_REQUEST = "SHARE_REQUEST";
+    /** To recipients. */
+    static final String CAPSULE_AVAILABLE = "CAPSULE_AVAILABLE";
+    static final String SHARE_ARRIVED = "SHARE_ARRIVED";
+
+    private static final Set<String> KINDS = Set.of(CHECK_IN, WAITING_NOTICE, CHECKS_STOPPED, CONFIRMATION_CHANGED,
+            SHARES_REPORTED, PHONE_CODE, CONFIRMATION_REQUEST, CANCELLED, SHARE_REQUEST, CAPSULE_AVAILABLE,
+            SHARE_ARRIVED);
+
+    private final ActivationStore store;
+    private final ReleaseStore releases;
+    private final ActivationEngine engine;
+    private final Release release;
+    private final ConfirmationNotices confirmationNotices;
+    private final InvalidShares invalidShares;
+    private final BusinessClock business;
+
+    ProcessDeliveries(ActivationStore store, ReleaseStore releases, ActivationEngine engine, Release release,
+            ConfirmationNotices confirmationNotices, InvalidShares invalidShares, BusinessClock business) {
+        this.store = store;
+        this.releases = releases;
+        this.engine = engine;
+        this.release = release;
+        this.confirmationNotices = confirmationNotices;
+        this.invalidShares = invalidShares;
+        this.business = business;
+    }
+
+    @Override
+    public boolean handles(String kind) {
+        return KINDS.contains(kind);
+    }
+
+    @Override
+    public boolean wanted(Message message) {
+        UUID ownerId = Objects.requireNonNull(message.ownerId());
+        ActivationStore.Process process = store.find(ownerId);
+        String state = process.state();
+        return switch (message.kind()) {
+            case CHECK_IN -> message.id().equals(process.messageId())
+                    && ("ACTIVE".equals(state) || "CHECK_IN_PENDING".equals(state));
+            case WAITING_NOTICE -> message.id().equals(process.messageId()) && "WAITING_PERIOD".equals(state);
+            case CHECKS_STOPPED -> "NOT_ARMED".equals(state);
+            case CONFIRMATION_CHANGED -> confirmationNotices.wanted(message);
+            case CONFIRMATION_REQUEST -> "AWAITING_CONFIRMATION".equals(state)
+                    && process.activationId().equals(message.activationId())
+                    && !releases.confirmed(ownerId, process.activationId(), message.personId());
+            // Once they are asked again, "not needed any more" is not true.
+            case CANCELLED -> !"AWAITING_CONFIRMATION".equals(state) && !"WAITING_PERIOD".equals(state)
+                    && !"RELEASED".equals(state);
+            case CAPSULE_AVAILABLE -> releases.notToldYet(message.subjectId()).contains(message.personId());
+            case SHARE_REQUEST -> invalidShares.requestOpen(ownerId, message.personId());
+            // Only after the release, which nothing undoes.
+            case SHARES_REPORTED, SHARE_ARRIVED -> true;
+            // PHONE_CODE has no attempt after the first.
+            default -> false;
+        };
+    }
+
+    @Override
+    public void attempted(Message message, Channel channel, int attempt, boolean accepted) {
+        store.auditAttempt(Objects.requireNonNull(message.ownerId()), business.now(),
+                CHECK_IN.equals(message.kind()) ? "CHECK_IN_SENT" : "NOTICE_SENT", channel, attempt, accepted,
+                message.personId(), CAPSULE_AVAILABLE.equals(message.kind()) ? message.subjectId() : null);
+    }
+
+    @Override
+    public void accepted(Message message) {
+        switch (message.kind()) {
+            case CHECK_IN -> engine.checkInTaken(message);
+            case WAITING_NOTICE -> release.noticeTaken(message);
+            case CONFIRMATION_CHANGED -> confirmationNotices.taken(message);
+            case SHARE_REQUEST, SHARES_REPORTED -> invalidShares.taken(message.ownerId(), message.personId());
+            case CAPSULE_AVAILABLE -> releases.told(message.subjectId(), message.personId(), business.now());
+            default -> {
+            }
+        }
+    }
+}

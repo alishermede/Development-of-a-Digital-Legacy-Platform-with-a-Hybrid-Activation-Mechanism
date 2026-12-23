@@ -1,0 +1,25 @@
+package kz.dlp.notifications;
+
+/**
+ * The module that a kind of message belongs to: only it knows whether the message still makes sense and what a delivery
+ * changes. {@link Outbox} calls it.
+ */
+public interface DeliveryListener {
+
+    boolean handles(String kind);
+
+    /** Asked before every attempt; after a no the message is dropped. Without locks. */
+    boolean wanted(Message message);
+
+    /** Every finished attempt, also one of a message that was dropped meanwhile; for the history. */
+    default void attempted(Message message, Channel channel, int attempt, boolean accepted) {
+    }
+
+    /**
+     * A channel took a message that was not dropped meanwhile. Runs in the transaction that stores the result, under
+     * the owner lock, once for every channel; not for an attempt inside the transaction of a step
+     * ({@link Outbox#sendNow}), whose caller gets the result itself.
+     */
+    default void accepted(Message message) {
+    }
+}

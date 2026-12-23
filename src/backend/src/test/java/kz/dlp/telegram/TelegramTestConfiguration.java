@@ -67,14 +67,31 @@ class TelegramTestConfiguration {
         volatile boolean failing;
         /** What the emulator bot answers instead of accepting. */
         volatile @Nullable DeliveryResult answer;
+        /** While set, every message waits for it, as when the network is slow. */
+        volatile @Nullable CountDownLatch gate;
+        /** The next call never returns a result, as when the server stops while it sends. */
+        volatile boolean stopping;
 
         @Override
         public DeliveryResult send(SendMessage message) {
+            DeliveryResult result = answer;
+            CountDownLatch slow = gate;
             sent.add(message);
+            if (stopping) {
+                stopping = false;
+                throw new Error("the server stopped");
+            }
+            if (slow != null) {
+                try {
+                    slow.await(20, TimeUnit.SECONDS);
+                } catch (InterruptedException interrupted) {
+                    throw new IllegalStateException(interrupted);
+                }
+            }
             if (failing) {
                 throw new IllegalStateException("a failure of the emulator bot");
             }
-            return answer == null ? DeliveryResult.accepted("sms-" + sent.size()) : answer;
+            return result == null ? DeliveryResult.accepted("sms-" + sent.size()) : result;
         }
     }
 

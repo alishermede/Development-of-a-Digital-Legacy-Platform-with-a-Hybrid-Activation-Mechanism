@@ -14,6 +14,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import kz.dlp.capsules.CapsuleCatalog;
+import kz.dlp.notifications.Message;
+import kz.dlp.notifications.Outbox;
 import kz.dlp.shared.clock.BusinessClock;
 import kz.dlp.shared.clock.SecurityClock;
 import kz.dlp.shared.crypto.Confirmation;
@@ -78,6 +80,7 @@ public class Confirmations {
     private final CapsuleCatalog capsules;
     private final InvalidShares invalidShares;
     private final ConfirmationNotices notices;
+    private final Outbox outbox;
     private final OwnerLock ownerLock;
     private final RateLimiter limiter;
     private final BusinessClock business;
@@ -85,8 +88,8 @@ public class Confirmations {
 
     Confirmations(ActivationStore store, ReleaseStore releases, Release release, Readiness readiness,
             TrustNetwork trust, ShareVault shares, CapsuleCatalog capsules,
-            InvalidShares invalidShares, ConfirmationNotices notices, OwnerLock ownerLock, RateLimiter limiter,
-            BusinessClock business, SecurityClock security) {
+            InvalidShares invalidShares, ConfirmationNotices notices, Outbox outbox, OwnerLock ownerLock,
+            RateLimiter limiter, BusinessClock business, SecurityClock security) {
         this.store = store;
         this.releases = releases;
         this.release = release;
@@ -96,6 +99,7 @@ public class Confirmations {
         this.capsules = capsules;
         this.invalidShares = invalidShares;
         this.notices = notices;
+        this.outbox = outbox;
         this.ownerLock = ownerLock;
         this.limiter = limiter;
         this.business = business;
@@ -109,13 +113,17 @@ public class Confirmations {
         for (TrustNetwork.Contact contact : trust.contacts(ownerId)) {
             if (contact.trustedPerson()) {
                 ReleaseTexts texts = ReleaseTexts.of(String.valueOf(contact.language()));
-                release.tell(contact, texts.askTrusted.formatted(ownerName == null ? "" : ownerName), null, now);
+                Message message = Message.toPerson(ProcessDeliveries.CONFIRMATION_REQUEST, ownerId,
+                        contact.personId()).about(store.find(ownerId).activationId(), null, null);
+                release.tell(contact, message, texts.askTrusted.formatted(ownerName == null ? "" : ownerName), null,
+                        now);
             }
         }
     }
 
     /** A cancellation: the confirmations of the episode are deleted and the trusted persons told (FR-ACT-10). */
     void cancelled(UUID ownerId, UUID activationId) {
+        outbox.drop(ownerId, ProcessDeliveries.CONFIRMATION_REQUEST);
         releases.deleteConfirmations(ownerId, activationId);
         releases.saveRekeyBaseline(ownerId);
         Instant now = business.now();
@@ -123,7 +131,10 @@ public class Confirmations {
         for (TrustNetwork.Contact contact : trust.contacts(ownerId)) {
             if (contact.trustedPerson()) {
                 ReleaseTexts texts = ReleaseTexts.of(String.valueOf(contact.language()));
-                release.tell(contact, texts.cancelled.formatted(ownerName == null ? "" : ownerName), null, now);
+                Message message = Message.toPerson(ProcessDeliveries.CANCELLED, ownerId, contact.personId())
+                        .about(activationId, null, null);
+                release.tell(contact, message, texts.cancelled.formatted(ownerName == null ? "" : ownerName), null,
+                        now);
             }
         }
     }

@@ -12,6 +12,7 @@ import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * The key of a Telegram user, one for every owner who accepted them (contract, "The person's key"; CON-02): key
@@ -39,9 +40,12 @@ public class PersonKeys {
     private final OwnerLock ownerLock;
     private final SecurityClock clock;
     private final ApplicationEventPublisher events;
+    private final TransactionTemplate transaction;
 
     PersonKeys(PersonRepository persons, KeyCheckChallenges challenges, PersonNotices notices,
-            Invitations invitations, OwnerLock ownerLock, SecurityClock clock, ApplicationEventPublisher events) {
+            Invitations invitations, OwnerLock ownerLock, SecurityClock clock, ApplicationEventPublisher events,
+            TransactionTemplate transaction) {
+        this.transaction = transaction;
         this.events = events;
         this.persons = persons;
         this.challenges = challenges;
@@ -58,8 +62,8 @@ public class PersonKeys {
     }
 
     /**
-     * {@code POST /mini/key-check}. Not one transaction: the notice of a failure is claimed in one statement and
-     * stays claimed although the answer is 422.
+     * {@code POST /mini/key-check}. A failure and its notices are one transaction, which stays although the answer is
+     * 422.
      */
     public void check(long telegramUserId, byte[] challenge, byte[] signature) {
         PersonRepository.ContactRow contact = currentKey(telegramUserId);
@@ -71,10 +75,12 @@ public class PersonKeys {
             persons.keyChecked(contact.id(), now);
             return;
         }
-        persons.keyCheckFailed(contact.id(), now);
-        if (persons.claimCheckNotice(contact.id(), now, now.minus(CHECK_NOTICE_INTERVAL))) {
-            persons.links(contact.id()).forEach(notices::keyCheckFailed);
-        }
+        transaction.executeWithoutResult(status -> {
+            persons.keyCheckFailed(contact.id(), now);
+            if (persons.claimCheckNotice(contact.id(), now, now.minus(CHECK_NOTICE_INTERVAL))) {
+                persons.links(contact.id()).forEach(notices::keyCheckFailed);
+            }
+        });
         throw new ApiException(HttpStatus.UNPROCESSABLE_CONTENT, TrustCodes.KEY_CHECK_FAILED, null);
     }
 

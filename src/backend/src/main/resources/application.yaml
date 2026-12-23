@@ -69,6 +69,9 @@ dl:
     # capsule are sent again when the queue was full, the server
     # restarted, no channel accepted them, or the person had a message in the last 24 hours (FR-CRY-15).
     share-requests-tick: 1m
+  notifications:
+    # How often each channel looks for retries that are due (NFR-REL-02), in real time.
+    tick: 5s
   persons:
     # How often the job looks for expired invitations whose name and phone must go (FR-INV-08: within 24 hours) and for
     # key checks that are due (FR-CRY-10; messages only from 10:00 to 18:00 in Kazakhstan).

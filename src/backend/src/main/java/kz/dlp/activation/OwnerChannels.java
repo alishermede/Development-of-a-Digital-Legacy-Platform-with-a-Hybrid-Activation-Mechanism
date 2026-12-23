@@ -9,7 +9,9 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
-import kz.dlp.notifications.SmsGateway;
+import kz.dlp.notifications.Content;
+import kz.dlp.notifications.Message;
+import kz.dlp.notifications.Outbox;
 import kz.dlp.shared.clock.SecurityClock;
 import kz.dlp.shared.crypto.Tokens;
 import kz.dlp.shared.data.ActivationPhase;
@@ -66,18 +68,18 @@ public class OwnerChannels {
     }
 
     private final OwnerChannelStore store;
-    private final SmsGateway sms;
+    private final Outbox outbox;
     private final OwnerLock ownerLock;
     private final ActivationPhase phase;
     private final SecurityClock clock;
     private final TransactionTemplate transaction;
     private final String botUsername;
 
-    OwnerChannels(OwnerChannelStore store, SmsGateway sms, OwnerLock ownerLock, ActivationPhase phase,
+    OwnerChannels(OwnerChannelStore store, Outbox outbox, OwnerLock ownerLock, ActivationPhase phase,
             SecurityClock clock, TransactionTemplate transaction,
             @Value("${dl.telegram.bot-username}") String botUsername) {
         this.store = store;
-        this.sms = sms;
+        this.outbox = outbox;
         this.ownerLock = ownerLock;
         this.phase = phase;
         this.clock = clock;
@@ -156,7 +158,9 @@ public class OwnerChannels {
         String text = "kk".equals(store.ownerLanguage(ownerId))
                 ? "MURA: нөмірді растау коды " + code + ". Оны ешкімге айтпаңыз."
                 : "MURA: код подтверждения номера " + code + ". Никому его не сообщайте.";
-        return new CodeSent(sms.send(phone, text).accepted(), expiresAt);
+        // Once, without retries: the owner waits for the code and can ask for another, which replaces this one.
+        return new CodeSent(outbox.sendOnce(Message.toOwner(ProcessDeliveries.PHONE_CODE, ownerId), Content.sms(text),
+                phone), expiresAt);
     }
 
     private enum Check { VERIFIED, WRONG, GONE }

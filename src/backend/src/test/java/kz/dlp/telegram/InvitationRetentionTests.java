@@ -84,7 +84,9 @@ class InvitationRetentionTests {
             "audit_event.type", "audit_event.from_state", "audit_event.to_state", "audit_event.channel",
             "audit_event.result", "confirmation.issued_at", "confirmation.signature",
             "confirmation_share.sealed_share", "share_answer.issued_at", "share_answer.signature",
-            "share_answer_item.sealed_share");
+            "share_answer_item.sealed_share", "activation_process.pending_token_hash", "delivery.kind",
+            "delivery.version", "delivery.channel", "delivery.status", "delivery.payload", "delivery_attempt.status",
+            "delivery_attempt.category", "delivery_attempt.provider_message_id");
 
     @LocalServerPort
     int port;
