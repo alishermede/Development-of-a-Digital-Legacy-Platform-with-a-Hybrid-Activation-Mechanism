@@ -202,12 +202,13 @@ class ReleaseStore {
 
     /**
      * Takes the right to send this message, unless one was sent within the interval or an attempt failed within
-     * {@code retry}. It counts as accepted until {@link #noticeRefused}, so a crash meanwhile never sends it twice.
+     * {@code retry}. It counts as told only after {@link #noticeAccepted}, so after a crash meanwhile it
+     * goes again after {@code retry}.
      */
     boolean claimNotice(ShareNotice notice, Instant now, Duration interval, Duration retry) {
         return jdbc.sql("""
-                insert into share_notice (owner_id, person_id, sent_at) values (?, ?, ?)
-                on conflict (owner_id, person_id) do update set sent_at = excluded.sent_at, accepted = true
+                insert into share_notice (owner_id, person_id, sent_at, accepted) values (?, ?, ?, false)
+                on conflict (owner_id, person_id) do update set sent_at = excluded.sent_at, accepted = false
                  where share_notice.sent_at <= case when share_notice.accepted then ?::timestamptz
                                                     else ?::timestamptz end""")
                 .params(notice.ownerId(), notice.personId(), utc(now), utc(now.minus(interval)),
@@ -215,9 +216,9 @@ class ReleaseStore {
                 .update() == 1;
     }
 
-    /** No channel took the message whose right was taken last. */
-    void noticeRefused(ShareNotice notice) {
-        jdbc.sql("update share_notice set accepted = false where owner_id = ? and person_id is not distinct from ?")
+    /** A channel took the message whose right was taken last. */
+    void noticeAccepted(ShareNotice notice) {
+        jdbc.sql("update share_notice set accepted = true where owner_id = ? and person_id is not distinct from ?")
                 .params(notice.ownerId(), notice.personId()).update();
     }
 

@@ -512,6 +512,96 @@ class ConfirmationReleaseTests {
         assertThat(subjects()).hasSize(7);
     }
 
+    /** One chat throws: that person gets the SMS instead, nobody is asked twice, and the process moves on. */
+    @Test
+    void aThrowingChatNeitherStopsTheProcessNorRepeatsTheRequestToTheOthers() {
+        ready(3, 0);
+        Holder failing = trusted.get(1);
+        long phone = OwnerChannels.subscribe(jdbc, jdbc.sql("select phone from person where id = ?")
+                .param(failing.personId()).query(String.class).single());
+        owner.expect(200, "POST", "/api/v1/activation/arm", null);
+        telegram.sent.clear();
+        sms.sent.clear();
+        telegram.failingChat = Long.toString(failing.telegramUserId());
+        try {
+            escalate();
+            for (int tick = 0; tick < 3; tick++) {
+                dueEvents.processDue();
+            }
+            for (Holder holder : trusted) {
+                assertThat(telegram.to(holder.telegramUserId())).hasSize(1);
+            }
+            assertThat(OwnerChannels.texts(sms, phone)).hasSize(1);
+
+            // The cancellation tells the same persons in its own transaction.
+            owner.expect(200, "POST", "/api/v1/activation/cancel", "{\"authKey\":\"" + b64(authKey) + "\"}");
+            for (Holder holder : trusted) {
+                assertThat(telegram.to(holder.telegramUserId())).hasSize(2);
+            }
+            assertThat(OwnerChannels.texts(sms, phone)).hasSize(2);
+        } finally {
+            telegram.failingChat = null;
+        }
+    }
+
+    /** A check-in whose channels throw was not sent: a delivery fault and the next attempt a day later. */
+    @Test
+    void aCheckInWhoseChannelsThrowIsAFailedSendNotAnEndlessOne() {
+        ready(2, 0);
+        long phone = OwnerChannels.phone(jdbc, id());
+        jdbc.sql("update activation_settings set sms = true where owner_id = ?").param(id()).update();
+        owner.expect(200, "POST", "/api/v1/activation/arm", null);
+        telegram.sent.clear();
+        sms.sent.clear();
+        telegram.failingChat = Long.toString(ownerTelegram());
+        sms.failing = true;
+        try {
+            Instant scheduled = clock.now().atZone(ALMATY).toLocalDate().plusDays(1).atTime(LocalTime.of(10, 0))
+                    .atZone(ALMATY).toInstant();
+            moveTo(scheduled);
+            dueEvents.processDue();
+            dueEvents.processDue();
+        } finally {
+            telegram.failingChat = null;
+            sms.failing = false;
+        }
+        assertThat(telegram.to(ownerTelegram())).hasSize(1);
+        assertThat(OwnerChannels.texts(sms, phone)).hasSize(1);
+        JsonNode state = owner.expect(200, "GET", "/api/v1/activation", null);
+        assertThat(state.path("state").asString()).isEqualTo("ACTIVE");
+        assertThat(state.path("deliveryFault").asBoolean()).isTrue();
+    }
+
+    /** The server stops while the message about invalid shares is being sent: it goes after the restart. */
+    @Test
+    void aRequestForANewShareInterruptedByAStopGoesAfterTheRestart() throws Exception {
+        releasedByTwoOfThree(false);
+        List<String> reported = shares();
+        telegram.sent.clear();
+        emails.sent.clear();
+        emails.accepting = false;
+        telegram.gate = new CountDownLatch(1);
+        try {
+            assertThat(send(recipient, "POST", reports(), body(reported)).statusCode()).isEqualTo(200);
+            awaitSent(4);
+            messages.stop();
+        } finally {
+            telegram.gate = null;
+            emails.accepting = true;
+            messages.start();
+        }
+        Settled.await(messages);
+        clock.tick(Duration.ofMinutes(59));
+        sendWaiting();
+        expectMessages(1);
+        clock.tick(Duration.ofMinutes(1));
+        sendWaiting();
+        expectMessages(2);
+        clock.tick(Duration.ofDays(2));
+        sendWaiting();
+        expectMessages(2);
+    }
+
     /** The waiting period starts while a slow channel has the message: the later channels do not get the old state. */
     @Test
     void anOutdatedMessageIsNotGivenToTheNextChannel() throws Exception {

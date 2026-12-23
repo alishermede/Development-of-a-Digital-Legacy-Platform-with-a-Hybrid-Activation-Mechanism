@@ -94,7 +94,8 @@ enum ConfirmationTexts {
     private final String withdrawnSms;
 
     ConfirmationTexts(String somebody, String confirmedSubject, String confirmed, String notCounted,
-            String notCountedSubject, String notCountedSms, String confirmedSms, String withdrawnSubject, String withdrawn, String withdrawnSms) {
+            String notCountedSubject, String notCountedSms, String confirmedSms, String withdrawnSubject,
+            String withdrawn, String withdrawnSms) {
         this.somebody = somebody;
         this.confirmedSubject = confirmedSubject;
         this.confirmed = confirmed;

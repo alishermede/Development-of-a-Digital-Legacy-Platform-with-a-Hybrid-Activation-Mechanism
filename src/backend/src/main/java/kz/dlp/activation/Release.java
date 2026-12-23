@@ -27,8 +27,6 @@ import kz.dlp.shared.security.WebOrigins;
 import kz.dlp.shares.ShareVault;
 import kz.dlp.trust.TrustNetwork;
 import org.jspecify.annotations.Nullable;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -66,8 +64,6 @@ public class Release {
     /** What rebuilds the capsule key ({@code RecipientCapsuleKeys}). */
     public record Keys(UUID id, int keyVersion, byte[] encryptedTitle, List<byte[]> sealedShares) {
     }
-
-    private static final Logger LOG = LoggerFactory.getLogger(Release.class);
 
     private final ActivationStore store;
     private final ReleaseStore releases;
@@ -147,7 +143,7 @@ public class Release {
 
     /**
      * As above. {@code stillDue} is asked before each channel, because the one before may have taken long; after the
-     * first no the other channels are left out. A channel that fails with an exception did not take the message.
+     * first no the other channels are left out.
      */
     boolean tellOwner(UUID ownerId, OwnerMessage message, Instant now, BooleanSupplier stillDue) {
         if (!stillDue.getAsBoolean()) {
@@ -174,13 +170,7 @@ public class Release {
     }
 
     private boolean attempt(UUID ownerId, String channel, Instant now, BooleanSupplier send) {
-        boolean accepted = false;
-        try {
-            accepted = send.getAsBoolean();
-        } catch (RuntimeException failed) {
-            // No value of the message goes into the log (NFR-SEC-07).
-            LOG.error("The channel {} failed: {}", channel, failed.getClass().getName());
-        }
+        boolean accepted = send.getAsBoolean();
         store.auditAbout(ownerId, now, "NOTICE_SENT", channel, result(accepted), null, null);
         return accepted;
     }

@@ -213,9 +213,9 @@ public class InvalidShares {
         if (notice.personId() == null) {
             if (Boolean.TRUE.equals(transaction.execute(status -> claim(notice)))) {
                 InvalidShareTexts texts = InvalidShareTexts.of(store.owner(notice.ownerId()).language());
-                if (!release.tellOwner(notice.ownerId(), texts.ownerSubject, texts.owner.formatted(release.cabinet()),
+                if (release.tellOwner(notice.ownerId(), texts.ownerSubject, texts.owner.formatted(release.cabinet()),
                         business.now())) {
-                    releases.noticeRefused(notice);
+                    releases.noticeAccepted(notice);
                 }
             }
             return;
@@ -225,8 +225,8 @@ public class InvalidShares {
             String ownerName = store.owner(notice.ownerId()).name();
             String text = InvalidShareTexts.of(String.valueOf(person.language())).askTrusted
                     .formatted(ownerName == null ? "" : ownerName);
-            if (!release.tell(person, text, null, business.now())) {
-                releases.noticeRefused(notice);
+            if (release.tell(person, text, null, business.now())) {
+                releases.noticeAccepted(notice);
             }
         }
     }
