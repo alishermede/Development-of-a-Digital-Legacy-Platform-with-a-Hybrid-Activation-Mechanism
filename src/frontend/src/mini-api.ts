@@ -270,10 +270,16 @@ export class MiniApi {
 export class MiniClient {
   private busy = false;
   private checking?: Promise<void>;
+  /** Losses and replacements so far: a check that began before the last one is out of date. */
+  private keyChanges = 0;
   constructor(
     public api: MiniApi,
     private keys: MiniKeyStore,
   ) {}
+  private dropCheck() {
+    this.checking = undefined;
+    this.keyChanges++;
+  }
   private async serial<T>(run: () => Promise<T>) {
     if (this.busy) throw new MiniError("BUSY");
     this.busy = true;
@@ -328,6 +334,8 @@ export class MiniClient {
   }
   /** Reconcile a committed PUT whose response was lost, without generating or submitting another key. */
   async reconcileKey(me: MiniMe) {
+    // The server has no key, so there is nothing to finish; the person makes a new one.
+    if (me.keyStatus === "LOST") return false;
     const pending = this.keys.pending();
     const candidate = await pending.read().catch(async (error) => {
       // An unreadable remainder does no harm while the registered key is here. It stays.
@@ -338,7 +346,6 @@ export class MiniClient {
     try {
       if (
         !candidate ||
-        me.keyStatus === "LOST" ||
         !me.publicKey ||
         !constantTimeEqual(candidate.publicKey, fromBase64(me.publicKey))
       )
@@ -361,16 +368,26 @@ export class MiniClient {
   }
   async reportLost() {
     return this.serial(async () => {
-      this.checking = undefined;
+      this.dropCheck();
       await this.api.request<void>("/key/lost", "POST");
     });
   }
   async replaceLostKey() {
     return this.serial(async () => {
-      this.checking = undefined;
+      this.dropCheck();
       const me = await this.api.me();
       const pending = this.keys.pending();
-      let candidate = await pending.read();
+      let candidate = await pending.read().catch(async (error) => {
+        // Nobody can use this remainder: it is unreadable and the server has no key.
+        if (
+          me.keyStatus !== "LOST" ||
+          !(error instanceof MiniError) ||
+          error.message !== "KEY_CORRUPT"
+        )
+          throw error;
+        await pending.clear();
+        return undefined;
+      });
       try {
         if (me.keyStatus !== "LOST") {
           if (
@@ -433,6 +450,7 @@ export class MiniClient {
     return (this.checking = running);
   }
   private async answerChallenge(me?: MiniMe) {
+    const changes = this.keyChanges;
     const key = await this.identity(me ?? (await this.api.me()));
     try {
       const challenge =
@@ -449,6 +467,8 @@ export class MiniClient {
         throw (await canSign(bytes))
           ? new MiniError("KEY_CORRUPT", "KEY_SIGNATURE")
           : new MiniError("CRYPTO_UNAVAILABLE");
+      // A late challenge may belong to the new key, and the owners would hear of a failed check.
+      if (changes !== this.keyChanges) throw new MiniError("CHALLENGE_EXPIRED");
       await this.api.request<void>("/key-check", "POST", {
         challenge: challenge.challenge,
         signature: toBase64(signature),

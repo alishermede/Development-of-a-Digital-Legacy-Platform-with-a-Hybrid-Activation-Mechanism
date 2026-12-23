@@ -401,7 +401,9 @@ describe("a request for a new share", () => {
     expect(text()).toContain("Нужна ваша часть");
     expect(text()).toContain("Это не подтверждение события");
     expect(text()).toContain("с вашей частью капсула может открыться");
-    expect(text()).toContain("Если владелец на связи, не передавайте её");
+    expect(text()).toContain(
+      "Если владелец на связи, не передавайте свою часть",
+    );
     // Also asked: persons who never confirmed and never sent a share.
     expect(text()).not.toMatch(/нов\S+ копи|ещё раз|ничего не изменится/);
     expect(has("Подтвердить событие")).toBe(false);
@@ -662,13 +664,22 @@ describe("the key check by the button of the bot", () => {
       if (url.endsWith("/me") && sent("/key-check").length) await wait;
       return through(url, init);
     });
-    const opening = open({ keyCheck: true, close: () => {} });
+    // Not open(): it waits for the end of the load, and two act() calls must not overlap.
+    page = await renderDom(
+      <MiniConnected
+        initData={initData}
+        invitationToken=""
+        storage={storage}
+        keyCheck
+        close={() => {}}
+      />,
+    );
     await waitFor("the check", () => sent("/key-check").length === 1);
     await settle(50);
     expect(text()).toContain("Проверяем ключ…");
     expect(text()).not.toContain("закроется само");
     answer();
-    await opening;
+    await idle();
     expect(text()).toContain("закроется само");
   });
   it("shows an error of the refresh after a pass and does not close", async () => {
@@ -701,6 +712,18 @@ describe("the key check by the button of the bot", () => {
     expect(text()).toContain("Ключ на месте.");
     expect(text()).not.toContain("повреждён");
     expect(memory.get("mura_identity_v1_pending")).toBe("{half");
+  });
+  it("registers a new key after a loss although the pending record is damaged", async () => {
+    memory.set("mura_identity_v1_pending", "{half");
+    await new MiniKeyStore(storage).save(await generateIdentity());
+    await open({ keyCheck: true });
+    await tap("Ключа больше нет");
+    await tap("Подтвердить потерю");
+    expect(text()).toContain("Потеря ключа отмечена");
+    expect(text()).not.toContain("повреждён");
+    await tap("Создать и зарегистрировать новый ключ");
+    expect(text()).toContain("Новый ключ зарегистрирован");
+    expect(memory.has("mura_identity_v1_pending")).toBe(false);
   });
   it("does not ignore it when the registered key is not here", async () => {
     memory.set("mura_identity_v1_pending", "{half");
@@ -935,6 +958,76 @@ describe("the silent key check at every opening", () => {
       storage.getItem = get;
     }
   });
+  it("waits until an unfinished replacement is finished", async () => {
+    memory.set("mura_identity_v1_pending", memory.get("mura_identity_v1")!);
+    await new MiniKeyStore(storage).save(await generateIdentity());
+    const get = storage.getItem;
+    storage.getItem = async (key) => {
+      if (key.endsWith("_pending")) await new Promise((r) => setTimeout(r, 50));
+      return get(key);
+    };
+    try {
+      await open();
+      await waitFor("the check", () => checks() === 1);
+      await settle(50);
+      expect(text()).not.toContain("Проверка ключа");
+    } finally {
+      storage.getItem = get;
+    }
+  });
+  it("does not sign the challenge of a new key with the old one", async () => {
+    let go!: () => void;
+    const wait = new Promise<void>((done) => (go = done));
+    const through = globalThis.fetch;
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      // The request itself is late, so the server answers it for the new key.
+      if (url.endsWith("/key-check") && init.method === "GET") await wait;
+      return through(url, init);
+    });
+    await open();
+    await tap("Сообщить о потере ключа");
+    await tap("Подтвердить потерю");
+    await tap("Создать и зарегистрировать новый ключ");
+    expect(challenges()).toBe(0);
+    go();
+    await waitFor("the challenge", () => challenges() === 1);
+    await settle(100);
+    expect(checks()).toBe(0);
+    expect(text()).not.toContain("Проверка ключа");
+  });
+  it.each(["reportLost", "replaceLostKey"] as const)(
+    "is dropped by %s: a later check does not join it, and it sends nothing",
+    async (change) => {
+      const client = new MiniClient(
+        new MiniApi(initData),
+        new MiniKeyStore(storage),
+      );
+      let go!: () => void;
+      const wait = new Promise<void>((done) => (go = done));
+      const through = globalThis.fetch;
+      vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+        const answer = await through(url, init);
+        if (url.endsWith("/key-check") && init.method === "GET") await wait;
+        return answer;
+      });
+      const old = client.proveKey();
+      const result = old.then(
+        () => "passed",
+        (error) => error.message,
+      );
+      await vi.waitFor(() => expect(challenges()).toBe(1));
+      if (change === "replaceLostKey") mock.miniKeyLost = true;
+      await client[change]();
+      const next = client.proveKey();
+      const nextResult = next.catch(() => {});
+      expect(next).not.toBe(old);
+      go();
+      expect(await result).toBe("CHALLENGE_EXPIRED");
+      await nextResult;
+      // Only the check of the new key reaches the server.
+      expect(checks()).toBe(change === "replaceLostKey" ? 1 : 0);
+    },
+  );
   it("does not send a signature that this phone made wrong", async () => {
     const sign = vi
       .spyOn(core, "signKeyCheck")

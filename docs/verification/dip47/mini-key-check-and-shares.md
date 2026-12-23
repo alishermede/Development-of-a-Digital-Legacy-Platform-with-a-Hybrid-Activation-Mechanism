@@ -14,9 +14,9 @@
 | Telegram can restore the key | Do not report a loss; the app cannot restore the key itself |
 | Already reported lost, or no key yet | What to do next |
 
-**Every opening is a check (FR-CRY-10).** Without the parameter the same check runs once, in the background, after the first successful load, if a key is registered and not reported lost. It holds neither the screen nor an action; "Проверить ключ" joins a running check, because a new challenge makes the former one invalid. The card appears only for a fault of the key itself, and the app is never closed. Other failures stay silent. The server has no limit for challenges, so one check per opening is safe. The owners get a message only after a wrong signature (at most once in 24 hours). Therefore the client compares the key with the registered one and verifies its own signature first, and sends nothing if either fails. If a fresh key signs well on the same phone, the stored key is damaged; otherwise the phone is at fault.
+**Every opening is a check (FR-CRY-10).** Without the parameter the same check runs once, in the background, after the first successful load, if a key is registered and not reported lost. It holds neither the screen nor an action; "Проверить ключ" joins a running check, because a new challenge makes the former one invalid. The card appears only for a fault of the key itself, and the app is never closed. Other failures stay silent. The server has no limit for challenges, so one check per opening is safe. The owners get a message only after a wrong signature (at most once in 24 hours). Therefore the client compares the key with the registered one and verifies its own signature first, and sends nothing if either fails. If a fresh key signs well on the same phone, the stored key is damaged; otherwise the phone is at fault. A loss or a replacement drops a running check: it sends nothing afterwards, because a late challenge may already belong to the new key.
 
-**An unfinished replacement.** The check first finishes a replacement whose answer was lost. A damaged remainder of a replacement does not matter while the registered key is on the phone; it is not deleted.
+**An unfinished replacement.** The check first finishes a replacement whose answer was lost. A damaged remainder of a replacement does not matter while the registered key is on the phone; it is not deleted. After a reported loss the server has no key, so the leftover is of no use: "Создать и зарегистрировать новый ключ" deletes it, if it is unreadable, and makes a new key. It is kept while the server has a key, when the phone cannot run the cryptography, and when Telegram can restore it.
 
 **A capsule that does not open.** The key is rebuilt before the content is downloaded. If no k shares open the title, the client reports at once. If the shares that open are fewer than k, it sends only the others; otherwise nobody can tell which are bad, and it sends all. Shares with different headers are tried separately, so one false header does not block good shares. When the capsule opens, or its title has a newer format, nothing is reported.
 
@@ -36,8 +36,8 @@
 
 ## Evidence
 
-- `src/mini-shares.test.tsx` (75 tests) runs the screens against the fixture, which follows `InvalidShares` and `Confirmations` of the server and checks the signature with its own encoding. The other tests are in `mini-api`, `mini-launch`, `activation-view`, `person-actions` and `cabinet-pages`. All 490 frontend tests, `tsc -b` and the build pass.
-- 68 deliberate faults, each caught. They include the 11 that the tests of the first version missed in the review.
+- `src/mini-shares.test.tsx` (80 tests) runs the screens against the fixture, which follows `InvalidShares` and `Confirmations` of the server and checks the signature with its own encoding. The other tests are in `mini-api`, `mini-launch`, `activation-view`, `person-actions` and `cabinet-pages`. All 498 frontend tests, `tsc -b` and the build pass.
+- 77 deliberate faults, each caught. They include the 11 that the tests of the first version missed in the review.
 - `src/mini-no-crypto.test.ts` replaces the start of libsodium by a failure: a good key is not called damaged.
 - Headless Chrome with the production build, the real Telegram SDK and a simulated Telegram bridge, at 320, 390 and 412 px, in Russian and Kazakh: no horizontal overflow; one `web_app_close` event after 5 seconds; none after "Остаться в приложении", with a waiting request, or without the parameter.
 
