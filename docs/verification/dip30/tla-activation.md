@@ -1,11 +1,12 @@
 # DIP-30: TLA+ model of the activation process, properties S1-S4 (M14)
 
-Checked on 23.12.2026 with TLC of the TLA+ tools 1.8.0, JDK 25, Windows 10, 4 workers, 700 MB heap. The model describes the backend of `main` at 0ba42c6. Model, script and the table "action - Java method": [`tests/formal/activation/`](../../../tests/formal/activation/README.md).
+Checked on 24.12.2026 with TLC of the TLA+ tools 1.8.0, JDK 25, Windows 10, 4 workers, 700 MB heap. The model follows the backend at commit b419512 (branch `DIP-43-late-events`, the rules for late events of section 13.4). Model, script and the table "action - Java method": [`tests/formal/activation/`](../../../tests/formal/activation/README.md).
 
-**Result.** All 63 checks gave the expected result.
-- While the server handles each event on time (restarts included), the model of the code satisfies S1, S2, S3 and S4.
-- When the server is down at the time of an event, S1, S3 and S4 still hold, but **S2 does not**: the capsules can be released after a waiting period in which the owner was told only at its start (finding 1). A check-in window can also be shorter than required (finding 2). Both were reproduced on the Java code.
-- Each of the 8 broken variants fails on exactly the properties it should break.
+**Result.** All 71 checks gave the expected result.
+- The model of the code satisfies S1, S2, S3 and S4, also when the server may stop at any moment and be down for any time.
+- The first model followed `main` at 0ba42c6. There TLC found that an outage could end in a release without the required warnings: **S2 did not hold**. This was reproduced on the backend and fixed; the old rules are now a broken variant that fails on S2 (see "What the model found").
+- Each of the 8 variants with a broken rule of the process fails on exactly the properties it should break, and without any one of the 4 rules for late events one property fails.
+- Two limits remain: an outage that ends before an event is late is not seen (see "What is still not guaranteed").
 
 This is a check of a model of the rules, not a proof about the Java code. See "Limits".
 
@@ -17,7 +18,7 @@ An **episode** lasts from the first accepted check-in after the last answer or c
 
 ## Definitions
 
-Observer variables record what really happened: `given` (able persons whose confirmation in this episode was not withdrawn), `full` (accepted check-ins in a row whose window ended without an answer), `waited` (waiting time since the owner was told of a full period, reset by every notice that no channel accepted), `stopped` (the owner answered or cancelled and no new escalation began), `flaws` (`"short"`: a window shorter than FR-ACT-03 states; `"gap"`: a required notice was missing).
+Observer variables record what really happened: `given` (able persons whose confirmation in this episode was not withdrawn), `full` (accepted check-ins in a row whose window ended without an answer), `waited` (waiting time since the owner was told of a full period, reset by every notice that no channel accepted), `stopped` (the owner answered or cancelled and no new escalation began), `flaws` (what an outage took away; `"short"`: a window shorter than FR-ACT-03 states; `"gap"`: a required notice was missing).
 
 | | In words | In TLA+ |
 |---|---|---|
@@ -30,7 +31,9 @@ Observer variables record what really happened: `given` (able persons whose conf
 
 **Fairness assumed for S4** (weak fairness): time passes; a stopped server starts again; the job reads a due event and processes it; every person who is able confirms in the end. Nothing is assumed about the owner, about failures, or about whether the quiet moment (`settled`) ever comes. No state constraint and no symmetry reduction is used.
 
-S4 needs the condition on new keys. Without it TLC finds a counterexample (finding 4).
+S4 needs the condition on new keys. Without it TLC finds a counterexample (see "What is still not guaranteed").
+
+Two more statements describe the rules for late events. `NoLateDecision`: trusted persons are not asked after a late end of the final window, and nothing is released after a late end of the waiting period. `TimeToCancel`: there is time between the last notice and the release.
 
 ## Mapping of the older name P1-P3
 
@@ -44,67 +47,67 @@ S4 needs the condition on new keys. Without it TLC finds a counterexample (findi
 
 ## Results: the code
 
-"On time": the server may stop and restart, but runs when an event becomes due. "Late": it may be down for any time. Every run searched the whole state space (0 states left on the queue).
+"On time": the server may stop and restart, but runs when an event becomes due. "Any outage": it may be down for any time. In both cases S1, S2, S3, S4, `NoLateDecision` and `TimeToCancel` hold. Every run searched the whole state space (0 states left on the queue).
 
-| Size | Server | Properties that hold | States | Distinct | Depth | Time, safety / S4 |
-|---|---|---|---:|---:|---:|---|
-| k = 2 of 3 | on time | S1, S2, S3, S4 | 300,844 | 87,704 | 56 | 1 s / 5 s |
-| k = 1 of 2 | on time | S1, S2, S3, S4 | 57,751 | 18,470 | 50 | 1 s / 3 s |
-| k = 2 of 2 | on time | S1, S2, S3, S4 | 109,322 | 35,848 | 78 | 1 s / 4 s |
-| k = 2 of 3, 7-day periods | on time | S1, S2, S3, S4 | 870,226 | 249,394 | 100 | 5 s / 21 s |
-| k = 2 of 3 | late | S1, S2Core, S3, S4 | 1,219,923 | 344,830 | 60 | 4 s / 25 s |
-| k = 1 of 2 | late | S1, S2Core, S3, S4 | 198,858 | 61,580 | 52 | 1 s / 5 s |
-| k = 2 of 2 | late | S1, S2Core, S3, S4 | 533,311 | 171,928 | 77 | 2 s / 11 s |
-| k = 2 of 3, 7-day periods | late | S1, S2Core, S3, S4 | 3,587,394 | 1,029,128 | 101 | 11 s / about 1 min |
+| Server | Size | States generated | Distinct states | Depth | S1-S3, `NoLateDecision`, `TimeToCancel` | S4 |
+|---|---|---|---|---|---|---|
+| On time | k = 2 of 3 | 326,122 | 95,212 | 56 | hold, 2 s | holds, 9 s |
+| On time | k = 1 of 2 | 65,543 | 21,018 | 50 | hold, 1 s | holds, 3 s |
+| On time | k = 2 of 2 | 116,640 | 38,288 | 78 | hold, 1 s | holds, 3 s |
+| On time | `week` | 914,272 | 261,894 | 101 | hold, 4 s | holds, 19 s |
+| Any outage | k = 2 of 3 | 863,550 | 239,058 | 61 | hold, 3 s | holds, 17 s |
+| Any outage | k = 1 of 2 | 182,011 | 55,096 | 55 | hold, 1 s | holds, 4 s |
+| Any outage | k = 2 of 2 | 325,759 | 103,500 | 81 | hold, 1 s | holds, 8 s |
+| Any outage | `week` | 2,005,074 | 561,380 | 105 | hold, 6 s | holds, 38 s |
 
-`S2Core` is what remains of S2 with a late server: three accepted check-ins went unanswered until the next step, and the full waiting time passed after an accepted notice, with no failed notice in between. With several workers the reported depth can differ by one between runs.
+With several workers the reported depth can differ by one between runs.
 
 **Reachability.** TLC refutes each of these false statements, so the properties are not true only because nothing happens: never released; never paused; never resumed after a pause; never cancelled in the waiting period; never released in an episode after a cancellation; never stopped to NOT_ARMED for too few persons; never a stored confirmation that does not count; never a due event skipped because the state changed.
 
-## Findings about the code
+## What the model found
 
-The production code was not changed. Findings 1 and 2 were reproduced with temporary tests on the real backend (Testcontainers, PostgreSQL), which are not part of the repository. Finding 3 comes from the model and from reading the code. The counterexamples are in [`tests/formal/activation/counterexamples/`](../../../tests/formal/activation/counterexamples/).
+The first version of the model followed `main` at 0ba42c6. With a server that may be down when an event is due, TLC refuted S2. S1, S3 and S4 held, and so did a weaker S2: three accepted check-ins went unanswered and the full waiting time passed after an accepted notice (`S2Core`). The counterexamples are in [`tests/formal/activation/counterexamples/`](../../../tests/formal/activation/counterexamples/). Line numbers are those of 0ba42c6.
 
-### 1. A late server releases without the required notices (violates S2b, FR-NOT-14)
-
-`Release.notice` (`Release.java`, lines 110-145) starts the period again only after a notice that no channel accepted (`waitingPaused`). It does not check whether the notice itself is late. Interleaving:
+**1. A late server released without the required notices (S2b, FR-NOT-14).** `Release.notice` (`Release.java`, lines 110-145) started the period again only after a notice that no channel accepted. It did not check whether the notice itself was late:
 
 1. The k-th confirmation starts the waiting period; the first notice is accepted. `waiting_ends_at` = day 7, WAITING_NOTICE is due on day 1.
 2. The server stops and is down until day 8.
-3. `DueEvents.processDue` reads WAITING_NOTICE. `notice` keeps the old end (line 115), sends "the period ends on day 7", and because `now + 24 h` is not before the end, sets WAITING_END at day 7, which is past (lines 141-142).
-4. The loop of `processDue` (`DueEvents.java`, line 40) reads WAITING_END in its next pass. `Release.end` releases the capsules.
+3. The job reads WAITING_NOTICE. `notice` keeps the old end (line 115), and because `now + 24 h` is not before the end, sets WAITING_END at day 7, which is past (lines 141-142).
+4. The loop of `DueEvents.processDue` (line 40) reads WAITING_END in its next pass, and `Release.end` releases the capsules.
 
-On the real code: one notice at the start, 8 days without the server, one run of the job. The history shows the late notice, the change to RELEASED and CAPSULE_AVAILABLE with the same time. The owner got no notice for 8 days, could not cancel because the server was down, and had no time to cancel after the restart. FR-NOT-14 and section 13 ask for the opposite: the countdown runs only while the required daily notice is confirmed, and an expired deadline is not used again. A shorter outage has a weaker form of the same effect: the missing notices are not made up for. Quorum still applies: k persons must have confirmed.
+On the real backend (a temporary test with PostgreSQL): one notice at the start, 8 days without the job, one run of the job. The history showed the late notice, RELEASED and CAPSULE_AVAILABLE with the same time. The owner had no notice for 8 days and no time to cancel. The k confirmations were still needed. Counterexamples: `finding-1-missing-notice.txt`, `finding-1-no-time-to-cancel.txt`.
 
-Counterexamples: `finding-1-missing-notice.txt`, `finding-1-no-time-to-cancel.txt`.
+**2. A late check-in got a shorter answer window (S2a, FR-NOT-13).** `ActivationEngine.stepAfter` (lines 388-395) counted calendar days. On the real backend, a repeated check-in sent at 23:30 after an outage made the final one due at 10:00: 10.5 hours instead of 24. Counterexample: `finding-2-short-window.txt`.
 
-### 2. A late check-in gets a shorter answer window (violates S2a, FR-NOT-13)
+**3. The final window could pass while the server was down.** The owner could not answer, and the trusted persons were asked right after the restart. This releases nothing by itself. It was found in the model and by reading the code. Counterexample: `finding-3-late-decision.txt`.
 
-`ActivationEngine.stepAfter` (`ActivationEngine.java`, lines 388-395) adds whole days to the date of the last sending and takes the check-in time of that day. If a check-in is sent late in the day, after an outage, the window is shorter by that delay. On the real code: check-in time 10:00, the repeated check-in sent at 23:30 after an outage, the final check-in due at 10:00 the next day: 10.5 hours instead of 24. With a check-in time shortly after midnight it can be minutes. FR-NOT-13 asks that recovery restarts the response window of the step.
+### What was changed
 
-A retry after a channel failure is not affected: it happens at the check-in time.
+The change is in the branch `DIP-43-late-events` (section 13.4). An event is late when it is processed more than one hour of business time after its due time.
 
-Counterexample: `finding-2-short-window.txt`.
+| Rule in the code | In the model | Without it TLC refutes |
+|---|---|---|
+| A late WAITING_NOTICE starts the full waiting period again after an accepted notice | `late-notice` | S2 |
+| A late WAITING_END does the same instead of releasing | `late-end` | `NoLateDecision` |
+| A check-in sent late in the day moves the next step to the next day | `late-step` | S2 |
+| A late FINAL_EXPIRED sends the final check-in again | `late-final` | `NoLateDecision` |
+| All four missing: the code before the change | `before-fix` | S2, `NoLateDecision`, `TimeToCancel`; S1, S3 and S4 hold |
 
-### 3. The final window can pass while the server is down
+For every rule there is at least one backend test that failed on the old code and passes on the new one; see [the verification of DIP-43](../dip43/activation.md).
 
-The final window is one hour. If the server is down during this hour, the owner cannot answer: the SMS page does not open and a Telegram button press is not received until the restart. After the restart FINAL_EXPIRED is due at once, and trusted persons are asked. This does not violate S2a as defined (the window passed unanswered), and nothing is released: the owner can still cancel. The backend cannot see the outage from the stored row alone.
+## What is still not guaranteed
 
-Counterexample: `finding-3-final-window-unheard.txt`.
+**An outage that ends before the event is late is not seen.** The rules look at the delay of an event, not at the outage. TLC finds two cases:
+- *Final window* (`limit-final-window-unheard.txt`): the final check-in goes out at 10:00, the server stops at 10:01 and is back at 11:55. FINAL_EXPIRED is 55 minutes late, inside the tolerance of one hour, so the trusted persons are asked although the owner had one minute to answer. The tolerance is as long as the window itself. Nothing is released, and the owner can cancel for the whole waiting period.
+- *Last day* (`limit-last-day-unheard.txt`): the server stops right after the last notice and is back when the period ends. The capsules are released, although the owner could not cancel after that notice. In the days before, the owner had the notices and could cancel, unless the server was down between those notices too.
 
-### 4. After a cancellation without new keys there is no release (by design)
+Closing them needs a record of when the server ran, for example the time of the last run of the job.
 
-If the owner cancels and then stays silent for ever before the client has made new capsule keys, FINAL_EXPIRED clears the due event and the process stays in CHECK_IN_PENDING. This is what FR-CRY-18 and the comment in `ActivationEngine.process` ask for, and S3 requires it. It is a limit of availability: capsules of such an owner are never released.
-
-Counterexample: `finding-4-no-progress-without-keys.txt`.
-
-### A change that would close findings 1 and 2
-
-The variant `fixed` changes two rules: a WAITING_NOTICE that is overdue starts the full waiting period again, and a step sent after the check-in time gets one more day. With them S1, S2, S3 and S4 hold also with a late server (601,578 states, 169,700 distinct, depth 60), and the owner always has time between the last notice and the release. In the code the first rule needs a tolerance, for example the one hour of NFR-REL-01. This is a proposal, not implemented.
+**After a cancellation without new keys there is no release (by design).** If the owner cancels and then stays silent for ever before the client has made new capsule keys, the process stays in CHECK_IN_PENDING. FR-CRY-18 and S3 require this. It is a limit of availability (`limit-no-progress-without-keys.txt`).
 
 ## Broken variants
 
-Each variant changes one rule. Every property was checked on its own, size k = 2 of 3, server on time. "Fails" means that TLC found a counterexample.
+Each variant changes one rule of the process. Every property was checked on its own, size k = 2 of 3, server on time. The variants of the rules for late events are in the table above. "Fails" means that TLC found a counterexample.
 
 | # | Broken rule | S1 | S2 | S3 | S4 |
 |---|---|---|---|---|---|
@@ -123,7 +126,7 @@ Variant 5 in short (`broken-5-stale-timer-S3.txt`): the job reads WAITING_END; t
 
 - **A model of the rules, not of the Java code.** The model was written by hand from the code. A mistake in the Java code that the model does not repeat is not found. Tests and scenarios E1-E11 check the code itself.
 - **Small constants.** At most 3 persons, periods of a few time units (the `week` size has 7-day periods in half-days). TLC checks exactly these sizes; it does not prove other values of n, k and the periods.
-- **Rounded time.** One hour is one unit of a third or half of a day. A delay shorter than one unit is not seen.
+- **Rounded time.** One hour is one unit of a third or half of a day. A delay shorter than one unit is not seen; it stands for the tolerance of one hour.
 - **Cryptography is assumed to work.** A confirmation comes from the person, and the server follows its rules. S1 is no protection against k persons who collude (E5) or a server under an attacker's control.
 - **"Accepted" is not "read".** S2 speaks about messages that a channel accepted. An owner whom the messages do not reach is not protected by it.
 - One owner, one capsule in effect, no recipients: the README of the model lists everything that is left out.

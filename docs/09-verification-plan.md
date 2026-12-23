@@ -198,7 +198,7 @@ H1, pending supervisor approval: at n=3/k=2, default interval 30 days and waitin
 | ID | Definition | Status |
 |---|---|---|
 | M13 | Deceased-owner non-receipt by declared horizon; upper 95% Wilson bound <=10% in proposed H1 | Proposed; exploratory results in verification/dip32/h1-summary.md |
-| M14 | State-machine properties S1-S4 and deliberately broken variants in TLA+/TLC | Checked 23.12.2026 (DIP-30): S1, S3 and S4 hold; S2 holds only while the server handles events on time; 8 of 8 broken variants detected. [Report](verification/dip30/tla-activation.md) |
+| M14 | State-machine properties S1-S4 and deliberately broken variants in TLA+/TLC | Checked 24.12.2026 (DIP-30): S1-S4 hold for the model of the code with the rules for late events (DIP-43); the model found that S2 did not hold before them; 8 of 8 broken variants detected. [Report](verification/dip30/tla-activation.md) |
 | M15 | Usability SUS and task outcomes for eight consenting participants (section 9.5) | Planned; actual sessions not run |
 
 M10 remains 10 MB encryption/sharing performance. M11 remains Argon2id performance with recorded device parameters, including iPhone. A model is not a substitute for these measurements.
@@ -212,10 +212,10 @@ The activation process is modelled in TLA+ ([`tests/formal/activation/`](../test
 | Property | Meaning | Result |
 |---|---|---|
 | S1 Quorum | Release only after confirmations of at least *k* different trusted persons who were able to confirm, in the same episode and not withdrawn | Holds |
-| S2 Warned waiting | Release only after three accepted check-ins stayed unanswered through their full windows and after a full waiting period with every required notice to the owner | Holds while the server handles events on time. **Does not hold** when the server is down at the time of an event: missing notices do not restart the waiting period, and a late check-in gets a shorter window |
+| S2 Warned waiting | Release only after three accepted check-ins stayed unanswered through their full windows and after a full waiting period with every required notice to the owner | Holds, also when the server is down for any time. Did not hold before the rules for late events of [section 13.4](13-notification-reliability.md) |
 | S3 Owner's stop | An answer or a cancellation works in every state where the contract allows it; the stopped episode never releases, its confirmations never count, and nobody is asked again before new keys | Holds |
 | S4 Progress | If the owner stays silent, channels and the server work, *k* able persons confirm and no new keys are owed after a cancellation, the capsules are released | Holds |
 
-The violation of S2 was reproduced on the backend and is not fixed yet. Each of the eight variants with one broken rule, the timer baseline of section 9.3 among them, fails on exactly the expected properties.
+The model found the violation of S2: after an outage the backend could release without the required notices. It was reproduced on the backend and fixed. An outage that ends less than an hour after an event was due is still not seen (limits in the report). Each of the eight variants with one broken rule, the timer baseline of section 9.3 among them, fails on exactly the expected properties.
 
 The model shows properties of the rules for small numbers of persons and short periods. It is not a proof about the Java code and does not replace E1-E11. P1-P3 are the respondent profiles of the interview guide; as names of formal properties they never had a definition (mapping in the report).
