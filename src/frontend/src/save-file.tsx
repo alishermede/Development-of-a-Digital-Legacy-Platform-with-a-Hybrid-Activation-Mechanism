@@ -9,7 +9,7 @@ import "./save-file.css";
 let link: ReturnType<typeof takeExportFragment> | undefined;
 try { link = takeExportFragment(location, history); } catch { /* invalid link */ }
 // One request, even when React mounts again. No cookie or Telegram initData is transferred.
-const loading = link ? openFileExport(link) : Promise.reject(new Error("INVALID_EXPORT_LINK"));
+let loading: Promise<File> | undefined = link ? openFileExport(link) : Promise.reject(new Error("INVALID_EXPORT_LINK"));
 void loading.catch(() => {});
 window.addEventListener("pagehide", () => { if (link) wipe(link.key); });
 
@@ -21,14 +21,27 @@ function SaveFile() {
   useEffect(() => {
     let active = true;
     let objectUrl = "";
-    void loading.then((value) => {
+    function clearPage() {
+      active = false;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+      setFile(undefined); setUrl("");
+      setError("Вернитесь в Mini App и подготовьте новую ссылку для сохранения.");
+    }
+    window.addEventListener("pagehide", clearPage);
+    void loading?.then((value) => {
+      loading = undefined;
       if (!active) return;
       objectUrl = URL.createObjectURL(value);
       setFile(value); setUrl(objectUrl);
     }).catch(() => {
+      loading = undefined;
       if (active) setError("Ссылка недействительна, истекла или уже использована. Вернитесь в Mini App и подготовьте файл ещё раз.");
     });
-    return () => { active = false; if (objectUrl) URL.revokeObjectURL(objectUrl); };
+    return () => {
+      active = false;
+      window.removeEventListener("pagehide", clearPage);
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
   }, []);
   return <main className="file-save"><div className="file-save__brand">MURA</div>
     <h1>Сохранить файл</h1>

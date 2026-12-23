@@ -27,4 +27,8 @@ Retest with Alisher after deploying **both backend and frontend from this branch
 
 ## Validation log
 
-Pending final local frontend build/tests, browser download check and backend CI. Unit and HTTP tests cover relay limits, expiry, replacement, one-use/HEAD, authentication and binary streaming. Frontend tests cover byte roundtrip, URL stripping/key cleanup, authenticated upload vs anonymous read, explicit browser click, preparation error and expired capability.
+Local frontend: 348 tests in 37 files passed, TypeScript passed. GitHub frontend and stand-image builds passed at 0775e41. Backend CI ran 360 tests: one existing contract-negotiation test failed (406 instead of 422 for an invalid export token with Accept JSON). Fixed by allowing error negotiation before returning the explicit binary success response; rerun at 36d301e passed (backend verify, frontend and stand image).
+
+Real Chromium browser against the isolated local fixture: the export page removed its fragment, displayed the filename, and its download action produced `android-export-fixture.txt`. SHA256 matched the original 264-byte TXT: `6C7A18A0871F4FFB29245583771CEA2352F8815CB972B8E32586933A74B795BB`. This establishes browser export bytes, not Android Telegram behavior. The save page drops its downloadable object URL and File state on pagehide, including a browser-history restore; another export is then needed.
+
+Unit and HTTP tests cover relay limits, expiry, replacement, one-use/HEAD, authentication and binary streaming. Frontend tests cover byte roundtrip, URL stripping/key cleanup, authenticated upload vs anonymous read, explicit browser click, preparation error and expired capability. Remaining: deployment by Alisher, actual Android Mini App-to-browser save, and iPhone/native-share regression check.
