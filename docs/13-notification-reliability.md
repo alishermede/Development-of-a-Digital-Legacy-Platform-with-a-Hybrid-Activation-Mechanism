@@ -48,7 +48,7 @@ Channels have separate jobs, deadlines and circuit breakers. A failed SMS call c
 
 Persist notification intents and timers transactionally with the process transition (outbox + Quartz JDBC JobStore). A restart reloads outstanding attempts rather than clearing them or creating another activation. Delayed callbacks must carry the event version. Recovery of timers must meet NFR-REL-01 (within one hour); timely recovery does not override the transport guard.
 
-After a retry batch is exhausted, persist a visible delivery fault. For check-ins reattempt at the next configured daily time, with new expiry tokens; old tokens cannot count. The ordinary escalation schedule is day 0, +2 and +3 only when transport is confirmed on schedule. An outage suspends that schedule: after successful redispatch restart the full response window for the current step, then preserve the +2/+1 spacing. Never release immediately because an outage consumed the original deadlines. The final check-in has a one-hour response window after confirmed dispatch/redispatch (project assumption). Thus the precise ideal escalation deadline is interval + 3 days + 1 hour. Day-granularity M1b rounds away that hour; exact timer tests must not. The cabinet's approximate total silence text remains interval + 3 days and must disclose the final reply window in detailed settings.
+After a retry batch is exhausted, persist a visible delivery fault. For check-ins reattempt at the next configured daily time, with new expiry tokens; old tokens cannot count. The ordinary escalation schedule is day 0, +2 and +3 only when transport is confirmed on schedule. An outage suspends that schedule: after successful redispatch restart the full response window for the current step, then preserve the +2/+1 spacing. Never release immediately because an outage consumed the original deadlines. The repeated and final check-ins are due at the check-in time, but never earlier than 2 and 1 full days of 24 hours after the confirmed sending of the previous one (minus one hour for a change to summer time); otherwise they move to the next day. The final check-in has a one-hour response window after confirmed dispatch/redispatch (project assumption). Thus the precise ideal escalation deadline is interval + 3 days + 1 hour. Day-granularity M1b rounds away that hour; exact timer tests must not. The cabinet's approximate total silence text remains interval + 3 days and must disclose the final reply window in detailed settings.
 
 ## 13.4 Fail-closed state guards
 
@@ -57,9 +57,14 @@ After a retry batch is exhausted, persist a visible delivery fault. For check-in
 1. A check-in step is missed only after a positive transport confirmation for that step and expiry of its response window with no valid answer. Without confirmation, the current state stays ACTIVE or CHECK-IN PENDING; no escalation based solely on failed transport occurs (FR-NOT-13).
 2. Reaching k confirmations enters WAITING PERIOD, but the countdown runs only while the required owner start/daily notification is transport-confirmed. Total owner-channel failure pauses it. After channels recover, deliver a fresh owner notice and restart the full configured waiting period. Record the reset; do not reuse an expired deadline (FR-NOT-14).
 3. A valid owner cancellation always succeeds before RELEASED, including during an outage; delete submitted shares and invalidate release jobs transactionally.
-4. At the final release transaction recheck k, process version, cancellation, waiting-period expiry and the notification guard. A racing stale timer cannot bypass a pause/cancellation.
+4. **Events processed late.** While the server is down, the owner cannot be warned, answer or cancel, so that time does not count. An event is late when it is processed more than one hour of business time after its stored due time (NFR-REL-01; in the demo, more than the shortest answer window). A late waiting-period notice or a late end of the period is an interruption as in rule 2: a fresh notice is sent, and once a channel confirms it, the full waiting period starts again. A late end of the final window sends the final check-in again with a new token and a full window; nobody is asked.
+5. At the final release transaction recheck k, process version, cancellation, waiting-period expiry and the notification guard. A racing stale timer cannot bypass a pause/cancellation.
 
 This chooses confidentiality and protection from false activation over availability. A permanent total outage can prevent legitimate release indefinitely. Report this as a limitation, not as reliability success; the cabinet shows a delivery fault and the next recovery action.
+
+A retry (13.3) fits these rules. A window or a period that starts with an accepted retry gets its due time from that moment, so its end is not late. When an event is late, the message of the step before it is not retried any more: the event replaces it. If such a retry was already under way, its result is recorded and confirms nothing.
+
+Limit of rule 4: only the delay of an event is seen, not the outage itself. An outage that begins after one event and ends less than an hour after the next one changes nothing, although the owner could not act during it. In the extreme the final window of one hour can pass almost completely in this way; the trusted persons are then asked, and the owner can still cancel during the whole waiting period.
 
 ## 13.5 Acceptance and test cases
 
@@ -73,6 +78,7 @@ This chooses confidentiality and protection from false activation over availabil
 | NR-06 | Delivery recovers after original check-in deadline | Current step gets a fresh response window; no immediate escalation; old token cannot answer | FR-NOT-13, FR-ACT-16 |
 | NR-07 | Owner cancels while a delayed release job is queued | Cancellation wins before release; job rejects stale process version | FR-ACT-10, FR-NOT-14 |
 | NR-08 | A positive SMTP enqueue is followed by a known bounce | Mark failed, use another permitted owner channel; if none succeeds, apply the waiting-period guard | FR-NOT-12, FR-NOT-14 |
+| NR-09 | The server is down over a waiting-period notice or the end of the period for more than an hour, over the final window, or when a check-in is due | Full waiting period again after a fresh notice; the final check-in again; the next check-in not before its full window. A shorter outage changes nothing | M6, FR-NOT-13, FR-NOT-14, NFR-REL-01 |
 
 Specification review and a standalone model can be run for pre-defense 1. Backend integration tests with actual persistence, callbacks and provider contracts are not yet executable; Alisher owns those results in DIP-21. Results must distinguish `model checked`, `integration not run` and `live-provider not run`.
 
@@ -92,6 +98,6 @@ State of 23.12.2026, contract v0.11.0. Design, the table of every place that sen
 | Fallback of a person's message to SMS within 60 seconds (13.1) | Done: at once after a failed or timed-out Telegram call, which ends within 5 seconds |
 | Outbox in the transaction of the event, restart (13.3) | Done. The jobs are found by their time in the tables, not in a Quartz job store ([ADR 0006](adr/0006-due-events.md)) |
 | Guards of 13.4 with a late success | Done: the window or the waiting period starts at the confirmed attempt |
-| NR-01, NR-04, NR-05, NR-06 | Tested with gateway doubles. NR-04 replaces the restart by a new worker on the same database |
+| NR-01, NR-04, NR-05, NR-06, and NR-09 with a retry under way | Tested with gateway doubles. NR-04 replaces the restart by a new worker on the same database |
 | Delivery reports of SMS, callbacks, a bounce after SMTP accepted an email (NR-08) | Not implemented: they need a real provider |
 | Circuit breakers (13.3), an operational alert route (13.6) | Not implemented. A failed batch of retries is one warning in the log, without the receiver |

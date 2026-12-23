@@ -1,7 +1,9 @@
 package kz.dlp.activation;
 
+import java.time.Instant;
 import java.util.Optional;
 import kz.dlp.shared.clock.BusinessClock;
+import kz.dlp.shared.clock.DemoBusinessClock;
 import kz.dlp.shared.clock.DueEventProcessor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -32,6 +34,11 @@ class DueEvents implements DueEventProcessor {
         this.engine = engine;
         this.transaction = transaction;
         this.clock = clock;
+    }
+
+    @Override
+    public Optional<Instant> nextDueAt() {
+        return store.nextDue(DemoBusinessClock.LATEST).map(ActivationStore.Due::dueAt);
     }
 
     @Override

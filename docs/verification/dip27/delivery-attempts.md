@@ -20,6 +20,8 @@ Requirements: FR-NOT-12, FR-NOT-13, FR-NOT-14, NFR-REL-02; sections 13.1 to 13.5
 - **When all attempts fail,** the process stays where it was, `deliveryFault` stays set, and the step is tried again at the next check-in time with a new link.
 - **A waiting notice that nobody accepted pauses the countdown.** A retry that is accepted starts the full waiting period from that moment (FR-NOT-14). Its text names the new end, not the old one.
 - **A late result of an old step or an old episode** is written into the history and changes nothing else.
+- **After an outage** (section 13.4) a late event sends a fresh final check-in or waiting notice. The retries of the one it replaces stop, also when the worker runs before the event. A retry that was already under way confirms nothing: neither the new check-in nor the new waiting period.
+- **A retry never looks like an outage.** The end of a window that a retry started is counted from that retry, so it is on time.
 
 ## The fallback of 60 seconds
 
@@ -64,6 +66,9 @@ The tests are in [`DeliveryTests`](../../../src/backend/src/test/java/kz/dlp/tel
 | Every channel failed, a retry succeeds: the full answer window starts then, also for the final check-in | NR-06, FR-NOT-13 | `aStepCountsAsSentFromTheRetryThatAChannelAccepted` |
 | Every attempt failed: no escalation, `deliveryFault`, the next check-in time | FR-NOT-13 | `whenEveryRetryFailsTheStepWaitsForTheNextCheckInTime` |
 | The result of an old step arrives during the next step: the process does not change, the history shows it | NR-05 | `aLateResultOfAnOldStepChangesNothing` |
+| A final window that the last retry started ends on time, without a second final check-in; a retry on another channel moves nothing | NR-06, 13.4 | `theLastRetryOfAStepDoesNotLookLikeAnOutage`, `aLateRetryOnAnotherChannelLeavesTheFinalWindowAsItIs` |
+| After an outage the old final check-in is not repeated, and a retry of it that was under way does not start the window of the new one | NR-05, NR-09, 13.4 | `afterAnOutageTheOldFinalCheckInIsNotRepeated`, `aRetryOfAReplacedFinalCheckInDoesNotConfirmTheNewOne` |
+| The same for a waiting notice: the countdown stays paused until a retry of the new notice | NR-05, NR-09, 13.4 | `aRetryOfAReplacedWaitingNoticeDoesNotStartTheCountdown` |
 | A retried waiting notice starts the full period once and names the new end | FR-NOT-14 | `aRetriedWaitingNoticeStartsTheFullPeriodAgain` |
 | An answer, a cancellation, a deleted person, a used invitation: no more attempts, and the text is gone | 13.3 | `anAnswerStopsTheRetriesOfTheCheckIn`, `afterACancellationNeitherTheRequestNorTheWaitingNoticeIsRepeated`, `aDeletedPersonAndAUsedInvitationGetNoMoreSms` |
 | The first channel that reaches a person ends the other one | 13.1 | `theFirstChannelThatReachesAPersonEndsTheOther` |

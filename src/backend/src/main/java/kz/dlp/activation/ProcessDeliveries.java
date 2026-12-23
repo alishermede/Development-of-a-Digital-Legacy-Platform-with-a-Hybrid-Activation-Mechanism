@@ -65,10 +65,11 @@ class ProcessDeliveries implements DeliveryListener {
         UUID ownerId = Objects.requireNonNull(message.ownerId());
         ActivationStore.Process process = store.find(ownerId);
         String state = process.state();
+        // After an outage the late event is about to send a fresh message with the right times (section 13.4).
+        boolean current = message.id().equals(process.messageId()) && !LateEvents.late(process.dueAt(), business);
         return switch (message.kind()) {
-            case CHECK_IN -> message.id().equals(process.messageId())
-                    && ("ACTIVE".equals(state) || "CHECK_IN_PENDING".equals(state));
-            case WAITING_NOTICE -> message.id().equals(process.messageId()) && "WAITING_PERIOD".equals(state);
+            case CHECK_IN -> current && ("ACTIVE".equals(state) || "CHECK_IN_PENDING".equals(state));
+            case WAITING_NOTICE -> current && "WAITING_PERIOD".equals(state);
             case CHECKS_STOPPED -> "NOT_ARMED".equals(state);
             case CONFIRMATION_CHANGED -> confirmationNotices.wanted(message);
             case CONFIRMATION_REQUEST -> "AWAITING_CONFIRMATION".equals(state)

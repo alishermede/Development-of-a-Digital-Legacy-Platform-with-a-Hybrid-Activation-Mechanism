@@ -21,6 +21,8 @@ public class TestcontainersConfiguration {
     static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer(DockerImageName.parse("postgres:18-alpine"));
 
     static {
+        // Every cached context keeps a pool of 10 connections, and the default of 100 is not enough for all of them.
+        POSTGRES.setCommand("postgres", "-c", "fsync=off", "-c", "max_connections=200");
         POSTGRES.start();
     }
 

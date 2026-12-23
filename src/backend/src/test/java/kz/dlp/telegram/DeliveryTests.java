@@ -122,7 +122,7 @@ class DeliveryTests {
     @AfterEach
     void channelsWork() {
         // An open invitation of this test would expire in a test of the retention, which shares the database.
-        jdbc.sql("delete from person where invitation = 'SENT'").update();
+        jdbc.sql("delete from person where owner_id = ? and invitation = 'SENT'").param(id()).update();
         telegram.accepting = true;
         telegram.answer = null;
         telegram.sent.clear();
@@ -423,6 +423,125 @@ class DeliveryTests {
                 .isEqualTo(start.plus(MINUTE).plus(Duration.ofDays(7)));
     }
 
+    // The server was down (section 13.4) while a message waited for its retry
+
+    /** The final window counts from the retry, so its end is on time and not the sign of an outage. */
+    @Test
+    void theLastRetryOfAStepDoesNotLookLikeAnOutage() {
+        arm("TELEGRAM");
+        Instant last = upToTheFinalCheckIn();
+        telegram.answer = TIMEOUT;
+        moveTo(last);
+        workAt(last.plus(MINUTE));
+        workAt(last.plus(Duration.ofMinutes(5)));
+        telegram.answer = null;
+        workAt(last.plus(Duration.ofMinutes(15)));
+        Instant expires = last.plus(Duration.ofMinutes(75));
+        assertThat(dueAt()).isEqualTo(expires);
+        telegram.sent.clear();
+        moveTo(expires);
+
+        assertThat(activation().path("state").asString()).isEqualTo("AWAITING_CONFIRMATION");
+        assertThat(telegram.sent).as("no second final check-in").extracting(SendMessage::getText)
+                .noneMatch(text -> text.contains("последняя проверка"));
+    }
+
+    /** A late retry on the second channel moves neither the window nor its end. */
+    @Test
+    void aLateRetryOnAnotherChannelLeavesTheFinalWindowAsItIs() {
+        arm("TELEGRAM", "SMS");
+        Instant last = upToTheFinalCheckIn();
+        sms.answer = TIMEOUT;
+        moveTo(last);
+        workAt(last.plus(MINUTE));
+        workAt(last.plus(Duration.ofMinutes(5)));
+        sms.answer = null;
+        workAt(last.plus(Duration.ofMinutes(15)));
+        assertThat(dueAt()).isEqualTo(last.plus(Duration.ofHours(1)));
+        moveTo(last.plus(Duration.ofHours(1)));
+        assertThat(activation().path("state").asString()).isEqualTo("AWAITING_CONFIRMATION");
+    }
+
+    /** The worker may run before the late event: the old link must not go out, the new check-in replaces it. */
+    @Test
+    void afterAnOutageTheOldFinalCheckInIsNotRepeated() {
+        arm("TELEGRAM", "SMS");
+        Instant last = upToTheFinalCheckIn();
+        sms.answer = TIMEOUT;
+        moveTo(last);
+        sms.answer = null;
+        workAt(last.plus(Duration.ofHours(3)));
+        assertThat(sms.sent).as("only the attempt before the outage").hasSize(1);
+        assertThat(statuses("CHECK_IN")).contains("SMS DROPPED");
+
+        moveTo(clock.now());
+        assertThat(sms.sent).as("the fresh final check-in").hasSize(2);
+        assertThat(sms.sent.getLast().getText()).isNotEqualTo(sms.sent.getFirst().getText());
+        assertThat(freshSmsToken()).isEqualTo(200);
+        assertThat(activation().path("stage").asString()).isEqualTo("FINAL");
+        assertThat(dueAt()).isEqualTo(clock.now().plus(Duration.ofHours(1)));
+    }
+
+    /**
+     * The retry of the old final check-in is under way when the late event replaces it, and no channel takes the new
+     * one. The late "accepted" must not start the window: only a retry of the new check-in does.
+     */
+    @Test
+    void aRetryOfAReplacedFinalCheckInDoesNotConfirmTheNewOne() throws Exception {
+        arm("TELEGRAM", "SMS");
+        Instant last = upToTheFinalCheckIn();
+        sms.answer = TIMEOUT;
+        moveTo(last);
+        clock.tick(MINUTE);
+        whileARetryIsUnderWay(() -> {
+            sms.answer = TIMEOUT;
+            telegram.answer = TIMEOUT;
+            moveTo(last.plus(Duration.ofHours(3)));
+            assertThat(activation().path("deliveryFault").asBoolean()).as("no channel took the new one").isTrue();
+        });
+        Instant replaced = last.plus(Duration.ofHours(3));
+        assertThat(history("CHECK_IN_SENT")).contains("SMS 2 ACCEPTED");
+        JsonNode state = activation();
+        assertThat(state.path("state").asString()).isEqualTo("CHECK_IN_PENDING");
+        assertThat(state.path("deliveryFault").asBoolean()).as("the old message confirms nothing").isTrue();
+        assertThat(instant(state, "nextCheckInAt")).isEqualTo(last.plus(Duration.ofDays(1)));
+
+        telegram.answer = null;
+        workAt(replaced.plus(MINUTE));
+        assertThat(activation().path("deliveryFault").asBoolean()).isFalse();
+        assertThat(dueAt()).as("the full window from the retry of the new one")
+                .isEqualTo(replaced.plus(MINUTE).plus(Duration.ofHours(1)));
+        moveTo(replaced.plus(MINUTE).plus(Duration.ofHours(1)));
+        assertThat(activation().path("state").asString()).isEqualTo("AWAITING_CONFIRMATION");
+    }
+
+    /** The same for the waiting period: an old notice does not start the countdown that the outage stopped. */
+    @Test
+    void aRetryOfAReplacedWaitingNoticeDoesNotStartTheCountdown() throws Exception {
+        arm("SMS");
+        sms.answer = TIMEOUT;
+        Instant start = waitingWithNoticeDue(Duration.ofDays(3));
+        moveTo(start);
+        assertThat(activation().path("deliveryFault").asBoolean()).as("the email was accepted").isFalse();
+        clock.tick(MINUTE);
+        Instant back = start.plus(Duration.ofDays(4));
+        whileARetryIsUnderWay(() -> {
+            sms.answer = TIMEOUT;
+            telegram.answer = TIMEOUT;
+            emails.answer = TIMEOUT;
+            moveTo(back);
+        });
+        assertThat(history("NOTICE_SENT")).contains("SMS 2 ACCEPTED");
+        assertThat(activation().path("state").asString()).as("not released").isEqualTo("WAITING_PERIOD");
+        assertThat(activation().path("deliveryFault").asBoolean()).as("still paused").isTrue();
+
+        emails.answer = null;
+        workAt(back.plus(MINUTE));
+        assertThat(activation().path("deliveryFault").asBoolean()).isFalse();
+        assertThat(instant(activation(), "waitingPeriodEndsAt")).isEqualTo(back.plus(MINUTE).plus(Duration.ofDays(7)));
+        assertThat(emails.sent.getLast().text()).contains(day(back.plus(Duration.ofDays(7))));
+    }
+
     // Messages that lost their meaning
 
     @Test
@@ -704,6 +823,37 @@ class DeliveryTests {
                  where owner_id = ?""")
                 .params(utc(now), utc(now.plus(left)), id()).update();
         return now;
+    }
+
+    /** The first two check-ins go out and stay unanswered; when the final one is due. */
+    private Instant upToTheFinalCheckIn() {
+        Instant scheduled = nextCheckIn();
+        moveTo(scheduled);
+        moveTo(scheduled.plus(Duration.ofDays(2)));
+        telegram.sent.clear();
+        sms.sent.clear();
+        return scheduled.plus(Duration.ofDays(3));
+    }
+
+    /** Runs this while the due SMS retry waits for its answer; the emulator then accepts that retry. */
+    private void whileARetryIsUnderWay(Runnable meanwhile) throws Exception {
+        CountDownLatch slow = new CountDownLatch(1);
+        int before = sms.sent.size();
+        sms.answer = null;
+        sms.gate = slow;
+        try (ExecutorService pool = Executors.newSingleThreadExecutor()) {
+            Future<?> late = pool.submit(() -> outbox.sendDue(Channel.SMS));
+            for (int i = 0; i < 1_000 && sms.sent.size() == before; i++) {
+                Thread.sleep(10);
+            }
+            assertThat(sms.sent).as("the retry is under way").hasSize(before + 1);
+            sms.gate = null;
+            meanwhile.run();
+            slow.countDown();
+            late.get(30, TimeUnit.SECONDS);
+        } finally {
+            slow.countDown();
+        }
     }
 
     /** From ACTIVE to AWAITING_CONFIRMATION without answers; {@code before} runs before the persons are asked. */
