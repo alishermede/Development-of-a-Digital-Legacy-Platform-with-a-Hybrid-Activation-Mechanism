@@ -129,6 +129,7 @@ The tests are in [`OwnerChannelsTests`](../../../src/backend/src/test/java/kz/dl
 - **A confirmation cannot be withdrawn in the Mini App after the key was replaced.** The Mini App takes the `activationId` for the withdrawal from the task, and with a new key the task is 404. The confirmation keeps counting; the owner can cancel.
 - **A recipient's key lost after the confirmations.** The shares are sealed to the lost key. The recipient is still told that the capsule is available, but cannot open it, and the server cannot repair this.
 - **Invalid shares** (FR-CRY-15): the design is in [`invalid-shares.md`](invalid-shares.md), with its own limits.
+- **Some messages are sent inside the transaction** and hold the owner lock and a database connection until the channels answer: the request to the trusted persons (`Confirmations.ask`), the notice of a cancellation, the notices of the waiting period and the message that a capsule is available (`Release`). For the notices of the waiting period this is needed: the result decides whether the countdown runs (FR-NOT-14). The others start from the process or from the owner, not from another person at will; they stay as they were. Only the messages about invalid shares and the notices of the `trust` module go through `MessageQueue`.
 - **Notification attempts** are lines of the history with the channel and the result; the full log of FR-NOT-12 (attempt numbers, provider IDs) is not there.
 - **The check-in page** is the frontend's part.
 - **Kazakh texts** need a native speaker's reading.

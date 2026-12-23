@@ -38,6 +38,8 @@ The tests are in [`InvitationsTests`](../../../src/backend/src/test/java/kz/dlp/
 | A recipient of a capsule who was erased stays in it as `INVITATION_NOT_ACCEPTED`, so the configuration is not ready | FR-INV-07, FR-INV-08 | `anExpiredRecipientStaysInTheCapsuleAsNotAccepted` |
 | A resend before the expiry gives a new term; an accepted invitation is never erased | FR-INV-06, FR-INV-08 | `aResendBeforeTheExpiryGivesANewTerm`, `anAnsweredInvitationIsLeftAlone` |
 | The Telegram user bound to the invitation is forgotten too, after a decline or an expiry, unless another owner's person uses the contact or it has a key reported lost | FR-INV-08, contract | `theTelegramAccountOfAnUnansweredInvitationIsForgottenUnlessAnotherOwnerNeedsIt`, `aLostKeyIsRememberedAfterTheLastOwnerIsGone` |
+| The same when the owner removes the person | Contract | `theOwnersRemovalForgetsTheTelegramAccountUnlessAnotherOwnerNeedsIt` |
+| The 14 days are real time, also when the demo runs business time faster; one deletion that fails does not stop the others | FR-INV-08, ADR 0003 | `theFourteenDaysAreRealTimeAlsoWhenTheDemoRunsFaster`, `oneFailedDeletionDoesNotStopTheOthers` |
 | The deletion at the same moment as a resend, an edit, a removal and a contact shared for another owner's invitation | Races | `aDeletionThatWaitedForAResendLeavesTheNewTermAlone`, `theDeletionRacesWithAResendAnEditARemovalAndANewBinding` |
 | Every column that can hold text or bytes is classified; a new one fails the test until someone decides whether the deletion must empty it | FR-INV-08 | `everyColumnThatCanHoldTextIsClassified` |
 | The hourly job runs by itself | FR-INV-08 | `PersonUpkeepJobTests` |
@@ -98,7 +100,7 @@ The tests are in [`InvitationsTests`](../../../src/backend/src/test/java/kz/dlp/
 
 - **No SMS yet.** The emulator comes with DIP-42; until then the owner sends the link.
 - **Backups are not covered by the deletion.** The prototype makes none; a deployment must delete the data there too (section 12).
-- **A person removed by the owner, or left by a deleted account,** takes the name and phone along at once, but the contact row stays: the Telegram user ID with the public key, without a name or phone. FR-INV-08 does not cover this case.
+- **A deleted owner account** takes the names and phones of its persons along at once, but their contact rows stay: the Telegram user ID with the public key, without a name or phone. FR-INV-08 does not cover this case. A person the owner removes is forgotten completely (since 23.12.2026).
 - **The Mini App screens** for the welcome, consent and key generation are Aibyn's part (DIP-45); the backend is ready for them.
 - **Kazakh texts** of the bot are written by the developer and need a native speaker's reading. The templates of DIP-46 will replace both languages.
 - **One process per bot.** Telegram gives the updates of a bot to one poller. A second backend with the same token, for example a local run next to the stand, takes updates away from it.

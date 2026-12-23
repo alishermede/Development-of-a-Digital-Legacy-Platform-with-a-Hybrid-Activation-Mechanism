@@ -37,14 +37,18 @@ The tests are in [`PersonKeyTests`](../../../src/backend/src/test/java/kz/dlp/te
 
 ## The regular check every 180 days (23.12.2026, contract v0.10.0)
 
-`KeyCheckReminders` in the `trust` module finds who is due. The hourly job of DIP-41 (`PersonUpkeepJob`) calls it, and all of it runs on the real clock. Migration `V12__key_check_schedule.sql` keeps the time of the registration, the request, the reminder and the notice to the owners. The tests are in [`KeyCheckReminderTests`](../../../src/backend/src/test/java/kz/dlp/telegram/KeyCheckReminderTests.java).
+`KeyCheckReminders` in the `trust` module finds who is due. The hourly job of DIP-41 (`PersonUpkeepJob`) calls it, and all of it runs on the real clock. Migration `V12__key_check_schedule.sql` keeps the time of the registration, the request, the reminder, the notice to the owners, the last failed check and the acceptance of each invitation. The tests are in [`KeyCheckReminderTests`](../../../src/backend/src/test/java/kz/dlp/telegram/KeyCheckReminderTests.java).
 
 | Rule | Source | Tests |
 |---|---|---|
 | 180 days after the last successful check or the registration the bot sends one message with a button that opens the Mini App. After 7 days without a reaction there is one reminder. After 7 more days every owner is told once. Then nothing until 180 days after the request | FR-CRY-10, FR-TRU-07 | `aRequestAReminderAndANoticeToEveryOwnerThenSilenceForTheRestOfThePeriod` |
 | One message per Telegram user, not per owner; it names no owner and no phone | CON-02, FR-NOT-07 | the same test: the person has two owners |
 | A check that succeeds before the request moves it; one that succeeds after it stops the reminder and the notice | FR-CRY-10 | `aCheckThatSucceededMeanwhileMovesTheRequest`, `aCheckAfterTheRequestStopsTheReminderAndTheNotice` |
-| A failed check is a reaction: its own notice went out at once | FR-NOT-05 | `aFailedCheckIsAReactionAndItsOwnNoticeIsEnough` |
+| A failed check is a reaction: its own notice went out at once, or an earlier one less than 24 hours before | FR-NOT-05 | `aFailedCheckIsAReactionAndItsOwnNoticeIsEnough`, `aFailedCheckWithinADayOfAnEarlierFailureIsAReactionToo` |
+| An owner whose invitation the person accepted after the request is not told about it | Contract, "The person's key" | `anOwnerWhosePersonAcceptedAfterTheRequestIsNotTold` |
+| A new key after a loss starts a new period of 180 days | FR-CRY-10 | `aNewKeyAfterALossStartsANewPeriod` |
+| A failure for one person does not stop the messages to the others | - | `onePersonsFailureDoesNotStopTheOthers` |
+| With a Telegram that does not answer, a notice to the owner holds neither the request nor a connection | - | `aSlowTelegramHoldsNeitherTheRequestNorAConnection` |
 | Nothing goes to a person whose key is lost or whom no owner has | FR-CRY-17 | `nothingIsSentWithoutACurrentKeyOrAnAcceptedOwner` |
 | Messages go only from 10:00 to 18:00 in Kazakhstan | decision below | `messagesGoOnlyDuringTheDayInKazakhstan` |
 | When Telegram refuses the message, an SMS with the bot link goes instead; the other people are still asked, and nothing is repeated before the next step | Section 13.1 | `aBlockedBotGetsTheSmsAndIsNotCalledAgainBeforeTheNextStep` |
@@ -56,7 +60,8 @@ Deliberate faults, each caught by at least one of these tests:
 - the last successful check does not count; 179 days instead of 180;
 - the request, the reminder or the notice to the owners is not limited to one in a period;
 - a failed check does not count as a reaction; a lost key is asked about;
-- the first or the last hour of the window is ignored.
+- the first or the last hour of the window is ignored;
+- only the failures the owners were told of count; an owner of a later acceptance is told; a new key does not start a new period; one failure stops the others; the notice to the owner's Telegram is sent in the request.
 
 Decisions:
 - **A fixed window of hours.** The system does not know the person's time zone. Kazakhstan has one zone since 2024, and most users are there, so 10:00 to 18:00 of `Asia/Almaty` is used for all.
@@ -70,7 +75,7 @@ Decisions:
 - **A failed check is not one transaction.** The right to notify is taken in one SQL statement, which is kept although the answer is 422. Two failures at once notify once.
 - **Challenges are kept in memory.** After a restart the Mini App asks for a new one. Only a user with a current key gets a challenge, so nobody can fill the memory from outside.
 - **The lost keys are kept** in `lost_key`, so a key reported lost is never accepted again, even after several replacements.
-- **Owners are notified by email, and by Telegram once they linked it** (since 23.12.2026 for every notice of this module). The texts are in `PersonNotices` until the templates of DIP-46.
+- **Owners are notified by email, and by Telegram once they linked it** (since 23.12.2026 for every notice of this module). The Telegram copy goes through `MessageQueue` after the commit; a full queue or a restart can lose it, the email is sent separately. There is no SMS, although FR-NOT-05 asks for every configured channel ([section 13](../../13-notification-reliability.md)). The texts are in `PersonNotices` until the templates of DIP-46.
 
 ## Known limits
 
