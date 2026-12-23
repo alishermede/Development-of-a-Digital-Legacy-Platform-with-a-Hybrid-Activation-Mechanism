@@ -41,7 +41,8 @@ import org.springframework.transaction.event.TransactionalEventListener;
  *
  * <p>A check-in step counts as sent only when a chosen channel confirmed transport (FR-NOT-13): otherwise the process
  * keeps its state, shows {@code deliveryFault}, and tries the same step again at the next check-in time. The answer
- * window of a step starts at its confirmed sending. A step's message is sent inside its transaction; the bot and
+ * window of a step starts at its confirmed sending. Time in which the server was down does not count against the owner
+ * ({@link LateEvents}). A step's message is sent inside its transaction; the bot and
  * the SMS emulator give up after 5 seconds.
  */
 @Service
@@ -254,6 +255,10 @@ public class ActivationEngine {
                     // After a cancellation the old shares may be open: no new activation before new capsule keys
                     // (contract, cancelActivation). Only an answer ends this wait: new keys are refused until then.
                     store.save(process.withDue(null, null), security.now());
+                } else if (LateEvents.late(process.dueAt(), business)) {
+                    // The server was down in the final window, so the owner could not answer: the final check-in goes
+                    // out again. As SEND_FINAL, so that a failed sending is tried again and never counts as missed.
+                    send(process.withDue("SEND_FINAL", process.dueAt()), "FINAL");
                 } else {
                     awaitConfirmation(process);
                 }
@@ -315,8 +320,8 @@ public class ActivationEngine {
         ActivationStore.Process sent = process.withState("CHECK_IN_PENDING", stage).withToken(token.hash())
                 .withFault(false);
         sent = switch (stage) {
-            case "SCHEDULED" -> sent.withDue("SEND_REPEATED", stepAfter(ownerId, now, 2));
-            case "REPEATED" -> sent.withDue("SEND_FINAL", stepAfter(ownerId, now, 1));
+            case "SCHEDULED" -> sent.withDue("SEND_REPEATED", nextStep(ownerId, now, 2));
+            case "REPEATED" -> sent.withDue("SEND_FINAL", nextStep(ownerId, now, 1));
             default -> sent.withDue("FINAL_EXPIRED", now.plus(atLeastMinimum(FINAL_WINDOW)));
         };
         store.save(sent, security.now());
@@ -384,7 +389,17 @@ public class ActivationEngine {
         return stepAfter(ownerId, answeredAt, settings.settings(ownerId).checkInIntervalDays());
     }
 
-    // The next step: that many days after the date of the last one, at the same time of day (FR-NOT-09).
+    // The repeated or final check-in: that many days after the date of the last one, but never less than that many
+    // times 24 hours after its sending. A check-in sent late in the day, after the server was down, would otherwise
+    // get a shorter answer window; the next step then moves to the next day. The tolerance covers a change to summer
+    // time and the ticks of the job.
+    private Instant nextStep(UUID ownerId, Instant sentAt, int days) {
+        Instant due = stepAfter(ownerId, sentAt, days);
+        Instant earliest = sentAt.plus(Duration.ofDays(days)).minus(LateEvents.tolerance(business));
+        return due.isBefore(earliest) ? stepAfter(ownerId, sentAt, days + 1) : due;
+    }
+
+    // That many days after a date, at the check-in time in the owner's time zone (FR-NOT-09).
     private Instant stepAfter(UUID ownerId, Instant from, int days) {
         ActivationSettingsStore.Settings saved = settings.settings(ownerId);
         ZoneId zone = ZoneId.of(saved.timeZone());
