@@ -156,7 +156,7 @@ public class OwnerChannels {
         String text = "kk".equals(store.ownerLanguage(ownerId))
                 ? "MURA: нөмірді растау коды " + code + ". Оны ешкімге айтпаңыз."
                 : "MURA: код подтверждения номера " + code + ". Никому его не сообщайте.";
-        return new CodeSent(sms.send(phone, text), expiresAt);
+        return new CodeSent(sms.send(phone, text).accepted(), expiresAt);
     }
 
     private enum Check { VERIFIED, WRONG, GONE }

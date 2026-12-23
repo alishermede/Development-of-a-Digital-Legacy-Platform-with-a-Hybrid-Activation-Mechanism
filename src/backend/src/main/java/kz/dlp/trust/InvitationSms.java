@@ -30,6 +30,6 @@ class InvitationSms {
                         .formatted(invitation.ownerName(), roles, invitation.botLink())
                 : "MURA: %s приглашает вас стать %s. Участие добровольное. Подробности в Telegram: %s"
                         .formatted(invitation.ownerName(), roles, invitation.botLink());
-        return sms.send(invitation.phone(), text);
+        return sms.send(invitation.phone(), text).accepted();
     }
 }

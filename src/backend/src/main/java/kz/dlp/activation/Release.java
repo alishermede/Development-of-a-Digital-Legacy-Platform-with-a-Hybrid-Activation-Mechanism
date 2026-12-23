@@ -150,21 +150,21 @@ public class Release {
             return false;
         }
         EmailMessage mail = new EmailMessage(store.owner(ownerId).email(), message.subject(), message.email());
-        boolean confirmed = attempt(ownerId, "EMAIL", now, () -> email.sendNow(mail));
+        boolean confirmed = attempt(ownerId, "EMAIL", now, () -> email.sendNow(mail).accepted());
         Long telegramUser = channels.telegramUser(ownerId);
         if (telegramUser != null) {
             if (!stillDue.getAsBoolean()) {
                 return confirmed;
             }
             confirmed |= attempt(ownerId, "TELEGRAM", now,
-                    () -> telegram.send(telegramUser, message.subject() + "\n\n" + message.telegram()));
+                    () -> telegram.send(telegramUser, message.subject() + "\n\n" + message.telegram()).accepted());
         }
         String phone = channels.phone(ownerId);
         if (phone != null) {
             if (!stillDue.getAsBoolean()) {
                 return confirmed;
             }
-            confirmed |= attempt(ownerId, "SMS", now, () -> sms.send(phone, message.sms()));
+            confirmed |= attempt(ownerId, "SMS", now, () -> sms.send(phone, message.sms()).accepted());
         }
         return confirmed;
     }
@@ -182,11 +182,11 @@ public class Release {
     boolean tell(TrustNetwork.Contact contact, String text, @Nullable UUID capsuleId, Instant now) {
         ReleaseTexts texts = ReleaseTexts.of(String.valueOf(contact.language()));
         boolean accepted = telegram.sendWithAppButton(contact.telegramUserId(), text, texts.openButton,
-                origins.primary() + "/mini");
+                origins.primary() + "/mini").accepted();
         store.auditAbout(contact.ownerId(), now, "NOTICE_SENT", "TELEGRAM", result(accepted), contact.personId(),
                 capsuleId);
         if (!accepted && contact.phone() != null) {
-            accepted = sms.send(contact.phone(), text + texts.smsBot.formatted("https://t.me/" + botUsername));
+            accepted = sms.send(contact.phone(), text + texts.smsBot.formatted("https://t.me/" + botUsername)).accepted();
             store.auditAbout(contact.ownerId(), now, "NOTICE_SENT", "SMS", result(accepted), contact.personId(),
                     capsuleId);
         }

@@ -297,14 +297,14 @@ public class ActivationEngine {
         if (saved.telegram()) {
             Long telegramUser = channels.telegramUser(ownerId);
             boolean accepted = telegramUser != null && telegram.sendWithButton(telegramUser, texts.checkIn(stage),
-                    texts.button, CALLBACK_PREFIX + token.value());
+                    texts.button, CALLBACK_PREFIX + token.value()).accepted();
             store.audit(ownerId, now, "CHECK_IN_SENT", null, null, "TELEGRAM", accepted ? "ACCEPTED" : "FAILED");
             confirmed |= accepted;
         }
         if (saved.sms()) {
             String phone = channels.phone(ownerId);
             boolean accepted = phone != null && sms.send(phone,
-                    texts.checkIn(stage) + texts.smsLink.formatted(origins.primary() + "/checkin#" + token.value()));
+                    texts.checkIn(stage) + texts.smsLink.formatted(origins.primary() + "/checkin#" + token.value())).accepted();
             store.audit(ownerId, now, "CHECK_IN_SENT", null, null, "SMS", accepted ? "ACCEPTED" : "FAILED");
             confirmed |= accepted;
         }
@@ -349,7 +349,7 @@ public class ActivationEngine {
         store.audit(ownerId, now, "NOTICE_SENT", null, null, "EMAIL", null);
         Long telegramUser = channels.telegramUser(ownerId);
         if (telegramUser != null) {
-            boolean accepted = telegram.send(telegramUser, texts.stoppedSubject + "\n\n" + text);
+            boolean accepted = telegram.send(telegramUser, texts.stoppedSubject + "\n\n" + text).accepted();
             store.audit(ownerId, now, "NOTICE_SENT", null, null, "TELEGRAM", accepted ? "ACCEPTED" : "FAILED");
         }
     }

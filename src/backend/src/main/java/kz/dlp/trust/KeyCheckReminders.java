@@ -86,7 +86,7 @@ public class KeyCheckReminders {
     // Telegram first; an SMS with the bot link when Telegram does not take the message (section 13.1).
     private void tell(PersonRepository.KeyHolder holder, String text, KeyCheckTexts texts) {
         boolean accepted = telegram.sendWithAppButton(holder.telegramUserId(), text, texts.button,
-                origins.primary() + MINI_APP_PATH);
+                origins.primary() + MINI_APP_PATH).accepted();
         if (!accepted && holder.phone() != null) {
             sms.send(holder.phone(), text + texts.smsBot.formatted(links.bot()));
         }

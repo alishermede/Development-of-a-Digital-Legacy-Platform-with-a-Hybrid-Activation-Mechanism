@@ -1,12 +1,14 @@
 package kz.dlp.notifications;
 
+import jakarta.mail.MessagingException;
+import jakarta.mail.internet.MimeMessage;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.task.TaskExecutor;
-import org.springframework.mail.SimpleMailMessage;
 import org.springframework.mail.javamail.JavaMailSender;
+import org.springframework.mail.javamail.MimeMessageHelper;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -43,23 +45,24 @@ class SmtpEmailSender implements EmailSender {
     }
 
     @Override
-    public boolean sendNow(EmailMessage message) {
+    public DeliveryResult sendNow(EmailMessage message) {
         return send(message);
     }
 
-    private boolean send(EmailMessage message) {
-        SimpleMailMessage email = new SimpleMailMessage();
-        email.setFrom(from);
-        email.setTo(message.to());
-        email.setSubject(message.subject());
-        email.setText(message.text());
+    private DeliveryResult send(EmailMessage message) {
         try {
+            MimeMessage email = mail.createMimeMessage();
+            MimeMessageHelper fields = new MimeMessageHelper(email, "UTF-8");
+            fields.setFrom(from);
+            fields.setTo(message.to());
+            fields.setSubject(message.subject());
+            fields.setText(message.text());
             mail.send(email);
-            return true;
-        } catch (RuntimeException failed) {
+            return DeliveryResult.accepted(email.getMessageID());
+        } catch (MessagingException | RuntimeException failed) {
             // Neither the address nor the text: both are personal data, and the text may hold a link with a token.
             log.warn("An email was not sent: {}", failed.getClass().getSimpleName());
-            return false;
+            return SmtpAnswers.failure(failed);
         }
     }
 }
