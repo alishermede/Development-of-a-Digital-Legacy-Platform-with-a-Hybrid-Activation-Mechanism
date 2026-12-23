@@ -13,6 +13,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.BooleanSupplier;
 import java.util.stream.Collectors;
 import kz.dlp.capsules.CapsuleCatalog;
 import kz.dlp.notifications.EmailMessage;
@@ -26,6 +27,8 @@ import kz.dlp.shared.security.WebOrigins;
 import kz.dlp.shares.ShareVault;
 import kz.dlp.trust.TrustNetwork;
 import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -63,6 +66,8 @@ public class Release {
     /** What rebuilds the capsule key ({@code RecipientCapsuleKeys}). */
     public record Keys(UUID id, int keyVersion, byte[] encryptedTitle, List<byte[]> sealedShares) {
     }
+
+    private static final Logger LOG = LoggerFactory.getLogger(Release.class);
 
     private final ActivationStore store;
     private final ReleaseStore releases;
@@ -133,26 +138,51 @@ public class Release {
 
     /** Tells the owner on every channel they have; false when none confirmed transport. */
     boolean tellOwner(UUID ownerId, String subject, String text, Instant now) {
-        return tellOwner(ownerId, subject, text, subject + ". " + cabinet(), now);
+        return tellOwner(ownerId, new OwnerMessage(subject, text, text, subject + ". " + cabinet()), now, () -> true);
     }
 
-    /** As above, with an SMS text of its own. */
-    boolean tellOwner(UUID ownerId, String subject, String text, String smsText, Instant now) {
-        boolean confirmed = email.sendNow(new EmailMessage(store.owner(ownerId).email(), subject, text));
-        store.auditAbout(ownerId, now, "NOTICE_SENT", "EMAIL", result(confirmed), null, null);
+    /** One message to the owner in the words of each channel; the Telegram message starts with the subject. */
+    record OwnerMessage(String subject, String email, String telegram, String sms) {
+    }
+
+    /**
+     * As above. {@code stillDue} is asked before each channel, because the one before may have taken long; after the
+     * first no the other channels are left out. A channel that fails with an exception did not take the message.
+     */
+    boolean tellOwner(UUID ownerId, OwnerMessage message, Instant now, BooleanSupplier stillDue) {
+        if (!stillDue.getAsBoolean()) {
+            return false;
+        }
+        EmailMessage mail = new EmailMessage(store.owner(ownerId).email(), message.subject(), message.email());
+        boolean confirmed = attempt(ownerId, "EMAIL", now, () -> email.sendNow(mail));
         Long telegramUser = channels.telegramUser(ownerId);
         if (telegramUser != null) {
-            boolean accepted = telegram.send(telegramUser, subject + "\n\n" + text);
-            store.auditAbout(ownerId, now, "NOTICE_SENT", "TELEGRAM", result(accepted), null, null);
-            confirmed |= accepted;
+            if (!stillDue.getAsBoolean()) {
+                return confirmed;
+            }
+            confirmed |= attempt(ownerId, "TELEGRAM", now,
+                    () -> telegram.send(telegramUser, message.subject() + "\n\n" + message.telegram()));
         }
         String phone = channels.phone(ownerId);
         if (phone != null) {
-            boolean accepted = sms.send(phone, smsText);
-            store.auditAbout(ownerId, now, "NOTICE_SENT", "SMS", result(accepted), null, null);
-            confirmed |= accepted;
+            if (!stillDue.getAsBoolean()) {
+                return confirmed;
+            }
+            confirmed |= attempt(ownerId, "SMS", now, () -> sms.send(phone, message.sms()));
         }
         return confirmed;
+    }
+
+    private boolean attempt(UUID ownerId, String channel, Instant now, BooleanSupplier send) {
+        boolean accepted = false;
+        try {
+            accepted = send.getAsBoolean();
+        } catch (RuntimeException failed) {
+            // No value of the message goes into the log (NFR-SEC-07).
+            LOG.error("The channel {} failed: {}", channel, failed.getClass().getName());
+        }
+        store.auditAbout(ownerId, now, "NOTICE_SENT", channel, result(accepted), null, null);
+        return accepted;
     }
 
     /**

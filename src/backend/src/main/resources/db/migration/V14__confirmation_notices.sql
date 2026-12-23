@@ -8,9 +8,9 @@ create table confirmation_notice (
     told           text        not null check (told in ('CONFIRMED', 'NOT_COUNTED', 'WITHDRAWN')),
     -- The last attempt, by the real clock, and whether at least one channel took it.
     sent_at        timestamptz not null,
-    accepted       boolean     not null default true,
-    -- Attempts in this activation: after a few of them the next ones are a day apart.
-    attempts       integer     not null default 1,
+    accepted       boolean     not null default false,
+    -- Messages in this activation that a channel took: after a few of them the next ones are a day apart.
+    messages       integer     not null default 0,
     primary key (owner_id, person_id)
 );
 

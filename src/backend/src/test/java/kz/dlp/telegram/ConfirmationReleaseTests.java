@@ -240,7 +240,9 @@ class ConfirmationReleaseTests {
         assertThat(email.subject()).isEqualTo(subject);
         assertThat(email.text()).contains("«" + nameOf(holder) + "»: получено подтверждение", "отмените процесс",
                 "мастер-паролем", "https://stand.example.kz/").doesNotContain("не засчитано");
-        assertThat(lastTo(ownerTelegram()).getText()).isEqualTo(subject + "\n\n" + email.text());
+        // The preview of a Telegram message is on the lock screen of a phone that someone else may hold.
+        assertThat(lastTo(ownerTelegram()).getText()).isEqualTo(subject + "\n\n"
+                + email.text().replace("«" + nameOf(holder) + "»", "Доверенное лицо"));
         assertThat(OwnerChannels.texts(sms, phone)).hasSize(1);
         assertThat(OwnerChannels.texts(sms, phone).getFirst()).contains("MURA: подтвердили 1 из 2, что с вами что-то "
                 + "случилось. Если всё хорошо, отмените: https://stand.example.kz/").doesNotContain(nameOf(holder));
@@ -254,6 +256,9 @@ class ConfirmationReleaseTests {
         clock.tick(Duration.ofHours(1));
         withdraw(holder);
         assertThat(emails.to(email())).hasSize(2);
+        assertThat(emails.to(email()).getLast().text()).contains("«" + nameOf(holder) + "»: подтверждение отозвано");
+        assertThat(lastTo(ownerTelegram()).getText()).contains("Доверенное лицо: подтверждение отозвано")
+                .doesNotContain(nameOf(holder));
         assertThat(emails.to(email()).getLast().subject()).isEqualTo("MURA: подтверждение отозвано: 0 из 2");
         assertThat(emails.to(email()).getLast().text()).contains("Процесс продолжается", "мастер-паролем");
         assertThat(OwnerChannels.texts(sms, phone).getLast())
@@ -289,7 +294,7 @@ class ConfirmationReleaseTests {
         emails.sent.clear();
         confirmNow(trusted.get(1));
         EmailMessage email = emails.to(email()).getLast();
-        assertThat(email.subject()).isEqualTo("MURA: сенімді адам оқиғаны растады: 0 / 1");
+        assertThat(email.subject()).isEqualTo("MURA: растау есепке алынбады: 0 / 1");
         assertThat(email.text()).contains("Бұл растау есепке алынбады", "мастер-құпиясөзбен");
     }
 
@@ -384,6 +389,148 @@ class ConfirmationReleaseTests {
         clock.tick(Duration.ofDays(2));
         noticesWaiting();
         assertThat(subjects()).as("told once").hasSize(4);
+    }
+
+    /** An exception is a refusal of that channel only: the others are still tried, and nobody is told twice. */
+    @Test
+    void aChannelThatFailsWithAnExceptionDidNotTakeTheMessage() {
+        ready(2, 0);
+        long phone = OwnerChannels.phone(jdbc, id());
+        armAndEscalate();
+        emails.sent.clear();
+        sms.sent.clear();
+        telegram.failingChat = Long.toString(ownerTelegram());
+        try {
+            confirmNow(trusted.get(0));
+            assertThat(OwnerChannels.texts(sms, phone)).as("the channel after the failed one").hasSize(1);
+            clock.tick(Duration.ofHours(1));
+            noticesWaiting();
+            assertThat(subjects()).as("a channel took it").hasSize(1);
+        } finally {
+            telegram.failingChat = null;
+        }
+    }
+
+    @Test
+    void anExceptionWithNoChannelLeftLeadsToANewAttempt() {
+        ready(2, 0);
+        armAndEscalate();
+        emails.sent.clear();
+        emails.accepting = false;
+        telegram.failingChat = Long.toString(ownerTelegram());
+        try {
+            confirmNow(trusted.get(0));
+        } finally {
+            telegram.failingChat = null;
+            emails.accepting = true;
+        }
+        clock.tick(Duration.ofMinutes(59));
+        noticesWaiting();
+        assertThat(subjects()).hasSize(1);
+        clock.tick(Duration.ofMinutes(1));
+        noticesWaiting();
+        clock.tick(Duration.ofDays(1));
+        noticesWaiting();
+        assertThat(subjects()).as("told an hour later, once").hasSize(2);
+    }
+
+    /** The server stops while a channel hangs, after another one refused: the message goes after the restart. */
+    @Test
+    void aMessageInterruptedByAStopGoesAfterTheRestart() throws Exception {
+        ready(2, 0);
+        armAndEscalate();
+        emails.sent.clear();
+        telegram.sent.clear();
+        emails.accepting = false;
+        telegram.gate = new CountDownLatch(1);
+        try {
+            confirmWithoutWaiting(trusted.get(0));
+            awaitSent(1);
+            messages.stop();
+        } finally {
+            telegram.gate = null;
+            emails.accepting = true;
+            messages.start();
+        }
+        Settled.await(messages);
+        assertThat(subjects()).hasSize(1);
+        clock.tick(Duration.ofHours(1));
+        noticesWaiting();
+        clock.tick(Duration.ofDays(1));
+        noticesWaiting();
+        assertThat(subjects()).hasSize(2);
+    }
+
+    /** Messages that nobody took do not use up the five frequent ones. */
+    @Test
+    void afterALongOutageTheOwnerIsToldWithinAnHour() {
+        ready(2, 0);
+        armAndEscalate();
+        emails.sent.clear();
+        telegram.accepting = false;
+        emails.accepting = false;
+        confirmNow(trusted.get(0));
+        for (int hour = 1; hour <= 7; hour++) {
+            clock.tick(Duration.ofHours(1));
+            noticesWaiting();
+        }
+        assertThat(subjects()).hasSize(8);
+        telegram.accepting = true;
+        emails.accepting = true;
+        clock.tick(Duration.ofHours(1));
+        noticesWaiting();
+        clock.tick(Duration.ofDays(1));
+        noticesWaiting();
+        assertThat(subjects()).hasSize(9);
+    }
+
+    /** The waiting period starts while a slow channel has the message: the later channels do not get the old state. */
+    @Test
+    void anOutdatedMessageIsNotGivenToTheNextChannel() throws Exception {
+        ready(2, 0);
+        long phone = OwnerChannels.phone(jdbc, id());
+        armAndEscalate();
+        sms.sent.clear();
+        telegram.sent.clear();
+        CountDownLatch gate = new CountDownLatch(1);
+        telegram.gate = gate;
+        try {
+            confirmWithoutWaiting(trusted.get(0));
+            awaitSent(1);
+            telegram.gate = null;
+            confirmWithoutWaiting(trusted.get(1));
+        } finally {
+            telegram.gate = null;
+            gate.countDown();
+        }
+        Settled.await(messages);
+        assertThat(OwnerChannels.texts(sms, phone)).hasSize(1);
+        assertThat(OwnerChannels.texts(sms, phone).getFirst()).contains("начался период ожидания");
+    }
+
+    /** The shares were made with k = 3, so 3 are needed although the settings say 2. */
+    @Test
+    void theMessageSaysHowManyConfirmationsTheStoredSharesNeed() {
+        ready(3, 0);
+        owner.expect(200, "POST", "/api/v1/activation/arm", null);
+        settings(2);
+        escalate();
+        emails.sent.clear();
+        confirmNow(trusted.get(0));
+        assertThat(subjects()).containsExactly("MURA: доверенное лицо подтвердило событие: 1 из 3");
+    }
+
+    @Test
+    void theSamePersonIsToldAgainInTheNextActivation() {
+        ready(2, 0);
+        armAndEscalate();
+        confirmNow(trusted.get(0));
+        owner.expect(200, "POST", "/api/v1/activation/cancel", "{\"authKey\":\"" + b64(authKey) + "\"}");
+        commit(2, 2);
+        escalate();
+        emails.sent.clear();
+        confirmNow(trusted.get(0));
+        assertThat(subjects()).containsExactly("MURA: доверенное лицо подтвердило событие: 1 из 2");
     }
 
     /** The queue loses the message; meanwhile the owner cancels: nothing is left to say. */
@@ -1431,6 +1578,13 @@ class ConfirmationReleaseTests {
         mini(holder, "DELETE", "/api/v1/mini/confirmations/" + id() + "?activationId=" + jdbc
                 .sql("select activation_id from activation_process where owner_id = ?").param(id()).query(UUID.class)
                 .single(), null, 204, null);
+    }
+
+    /** The confirmation is answered; its messages may still be on their way. */
+    private void confirmWithoutWaiting(Holder holder) throws Exception {
+        JsonNode task = TestHttp.json(send(holder, "GET", "/api/v1/mini/confirmations/" + id(), null));
+        String body = confirmation(holder, task, clock.now().toString(), holder.key(), true);
+        assertThat(send(holder, "POST", "/api/v1/mini/confirmations/" + id(), body).statusCode()).isEqualTo(202);
     }
 
     private void confirmWhileTheQueueIsStopped(Holder holder) {

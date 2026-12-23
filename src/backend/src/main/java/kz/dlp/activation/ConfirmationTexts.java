@@ -4,8 +4,9 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * The owner's messages about a confirmation or its withdrawal (FR-NOT-05), in Russian and Kazakh: who it was, how many
- * confirmations count and are needed, and how to stop the process. The email and the Telegram message name the person,
- * as the history in the cabinet does; the SMS names nobody and fits in two segments (NFR-L10N-03). Never a capsule
+ * confirmations count and are needed, and how to stop the process. Only the email names the person, as the history in
+ * the cabinet does. The Telegram message and the SMS name nobody, because someone else may hold the owner's phone; the
+ * SMS fits in two segments (NFR-L10N-03). Never a capsule
  * title or content (FR-NOT-07). The Kazakh texts still need a fluent reader.
  */
 enum ConfirmationTexts {
@@ -19,7 +20,7 @@ enum ConfirmationTexts {
                     поэтому мы спросили доверенных лиц.
 
                     %2$sСейчас подтверждений: %3$d из %4$d. Когда их станет %4$d, начнётся период ожидания, а после \
-                    него капсулы будут переданы получателям.
+                    него капсулы будут переданы получателям, каждая — после своей задержки.
 
                     Если с вами всё хорошо, отмените процесс в кабинете с мастер-паролем:
 
@@ -28,6 +29,8 @@ enum ConfirmationTexts {
                     MURA
                     """,
             "Это подтверждение не засчитано: у этого человека нет частей ключа от всех капсул. ",
+            "MURA: подтверждение не засчитано: %1$d из %2$d",
+            "MURA: есть подтверждение, но оно не засчитано: %1$d из %2$d. Если всё хорошо, отмените: %3$s",
             "MURA: подтвердили %1$d из %2$d, что с вами что-то случилось. Если всё хорошо, отмените: %3$s",
             "MURA: подтверждение отозвано: %1$d из %2$d",
             """
@@ -52,7 +55,7 @@ enum ConfirmationTexts {
                     сондықтан біз сенімді адамдардан сұрадық.
 
                     %2$sҚазір растаулар саны: %3$d / %4$d. Олар %4$d болғанда күту кезеңі басталады, одан кейін \
-                    капсулалар алушыларға беріледі.
+                    капсулалар алушыларға әрқайсысы өз кідірісінен кейін беріледі.
 
                     Егер сізде бәрі жақсы болса, кабинетте мастер-құпиясөзбен процесті тоқтатыңыз:
 
@@ -61,6 +64,8 @@ enum ConfirmationTexts {
                     MURA
                     """,
             "Бұл растау есепке алынбады: бұл адамда барлық капсула кілттерінің бөліктері жоқ. ",
+            "MURA: растау есепке алынбады: %1$d / %2$d",
+            "MURA: растау келді, бірақ есепке алынбады: %1$d / %2$d. Бәрі жақсы болса, тоқтатыңыз: %3$s",
             "MURA: сізге бір нәрсе болғаны расталды: %1$d / %2$d. Бәрі жақсы болса, тоқтатыңыз: %3$s",
             "MURA: растау қайтарып алынды: %1$d / %2$d",
             """
@@ -77,25 +82,25 @@ enum ConfirmationTexts {
                     """,
             "MURA: растау қайтарып алынды, қалды: %1$d / %2$d. Бәрі жақсы болса, тоқтатыңыз: %3$s");
 
-    /** One message for the three kinds of channel; email and Telegram share the text. */
-    record Message(String subject, String text, String sms) {
-    }
-
     private final String somebody;
     private final String confirmedSubject;
     private final String confirmed;
     private final String notCounted;
+    private final String notCountedSubject;
+    private final String notCountedSms;
     private final String confirmedSms;
     private final String withdrawnSubject;
     private final String withdrawn;
     private final String withdrawnSms;
 
     ConfirmationTexts(String somebody, String confirmedSubject, String confirmed, String notCounted,
-            String confirmedSms, String withdrawnSubject, String withdrawn, String withdrawnSms) {
+            String notCountedSubject, String notCountedSms, String confirmedSms, String withdrawnSubject, String withdrawn, String withdrawnSms) {
         this.somebody = somebody;
         this.confirmedSubject = confirmedSubject;
         this.confirmed = confirmed;
         this.notCounted = notCounted;
+        this.notCountedSubject = notCountedSubject;
+        this.notCountedSms = notCountedSms;
         this.confirmedSms = confirmedSms;
         this.withdrawnSubject = withdrawnSubject;
         this.withdrawn = withdrawn;
@@ -103,16 +108,17 @@ enum ConfirmationTexts {
     }
 
     /** {@code state} is a value of {@code confirmation_notice.told}. */
-    Message message(String state, @Nullable String person, int count, int needed, String cabinet) {
+    Release.OwnerMessage message(String state, @Nullable String person, int count, int needed, String cabinet) {
+        boolean withdrawal = "WITHDRAWN".equals(state);
+        boolean ignored = "NOT_COUNTED".equals(state);
+        String subject = withdrawal ? withdrawnSubject : ignored ? notCountedSubject : confirmedSubject;
+        String sms = withdrawal ? withdrawnSms : ignored ? notCountedSms : confirmedSms;
+        String text = withdrawal ? withdrawn : confirmed;
+        String extra = ignored ? notCounted : "";
         String name = person == null ? somebody : "«" + person + "»";
-        if ("WITHDRAWN".equals(state)) {
-            return new Message(withdrawnSubject.formatted(count, needed),
-                    withdrawn.formatted(name, "", count, needed, cabinet),
-                    withdrawnSms.formatted(count, needed, cabinet));
-        }
-        return new Message(confirmedSubject.formatted(count, needed),
-                confirmed.formatted(name, "NOT_COUNTED".equals(state) ? notCounted : "", count, needed, cabinet),
-                confirmedSms.formatted(count, needed, cabinet));
+        return new Release.OwnerMessage(subject.formatted(count, needed),
+                text.formatted(name, extra, count, needed, cabinet),
+                text.formatted(somebody, extra, count, needed, cabinet), sms.formatted(count, needed, cabinet));
     }
 
     static ConfirmationTexts of(String language) {

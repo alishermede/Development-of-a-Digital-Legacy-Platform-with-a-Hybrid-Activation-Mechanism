@@ -27,8 +27,11 @@ public class ShareRequestsJob extends QuartzJobBean {
 
     @Override
     protected void executeInternal(JobExecutionContext context) {
-        // First: it is about stopping the process in time. The other waits a minute when this one has work.
-        confirmationNotices.sendWaiting();
-        invalidShares.sendWaiting();
+        // Both are read before anything is queued: a queue with messages of one kind would skip the other.
+        Runnable confirmations = confirmationNotices.waiting();
+        Runnable shares = invalidShares.waiting();
+        // First: it is about stopping the process in time.
+        confirmations.run();
+        shares.run();
     }
 }

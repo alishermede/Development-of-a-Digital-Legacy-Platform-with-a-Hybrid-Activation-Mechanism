@@ -21,8 +21,9 @@ import org.springframework.transaction.support.TransactionTemplate;
 /**
  * Tells the owner on every channel that a trusted person confirmed or withdrew (FR-NOT-05; contract, "Activation"), so
  * that a living owner can cancel in time. What is due is the difference between table {@code confirmation} and what
- * the owner was told last ({@code confirmation_notice}), so the message always has the state of now, and nothing is
- * lost when the queue is full or the server restarts: the periodic job calls {@link #sendWaiting}.
+ * the owner was told last ({@code confirmation_notice}), so the message always has the state of now. A message counts as
+ * told only after a channel took it, so nothing is lost when the queue is full or the server stops in the middle: the
+ * periodic job calls {@link #sendWaiting}. After a crash the owner may get the same message once more.
  *
  * <p>Only in AWAITING_CONFIRMATION. The confirmation that starts the waiting period is told by the notice of the
  * waiting period ({@link Release#notice}), and after a cancellation or the release there is nothing to stop.
@@ -32,8 +33,8 @@ public class ConfirmationNotices {
 
     /** The next message about the same person, or the next attempt when no channel took the last one. */
     static final Duration INTERVAL = Duration.ofHours(1);
-    /** After so many attempts in one activation the next ones are {@link #LATER_INTERVAL} apart. */
-    static final int FREQUENT_ATTEMPTS = 5;
+    /** After so many messages that a channel took in one activation the next ones are {@link #LATER_INTERVAL} apart. */
+    static final int FREQUENT_MESSAGES = 5;
     static final Duration LATER_INTERVAL = Duration.ofHours(24);
 
     /** A message to send: about this person's confirmation in this activation. */
@@ -46,7 +47,7 @@ public class ConfirmationNotices {
               from (select p.owner_id, p.activation_id, coalesce(c.person_id, n.person_id) as person_id,
                            case when c.person_id is null then 'WITHDRAWN' when c.counted then 'CONFIRMED'
                                 else 'NOT_COUNTED' end as state,
-                           n.told, n.sent_at, n.accepted, n.attempts
+                           n.told, n.sent_at, n.accepted, n.messages
                       from activation_process p
                       cross join lateral (
                            select person_id from confirmation
@@ -60,8 +61,8 @@ public class ConfirmationNotices {
                                                      and n.person_id = who.person_id
                      where p.state = 'AWAITING_CONFIRMATION') s
              where (s.told is null or ((s.told <> s.state or not s.accepted)
-                   and s.sent_at <= case when s.attempts < :frequent then :since::timestamptz
-                                         else :laterSince::timestamptz end))
+                   and s.sent_at <= case when s.accepted and s.messages >= :frequent
+                                         then :laterSince::timestamptz else :since::timestamptz end))
             """;
 
     private final JdbcClient jdbc;
@@ -102,12 +103,13 @@ public class ConfirmationNotices {
      * messages the run is skipped, as in {@link InvalidShares#sendWaiting}.
      */
     public void sendWaiting() {
-        if (messages.pending() > 0) {
-            return;
-        }
-        for (Due due : due(security.now(), null, null)) {
-            changed(due.ownerId(), due.personId());
-        }
+        waiting().run();
+    }
+
+    /** Reads what is still to be sent; the result queues it. */
+    Runnable waiting() {
+        List<Due> found = messages.pending() > 0 ? List.of() : due(security.now(), null, null);
+        return () -> found.forEach(due -> changed(due.ownerId(), due.personId()));
     }
 
     // The message is taken in a short transaction and goes after it, with no lock and no connection.
@@ -116,20 +118,27 @@ public class ConfirmationNotices {
         if (taken == null) {
             return;
         }
-        ConfirmationTexts.Message message = taken.message();
-        if (!release.tellOwner(ownerId, message.subject(), message.text(), message.sms(), business.now())) {
+        if (release.tellOwner(ownerId, taken.message(), business.now(), () -> isOpen(ownerId, taken.activationId()))) {
             jdbc.sql("""
-                    update confirmation_notice set accepted = false
+                    update confirmation_notice set accepted = true, messages = messages + 1
                      where owner_id = ? and person_id = ? and activation_id = ?""")
                     .params(ownerId, personId, taken.activationId()).update();
         }
     }
 
-    private record Taken(UUID activationId, ConfirmationTexts.Message message) {
+    private record Taken(UUID activationId, Release.OwnerMessage message) {
+    }
+
+    // Without a lock: a cancellation or the waiting period can still start while one channel is sending.
+    private boolean isOpen(UUID ownerId, UUID activationId) {
+        return jdbc.sql("""
+                select exists (select 1 from activation_process
+                                where owner_id = ? and activation_id = ? and state = 'AWAITING_CONFIRMATION')""")
+                .params(ownerId, activationId).query(Boolean.class).single();
     }
 
     // Read again under the owner lock: the owner may have cancelled, or the waiting period may have started. The
-    // attempt counts as accepted until the channels answer, so a crash meanwhile never sends it twice.
+    // time of the attempt is stored first, so nobody else sends the same message meanwhile.
     private @Nullable Taken take(UUID ownerId, UUID personId) {
         ownerLock.lockAll(List.of(ownerId));
         Instant now = security.now();
@@ -139,12 +148,12 @@ public class ConfirmationNotices {
         }
         Due due = found.getFirst();
         jdbc.sql("""
-                insert into confirmation_notice (owner_id, person_id, activation_id, told, sent_at)
-                values (?, ?, ?, ?, ?)
+                insert into confirmation_notice (owner_id, person_id, activation_id, told, sent_at, accepted, messages)
+                values (?, ?, ?, ?, ?, false, 0)
                 on conflict (owner_id, person_id) do update
-                   set told = excluded.told, sent_at = excluded.sent_at, accepted = true,
-                       attempts = case when confirmation_notice.activation_id = excluded.activation_id
-                                       then confirmation_notice.attempts + 1 else 1 end,
+                   set told = excluded.told, sent_at = excluded.sent_at, accepted = false,
+                       messages = case when confirmation_notice.activation_id = excluded.activation_id
+                                       then confirmation_notice.messages else 0 end,
                        activation_id = excluded.activation_id""")
                 .params(ownerId, personId, due.activationId(), due.state(), utc(now)).update();
         return new Taken(due.activationId(), ConfirmationTexts.of(store.owner(ownerId).language())
@@ -156,7 +165,7 @@ public class ConfirmationNotices {
         return jdbc.sql(DUE + """
                    and (:owner::uuid is null or (s.owner_id = :owner::uuid and s.person_id = :person::uuid))
                  order by s.owner_id, s.person_id""")
-                .param("frequent", FREQUENT_ATTEMPTS).param("since", utc(now.minus(INTERVAL)))
+                .param("frequent", FREQUENT_MESSAGES).param("since", utc(now.minus(INTERVAL)))
                 .param("laterSince", utc(now.minus(LATER_INTERVAL)))
                 .param("owner", ownerId).param("person", personId)
                 .query(ConfirmationNotices::row).list();
