@@ -2,12 +2,8 @@ package kz.dlp.telegram;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.atlassian.oai.validator.model.Request;
-import java.io.IOException;
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.time.Duration;
 import java.time.Instant;
@@ -24,13 +20,14 @@ import kz.dlp.OwnerClient;
 import kz.dlp.TestHttp;
 import kz.dlp.TestInitData;
 import kz.dlp.TestOwners;
+import kz.dlp.TestPersons;
+import kz.dlp.TestPersons.Holder;
 import kz.dlp.TestcontainersConfiguration;
 import kz.dlp.auth.AuthKeyHasher;
 import kz.dlp.shared.clock.DueEventProcessor;
 import kz.dlp.shared.clock.MutableSecurityClock;
 import kz.dlp.shared.crypto.Confirmation;
 import org.bouncycastle.crypto.params.Ed25519PrivateKeyParameters;
-import org.bouncycastle.crypto.signers.Ed25519Signer;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -55,7 +52,6 @@ import tools.jackson.databind.json.JsonMapper;
 class ConfirmationReleaseTests {
 
     private static final JsonMapper JSON = JsonMapper.builder().build();
-    private static final HttpClient HTTP = HttpClient.newHttpClient();
     private static final SecureRandom RANDOM = new SecureRandom();
     private static final ZoneId ALMATY = ZoneId.of("Asia/Almaty");
     private static final String CONTENT = "c".repeat(100);
@@ -87,10 +83,6 @@ class ConfirmationReleaseTests {
     Holder recipient;
     Holder secondRecipient;
     UUID capsule;
-
-    /** A person with a Telegram account and a real key. */
-    record Holder(UUID personId, long telegramUserId, Ed25519PrivateKeyParameters key) {
-    }
 
     @BeforeEach
     void anOwner() {
@@ -632,19 +624,8 @@ class ConfirmationReleaseTests {
     }
 
     private void commit(int keyVersion, int k) {
-        String path = "/api/v1/capsules/" + capsule + "/content";
-        HttpRequest request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
-                .headers(owner.owner().headers("Content-Type", "application/octet-stream", "X-DL-Key-Version",
-                        Integer.toString(keyVersion)))
-                .PUT(HttpRequest.BodyPublishers.ofString(CONTENT)).build();
-        String uploadId;
-        try {
-            HttpResponse<String> response = HTTP.send(request, HttpResponse.BodyHandlers.ofString());
-            assertThat(response.statusCode()).as(response.body()).isEqualTo(201);
-            uploadId = TestHttp.json(response).path("uploadId").asString();
-        } catch (IOException | InterruptedException e) {
-            throw new IllegalStateException(e);
-        }
+        String uploadId = TestPersons.upload(port, owner, capsule, keyVersion,
+                CONTENT.getBytes(StandardCharsets.UTF_8));
         owner.expect(204, "PUT", "/api/v1/capsules/" + capsule + "/shares", shareSet(keyVersion, uploadId, k));
     }
 
@@ -662,20 +643,7 @@ class ConfirmationReleaseTests {
     }
 
     private Holder person(String role) {
-        UUID personId = UUID.fromString(owner.expect(201, "POST", "/api/v1/persons", "{\"roles\":[\"" + role
-                + "\"],\"name\":\"Айгерим\",\"phone\":\"+7703" + ThreadLocalRandom.current().nextInt(1_000_000,
-                10_000_000) + "\"}").path("personId").asString());
-        Ed25519PrivateKeyParameters key = new Ed25519PrivateKeyParameters(RANDOM);
-        byte[] publicKey = key.generatePublicKey().getEncoded();
-        long telegramUserId = ThreadLocalRandom.current().nextLong(1, Long.MAX_VALUE);
-        UUID contactId = UUID.randomUUID();
-        jdbc.sql("insert into contact (id, telegram_user_id, public_key, language, created_at) values (?, ?, ?, 'ru', now())")
-                .params(contactId, telegramUserId, publicKey).update();
-        jdbc.sql("update person set contact_id = ?, invitation = 'ACCEPTED', invitation_token_hash = null where id = ?")
-                .params(contactId, personId).update();
-        owner.expect(204, "POST", "/api/v1/persons/" + personId + "/verify-key",
-                "{\"publicKey\":\"" + b64(publicKey) + "\"}");
-        return new Holder(personId, telegramUserId, key);
+        return TestPersons.verified(owner, jdbc, role);
     }
 
     private void armAndEscalate() {
@@ -704,34 +672,14 @@ class ConfirmationReleaseTests {
 
     private String confirmation(Holder holder, JsonNode task, String issuedAt, Ed25519PrivateKeyParameters key,
             boolean allItems) {
-        List<Confirmation.Item> items = new ArrayList<>();
-        StringBuilder json = new StringBuilder();
-        for (JsonNode capsuleTask : task.path("capsules")) {
-            for (JsonNode recipientTask : capsuleTask.path("recipients")) {
-                byte[] sealed = TestOwners.bytes(80);
-                items.add(new Confirmation.Item(capsuleTask.path("capsuleId").asString(),
-                        capsuleTask.path("keyVersion").asInt(), recipientTask.path("recipientId").asString(), sealed));
-            }
-        }
+        List<Confirmation.Item> items = TestPersons.items(task, (share, recipientKey) -> TestOwners.bytes(80));
         if (!allItems) {
             Confirmation.Item first = items.removeFirst();
             items.add(new Confirmation.Item(first.capsuleId(), first.keyVersion(), UUID.randomUUID().toString(),
                     first.sealedShare()));
         }
-        for (Confirmation.Item item : items) {
-            json.append(json.isEmpty() ? "" : ",").append("{\"capsuleId\":\"").append(item.capsuleId())
-                    .append("\",\"keyVersion\":").append(item.keyVersion()).append(",\"recipientId\":\"")
-                    .append(item.recipientId()).append("\",\"sealedShare\":\"").append(b64(item.sealedShare()))
-                    .append("\"}");
-        }
-        String activationId = task.path("activationId").asString();
-        byte[] message = new Confirmation(id().toString(), holder.personId().toString(), activationId, issuedAt,
-                items).canonicalBytes();
-        Ed25519Signer signer = new Ed25519Signer();
-        signer.init(true, key);
-        signer.update(message, 0, message.length);
-        return "{\"activationId\":\"" + activationId + "\",\"issuedAt\":\"" + issuedAt + "\",\"items\":[" + json
-                + "],\"signature\":\"" + b64(signer.generateSignature()) + "\"}";
+        return TestPersons.confirmation(id(), holder.personId(), task.path("activationId").asString(), issuedAt, items,
+                key);
     }
 
     private String status(Holder holder) {
@@ -764,21 +712,9 @@ class ConfirmationReleaseTests {
         owner = new OwnerClient(port, TestOwners.login(jdbc, id(), clock.now()));
     }
 
-    private HttpResponse<String> send(Holder holder, String method, String path, @Nullable String json) {
-        return TestHttp.send(method, "http://127.0.0.1:" + port + path, json, InitDataAuthenticator.HEADER,
-                TestInitData.of(holder.telegramUserId(), clock.now()));
-    }
-
     private JsonNode mini(Holder holder, String method, String path, @Nullable String json, int status,
             @Nullable String code) {
-        HttpResponse<String> response = send(holder, method, path, json);
-        String contractPath = path.contains("?") ? path.substring(0, path.indexOf('?')) : path;
-        TestHttp.assertMatchesContract(Request.Method.valueOf(method), contractPath, response);
-        if (code != null) {
-            return TestHttp.problem(response, status, code);
-        }
-        assertThat(response.statusCode()).as(response.body()).isEqualTo(status);
-        return response.body().isEmpty() ? JSON.createObjectNode() : TestHttp.json(response);
+        return TestPersons.mini(port, holder, clock.now(), method, path, json, status, code);
     }
 
     /** Tables with a column that names an owner, a person or a capsule (information_schema). */

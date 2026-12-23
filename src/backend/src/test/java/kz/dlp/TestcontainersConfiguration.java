@@ -1,5 +1,6 @@
 package kz.dlp;
 
+import java.util.List;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.test.context.DynamicPropertyRegistrar;
@@ -31,5 +32,12 @@ public class TestcontainersConfiguration {
             registry.add("spring.datasource.username", POSTGRES::getUsername);
             registry.add("spring.datasource.password", POSTGRES::getPassword);
         };
+    }
+
+    /** The same database as arguments for a server that a test starts by itself. */
+    public static List<String> arguments() {
+        return List.of("--spring.datasource.url=" + POSTGRES.getJdbcUrl(),
+                "--spring.datasource.username=" + POSTGRES.getUsername(),
+                "--spring.datasource.password=" + POSTGRES.getPassword());
     }
 }
