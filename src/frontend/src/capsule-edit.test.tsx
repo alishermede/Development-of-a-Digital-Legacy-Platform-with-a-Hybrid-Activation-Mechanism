@@ -532,6 +532,16 @@ describe("content and recipients together", () => {
     expect(text()).not.toContain("Получатель 3");
   }, 30000);
 
+  it("checks the added person again after the content, before the last step", async () => {
+    await mixed(3);
+    browser.hook = (path, method, when) => {
+      if (COMMIT.test(`${method} ${path}`) && when === "after")
+        mock.decline(r3);
+    };
+    expect(await fails()).toContain("больше не участвует");
+    expect(patches()).toEqual([{ recipientIds: [r2] }]);
+  }, 30000);
+
   it("reads the persons again when the added person declines right before the last step", async () => {
     await open();
     await edit();
@@ -698,6 +708,24 @@ describe("new content for new recipients only", () => {
     expect(message).toContain(
       "Новая капсула от предыдущей попытки могла сохраниться",
     );
+  }, 30000);
+
+  it("does not expect a new capsule after a refused commit", async () => {
+    await replaced();
+    browser.hook = (path, method, when) =>
+      COMMIT.test(`${method} ${path}`) && when === "before"
+        ? Response.json(
+            { status: 409, code: "SHARES_MISMATCH" },
+            { status: 409 },
+          )
+        : undefined;
+    expect(await fails()).toContain("Капсула не сохранена.");
+    browser.hook = () => {
+      throw new TypeError("offline");
+    };
+    const message = await fails();
+    expect(message).toContain("Изменения не сохранены.");
+    expect(message).not.toContain("могла сохраниться");
   }, 30000);
 
   it("names both the foreign change of the old capsule and the possible new one", async () => {
@@ -906,6 +934,28 @@ describe("lost answers", () => {
     // Also when the text of the opened version is back.
     await edit("Старый текст");
     expect(await fails()).toMatch(/^Неизвестно, сохранилось ли то/);
+  }, 30000);
+
+  it("does not mix an unknown recipient and delay with the present ones", async () => {
+    await open();
+    await click(field("Получатель 3"));
+    await type(field("Дополнительная задержка"), "5");
+    let sent = false;
+    browser.hook = (_, method, when) => {
+      if (method === "PATCH" && when === "after") sent = true;
+      if (sent) throw new TypeError("offline");
+    };
+    expect(await fails()).toContain(
+      "Неизвестно, сохранилось ли: новые получатели (Получатель 3); дополнительная задержка (5 дн.).",
+    );
+    // The form does not show either of them any more.
+    await click(field("Получатель 3"));
+    await type(field("Дополнительная задержка"), "7");
+    const message = await fails();
+    expect(message).toContain("отправила предыдущая попытка");
+    expect(message).toContain("Не сохранено: дополнительная задержка (7 дн.).");
+    expect(message).not.toContain("сохранилось ли:");
+    expect(message).not.toContain("Получатель 3");
   }, 30000);
 
   it("is not sure about a commit that the server may still carry out", async () => {
@@ -1213,6 +1263,18 @@ describe("another tab or device", () => {
     );
     expect(message).toContain("изменили в другой вкладке");
     expect(message).not.toContain("ничего не записано");
+  }, 30000);
+
+  it("names a PATCH without an answer as saved when it is seen next to a new version", async () => {
+    await open();
+    await click(field("Получатель 3"));
+    browser.hook = async (_, method, when) => {
+      if (method !== "PATCH" || when !== "after") return;
+      browser.hook = undefined;
+      await newVersionElsewhere();
+      throw new TypeError("offline");
+    };
+    together(await fails(), "новые получатели (Получатель 3)");
   }, 30000);
 
   it("tells that the capsule was deleted right after the commit", async () => {
