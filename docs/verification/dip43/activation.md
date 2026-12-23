@@ -67,6 +67,12 @@ The tests are in [`OwnerChannelsTests`](../../../src/backend/src/test/java/kz/dl
 | Reading, sending or withdrawing a confirmation for an owner whose account is deleted is 404, not 401 | Contract | `anOwnerWhoNoLongerExistsIsNotFound` |
 | A recipient whose notice no channel accepted is tried again every hour, for at most 7 days, and is told once | FR-NOT-06, section 13.1 | `aRecipientsNoticeIsTriedAgainUntilAChannelTakesIt` |
 | A cancellation deletes the re-sealed shares and tells the trusted persons; with the old capsule keys the process cannot reach AWAITING_CONFIRMATION again; a re-split of the old key is refused with `REKEY_REQUIRED`, and a re-split of the new one works; new key versions clear `rekeyRequired` | FR-ACT-10, FR-CRY-18 | `aCancellationDeletesTheConfirmationsTellsTrustedPersonsAndNeedsNewKeys` |
+| A confirmation and a withdrawal are told to the owner on every configured channel: who, how many count and are needed, and how to cancel; the SMS names nobody. A repeated confirmation sends nothing. Each attempt is a `NOTICE_SENT` without a person | FR-NOT-05, FR-NOT-07, NFR-L10N-03 | `theOwnerLearnsOnEveryChannelOfAConfirmationAndAWithdrawal`, `anSmsFitsInTwoSegmentsAndNamesNobody` |
+| A confirmation that does not count is told with that sentence | FR-NOT-05 | `aConfirmationThatDoesNotCountSaysSo` |
+| The confirmation that starts the waiting period sends only the notice of the waiting period | FR-NOT-05, FR-NOT-14 | `theConfirmationThatStartsTheWaitingPeriodSendsOnlyItsNotice` |
+| Changes by one person are told at most once an hour, after 5 messages once in 24 hours (real clock), always with the last state; another person is not held back | FR-NOT-05 | `changesOfOnePersonAreBoundedAndTheLastStateIsTold`, `theHourBetweenTwoMessagesIsRealTime` |
+| A message that no channel took, or that the queue lost, goes later with the state of then; after a cancellation, the start of the waiting period or the deletion of the account it is not sent, also when it was already in the queue | FR-NOT-05 | `aMessageNoChannelTookIsTriedAgainWithTheStateOfThen`, `aWaitingMessageGoesWithTheJobButNotAfterACancellation`, `aMessageThatMeetsACancellationOrADeletedAccountIsNotSent`, `theJobTellsTheOwnerOfAConfirmationNobodyWasToldOf` |
+| The trusted person's answer does not wait for a slow channel, and nothing is locked meanwhile | FR-NOT-05 | `aSlowChannelHoldsNeitherTheConfirmationNorALock` |
 
 ### Do the tests catch mistakes?
 
@@ -90,6 +96,11 @@ The tests are in [`OwnerChannelsTests`](../../../src/backend/src/test/java/kz/dl
 | The limit of codes and links back to 5 in 24 hours without the minute | `codesAndLinksAreLimitedToOneAMinuteAndTenADayBecauseEachCostsAMessage` (the second code at once is accepted) |
 | `findOrCreate` inserts the NOT_ARMED row on every read, without the owner lock (the first version of the fix) | `theFirstReadAndTheFirstArmAtOnceBothSucceedWithOneActivationId` (deadlock, arm or read gets 500), `aReadOfAStoredProcessDoesNotWaitForAnOwnerTransaction` (the read waits until the owner transaction ends) |
 | The bot uses the link before it takes the owner lock (the code before the fix) | `aNewLinkWhileTheBotUsesTheOldOneDoesNotDeadlock`, `aLinkOfAnAccountDeletedAtTheSameTimeIsInvalid` (deadlock in both) |
+| The owner's messages about confirmations: due in every state, not only in AWAITING_CONFIRMATION | `theConfirmationThatStartsTheWaitingPeriodSendsOnlyItsNotice`, `aMessageThatMeetsACancellationOrADeletedAccountIsNotSent` |
+| No interval, no longer interval after 5 messages, the business clock instead of the real one | `changesOfOnePersonAreBoundedAndTheLastStateIsTold`, `theHourBetweenTwoMessagesIsRealTime` |
+| A message no channel took counts as told; a told state is sent again | `aMessageNoChannelTookIsTriedAgainWithTheStateOfThen` |
+| The message is taken without the owner lock, sent inside that transaction, or sent in the request | `aMessageThatMeetsACancellationOrADeletedAccountIsNotSent`, `aSlowChannelHoldsNeitherTheConfirmationNorALock` |
+| A confirmation that does not count is told like the others; the SMS names the person; the job does not send | `aConfirmationThatDoesNotCountSaysSo`, `anSmsFitsInTwoSegmentsAndNamesNobody`, `theJobTellsTheOwnerOfAConfirmationNobodyWasToldOf` |
 
 ## Found and fixed
 
@@ -121,6 +132,8 @@ The tests are in [`OwnerChannelsTests`](../../../src/backend/src/test/java/kz/dl
 - **The waiting-period notice is sent by email now, not after the commit,** so its transport is known before the countdown decides.
 - **Blocked recipients** (no VERIFIED key at the confirmation) get nothing from this activation, as the contract says.
 - **A trusted person with nothing to re-seal** (no current share sealed to their current key, for a recipient with a VERIFIED key) gets 404 for the task.
+- **The owner's messages about confirmations are read from a difference** (`ConfirmationNotices`, V14). Table `confirmation_notice` has what the owner was told last about a person; what is due is the difference to `confirmation`. So nothing is lost and the message has the state of now. A confirmation withdrawn before the owner was told of it sends nothing; the history has both lines.
+- **The bound is per person,** so one person who changes their mind cannot delay the message about another. The interval uses the real clock, also in the demo.
 
 ## Known limits
 
@@ -128,6 +141,8 @@ The tests are in [`OwnerChannelsTests`](../../../src/backend/src/test/java/kz/dl
 - **The process can wait although one capsule could be opened.** Example: k = 2, A and B hold shares of capsules X and Y, D was added and only X was split again. The check-ins expire, A loses the key, B and D confirm. X has two shares, but D's confirmation does not count, so the process stays in AWAITING_CONFIRMATION without end. The owner can cancel.
 - **A confirmation cannot be withdrawn in the Mini App after the key was replaced.** The Mini App takes the `activationId` for the withdrawal from the task, and with a new key the task is 404. The confirmation keeps counting; the owner can cancel.
 - **A recipient's key lost after the confirmations.** The shares are sealed to the lost key. The recipient is still told that the capsule is available, but cannot open it, and the server cannot repair this.
+- **A message about a confirmation can come after the owner cancelled,** when it was handed to the channels just before. It asks for nothing that harms: the cabinet then shows no process.
+- **A crash after a message was taken and before it went** loses that one message: the attempt counts as sent, so that a crash never sends it twice. The next change by the person is told.
 - **Invalid shares** (FR-CRY-15): the design is in [`invalid-shares.md`](invalid-shares.md), with its own limits.
 - **Some messages are sent inside the transaction** and hold the owner lock and a database connection until the channels answer: the request to the trusted persons (`Confirmations.ask`), the notice of a cancellation, the notices of the waiting period and the message that a capsule is available (`Release`). For the notices of the waiting period this is needed: the result decides whether the countdown runs (FR-NOT-14). The others start from the process or from the owner, not from another person at will; they stay as they were. Only the messages about invalid shares and the notices of the `trust` module go through `MessageQueue`.
 - **Notification attempts** are lines of the history with the channel and the result; the full log of FR-NOT-12 (attempt numbers, provider IDs) is not there.
