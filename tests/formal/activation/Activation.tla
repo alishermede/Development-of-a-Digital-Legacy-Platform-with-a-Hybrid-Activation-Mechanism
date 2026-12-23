@@ -22,10 +22,15 @@ CONSTANTS
     Notice,       \* units: the interval of the waiting-period notices (24 h)
     NoticeRetry,  \* units: a notice no channel accepted is tried again (1 h)
     LateServer,   \* TRUE: the server may be down when an event becomes due
-    Variant       \* "code", "fixed" or the name of one broken rule
+    Variant       \* "code" or the name of one broken rule
 
-Variants == {"code", "fixed", "quorum", "kept", "undelivered", "nopause",
-             "stale-timer", "lost-event", "baseline", "stale-id"}
+Variants == {"code", "quorum", "kept", "undelivered", "nopause",
+             "stale-timer", "lost-event", "baseline", "stale-id",
+             "before-fix", "late-notice", "late-end", "late-step", "late-final"}
+
+\* The rules for late events (LateEvents, section 13.4).  "before-fix" is the
+\* code before them; the other "late-" variants miss one rule each.
+Rule(name) == Variant \notin {"before-fix", name}
 
 ASSUME /\ Partial \subseteq Persons
        /\ K \in 1..Cardinality(Persons)
@@ -60,7 +65,7 @@ VARIABLES
     waited,    \* unbroken waiting time since the owner was told; -1 = none
     sinceTold, \* time since the last accepted waiting-period notice
     stopped,   \* the owner answered or cancelled, no new escalation yet
-    flaws      \* what a late server took away: "short", "gap", "unheard"
+    flaws      \* what a server that was down took away, see Tick
 
 row      == <<state, stage, due, left, endsIn, paused, conf, oldKeys>>
 server   == <<up, picked>>
@@ -91,10 +96,12 @@ Nominal(s) == CASE s = "SCHEDULED" -> 2 * Day
 (* Due times                                                               *)
 (***************************************************************************)
 \* ActivationEngine.stepAfter: that many days after today's DATE, at the
-\* check-in time.  A step sent later in the day gets a shorter window.
-StepAfter(days) ==
-    IF Variant = "fixed" /\ hour > 0 THEN (days + 1) * Day - hour
-                                     ELSE days * Day - hour
+\* check-in time
+StepAfter(days) == days * Day - hour
+\* ActivationEngine.nextStep: a step sent later in the day would get a shorter
+\* window, so the next one moves to the next day
+NextStep(days) == IF hour > 0 /\ Rule("late-step") THEN StepAfter(days + 1)
+                                                   ELSE StepAfter(days)
 \* ActivationEngine.retryAt: the next check-in time
 RetryAt == Day - hour
 
@@ -110,9 +117,12 @@ ObserveStep(s, accepted) ==
     LET ended == open # "none" /\ open = stage
         short == ended /\ sinceSent < Nominal(open)
         first == s = "SCHEDULED"
-    IN /\ full' = IF first THEN 0 ELSE IF ended THEN full + 1 ELSE full
-       /\ flaws' = (IF first THEN {} ELSE flaws)
-                   \cup (IF short /\ ~first THEN {"short"} ELSE {})
+        again == s = stage        \* the final check-in goes out again
+    IN /\ full' = IF first THEN 0 ELSE IF ended /\ ~again THEN full + 1 ELSE full
+       /\ flaws' = (IF first THEN {}
+                    ELSE IF again THEN flaws \ {"unheard-final", "late-final"}
+                    ELSE flaws)
+                   \cup (IF short /\ ~first /\ ~again THEN {"short"} ELSE {})
        /\ open' = IF accepted THEN s ELSE "none"
        /\ sinceSent' = 0
        /\ stopped' = IF first THEN FALSE ELSE stopped
@@ -124,15 +134,16 @@ ObserveStop == /\ stopped' = TRUE /\ open' = "none" /\ sinceSent' = 0
 ObserveNotice(accepted, restarted, f) ==
     IF accepted
     THEN /\ waited' = IF waited = -1 \/ restarted THEN 0 ELSE waited
-         /\ flaws' = IF waited = -1 \/ restarted THEN f \ {"gap"} ELSE f
+         /\ flaws' = IF waited = -1 \/ restarted THEN f \ {"gap", "late-end", "unheard-end"}
+                                                        ELSE f
          /\ sinceTold' = 0
     ELSE /\ waited' = -1 /\ sinceTold' = 0 /\ flaws' = f
 
 (***************************************************************************)
-(* Release.notice, called by startWaiting and by the event WAITING_NOTICE  *)
+(* Release.notice, called by startWaiting, WAITING_NOTICE, late WAITING_END *)
 (***************************************************************************)
 Notify(ok, wasPaused, ends, overdue) ==
-    LET restart == wasPaused \/ (Variant = "fixed" /\ overdue)
+    LET restart == wasPaused \/ (overdue /\ Rule("late-notice"))
         newEnd  == IF restart THEN Waiting ELSE ends
         goesOn  == ok \/ Variant = "nopause"
     IN /\ IF goesOn
@@ -266,17 +277,17 @@ PicksDueEvent ==
     /\ picked' = due
     /\ UNCHANGED <<row, up, world, observer>>
 
-\* ActivationEngine.send
-Send(s) ==
+\* ActivationEngine.send.  A failed sending is tried again as event retry.
+Send(s, retry) ==
     \E ok \in BOOLEAN :
         /\ settled => ok
         /\ IF ok \/ Variant = "undelivered"
            THEN /\ state' = "CHECK_IN_PENDING" /\ stage' = s
-                /\ CASE s = "SCHEDULED" -> Schedule("SEND_REPEATED", StepAfter(2))
-                     [] s = "REPEATED"  -> Schedule("SEND_FINAL", StepAfter(1))
+                /\ CASE s = "SCHEDULED" -> Schedule("SEND_REPEATED", NextStep(2))
+                     [] s = "REPEATED"  -> Schedule("SEND_FINAL", NextStep(1))
                      [] s = "FINAL"     -> Schedule("FINAL_EXPIRED", FinalWindow)
                 /\ ObserveStep(s, ok)
-           ELSE /\ Schedule(due, RetryAt)
+           ELSE /\ Schedule(retry, RetryAt)
                 /\ UNCHANGED <<state, stage, ghostCheck, stopped, flaws>>
         /\ UNCHANGED <<endsIn, paused, given, ghostWait>>
 
@@ -287,6 +298,9 @@ FinalExpired ==
          /\ NoTimer
          /\ UNCHANGED <<state, stage, endsIn, paused, given, ghostWait,
                         ghostCheck, stopped, flaws>>
+    ELSE IF left < 0 /\ Rule("late-final")
+    THEN \* the owner could not answer: the final check-in goes out again
+         Send("FINAL", "SEND_FINAL")
     ELSE /\ ObserveStep("none", FALSE)
          /\ given' = {}
          /\ waited' = -1 /\ sinceTold' = 0
@@ -306,17 +320,21 @@ ProcessesDueEvent ==
     /\ IF picked = due /\ left <= 0
        THEN /\ UNCHANGED <<conf, oldKeys>>
             /\ CASE picked = "SEND_SCHEDULED" ->
-                        IF Enough THEN Send("SCHEDULED")
+                        IF Enough THEN Send("SCHEDULED", due)
                         ELSE Stop /\ UNCHANGED <<endsIn, paused, observer>>
-                 [] picked = "SEND_REPEATED" -> Send("REPEATED")
-                 [] picked = "SEND_FINAL"    -> Send("FINAL")
+                 [] picked = "SEND_REPEATED" -> Send("REPEATED", due)
+                 [] picked = "SEND_FINAL"    -> Send("FINAL", due)
                  [] picked = "FINAL_EXPIRED" -> FinalExpired
                  [] picked = "WAITING_NOTICE" ->
                         /\ \E ok \in BOOLEAN :
                               (settled => ok) /\ Notify(ok, paused, endsIn, left < 0)
                         /\ UNCHANGED <<state, stage, ghostCheck, given, stopped>>
-                 [] picked = "WAITING_END" ->
-                        IF paused                             \* Release.end
+                 [] picked = "WAITING_END" ->                 \* Release.end
+                        IF left < 0 /\ Rule("late-end")
+                        THEN /\ \E ok \in BOOLEAN :
+                                   (settled => ok) /\ Notify(ok, TRUE, endsIn, TRUE)
+                             /\ UNCHANGED <<state, stage, ghostCheck, given, stopped>>
+                        ELSE IF paused
                         THEN /\ Schedule("WAITING_NOTICE", 0)
                              /\ UNCHANGED <<state, stage, endsIn, paused, observer>>
                         ELSE DoRelease /\ UNCHANGED observer
@@ -341,7 +359,13 @@ ServerStarts == /\ ~up /\ up' = TRUE /\ UNCHANGED <<row, picked, world, observer
 (* Time                                                                    *)
 (***************************************************************************)
 \* A running server handles a due event before the next unit begins (the job
-\* runs every second).  A stopped one lets it become overdue (LateServer).
+\* runs every second).  A stopped one lets it become overdue (LateServer);
+\* overdue by a unit is late, a shorter delay is inside the tolerance.
+\* flaws: "short"  a check-in window shorter than FR-ACT-03 states
+\*        "gap"    a required waiting-period notice was missing
+\*        "late-final", "late-end"        overdue while the server was down
+\*        "unheard-final", "unheard-end"  the server was down during the whole
+\*                 final window, or from the last notice to the end
 Tick ==
     /\ picked = "none"
     /\ IsDue => ~up /\ LateServer
@@ -353,11 +377,15 @@ Tick ==
             /\ sinceSent' = IF open = "none" THEN 0 ELSE Min(2 * Day, sinceSent + 1)
             /\ waited' = IF waited = -1 THEN -1 ELSE Min(Waiting, waited + 1)
             /\ sinceTold' = IF waited = -1 THEN 0 ELSE Min(Notice, sinceTold + 1)
-            /\ flaws' = flaws
+            /\ flaws' = (IF due = "WAITING_END" /\ up THEN flaws \ {"unheard-end"} ELSE flaws)
                  \cup (IF state = "WAITING_PERIOD" /\ waited \in 0..(Waiting - 1)
                           /\ sinceTold >= Notice THEN {"gap"} ELSE {})
-                 \cup (IF stage = "FINAL" /\ ~up /\ due = "FINAL_EXPIRED" /\ left > 0
-                       THEN {"unheard"} ELSE {})
+                 \cup (IF due = "FINAL_EXPIRED" /\ ~up
+                       THEN {IF left > 0 THEN "unheard-final" ELSE "late-final"} ELSE {})
+                 \cup (IF due = "WAITING_END" /\ ~up /\ sinceTold = 0
+                       THEN {"unheard-end"} ELSE {})
+                 \cup (IF due = "WAITING_END" /\ ~up /\ left <= 0
+                       THEN {"late-end"} ELSE {})
     /\ UNCHANGED <<state, stage, due, paused, conf, oldKeys, server, person,
                    stale, settled, open, full, given, stopped>>
 
@@ -414,7 +442,8 @@ TypeOK ==
     /\ person \in [Persons -> {"able", "partial", "lost"}]
     /\ {oldKeys, up, stale, settled, stopped} \subseteq BOOLEAN
     /\ hour \in 0..(Day - 1) /\ full \in 0..3 /\ given \subseteq Persons
-    /\ waited \in -1..Waiting /\ flaws \subseteq {"short", "gap", "unheard"}
+    /\ waited \in -1..Waiting /\ flaws \subseteq {"short", "gap",
+           "late-final", "late-end", "unheard-final", "unheard-end"}
 
 Asked    == state \in {"AWAITING_CONFIRMATION", "WAITING_PERIOD", "RELEASED"}
 Released == state = "RELEASED"
@@ -431,9 +460,16 @@ S2a == Released => full = 3 /\ "short" \notin flaws
 \*     notice that announced it, and no required notice was missing.
 S2b == Released => waited >= Waiting /\ "gap" \notin flaws
 S2  == S2a /\ S2b
-\* What is left of S2 when the server may be down while an event is due: a
-\* window may be shorter and a notice may be missing, nothing else.
+\* What was left of S2 before the rules for late events.
 S2Core == Released => full = 3 /\ waited >= Waiting
+
+\* The rules for late events in addition to S2: nobody is asked after a late
+\* end of the final window, and nothing is released after a late end of the
+\* waiting period.
+NoLateDecision == /\ Asked => "late-final" \notin flaws
+                  /\ Released => "late-end" \notin flaws
+\* The owner has at least one unit between the last notice and the release.
+TimeToCancel   == Released => sinceTold > 0
 
 \* S3 Owner's stop.
 S3 == /\ up /\ ~settled /\ AnswerAllowed => ENABLED OwnerAnswers
@@ -469,11 +505,10 @@ NeverStoppedForTooFew == [][~(state = "ACTIVE" /\ state' = "NOT_ARMED")]_vars
 NeverUncounted        == \A p \in Persons : conf[p] # "uncounted"
 NeverSkipped == [][~(ProcessesDueEvent /\ picked # due)]_vars
 
-\* The second group describes the code when the server is late (findings).
-\* The owner has at least one unit between the last notice and the release.
-TimeToCancel     == Released => sinceTold > 0
-\* The server could take an answer during the final window.
-FinalWindowHeard == Asked => "unheard" \notin flaws
+\* The second group describes limits of the code: an outage that ends before
+\* the event is late is not seen.
+FinalWindowHeard == Asked => "unheard-final" \notin flaws
+LastDayHeard     == Released => "unheard-end" \notin flaws
 \* Progress without the condition on new keys after a cancellation.
 S4WithoutNewKeys == CanProgress ~> Released
 

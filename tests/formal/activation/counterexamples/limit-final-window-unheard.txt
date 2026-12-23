@@ -1,0 +1,22 @@
+limit-FinalWindowHeard: size 2-of-3, variant code, late server TRUE; violated: FinalWindowHeard
+
+  1  Initial                    state = "NOT_ARMED", stage = "none", due = "none", left = 0, up = TRUE, picked = "none", conf = (p1 :> "none" @@ p2 :> "none" @@ p3 :> "none"), person = (p1 :> "able" @@ p2 :> "able" @@ p3 :> "partial"), paused = FALSE, endsIn = 0, oldKeys = FALSE, settled = FALSE, full = 0, given = {}, waited = -1, stopped = FALSE, flaws = {}
+  2  OwnerArms                  state = "ACTIVE", due = "SEND_SCHEDULED", left = 1
+  3  Tick                       left = 0
+  4  PicksDueEvent              picked = "SEND_SCHEDULED"
+  5  ProcessesDueEvent          state = "CHECK_IN_PENDING", stage = "SCHEDULED", due = "SEND_REPEATED", left = 4, picked = "none"
+  6  Tick                       left = 3
+  7  Tick                       left = 2
+  8  Tick                       left = 1
+  9  Tick                       left = 0
+ 10  PicksDueEvent              picked = "SEND_REPEATED"
+ 11  ProcessesDueEvent          stage = "REPEATED", due = "SEND_FINAL", left = 2, picked = "none", full = 1
+ 12  Tick                       left = 1
+ 13  Tick                       left = 0
+ 14  PicksDueEvent              picked = "SEND_FINAL"
+ 15  ProcessesDueEvent          stage = "FINAL", due = "FINAL_EXPIRED", left = 1, picked = "none", full = 2
+ 16  ServerStops                up = FALSE
+ 17  Tick                       left = 0, flaws = {"unheard-final"}
+ 18  ServerStarts               up = TRUE
+ 19  PicksDueEvent              picked = "FINAL_EXPIRED"
+ 20  ProcessesDueEvent          state = "AWAITING_CONFIRMATION", stage = "none", due = "none", picked = "none", full = 3

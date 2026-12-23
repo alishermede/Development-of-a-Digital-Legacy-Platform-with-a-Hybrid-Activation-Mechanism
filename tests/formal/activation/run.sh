@@ -104,30 +104,41 @@ check() {
         END { printf "%-44s %-9s %9s %9s %5s %5s\n", name, verdict, states, distinct, depth, time }' "$log"
 }
 
+SAFE="TypeOK S1 S2 S3 NoLateDecision TimeToCancel"
 SAFE_EFFECTS="S3Effect Final"
 
-echo "-- The code. The server may stop and restart, but is never late"
+echo "-- The code. The server may stop and restart, but runs when an event is due"
 for size in 2-of-3 1-of-2 2-of-2 week; do
-    check "code-$size-safety" $size code FALSE Safety pass "TypeOK S1 S2 S3 TimeToCancel" "$SAFE_EFFECTS"
+    check "code-$size-safety" $size code FALSE Safety pass "$SAFE" "$SAFE_EFFECTS"
     check "code-$size-progress" $size code FALSE Spec pass "" S4
 done
 
-echo "-- The code. The server may also be down for any time (S2Core instead of S2)"
+echo "-- The code. The server may be down for any time"
 for size in 2-of-3 1-of-2 2-of-2 week; do
-    check "late-$size-safety" $size code TRUE Safety pass "TypeOK S1 S2Core S3" "$SAFE_EFFECTS"
+    check "late-$size-safety" $size code TRUE Safety pass "$SAFE" "$SAFE_EFFECTS"
     check "late-$size-progress" $size code TRUE Spec pass "" S4
 done
 
-echo "-- Findings: what the code does NOT guarantee (a counterexample is expected)"
-SAVE_AS=finding-1-missing-notice            check finding-late-S2b 2-of-3 code TRUE Safety fail S2b ""
-SAVE_AS=finding-1-no-time-to-cancel         check finding-late-TimeToCancel 2-of-3 code TRUE Safety fail TimeToCancel ""
-SAVE_AS=finding-2-short-window              check finding-late-S2a 2-of-3 code TRUE Safety fail S2a ""
-SAVE_AS=finding-3-final-window-unheard      check finding-late-FinalWindowHeard 2-of-3 code TRUE Safety fail FinalWindowHeard ""
-SAVE_AS=finding-4-no-progress-without-keys  check finding-S4WithoutNewKeys 2-of-3 code FALSE Spec fail "" S4WithoutNewKeys
+echo "-- The code before the rules for late events (findings 1 to 3)"
+check before-S1 2-of-3 before-fix TRUE Safety pass S1 ""
+SAVE_AS=finding-1-missing-notice     check before-S2b 2-of-3 before-fix TRUE Safety fail S2b ""
+SAVE_AS=finding-1-no-time-to-cancel  check before-TimeToCancel 2-of-3 before-fix TRUE Safety fail TimeToCancel ""
+SAVE_AS=finding-2-short-window       check before-S2a 2-of-3 before-fix TRUE Safety fail S2a ""
+SAVE_AS=finding-3-late-decision      check before-NoLateDecision 2-of-3 before-fix TRUE Safety fail NoLateDecision ""
+check before-S2Core 2-of-3 before-fix TRUE Safety pass S2Core ""
+check before-S3 2-of-3 before-fix TRUE Safety pass S3 "$SAFE_EFFECTS"
+check before-S4 2-of-3 before-fix TRUE Spec pass "" S4
 
-echo "-- A proposed change that closes findings 1 and 2"
-check fixed-2-of-3-safety 2-of-3 fixed TRUE Safety pass "TypeOK S1 S2 S3 TimeToCancel" "$SAFE_EFFECTS"
-check fixed-2-of-3-progress 2-of-3 fixed TRUE Spec pass "" S4
+echo "-- Each rule for late events is needed: without it one property fails"
+check late-notice-S2 2-of-3 late-notice TRUE Safety fail S2 ""
+check late-step-S2 2-of-3 late-step TRUE Safety fail S2 ""
+check late-end-NoLateDecision 2-of-3 late-end TRUE Safety fail NoLateDecision ""
+check late-final-NoLateDecision 2-of-3 late-final TRUE Safety fail NoLateDecision ""
+
+echo "-- Limits of the code: a counterexample is expected"
+SAVE_AS=limit-final-window-unheard     check limit-FinalWindowHeard 2-of-3 code TRUE Safety fail FinalWindowHeard ""
+SAVE_AS=limit-last-day-unheard         check limit-LastDayHeard 2-of-3 code TRUE Safety fail LastDayHeard ""
+SAVE_AS=limit-no-progress-without-keys check limit-S4WithoutNewKeys 2-of-3 code FALSE Spec fail "" S4WithoutNewKeys
 
 echo "-- Reachability: these false statements must be refuted"
 for statement in NeverReleased NeverPaused NeverReleasedAfterCancellation NeverUncounted; do

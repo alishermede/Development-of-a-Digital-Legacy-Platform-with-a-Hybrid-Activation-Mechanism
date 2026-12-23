@@ -5,21 +5,21 @@
 ## Run
 
 ```bash
-bash tests/formal/activation/run.sh            # every check, about 7 minutes on a laptop
+bash tests/formal/activation/run.sh            # every check, about 8 minutes on a laptop
 bash tests/formal/activation/run.sh code-2-of-3 # only the checks whose name contains the text
 bash tests/formal/activation/run.sh --save     # also rewrites counterexamples/
 ```
 
 It needs Java 11 or later and `curl`. The script downloads the TLA+ tools 1.8.0 into `.tools/` (ignored by Git) and checks their SHA-256. TLC runs with 4 workers and a 700 MB heap; `TLA_WORKERS` and `TLA_HEAP` change this. Logs and generated configurations are in `.out/`.
 
-The exit code is 0 only if every check gave the expected result: the code passes, and every broken variant, reachability statement and finding fails on the one property it is checked against. An unexpected result is marked with `!`. CI runs the script in `.github/workflows/formal.yml` when this folder or the activation package changes.
+The exit code is 0 only if every check gave the expected result: the code passes, and every reachability statement, limit and broken variant gives the result listed in the script. An unexpected result is marked with `!`. CI runs the script in `.github/workflows/formal.yml` when this folder or the activation package changes.
 
 | File | Content |
 |---|---|
 | `Activation.tla` | The model, the observer variables and the properties |
 | `sizes/*.cfg` | Constants: `2-of-3` (main), `1-of-2`, `2-of-2`, `week` (7-day check-in interval and 7-day waiting period in half-days) |
 | `run.sh` | The list of checks with their expected results |
-| `counterexamples/` | One shortest counterexample per expected failure of a finding or a broken variant (liveness counterexamples are not always the shortest). A line shows the action and only the values that changed |
+| `counterexamples/` | One shortest counterexample per expected failure of a finding, a limit or a broken variant (liveness counterexamples are not always the shortest). A line shows the action and only the values that changed |
 
 ## Actions and code
 
@@ -42,7 +42,7 @@ All classes are in `src/backend/src/main/java/kz/dlp/activation/` unless a modul
 | `Tick` | One time unit passes |
 | `Settles` | Not code: the moment after which the premise of S4 holds |
 
-`StepAfter` and `RetryAt` are `ActivationEngine.stepAfter` and `retryAt`; `Notify` is `Release.notice`. The state CANCELLED is not a value of `state`: as in the code, it is only recorded, and the same transaction returns to ACTIVE.
+`StepAfter`, `NextStep` and `RetryAt` are `ActivationEngine.stepAfter`, `nextStep` and `retryAt`; `Notify` is `Release.notice`. The state CANCELLED is not a value of `state`: as in the code, it is only recorded, and the same transaction returns to ACTIVE.
 
 The variables `open`, `sinceSent`, `full`, `given`, `waited`, `sinceTold`, `stopped` and `flaws` belong to an observer. The rules never read them, so they cannot change the behaviour.
 
@@ -65,6 +65,8 @@ The variables `open`, `sinceSent`, `full`, `given`, `waited`, `sinceTold`, `stop
 
 ## Time
 
-Time is discrete and timers are countdowns, so a behaviour may be infinitely long while the state space is finite. No state constraint and no symmetry reduction is used. A running server handles a due event before the next time unit begins (the job runs every second). A day has 2 or 3 units, so one hour is rounded up to one unit.
+Time is discrete and timers are countdowns, so a behaviour may be infinitely long while the state space is finite. No state constraint and no symmetry reduction is used. A running server handles a due event before the next time unit begins (the job runs every second). A day has 2 or 3 units, so one hour is rounded up to one unit. An event that is overdue by a unit is late (`LateEvents`); a shorter delay is inside the tolerance and not visible in the model.
+
+The model follows the backend at commit b419512 (branch `DIP-43-late-events`).
 
 When the backend rules change, change the model first in the same way, run the script, and only then trust the result: nothing compares the model with the Java code automatically.

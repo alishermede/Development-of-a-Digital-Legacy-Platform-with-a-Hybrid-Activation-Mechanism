@@ -1,4 +1,4 @@
-finding-late-S2b: size 2-of-3, variant code, late server TRUE; violated: S2b
+before-S2b: size 2-of-3, variant before-fix, late server TRUE; violated: S2b
 
   1  Initial                    state = "NOT_ARMED", stage = "none", due = "none", left = 0, up = TRUE, picked = "none", conf = (p1 :> "none" @@ p2 :> "none" @@ p3 :> "none"), person = (p1 :> "able" @@ p2 :> "able" @@ p3 :> "partial"), paused = FALSE, endsIn = 0, oldKeys = FALSE, settled = FALSE, full = 0, given = {}, waited = -1, stopped = FALSE, flaws = {}
   2  OwnerArms                  state = "ACTIVE", due = "SEND_SCHEDULED", left = 1
