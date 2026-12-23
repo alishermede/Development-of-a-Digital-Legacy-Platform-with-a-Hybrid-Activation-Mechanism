@@ -71,6 +71,7 @@ public class PersonKeys {
             persons.keyChecked(contact.id(), now);
             return;
         }
+        persons.keyCheckFailed(contact.id(), now);
         if (persons.claimCheckNotice(contact.id(), now, now.minus(CHECK_NOTICE_INTERVAL))) {
             persons.links(contact.id()).forEach(notices::keyCheckFailed);
         }

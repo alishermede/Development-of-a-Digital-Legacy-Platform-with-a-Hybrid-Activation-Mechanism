@@ -2,27 +2,30 @@ package kz.dlp.trust;
 
 import kz.dlp.notifications.EmailMessage;
 import kz.dlp.notifications.EmailSender;
+import kz.dlp.notifications.MessageQueue;
 import kz.dlp.notifications.TelegramMessenger;
 import kz.dlp.shared.security.WebOrigins;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /**
  * Notices to an owner about one of their persons (FR-NOT-05, FR-TRU-06, FR-CRY-17), in the owner's language: by email,
- * and by Telegram once the owner linked it (contract, "The owner's channels"). A notice names the person as the owner typed the
- * name, and never a capsule (FR-NOT-07). The wording follows the DIP-46 copy review.
+ * and by Telegram once the owner linked it (contract, "The owner's channels"). Both go after the commit and off the
+ * request; a Telegram copy that the queue refuses or a restart cuts off is lost, the email is sent on its own. A notice
+ * names the person as the owner typed the name, and never a capsule (FR-NOT-07). The wording follows the DIP-46 copy
+ * review.
  */
 @Component
 class PersonNotices {
 
     private final EmailSender sender;
     private final TelegramMessenger telegram;
+    private final MessageQueue messages;
     private final WebOrigins origins;
 
-    PersonNotices(EmailSender sender, TelegramMessenger telegram, WebOrigins origins) {
+    PersonNotices(EmailSender sender, TelegramMessenger telegram, MessageQueue messages, WebOrigins origins) {
         this.sender = sender;
         this.telegram = telegram;
+        this.messages = messages;
         this.origins = origins;
     }
 
@@ -156,20 +159,7 @@ class PersonNotices {
         sender.sendAfterCommit(new EmailMessage(link.ownerEmail(), subject, text));
         Long ownerTelegram = link.ownerTelegram();
         if (ownerTelegram != null) {
-            afterCommit(() -> telegram.send(ownerTelegram, subject + "\n\n" + text));
+            messages.sendAfterCommit(() -> telegram.send(ownerTelegram, subject + "\n\n" + text));
         }
-    }
-
-    private static void afterCommit(Runnable send) {
-        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
-            send.run();
-            return;
-        }
-        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-            @Override
-            public void afterCommit() {
-                send.run();
-            }
-        });
     }
 }

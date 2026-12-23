@@ -79,7 +79,7 @@ public class KeyCheckReminders {
         switch (step) {
             case ASK -> tell(holder, texts.request, texts);
             case REMIND -> tell(holder, texts.reminder, texts);
-            case TELL_OWNERS -> persons.links(holder.contactId()).forEach(notices::keyCheckMissed);
+            case TELL_OWNERS -> persons.linksBeforeTheRequest(holder.contactId()).forEach(notices::keyCheckMissed);
         }
     }
 

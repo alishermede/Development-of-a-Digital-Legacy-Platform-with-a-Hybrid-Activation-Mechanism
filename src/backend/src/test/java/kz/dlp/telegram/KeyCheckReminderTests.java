@@ -2,6 +2,7 @@ package kz.dlp.telegram;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.zaxxer.hikari.HikariDataSource;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.time.Duration;
@@ -14,17 +15,20 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.TimeUnit;
 import kz.dlp.ClockedTestConfiguration;
 import kz.dlp.TestHttp;
 import kz.dlp.TestInitData;
 import kz.dlp.TestOwners;
 import kz.dlp.TestcontainersConfiguration;
 import kz.dlp.notifications.EmailMessage;
+import kz.dlp.notifications.MessageQueue;
 import kz.dlp.shared.clock.MutableSecurityClock;
 import kz.dlp.trust.KeyCheckReminders;
 import org.bouncycastle.crypto.params.Ed25519PrivateKeyParameters;
@@ -81,6 +85,12 @@ class KeyCheckReminderTests {
     @Autowired
     TelegramTestConfiguration.RecordingEmailSender emails;
 
+    @Autowired
+    MessageQueue messages;
+
+    @Autowired
+    HikariDataSource pool;
+
     UUID alexei;
     UUID dana;
     long person;
@@ -106,6 +116,8 @@ class KeyCheckReminderTests {
     @AfterEach
     void telegramWorks() {
         telegram.accepting = true;
+        telegram.gate = null;
+        telegram.failingChat = null;
     }
 
     @Test
@@ -290,6 +302,100 @@ class KeyCheckReminderTests {
         assertThat(notice.getText()).startsWith("MURA: ключ давно не проверялся").contains("«Айгерим»");
     }
 
+    /** The time of a failure that told nobody, because the owners were told of another one that day. */
+    @Test
+    void aFailedCheckWithinADayOfAnEarlierFailureIsAReactionToo() {
+        clock.tick(Duration.ofDays(179).plusHours(12));
+        check(new Ed25519PrivateKeyParameters(RANDOM), 422);
+        clear();
+        clock.tick(Duration.ofHours(24));
+        waitUntil(clock.now(), 12);
+        reminders.send();
+        only();
+        jdbc.sql("update contact set key_check_notified_at = ? where telegram_user_id = ?")
+                .params(utc(clock.now().minus(Duration.ofHours(12))), person).update();
+        check(new Ed25519PrivateKeyParameters(RANDOM), 422);
+        assertThat(emails.sent).as("told of the earlier failure").isEmpty();
+        pass(7);
+        assertThat(telegram.sent).isEmpty();
+        pass(7);
+        assertThat(emails.sent).isEmpty();
+    }
+
+    @Test
+    void anOwnerWhosePersonAcceptedAfterTheRequestIsNotTold() {
+        pass(180);
+        pass(7);
+        clear();
+        clock.tick(Duration.ofDays(5));
+        UUID contact = jdbc.sql("select id from contact where telegram_user_id = ?").param(person).query(UUID.class)
+                .single();
+        UUID late = TestOwners.create(jdbc, clock.now(), "Поздний").id();
+        link(late, contact, phone);
+        // Invited before the request, accepted after it.
+        UUID invitedEarly = TestOwners.create(jdbc, clock.now(), "Ранний").id();
+        link(invitedEarly, contact, phone);
+        jdbc.sql("update person set created_at = ?, accepted_at = ? where owner_id = ?")
+                .params(utc(clock.now().minus(Duration.ofDays(13))), utc(clock.now()), invitedEarly).update();
+        pass(2);
+        assertThat(emails.to("owner-" + late + "@example.kz")).isEmpty();
+        assertThat(emails.to("owner-" + invitedEarly + "@example.kz")).isEmpty();
+        assertThat(emails.sent).as("the two owners of before").hasSize(2);
+    }
+
+    @Test
+    void onePersonsFailureDoesNotStopTheOthers() {
+        for (int i = 0; i < 3; i++) {
+            link(alexei, contact(ThreadLocalRandom.current().nextLong(1, Long.MAX_VALUE),
+                    new Ed25519PrivateKeyParameters(RANDOM), "ru"), "+7706000001" + i);
+        }
+        telegram.failingChat = jdbc.sql("select telegram_user_id from contact where public_key is not null "
+                + "order by id limit 1")
+                .query(String.class).single();
+        pass(180);
+        assertThat(telegram.sent).as("the first one failed").hasSize(4);
+    }
+
+    @Test
+    void aNewKeyAfterALossStartsANewPeriod() {
+        clock.tick(Duration.ofDays(200));
+        assertThat(mini("POST", "/key/lost", null).statusCode()).isEqualTo(204);
+        assertThat(mini("PUT", "/key", "{\"publicKey\":\"" + Base64.getEncoder().encodeToString(
+                new Ed25519PrivateKeyParameters(RANDOM).generatePublicKey().getEncoded()) + "\"}").statusCode())
+                .isEqualTo(200);
+        Settled.await(messages);
+        clear();
+        pass(0);
+        pass(179);
+        assertThat(telegram.sent).isEmpty();
+        pass(1);
+        only();
+    }
+
+    @Test
+    void aSlowTelegramHoldsNeitherTheRequestNorAConnection() throws Exception {
+        for (UUID owner : List.of(alexei, dana)) {
+            jdbc.sql("insert into owner_telegram (owner_id, telegram_user_id, linked_at) values (?, ?, ?)")
+                    .params(owner, ThreadLocalRandom.current().nextLong(1, Long.MAX_VALUE), utc(clock.now())).update();
+        }
+        CountDownLatch gate = new CountDownLatch(1);
+        telegram.gate = gate;
+        try (ExecutorService requests = Executors.newSingleThreadExecutor()) {
+            Future<Integer> lost = requests.submit(() -> mini("POST", "/key/lost", null).statusCode());
+            try {
+                assertThat(lost.get(5, TimeUnit.SECONDS)).isEqualTo(204);
+                for (int i = 0; i < 300 && telegram.sent.size() < 2; i++) {
+                    Thread.sleep(10);
+                }
+                assertThat(telegram.sent).as("both are being sent").hasSize(2);
+                assertThat(pool.getHikariPoolMXBean().getActiveConnections()).isZero();
+            } finally {
+                gate.countDown();
+            }
+        }
+        Settled.await(messages);
+    }
+
     // Helpers
 
     /** In a session of its own: within a transaction the list of sessions does not change. */
@@ -308,6 +414,7 @@ class KeyCheckReminderTests {
     private void pass(int days) {
         clock.tick(Duration.ofDays(days));
         reminders.send();
+        Settled.await(messages);
     }
 
     private void waitUntil(Instant from, int hour) {
@@ -349,10 +456,15 @@ class KeyCheckReminderTests {
         String body = "{\"challenge\":\"" + issued.path("challenge").asString() + "\",\"signature\":\""
                 + Base64.getEncoder().encodeToString(signer.generateSignature()) + "\"}";
         assertThat(mini("POST", body).statusCode()).isEqualTo(status);
+        Settled.await(messages);
     }
 
     private java.net.http.HttpResponse<String> mini(String method, @Nullable String body) {
-        return TestHttp.send(method, "http://127.0.0.1:" + port + "/api/v1/mini/key-check", body,
+        return mini(method, "/key-check", body);
+    }
+
+    private java.net.http.HttpResponse<String> mini(String method, String path, @Nullable String body) {
+        return TestHttp.send(method, "http://127.0.0.1:" + port + "/api/v1/mini" + path, body,
                 InitDataAuthenticator.HEADER, TestInitData.of(person, clock.now()));
     }
 

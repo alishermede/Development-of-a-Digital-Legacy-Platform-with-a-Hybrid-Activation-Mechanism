@@ -100,8 +100,11 @@ class PersonRepository {
                 .params(name, trustedPerson, recipient, personId).update();
     }
 
+    /** Deletes the entry, and the contact as {@link #erase} does. The caller holds the owner lock. */
     void delete(UUID personId) {
+        UUID contactId = contactOf(personId);
         jdbc.sql("delete from person where id = ?").param(personId).update();
+        deleteUnusedContact(contactId);
     }
 
     /** A new invitation link: the old token stops working. */
@@ -263,9 +266,10 @@ class PersonRepository {
     }
 
     /** Acceptance uses up the token. */
-    void accept(UUID personId) {
-        jdbc.sql("update person set invitation = 'ACCEPTED', invitation_token_hash = null where id = ?")
-                .param(personId).update();
+    void accept(UUID personId, Instant now) {
+        jdbc.sql("""
+                update person set invitation = 'ACCEPTED', invitation_token_hash = null, accepted_at = ?
+                 where id = ?""").params(utc(now), personId).update();
     }
 
     /** A decline, of the invitation or later of the role. */
@@ -280,26 +284,38 @@ class PersonRepository {
 
     /**
      * Deletes everything that identifies the person (FR-INV-08): the name and phone the owner typed, the link's token,
-     * the Telegram user and the verified key. The contact goes too when no other owner's person uses it, except one
-     * with a lost key: a key reported lost must never be accepted again (contract, "The person's key"). The caller
-     * holds the owner lock; the contact is locked after it, as everywhere.
+     * the Telegram user and the verified key. The caller holds the owner lock.
      */
     private void erase(UUID personId, String invitation) {
-        UUID contactId = jdbc.sql("select contact_id from person where id = ?").param(personId)
-                .query((rs, row) -> Optional.ofNullable(rs.getObject(1, UUID.class))).single().orElse(null);
+        UUID contactId = contactOf(personId);
         jdbc.sql("""
                 update person set invitation = ?, name = null, phone = null, invitation_token_hash = null,
                                   contact_id = null, verified_public_key = null
                  where id = ?""").params(invitation, personId).update();
-        if (contactId != null) {
-            jdbc.sql("select id from contact where id = ? for update").param(contactId).query(UUID.class).optional();
-            // A statement of its own after the lock, so it sees a person bound to the contact meanwhile.
-            jdbc.sql("""
-                    delete from contact c
-                     where c.id = ? and not exists (select 1 from person p where p.contact_id = c.id)
-                       and not exists (select 1 from lost_key l where l.contact_id = c.id)""")
-                    .param(contactId).update();
+        deleteUnusedContact(contactId);
+    }
+
+    private @Nullable UUID contactOf(UUID personId) {
+        return jdbc.sql("select contact_id from person where id = ?").param(personId)
+                .query((rs, row) -> Optional.ofNullable(rs.getObject(1, UUID.class))).single().orElse(null);
+    }
+
+    /**
+     * Deletes the contact of a person who left it when no other owner's person uses it, except one with a lost key: a
+     * key reported lost must never be accepted again (contract, "The person's key"). The contact is locked after the
+     * owner, as everywhere.
+     */
+    private void deleteUnusedContact(@Nullable UUID contactId) {
+        if (contactId == null) {
+            return;
         }
+        jdbc.sql("select id from contact where id = ? for update").param(contactId).query(UUID.class).optional();
+        // A statement of its own after the lock, so it sees a person bound to the contact meanwhile.
+        jdbc.sql("""
+                delete from contact c
+                 where c.id = ? and not exists (select 1 from person p where p.contact_id = c.id)
+                   and not exists (select 1 from lost_key l where l.contact_id = c.id)""")
+                .param(contactId).update();
     }
 
     /** An invitation whose time is over. */
@@ -357,6 +373,13 @@ class PersonRepository {
         return jdbc.sql(LINKS + " order by p.owner_id").param(contactId).query(PersonRepository::link).list();
     }
 
+    /** The owners a missed key check concerns: the person had accepted them before the check was asked for. */
+    List<Link> linksBeforeTheRequest(UUID contactId) {
+        return jdbc.sql(LINKS + " and coalesce(p.accepted_at, p.created_at) <= "
+                + "(select key_check_asked_at from contact where id = p.contact_id) order by p.owner_id")
+                .param(contactId).query(PersonRepository::link).list();
+    }
+
     Optional<Link> link(UUID contactId, UUID ownerId) {
         return jdbc.sql(LINKS + " and p.owner_id = ?").params(contactId, ownerId).query(PersonRepository::link)
                 .optional();
@@ -373,6 +396,11 @@ class PersonRepository {
 
     void keyChecked(UUID contactId, Instant now) {
         jdbc.sql("update contact set key_checked_at = ? where id = ?").params(utc(now), contactId).update();
+    }
+
+    /** Every failed check is a reaction to the regular request, also one the owners are not told of. */
+    void keyCheckFailed(UUID contactId, Instant now) {
+        jdbc.sql("update contact set key_check_failed_at = ? where id = ?").params(utc(now), contactId).update();
     }
 
     /**
@@ -411,9 +439,9 @@ class PersonRepository {
 
     /** The last time the key was known to be on the phone: the last successful check, or the registration. */
     private static final String PROVEN = "greatest(key_checked_at, key_registered_at, created_at)";
-    /** Asked, and since then neither a successful check nor a failed one, of which the owners were told. */
+    /** Asked, and since then neither a successful check nor a failed one. */
     private static final String NO_REACTION = "key_check_asked_at > " + PROVEN
-            + " and (key_check_notified_at is null or key_check_notified_at < key_check_asked_at)";
+            + " and (key_check_failed_at is null or key_check_failed_at < key_check_asked_at)";
 
     /** A Telegram user with a current key; the phone is the one an owner invited, the person's own (FR-INV-05). */
     record KeyHolder(UUID contactId, long telegramUserId, @Nullable String language, @Nullable String phone) {
@@ -457,7 +485,7 @@ class PersonRepository {
     void replaceKey(UUID contactId, byte[] publicKey, Instant now) {
         jdbc.sql("""
                 update contact set public_key = ?, key_lost = false, key_registered_at = ?, key_checked_at = null,
-                                   key_check_notified_at = null
+                                   key_check_notified_at = null, key_check_failed_at = null
                  where id = ?""").params(publicKey, utc(now), contactId).update();
     }
 

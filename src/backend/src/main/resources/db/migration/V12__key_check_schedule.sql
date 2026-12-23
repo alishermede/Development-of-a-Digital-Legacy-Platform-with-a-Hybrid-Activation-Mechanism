@@ -6,3 +6,8 @@ alter table contact add column key_registered_at timestamptz;
 alter table contact add column key_check_asked_at timestamptz;
 alter table contact add column key_check_reminded_at timestamptz;
 alter table contact add column key_check_missed_at timestamptz;
+-- The last failed check, always written. key_check_notified_at is only the last one the owners were told of.
+alter table contact add column key_check_failed_at timestamptz;
+-- An owner is told about a missed check only if the person had accepted them before it was asked for. Null for a
+-- person who accepted before this migration: then created_at counts.
+alter table person add column accepted_at timestamptz;

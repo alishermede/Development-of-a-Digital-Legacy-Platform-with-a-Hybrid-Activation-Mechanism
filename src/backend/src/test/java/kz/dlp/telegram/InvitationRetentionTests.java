@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.atlassian.oai.validator.model.Request;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
@@ -22,7 +23,9 @@ import kz.dlp.OwnerClient;
 import kz.dlp.TestHttp;
 import kz.dlp.TestInitData;
 import kz.dlp.TestOwners;
+import kz.dlp.SplitClocksTestConfiguration;
 import kz.dlp.TestcontainersConfiguration;
+import kz.dlp.shared.clock.MutableBusinessClock;
 import kz.dlp.shared.clock.MutableSecurityClock;
 import kz.dlp.shared.error.ProblemCodes;
 import kz.dlp.trust.UnansweredInvitations;
@@ -45,7 +48,8 @@ import tools.jackson.databind.json.JsonMapper;
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = "dl.web.origins=https://stand.example.kz")
-@Import({TestcontainersConfiguration.class, ClockedTestConfiguration.class, TelegramTestConfiguration.class})
+@Import({TestcontainersConfiguration.class, ClockedTestConfiguration.class, SplitClocksTestConfiguration.class,
+        TelegramTestConfiguration.class})
 class InvitationRetentionTests {
 
     private static final JsonMapper JSON = JsonMapper.builder().build();
@@ -90,6 +94,9 @@ class InvitationRetentionTests {
 
     @Autowired
     JdbcClient jdbc;
+
+    @Autowired
+    MutableBusinessClock business;
 
     @Autowired
     BotUpdates bot;
@@ -180,8 +187,14 @@ class InvitationRetentionTests {
     void anAnsweredInvitationIsLeftAlone() {
         String token = invite(owner, "RECIPIENT");
         bind(owner, token);
+        clock.tick(Duration.ofHours(1));
         mini(person, "POST", "/api/v1/mini/invitations/" + token + "/accept",
                 "{\"consent\":true,\"publicKey\":\"" + b64(32) + "\"}", 200, null);
+        assertThat(jdbc.sql("""
+                select c.key_registered_at = :now and p.accepted_at = :now from person p
+                  join contact c on c.id = p.contact_id where c.telegram_user_id = :user""")
+                .param("now", clock.now().atOffset(ZoneOffset.UTC)).param("user", person).query(Boolean.class).single())
+                .as("the periods of the key check start now").isTrue();
         pass(Duration.ofDays(15));
         assertThat(unanswered.erase()).isZero();
         assertThat(listed(owner).path("name").asString()).isEqualTo(name);
@@ -214,6 +227,52 @@ class InvitationRetentionTests {
         mini(person, "POST", "/api/v1/mini/key/lost", null, 204, null);
         mini(person, "POST", "/api/v1/mini/owners/" + owner.owner().id() + "/decline-role", null, 204, null);
         assertThat(contacts()).as("PUT /mini/key never accepts a lost key again").isEqualTo(1);
+    }
+
+    @Test
+    void theFourteenDaysAreRealTimeAlsoWhenTheDemoRunsFaster() {
+        invite(owner, "RECIPIENT");
+        business.lead(Duration.ofDays(30));
+        try {
+            assertThat(unanswered.erase()).isZero();
+            pass(Duration.ofDays(14));
+            business.lead(Duration.ofDays(-30));
+            assertThat(unanswered.erase()).isEqualTo(1);
+        } finally {
+            business.lead(Duration.ZERO);
+        }
+    }
+
+    @Test
+    void oneFailedDeletionDoesNotStopTheOthers() {
+        invite(owner, "RECIPIENT");
+        UUID failing = personId(owner);
+        clock.tick(Duration.ofMinutes(1));
+        OwnerClient second = new OwnerClient(port, TestOwners.create(jdbc, clock.now(), "Дана"));
+        invite(second, "RECIPIENT");
+        clock.tick(Duration.ofDays(14));
+        jdbc.sql("create function refuse() returns trigger language plpgsql as "
+                + "'begin raise exception ''refused''; end'").update();
+        jdbc.sql("create trigger refuse before update on person for each row when (old.id = '" + failing
+                + "') execute function refuse()").update();
+        try {
+            assertThat(unanswered.erase()).as("the first one failed").isEqualTo(1);
+        } finally {
+            jdbc.sql("drop trigger refuse on person").update();
+            jdbc.sql("drop function refuse()").update();
+        }
+        assertThat(unanswered.erase()).as("the next run tries again").isEqualTo(1);
+    }
+
+    @Test
+    void theOwnersRemovalForgetsTheTelegramAccountUnlessAnotherOwnerNeedsIt() {
+        bind(owner, invite(owner, "RECIPIENT"));
+        OwnerClient second = new OwnerClient(port, TestOwners.create(jdbc, clock.now(), "Дана"));
+        bind(second, invite(second, "RECIPIENT"));
+        owner.expect(204, "DELETE", "/api/v1/persons/" + personId(owner), null);
+        assertThat(contacts()).as("bound to the invitation of the second owner").isEqualTo(1);
+        second.expect(204, "DELETE", "/api/v1/persons/" + personId(second), null);
+        assertThat(contacts()).isZero();
     }
 
     /** The deletion found the invitation, then a resend that already held the owner lock gave it a new term. */

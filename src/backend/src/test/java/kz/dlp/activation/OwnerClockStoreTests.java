@@ -40,7 +40,8 @@ class OwnerClockStoreTests {
             "activation_settings.updated_at", "lost_key.lost_at", "key_change.changed_at",
             "sms_emulator_number.subscribed_at", "owner_telegram.linked_at", "owner_telegram_link.expires_at",
             "owner_phone.verified_at", "owner_phone_code.expires_at", "owner_channel_request.requested_at",
-            "activation_process.updated_at", "share_report.reported_at");
+            "activation_process.updated_at", "share_report.reported_at",
+            "contact.key_check_failed_at", "person.accepted_at");
 
     @Autowired
     JdbcClient jdbc;
