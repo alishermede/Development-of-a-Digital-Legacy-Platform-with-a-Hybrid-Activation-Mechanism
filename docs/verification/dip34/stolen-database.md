@@ -70,7 +70,7 @@ The controls below give keys that nobody sees during a run. They were searched f
 The two authentication keys are sent at registration and login by design (FR-CRY-12). They were found in the HTTP traffic and nowhere else: not in the database, its files or the logs.
 
 **Controls:**
-- The owner's name, email and phone, and the names, phones and Telegram IDs of the persons are stored openly. The search found them in every dump and in all data files; the owner's name also in both records of the traffic and in the bot messages, and the email address in the emails.
+- The owner's name, email and phone, a trusted person's name, and the recipient's name, phone and Telegram ID are stored openly. The search found them in every dump and in all data files; the owner's name also in both records of the traffic and in the bot messages, and the email address in the emails.
 - A planted value is found in every form.
 - The traffic is complete. Chrome does not show the body of the capsule upload, because the page sends a Blob. The gateway records every byte inside TLS, and the uploaded ciphertext is there exactly as the database holds it.
 
