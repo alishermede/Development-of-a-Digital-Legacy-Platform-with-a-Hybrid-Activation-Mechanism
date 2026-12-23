@@ -175,10 +175,11 @@ class ReleaseStore {
     }
 
     /**
-     * The trusted persons and owners who were not told since the last report that concerns them and got no message
-     * within the interval. After {@code limit} without success a report is no longer announced.
+     * The trusted persons and owners who were not told since the last report that concerns them, got no message within
+     * the interval, and for whom no attempt failed within {@code retry}. After {@code limit} without success a report
+     * is no longer announced.
      */
-    List<ShareNotice> waitingNotices(Instant now, Duration interval, Duration limit) {
+    List<ShareNotice> waitingNotices(Instant now, Duration interval, Duration retry, Duration limit) {
         return jdbc.sql("""
                 select w.owner_id, w.person_id
                   from (select c.owner_id, r.person_id, max(r.requested_at) as asked_at
@@ -191,19 +192,33 @@ class ReleaseStore {
                  where w.asked_at > :oldest
                    and not exists (select 1 from share_notice n
                                     where n.owner_id = w.owner_id and n.person_id is not distinct from w.person_id
-                                      and (n.sent_at >= w.asked_at or n.sent_at > :since))
+                                      and (case when n.accepted then n.sent_at >= w.asked_at or n.sent_at > :since
+                                                else n.sent_at > :failedSince end))
                  order by w.asked_at, w.owner_id, w.person_id""")
                 .param("oldest", utc(now.minus(limit))).param("since", utc(now.minus(interval)))
+                .param("failedSince", utc(now.minus(retry)))
                 .query((rs, row) -> new ShareNotice(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class))).list();
     }
 
-    /** Takes the right to send this message, unless one was sent after {@code since}. */
-    boolean claimNotice(ShareNotice notice, Instant now, Instant since) {
+    /**
+     * Takes the right to send this message, unless one was sent within the interval or an attempt failed within
+     * {@code retry}. It counts as accepted until {@link #noticeRefused}, so a crash meanwhile never sends it twice.
+     */
+    boolean claimNotice(ShareNotice notice, Instant now, Duration interval, Duration retry) {
         return jdbc.sql("""
                 insert into share_notice (owner_id, person_id, sent_at) values (?, ?, ?)
-                on conflict (owner_id, person_id) do update set sent_at = excluded.sent_at
-                 where share_notice.sent_at <= ?""")
-                .params(notice.ownerId(), notice.personId(), utc(now), utc(since)).update() == 1;
+                on conflict (owner_id, person_id) do update set sent_at = excluded.sent_at, accepted = true
+                 where share_notice.sent_at <= case when share_notice.accepted then ?::timestamptz
+                                                    else ?::timestamptz end""")
+                .params(notice.ownerId(), notice.personId(), utc(now), utc(now.minus(interval)),
+                        utc(now.minus(retry)))
+                .update() == 1;
+    }
+
+    /** No channel took the message whose right was taken last. */
+    void noticeRefused(ShareNotice notice) {
+        jdbc.sql("update share_notice set accepted = false where owner_id = ? and person_id is not distinct from ?")
+                .params(notice.ownerId(), notice.personId()).update();
     }
 
     /** Releases a capsule to the recipients who have enough of its shares to rebuild the key (review of #63). */

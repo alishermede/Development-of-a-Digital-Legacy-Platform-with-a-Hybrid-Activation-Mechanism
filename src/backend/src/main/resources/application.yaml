@@ -66,7 +66,7 @@ dl:
     # How often the periodic job looks for due events, in real time.
     tick: 1s
     # How often messages about shares that do not open a capsule are sent again when the queue was full, the server
-    # restarted, or the person had a message in the last 24 hours (FR-CRY-15).
+    # restarted, no channel accepted them, or the person had a message in the last 24 hours (FR-CRY-15).
     share-requests-tick: 1m
   persons:
     # How often the job looks for expired invitations whose name and phone must go (FR-INV-08: within 24 hours) and for

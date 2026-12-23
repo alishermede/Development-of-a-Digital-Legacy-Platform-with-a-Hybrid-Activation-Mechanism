@@ -62,6 +62,8 @@ create table share_notice (
     owner_id   uuid        not null references owner (id) on delete cascade,
     person_id  uuid        references person (id) on delete cascade,
     sent_at    timestamptz not null,
+    -- False when no channel took the message: it does not use up the 24 hours and is tried again after an hour.
+    accepted   boolean     not null default true,
     unique nulls not distinct (owner_id, person_id)
 );
 

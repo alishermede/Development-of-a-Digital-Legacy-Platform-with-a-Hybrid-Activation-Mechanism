@@ -33,7 +33,7 @@ import org.springframework.transaction.support.TransactionTemplate;
  *
  * <p>Messages go after the commit through {@link MessageQueue}, so a slow channel holds no lock, connection or request.
  * A trusted person and an owner get at most one in 24 hours, whatever the number of capsules. What was not sent, because
- * of that limit, a full queue or a restart, is found in the tables by {@link #sendWaiting}.
+ * of that limit, a full queue, a restart or channels that refused it, is found in the tables by {@link #sendWaiting}.
  */
 @Service
 public class InvalidShares {
@@ -45,6 +45,8 @@ public class InvalidShares {
     static final Duration REPORTS_WINDOW = Duration.ofDays(30);
     /** A trusted person, and the owner, get at most one message this often, by the real clock. */
     static final Duration MESSAGE_INTERVAL = Duration.ofHours(24);
+    /** A message that no channel accepted is tried again this soon. */
+    static final Duration MESSAGE_RETRY = Duration.ofHours(1);
     /** A message that could not go for so long is given up; the Mini App still shows the request. */
     static final Duration MESSAGE_LIMIT = Duration.ofDays(7);
 
@@ -141,7 +143,7 @@ public class InvalidShares {
             return;
         }
         for (ReleaseStore.ShareNotice notice : releases.waitingNotices(security.now(), MESSAGE_INTERVAL,
-                MESSAGE_LIMIT)) {
+                MESSAGE_RETRY, MESSAGE_LIMIT)) {
             messages.sendAfterCommit(() -> send(notice));
         }
     }
@@ -210,8 +212,10 @@ public class InvalidShares {
         if (notice.personId() == null) {
             if (Boolean.TRUE.equals(transaction.execute(status -> claim(notice)))) {
                 InvalidShareTexts texts = InvalidShareTexts.of(store.owner(notice.ownerId()).language());
-                release.tellOwner(notice.ownerId(), texts.ownerSubject, texts.owner.formatted(release.cabinet()),
-                        business.now());
+                if (!release.tellOwner(notice.ownerId(), texts.ownerSubject, texts.owner.formatted(release.cabinet()),
+                        business.now())) {
+                    releases.noticeRefused(notice);
+                }
             }
             return;
         }
@@ -220,14 +224,15 @@ public class InvalidShares {
             String ownerName = store.owner(notice.ownerId()).name();
             String text = InvalidShareTexts.of(String.valueOf(person.language())).askTrusted
                     .formatted(ownerName == null ? "" : ownerName);
-            release.tell(person, text, null, business.now());
+            if (!release.tell(person, text, null, business.now())) {
+                releases.noticeRefused(notice);
+            }
         }
     }
 
     private boolean claim(ReleaseStore.ShareNotice notice) {
         ownerLock.lockAll(List.of(notice.ownerId()));
-        Instant now = security.now();
-        return releases.claimNotice(notice, now, now.minus(MESSAGE_INTERVAL));
+        return releases.claimNotice(notice, security.now(), MESSAGE_INTERVAL, MESSAGE_RETRY);
     }
 
     // Read again: the person may have answered, given up the role or lost the key since the report.

@@ -50,6 +50,8 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.context.ApplicationContext;
+import org.springframework.context.SmartLifecycle;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -110,6 +112,9 @@ class ConfirmationReleaseTests {
 
     @Autowired
     TransactionTemplate transaction;
+
+    @Autowired
+    ApplicationContext context;
 
     OwnerClient owner;
     byte[] authKey;
@@ -916,6 +921,128 @@ class ConfirmationReleaseTests {
         assertThat(emails.to(email())).hasSize(1);
     }
 
+    /** Telegram, SMS and email fail for a while: tried again every hour, until one message was accepted. */
+    @Test
+    void aMessageNoChannelAcceptedIsTriedAgainEveryHourUntilOneIsAccepted() {
+        releasedByTwoOfThree(false);
+        telegram.sent.clear();
+        emails.sent.clear();
+        telegram.accepting = false;
+        emails.accepting = false;
+        assertThat(report(shares())).isEqualTo("REQUESTED");
+        clock.tick(Duration.ofMinutes(59));
+        sendWaiting();
+        expectMessages(1);
+        clock.tick(Duration.ofMinutes(1));
+        sendWaiting();
+        sendWaiting();
+        expectMessages(2);
+        clock.tick(Duration.ofDays(6).plusHours(22));
+        sendWaiting();
+        expectMessages(3);
+        telegram.accepting = true;
+        emails.accepting = true;
+        clock.tick(Duration.ofMinutes(59));
+        report(shares());
+        expectMessages(3);
+        clock.tick(Duration.ofMinutes(1));
+        sendWaiting();
+        expectMessages(4);
+        clock.tick(Duration.ofHours(23));
+        sendWaiting();
+        expectMessages(4);
+        clock.tick(Duration.ofHours(1));
+        report(shares());
+        expectMessages(5);
+    }
+
+    @Test
+    void aMessageIsGivenUpSevenDaysAfterTheReport() {
+        releasedByTwoOfThree(false);
+        telegram.sent.clear();
+        emails.sent.clear();
+        telegram.accepting = false;
+        emails.accepting = false;
+        report(shares());
+        clock.tick(Duration.ofDays(7).minusSeconds(1));
+        sendWaiting();
+        expectMessages(2);
+        clock.tick(Duration.ofHours(1));
+        sendWaiting();
+        expectMessages(2);
+    }
+
+    /** The business clock of a demo, far ahead, does not shorten the 24 hours between messages. */
+    @Test
+    void theDayBetweenMessagesIsRealTimeAlsoWhenTheDemoRunsFaster() {
+        List<UUID> capsules = releasedCapsules(2);
+        telegram.sent.clear();
+        emails.sent.clear();
+        report(shares());
+        expectMessages(1);
+        business.lead(Duration.ofDays(2));
+        try {
+            capsule = capsules.get(0);
+            report(shares());
+            sendWaiting();
+            expectMessages(1);
+        } finally {
+            business.lead(Duration.ZERO);
+        }
+    }
+
+    /** Nor does it give up a message that still waits. */
+    @Test
+    void theSevenDaysOfAWaitingMessageAreRealTimeAlsoWhenTheDemoRunsFaster() {
+        releasedByTwoOfThree(false);
+        telegram.sent.clear();
+        emails.sent.clear();
+        messages.stop();
+        try {
+            report(shares());
+        } finally {
+            messages.start();
+        }
+        business.lead(Duration.ofDays(8));
+        try {
+            sendWaiting();
+            expectMessages(1);
+        } finally {
+            business.lead(Duration.ZERO);
+        }
+    }
+
+    /** With a slow Telegram the job must not fill the queue with the same messages every minute. */
+    @Test
+    void theJobWaitsWhileEarlierMessagesAreInTheQueue() {
+        releasedByTwoOfThree(false);
+        List<String> shares = shares();
+        CountDownLatch gate = new CountDownLatch(1);
+        telegram.gate = gate;
+        try {
+            assertThat(send(recipient, "POST", reports(), body(shares)).statusCode()).isEqualTo(200);
+            int pending = messages.pending();
+            assertThat(pending).as("three persons and the owner").isEqualTo(4);
+            clock.tick(Duration.ofHours(24));
+            jdbc.sql("update share_request set requested_at = requested_at + interval '1 day'").update();
+            invalidShares.sendWaiting();
+            assertThat(messages.pending()).isEqualTo(pending);
+        } finally {
+            gate.countDown();
+            telegram.gate = null;
+        }
+        Settled.await(messages);
+    }
+
+    /** What stops earlier has a higher phase: requests and jobs must end before the queue takes no more messages. */
+    @Test
+    void theQueueStopsAfterTheJobsAndTheWebServer() {
+        for (String earlier : List.of("webServerStartStop", "webServerGracefulShutdown", "quartzScheduler")) {
+            assertThat(context.getBean(earlier.equals("quartzScheduler") ? "&" + earlier : earlier,
+                    SmartLifecycle.class).getPhase()).as(earlier).isGreaterThan(messages.getPhase());
+        }
+    }
+
     /** The second report renews the requests, so its lost messages are found too; who cannot answer gets none. */
     @Test
     void theJobAlsoFindsARenewedRequestButTellsNobodyWhoCannotAnswer() {
@@ -1034,6 +1161,14 @@ class ConfirmationReleaseTests {
         confirmNow(trusted.get(1));
         moveTo(instant(owner.expect(200, "GET", "/api/v1/activation", null), "waitingPeriodEndsAt"));
         return capsules;
+    }
+
+    /** Every trusted person got this many messages, and the owner as many emails. */
+    private void expectMessages(int count) {
+        for (Holder holder : trusted) {
+            assertThat(telegram.to(holder.telegramUserId())).hasSize(count);
+        }
+        assertThat(emails.to(email())).hasSize(count);
     }
 
     /** One run of the job that sends what is still waiting. */
