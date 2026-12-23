@@ -148,7 +148,8 @@ export class MiniApi {
     if (!this.initData) throw new MiniError("OPEN_IN_TELEGRAM");
     const response = await this.transport("/api/v1/mini/file-exports", {
       method: "POST", credentials: "omit", cache: "no-store", redirect: "error",
-      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(300000)]) : AbortSignal.timeout(300000),
+      signal: signal ? (typeof AbortSignal.any === "function"
+        ? AbortSignal.any([signal, AbortSignal.timeout(300000)]) : signal) : AbortSignal.timeout(300000),
       headers: { "X-Telegram-Init-Data": this.initData, "Content-Type": "application/octet-stream" },
       body: new Blob([ciphertext]),
     });

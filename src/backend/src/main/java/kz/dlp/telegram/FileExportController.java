@@ -41,7 +41,7 @@ class FileExportController {
         return ResponseEntity.status(201).cacheControl(CacheControl.noStore()).body(result);
     }
 
-    @GetMapping(value = ROOT + "/{token}", produces = MediaType.APPLICATION_OCTET_STREAM_VALUE)
+    @GetMapping(ROOT + "/{token}")
     ResponseEntity<Resource> download(@PathVariable String token) throws IOException {
         FileExports.Download download = exports.take(token);
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
