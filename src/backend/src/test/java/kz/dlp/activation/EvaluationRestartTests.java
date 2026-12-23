@@ -16,6 +16,8 @@ import kz.dlp.activation.OwnerCase.Design;
 import kz.dlp.shared.clock.MutableSecurityClock;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import tools.jackson.databind.JsonNode;
 
 /**
@@ -133,49 +135,88 @@ class EvaluationRestartTests {
     }
 
     /**
-     * A server that is down much longer than an hour past a due time. What the engine then does is only recorded, not
-     * claimed to be right: the owner could neither be warned, nor answer, nor cancel in that time (findings 2 and 3 of
-     * the report). What must hold in any case is that no step happens twice.
+     * The server is down for longer than the whole waiting period. The owner could neither be warned nor cancel in that
+     * time, so it does not count: a fresh notice, and the full waiting period from there (section 13.4).
      */
     @Test
-    void e8ADowntimeLongerThanTheWaitingPeriodIsRecorded() {
+    void e8ADowntimeLongerThanTheWaitingPeriodStartsItAgain() {
         MutableSecurityClock clock = new MutableSecurityClock(START);
         try (RestartableServer server = new RestartableServer(clock, false)) {
             EvaluationServer running = server.start();
             running.begin();
-            OwnerCase owner = new OwnerCase(running, Design.HYBRID, INTERVAL);
-            Instant asked = owner.day(10).plus(ofHours(1));
+            OwnerCase cancels = new OwnerCase(running, Design.HYBRID, INTERVAL);
+            OwnerCase staysAway = new OwnerCase(running, Design.HYBRID, INTERVAL);
+            List<OwnerCase> both = List.of(cancels, staysAway);
+            Instant asked = cancels.day(10).plus(ofHours(1));
             running.moveTo(asked);
-            owner.confirm(owner.trusted.get(0));
-            owner.confirm(owner.trusted.get(1));
-            EvaluationServer restarted = restartAt(server, running, asked.plus(ofDays(8)), owner);
-            List<Instant> notices = notices(restarted, owner);
-            assertThat(notices).doesNotHaveDuplicates();
-            assertThat(owner.reached("RELEASED").size()).isLessThanOrEqualTo(1);
+            for (OwnerCase owner : both) {
+                owner.confirm(owner.trusted.get(0));
+                owner.confirm(owner.trusted.get(1));
+                assertThat(waitingEnd(owner)).isEqualTo(asked.plus(ofDays(7)));
+            }
+
+            Instant back = asked.plus(ofDays(8));
+            EvaluationServer restarted = restartAt(server, running, back, cancels, staysAway);
+            Instant end = back.plus(ofDays(7));
+            for (OwnerCase owner : both) {
+                assertThat(owner.state()).isEqualTo("WAITING_PERIOD");
+                assertThat(notices(restarted, owner)).containsExactly(asked, back);
+                assertThat(waitingEnd(owner)).as("the full waiting period").isEqualTo(end);
+                owner.assertNobodyCanRead();
+            }
+            restarted.moveTo(back.plus(ofDays(3)));
+            cancels.cancel();
+            restarted.moveTo(end.minusSeconds(1));
+            assertThat(staysAway.reached("RELEASED")).isEmpty();
+            staysAway.assertNobodyCanRead();
+            restarted.moveTo(end);
+            assertThat(staysAway.reached("RELEASED")).containsExactly(end);
+            assertThat(staysAway.recipientReads()).isEqualTo(staysAway.text);
+            assertThat(notices(restarted, staysAway)).as("one before the downtime, seven after it").hasSize(8)
+                    .doesNotHaveDuplicates();
+            restarted.moveTo(end.plus(ofDays(60)));
+            assertThat(cancels.reached("RELEASED")).isEmpty();
+            cancels.assertNobodyCanRead();
             results.row("E8 down for 8 days from the start of the waiting period", Design.HYBRID,
-                    "notices at " + notices.stream().map(owner::elapsed).toList() + ", releases at "
-                            + owner.reached("RELEASED").stream().map(owner::elapsed).toList());
+                    "notices at " + staysAway.elapsed(asked) + " and " + staysAway.elapsed(back) + ", then every day; "
+                            + "the owner who cancelled 3 days after the restart: no release; the owner who stayed away: "
+                            + "released at " + staysAway.elapsed(staysAway.reached("RELEASED").getFirst()));
         }
     }
 
-    /** As above, for the hour in which the owner may answer the final check-in. */
-    @Test
-    void e8ADowntimeOverTheWholeFinalWindowIsRecorded() {
+    /**
+     * The server is down for the whole hour in which the owner may answer the final check-in: it goes out again with a
+     * full window, in both designs, because the check-ins and their timers are the same code.
+     */
+    @ParameterizedTest
+    @EnumSource
+    void e8ADowntimeOverTheWholeFinalWindowRepeatsTheFinalCheckIn(Design design) {
         MutableSecurityClock clock = new MutableSecurityClock(START);
         try (RestartableServer server = new RestartableServer(clock, false)) {
             EvaluationServer running = server.start();
             running.begin();
-            OwnerCase baseline = new OwnerCase(running, Design.BASELINE, INTERVAL);
-            OwnerCase hybrid = new OwnerCase(running, Design.HYBRID, INTERVAL);
-            running.moveTo(hybrid.day(10));
-            EvaluationServer restarted = restartAt(server, running, hybrid.day(10).plus(ofHours(5)), baseline,
-                    hybrid);
-            for (OwnerCase owner : List.of(baseline, hybrid)) {
-                assertThat(sent(restarted, owner)).doesNotHaveDuplicates();
-                results.row("E8 down from the final check-in for 5 hours", owner.design, "check-ins at "
-                        + sent(restarted, owner).stream().map(owner::elapsed).toList() + ", then " + owner.state()
-                        + " at " + owner.elapsed(clock.now()));
+            OwnerCase answers = new OwnerCase(running, design, INTERVAL);
+            OwnerCase staysAway = new OwnerCase(running, design, INTERVAL);
+            running.moveTo(answers.day(10));
+            Instant back = answers.day(10).plus(ofHours(5));
+            EvaluationServer restarted = restartAt(server, running, back, answers, staysAway);
+            for (OwnerCase owner : List.of(answers, staysAway)) {
+                assertThat(sent(restarted, owner)).containsExactly(owner.day(7), owner.day(9), owner.day(10), back);
+                assertThat(owner.state()).isEqualTo("CHECK_IN_PENDING");
+                owner.assertNobodyCanRead();
             }
+            Instant windowEnds = back.plus(OwnerCase.FINAL_WINDOW);
+            restarted.moveTo(windowEnds.minusSeconds(1));
+            answers.answerBySms();
+            assertThat(answers.state()).isEqualTo("ACTIVE");
+            restarted.moveTo(windowEnds);
+            String next = design == Design.BASELINE ? "RELEASED" : "AWAITING_CONFIRMATION";
+            assertThat(staysAway.reached(next)).containsExactly(windowEnds);
+            assertThat(answers.reached(next)).isEmpty();
+            results.row("E8 down from the final check-in for 5 hours", design, "the final check-in again at "
+                    + staysAway.elapsed(back) + ", answerable until " + staysAway.elapsed(windowEnds)
+                    + "; the owner who stayed away: " + next + " at "
+                    + staysAway.elapsed(staysAway.reached(next).getFirst()));
         }
     }
 
