@@ -99,6 +99,31 @@ public final class DemoBusinessClock implements BusinessClock {
         });
     }
 
+    /** The business time after this duration, if {@link #advance} would accept it; nothing moves. */
+    public Instant after(Duration duration) {
+        if (duration == null || duration.isNegative() || duration.isZero()) {
+            throw new IllegalArgumentException("Duration must be greater than zero");
+        }
+        Instant target;
+        try {
+            target = now().plus(duration);
+        } catch (DateTimeException | ArithmeticException e) {
+            throw new IllegalArgumentException(TOO_FAR, e);
+        }
+        if (target.isAfter(LATEST)) {
+            throw new IllegalArgumentException(TOO_FAR);
+        }
+        return target;
+    }
+
+    /** Moves business time forward to this time; nothing happens when it has already passed. */
+    public void advanceTo(Instant time) {
+        Duration rest = Duration.between(now(), time);
+        if (rest.isPositive()) {
+            advance(rest);
+        }
+    }
+
     private static Instant businessTime(State state, Instant realNow) {
         BigInteger realNanos = BigInteger.valueOf(Duration.between(state.realAnchor(), realNow).toNanos());
         BigInteger[] scaled = new BigDecimal(realNanos).multiply(state.speed()).toBigInteger()
