@@ -484,6 +484,34 @@ class ConfirmationReleaseTests {
         assertThat(subjects()).hasSize(9);
     }
 
+    /** After five messages the next is a day later, but if no channel takes that one, it goes an hour later. */
+    @Test
+    void aFailureAfterFiveMessagesIsTriedAgainAfterAnHour() {
+        ready(3, 0);
+        armAndEscalate();
+        Holder restless = trusted.get(0);
+        emails.sent.clear();
+        for (int message = 1; message <= 5; message++) {
+            if (message % 2 == 1) {
+                confirmNow(restless);
+            } else {
+                withdraw(restless);
+            }
+            assertThat(subjects()).hasSize(message);
+            clock.tick(Duration.ofHours(1));
+        }
+        clock.tick(Duration.ofHours(23));
+        telegram.accepting = false;
+        emails.accepting = false;
+        withdraw(restless);
+        assertThat(subjects()).hasSize(6);
+        telegram.accepting = true;
+        emails.accepting = true;
+        clock.tick(Duration.ofHours(1));
+        noticesWaiting();
+        assertThat(subjects()).hasSize(7);
+    }
+
     /** The waiting period starts while a slow channel has the message: the later channels do not get the old state. */
     @Test
     void anOutdatedMessageIsNotGivenToTheNextChannel() throws Exception {
