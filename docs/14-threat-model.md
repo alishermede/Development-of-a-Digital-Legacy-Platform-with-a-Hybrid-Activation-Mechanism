@@ -154,13 +154,13 @@ The existing constraint CON-02 (at most 10 SecureStorage items per user and bot,
 
 | ID | Risk | Why it is accepted | Related |
 |---|---|---|---|
-| RR-1 | A compromised server can skip the waiting period and capsule delay after *k* confirmations | Enforcing time cryptographically needs several independent servers or time-lock encryption, beyond the project's resources | T-08, section 7.4 |
+| RR-1 | A compromised server can skip the waiting period and capsule delay after *k* confirmations | Enforcing time cryptographically needs several independent servers or time-lock encryption, beyond the project's resources. After *k* confirmations the server holds *k* shares sealed to the recipient. So a recipient who has a stolen copy of the database from that time can also read the capsule early, without the server's help, and a cancellation does not take the copy back ([test](verification/dip34/stolen-database.md)) | T-01, T-08, section 7.4 |
 | RR-2 | A compromised server can deliver modified code to the browser | No browser standard exists yet; WAICT is an early prototype in Firefox Nightly [5]. Partly reduced by NFR-SEC-08: a compromised backend application cannot change the code, but whoever controls the machine or the proxy in front of both still can. A separate host would add protection only against someone who controls the backend machine but not the static host; on the free stands it would be another site and need cross-site cookies, so the stand uses one origin | T-09 |
 | RR-3 | If the service shuts down, recipients get nothing | Offline paper shares were removed from scope | T-32 |
 | RR-4 | Phishing of the master password | Needs hardware security keys or passkeys bound to key derivation, beyond scope | T-25 |
 | RR-5 | A person holding the owner's phone can delay activation indefinitely, but cannot read the data | Inherent to check-in based activation | T-20, E9 |
 | RR-6 | *k* colluding trusted persons (one when *k* = 1) can rebuild capsule keys and, with access to the ciphertext, decrypt capsules regardless of the waiting period and cancellation. With an honest server this requires the owner to miss all check-ins and a colluding recipient after release; with a compromised server it is possible at any time | Inherent to *k*-of-*n* threshold trust: by choosing *k* and *n* the owner decides which group is trusted with the key. Preventing it would require trusted hardware or several independent servers, beyond the project's resources. The setup wizard tells the owner this | T-12, A1.1, E5 |
-| RR-7 | The server, Telegram and the SMS gateway see metadata | Needed to deliver messages | T-26, section 12 |
+| RR-7 | The server, Telegram and the SMS gateway see metadata. So does a thief of the database: names, phone numbers, the email address and Telegram IDs, who trusts whom, the history of the process, the size of the content and the length of each title | Needed to deliver messages and to run the process; what a stolen database shows is listed in the [test report](verification/dip34/stolen-database.md) | T-01, T-26, section 12 |
 
 ## 14.8 Coverage of NFR-SEC-03
 
