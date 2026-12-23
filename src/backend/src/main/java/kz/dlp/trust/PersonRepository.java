@@ -14,8 +14,9 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
 /**
- * The tables {@code person}, {@code contact} and {@code invitation_send}. The owner's name is read from {@code owner}
- * of the auth module, which trust does not otherwise use.
+ * The tables {@code person}, {@code contact}, {@code invitation_send}, {@code lost_key} and {@code key_change}. The
+ * owner's name, address and language are read from {@code owner} of the auth module: invited persons see the name,
+ * and notices about a person go to the owner's address.
  */
 @Repository
 class PersonRepository {
@@ -250,6 +251,91 @@ class PersonRepository {
                         rs.getBoolean("trusted_person"), rs.getBoolean("recipient"),
                         rs.getBytes("verified_public_key")))
                 .list();
+    }
+
+    /**
+     * One accepted link of a Telegram user to an owner, with what a notice to the owner needs: the name the owner
+     * typed, and the owner's address and language.
+     */
+    record Link(UUID personId, UUID ownerId, @Nullable String name, String ownerEmail, String ownerLanguage) {
+    }
+
+    private static final String LINKS = """
+            select p.id, p.owner_id, p.name, o.email, o.language
+              from person p join owner o on o.id = p.owner_id
+             where p.contact_id = ? and p.invitation = 'ACCEPTED'
+            """;
+
+    List<Link> links(UUID contactId) {
+        return jdbc.sql(LINKS + " order by p.owner_id").param(contactId).query(PersonRepository::link).list();
+    }
+
+    Optional<Link> link(UUID contactId, UUID ownerId) {
+        return jdbc.sql(LINKS + " and p.owner_id = ?").params(contactId, ownerId).query(PersonRepository::link)
+                .optional();
+    }
+
+    /** The contact, locked until the transaction ends. */
+    ContactRow lockContact(UUID contactId) {
+        return jdbc.sql("select id, public_key, key_lost, language from contact where id = ? for update")
+                .param(contactId)
+                .query((rs, row) -> new ContactRow(rs.getObject("id", UUID.class), rs.getBytes("public_key"),
+                        rs.getBoolean("key_lost"), rs.getString("language")))
+                .single();
+    }
+
+    void keyChecked(UUID contactId, Instant now) {
+        jdbc.sql("update contact set key_checked_at = ? where id = ?").params(utc(now), contactId).update();
+    }
+
+    /**
+     * Takes the right to tell the owners that a key check failed, unless they were told after {@code since}. One
+     * statement, so two failed checks at once notify once.
+     */
+    boolean claimCheckNotice(UUID contactId, Instant now, Instant since) {
+        return jdbc.sql("""
+                update contact set key_check_notified_at = ?
+                 where id = ? and (key_check_notified_at is null or key_check_notified_at <= ?)""")
+                .params(utc(now), contactId, utc(since)).update() == 1;
+    }
+
+    /** The key is lost: it stays for the record but is not current, and it is never accepted again. */
+    void markLost(UUID contactId, byte[] publicKey, Instant now) {
+        jdbc.sql("update contact set key_lost = true where id = ?").param(contactId).update();
+        jdbc.sql("insert into lost_key (contact_id, public_key, lost_at) values (?, ?, ?) on conflict do nothing")
+                .params(contactId, publicKey, utc(now)).update();
+    }
+
+    boolean wasLost(UUID contactId, byte[] publicKey) {
+        return jdbc.sql("select exists (select 1 from lost_key where contact_id = ? and public_key = ?)")
+                .params(contactId, publicKey).query(Boolean.class).single();
+    }
+
+    /**
+     * A new key after a loss. The owners' verified keys stay the old ones, so every link is UNVERIFIED until the
+     * owner compares the new safety code (FR-CRY-17).
+     */
+    void replaceKey(UUID contactId, byte[] publicKey, Instant now) {
+        jdbc.sql("""
+                update contact set public_key = ?, key_lost = false, key_checked_at = ?, key_check_notified_at = null
+                 where id = ?""").params(publicKey, utc(now), contactId).update();
+    }
+
+    /** Loss reports and new keys after {@code since}, oldest first; older rows are deleted on the way. */
+    List<Instant> keyChangesSince(UUID contactId, Instant since) {
+        jdbc.sql("delete from key_change where contact_id = ? and changed_at <= ?").params(contactId, utc(since))
+                .update();
+        return jdbc.sql("select changed_at from key_change where contact_id = ? order by changed_at")
+                .param(contactId).query((rs, row) -> rs.getObject(1, OffsetDateTime.class).toInstant()).list();
+    }
+
+    void recordKeyChange(UUID contactId, Instant now) {
+        jdbc.sql("insert into key_change (contact_id, changed_at) values (?, ?)").params(contactId, utc(now)).update();
+    }
+
+    private static Link link(ResultSet rs, int row) throws SQLException {
+        return new Link(rs.getObject("id", UUID.class), rs.getObject("owner_id", UUID.class), rs.getString("name"),
+                rs.getString("email"), rs.getString("language"));
     }
 
     private static PersonRow row(ResultSet rs, int row) throws SQLException {
