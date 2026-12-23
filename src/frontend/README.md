@@ -21,13 +21,13 @@ Normal development proxies /api to http://127.0.0.1:8080. Production must serve 
 
 - Production / and /connected.html use the API-backed account/cabinet entry. The visual design demo remains at the development/mock index.
 - /mini (mini.html) is the Telegram role client. Bot inline buttons use /mini?invitation=<token>; the query token is removed before rendering. Raw initData is passed to the backend for verification, never replaced with client identity guesses.
-- /mini?key-check=1 is the button of the bot's key-check message. The parameter is removed from the address, the check runs once by itself, and after a pass the Mini App closes (`src/MiniKeyCheck.tsx`).
+- /mini?key-check=1 is the button of the bot's key-check message. The parameter is removed from the address, the check runs once by itself, and after a pass the Mini App closes unless a request waits for an answer (`src/MiniKeyCheck.tsx`). Without the parameter the same check runs silently once per opening and shows only a fault of the key.
 - /checkin (checkin.html) reads the token from the fragment and removes it from the address bar. Loading issues GET only; the answer POST requires a button press.
 - #confirm-email=<token> works on the production root and connected.html. Confirmation uses the API, and the token is removed from the URL. Resend has a uniform response.
 
 ## Current contract and behavior
 
-The code follows contract v0.10.0; the generated types were made from it. Regenerate with openapi-typescript 7.13.0 from the contract version that the code targets.
+The code follows contract v0.10.0; the generated types were made from it (commit 25c2537). Regenerate with openapi-typescript 7.13.0 from the contract version that the code targets.
 
 The owner UI includes registration/login/logout, email confirmation/resend, name before invitations, owner-wide people (new invitation link, rename, roles, removal), encrypted capsule creation/upload/share commit, editing and deletion of saved capsules, Telegram linking, SMS verification, readiness/arming, history, check-in, password-authenticated cancellation, master password change, recovery with the recovery key and account deletion. TOTP controls are deferred. A wrong reauthentication key does not by itself end a valid session.
 
@@ -41,7 +41,7 @@ The Mini App stores its identity only through SecureStorage. Replacement uses a 
 
 ## Validation and remaining evidence
 
-The local suite has 446 tests; TypeScript and production build pass. Frontend CI runs tests and build; simulation CI runs Node tests. The local fixture is loopback-only, in memory, labelled, omitted from production and sends no real notifications. It is not an authorization/security model. It enforces the contract rules for versions, uploads, shares, readiness, arming and cancellation, but has no timers: `POST /__mock__/process` moves the state (`state`), accepts invitations (`acceptAll`), delays writes (`writeDelay`) or fails one (`failNext`). `POST /__mock__/mini` gives the Mini App user a released capsule or a request for a new share; the caller seals the shares (`src/mini-test-release.ts`).
+The local suite has 490 tests; TypeScript and production build pass. Frontend CI runs tests and build; simulation CI runs Node tests. The local fixture is loopback-only, in memory, labelled, omitted from production and sends no real notifications. It is not an authorization/security model. It enforces the contract rules for versions, uploads, shares, readiness, arming and cancellation, but has no timers: `POST /__mock__/process` moves the state (`state`), accepts invitations (`acceptAll`), delays writes (`writeDelay`) or fails one (`failNext`). `POST /__mock__/mini` gives the Mini App user a released capsule or a request for a new share; the caller seals the shares (`src/mini-test-release.ts`).
 
 The API migration still needs a full run against Alisher's server and real bots. Android/iPhone SecureStorage, Blob downloads, Telegram links, TalkBack/VoiceOver, native-speaker review and cancellation/key rotation/release remain acceptance evidence. Do not report them as passed from browser fixtures. See docs/verification/dip33/mini-api-checkpoint.md, mini-device-protocol.md and docs/verification/december-24-checkpoint.md.
 
