@@ -16,6 +16,10 @@ public final class ProblemCodes {
     public static final String INVALID = "INVALID";
     public static final String RATE_LIMITED = "RATE_LIMITED";
     public static final String INTERNAL = "INTERNAL";
+    /** Changes of capsules, persons or settings in CHECK_IN_PENDING, AWAITING_CONFIRMATION and WAITING_PERIOD. */
+    public static final String ACTIVATION_IN_PROGRESS = "ACTIVATION_IN_PROGRESS";
+    /** Changes after the release. */
+    public static final String RELEASED = "RELEASED";
     /** 403 for a request with an owner session but without its CSRF token (contract, "Authentication"). */
     public static final String CSRF = "CSRF";
 

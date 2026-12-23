@@ -36,6 +36,7 @@ import kz.dlp.TestHttp;
 import kz.dlp.TestOwners;
 import kz.dlp.TestcontainersConfiguration;
 import kz.dlp.shared.clock.MutableSecurityClock;
+import kz.dlp.shared.error.ApiException;
 import kz.dlp.shared.error.ProblemCodes;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -75,6 +76,9 @@ class CapsulesTests {
     @Autowired
     RequestMappingHandlerAdapter handlerAdapter;
 
+    @Autowired
+    Capsules capsules;
+
     OwnerClient owner;
     int nextPhone;
 
@@ -85,6 +89,29 @@ class CapsulesTests {
     }
 
     // Create, read, change and delete
+
+    @Test
+    void anUploadDuringACheckInIsRefusedBeforeItsBodyIsRead() {
+        UUID recipient = person("RECIPIENT");
+        UUID id = UUID.randomUUID();
+        owner.expect(201, "POST", "/api/v1/capsules", create(id, TestOwners.bytes(45), List.of(recipient)));
+        jdbc.sql("""
+                insert into activation_process (owner_id, state, stage, activation_id, updated_at)
+                values (?, 'CHECK_IN_PENDING', 'SCHEDULED', ?, now())""")
+                .params(owner.owner().id(), UUID.randomUUID()).update();
+        boolean[] read = {false};
+        InputStream body = new InputStream() {
+            @Override
+            public int read() {
+                read[0] = true;
+                return -1;
+            }
+        };
+        assertThatThrownBy(() -> capsules.upload(owner.owner().id(), id, 1, 1000, body))
+                .isInstanceOfSatisfying(ApiException.class,
+                        refused -> assertThat(refused.code()).isEqualTo(ProblemCodes.ACTIVATION_IN_PROGRESS));
+        assertThat(read[0]).as("the body is never read (review of #54)").isFalse();
+    }
 
     @Test
     void aNewCapsuleHasNoContentAndNoShares() {

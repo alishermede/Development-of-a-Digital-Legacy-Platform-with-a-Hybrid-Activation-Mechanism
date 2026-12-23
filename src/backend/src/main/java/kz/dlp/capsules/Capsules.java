@@ -15,14 +15,15 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import kz.dlp.activation.ActivationSettingsService;
 import kz.dlp.shared.clock.SecurityClock;
+import kz.dlp.shared.data.ActivationPhase;
 import kz.dlp.shared.data.OwnerLock;
 import kz.dlp.shared.error.ApiException;
 import kz.dlp.shared.error.ProblemCodes;
 import kz.dlp.shares.ShareVault;
 import kz.dlp.trust.TrustNetwork;
 import org.jspecify.annotations.Nullable;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -65,22 +66,24 @@ class Capsules {
     private final FileStorage contents;
     private final ShareVault shares;
     private final TrustNetwork trust;
-    private final ActivationSettingsService activation;
     private final OwnerLock ownerLock;
+    private final ActivationPhase phase;
     private final SecurityClock clock;
     private final TransactionTemplate transaction;
+    private final ApplicationEventPublisher events;
 
     Capsules(CapsuleRepository capsules, FileStorage contents, ShareVault shares, TrustNetwork trust,
-            ActivationSettingsService activation, OwnerLock ownerLock, SecurityClock clock,
-            TransactionTemplate transaction) {
+            OwnerLock ownerLock, ActivationPhase phase, SecurityClock clock, TransactionTemplate transaction,
+            ApplicationEventPublisher events) {
+        this.phase = phase;
         this.capsules = capsules;
         this.contents = contents;
         this.shares = shares;
         this.trust = trust;
-        this.activation = activation;
         this.ownerLock = ownerLock;
         this.clock = clock;
         this.transaction = transaction;
+        this.events = events;
     }
 
     @Transactional(readOnly = true)
@@ -99,6 +102,7 @@ class Capsules {
         requireSize("encryptedTitle", encryptedTitle, MIN_CIPHERTEXT_BYTES, MAX_TITLE_BYTES);
         requireSize("ownerWrappedKey", ownerWrappedKey, MIN_CIPHERTEXT_BYTES, MAX_WRAPPED_KEY_BYTES);
         ownerLock.lock(ownerId);
+        phase.requireChangesAllowed(ownerId);
         if (capsules.exists(capsuleId)) {
             throw ApiException.conflict(CapsuleCodes.CAPSULE_EXISTS, null);
         }
@@ -123,6 +127,7 @@ class Capsules {
             requireSize("encryptedTitle", encryptedTitle, MIN_CIPHERTEXT_BYTES, MAX_TITLE_BYTES);
         }
         ownerLock.lock(ownerId);
+        phase.requireChangesAllowed(ownerId);
         CapsuleRepository.CapsuleRow capsule = find(ownerId, capsuleId);
         if (encryptedTitle != null) {
             if (keyVersion != capsule.keyVersion()) {
@@ -144,6 +149,7 @@ class Capsules {
     @Transactional
     void delete(UUID ownerId, UUID capsuleId) {
         ownerLock.lock(ownerId);
+        phase.requireChangesAllowed(ownerId);
         if (!capsules.delete(ownerId, capsuleId)) {
             throw ApiException.notFound();
         }
@@ -157,6 +163,9 @@ class Capsules {
     FileStorage.ContentRow upload(UUID ownerId, UUID capsuleId, int keyVersion, long declaredLength,
             InputStream body) {
         CapsuleRepository.CapsuleRow capsule = find(ownerId, capsuleId);
+        // Refused before the body is read, so a refused upload keeps no connection and no temporary file busy
+        // (review of #54); store() checks again under the owner lock.
+        phase.requireChangesAllowed(ownerId);
         if (keyVersion != capsule.keyVersion() + 1) {
             throw ApiException.conflict(CapsuleCodes.STALE_VERSION, null);
         }
@@ -187,6 +196,7 @@ class Capsules {
 
     private FileStorage.ContentRow store(UUID ownerId, UUID capsuleId, int keyVersion, Path file, int size) {
         ownerLock.lock(ownerId);
+        phase.requireChangesAllowed(ownerId);
         Instant now = clock.now();
         // The version may have moved while the body was arriving.
         if (keyVersion != find(ownerId, capsuleId).keyVersion() + 1) {
@@ -232,6 +242,7 @@ class Capsules {
             throw ApiException.invalid("Invalid value: k, n, scheme, shares.");
         }
         ownerLock.lock(ownerId);
+        phase.requireChangesAllowed(ownerId);
         Instant now = clock.now();
         CapsuleRepository.CapsuleRow capsule = find(ownerId, capsuleId);
         if (uploadId != null) {
@@ -261,12 +272,12 @@ class Capsules {
         }
         capsules.commit(capsuleId, keyVersion, encryptedTitle, ownerWrappedKey, now);
         shares.replace(capsuleId, keyVersion, k, scheme, sealed, now);
-        activation.keepDefaults(ownerId);
+        events.publishEvent(new SharesCommitted(ownerId));
     }
 
     // k is the owner's setting; every holder is a trusted person with a VERIFIED key, and every such person holds one.
     private void requireShares(UUID ownerId, int k, Set<UUID> holders) {
-        if (k != activation.k(ownerId)) {
+        if (k != trust.k(ownerId)) {
             throw ApiException.conflict(CapsuleCodes.SHARES_MISMATCH, null);
         }
         Set<UUID> trusted = trust.trustedPersons(ownerId);
@@ -288,7 +299,7 @@ class Capsules {
         if (rows.isEmpty()) {
             return List.of();
         }
-        int k = activation.k(ownerId);
+        int k = trust.k(ownerId);
         Map<UUID, byte[]> verified = trust.verifiedTrustedPersons(ownerId);
         Map<UUID, ShareVault.ShareSetState> sets = shares.find(rows.stream().map(CapsuleRepository.CapsuleRow::id)
                 .toList());

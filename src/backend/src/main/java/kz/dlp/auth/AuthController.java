@@ -1,6 +1,9 @@
 package kz.dlp.auth;
 
 import jakarta.servlet.http.HttpServletRequest;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import kz.dlp.activation.OwnerChannels;
 import kz.dlp.contract.api.AuthApi;
 import kz.dlp.contract.model.EmailRequest;
 import kz.dlp.contract.model.KdfParams;
@@ -34,14 +37,16 @@ class AuthController implements AuthApi {
     private final Logins logins;
     private final Credentials credentials;
     private final OwnerNames names;
+    private final OwnerChannels channels;
     private final HttpServletRequest request;
 
     AuthController(Registrations registrations, Logins logins, Credentials credentials, OwnerNames names,
-            HttpServletRequest request) {
+            OwnerChannels channels, HttpServletRequest request) {
         this.registrations = registrations;
         this.logins = logins;
         this.credentials = credentials;
         this.names = names;
+        this.channels = channels;
         this.request = request;
     }
 
@@ -74,7 +79,7 @@ class AuthController implements AuthApi {
         return ResponseEntity.ok()
                 .header(HttpHeaders.SET_COOKIE, SessionCookies.session(login.sessionToken()),
                         SessionCookies.csrf(login.csrfToken()))
-                .body(login.owner().toSession());
+                .body(session(login.owner()));
     }
 
     @Override
@@ -87,7 +92,7 @@ class AuthController implements AuthApi {
 
     @Override
     public ResponseEntity<OwnerSession> getSession() {
-        return ResponseEntity.ok(logins.current(CurrentOwner.id()).toSession());
+        return ResponseEntity.ok(session(logins.current(CurrentOwner.id())));
     }
 
     @Override
@@ -98,7 +103,48 @@ class AuthController implements AuthApi {
 
     @Override
     public ResponseEntity<OwnerSession> updateAccount(AccountUpdate accountUpdate) {
-        return ResponseEntity.ok(names.rename(CurrentOwner.id(), accountUpdate.getName()).toSession());
+        return ResponseEntity.ok(session(names.rename(CurrentOwner.id(), accountUpdate.getName())));
+    }
+
+    @Override
+    public ResponseEntity<OwnerTelegramLink> createOwnerTelegramLink() {
+        OwnerChannels.TelegramLink link = channels.createTelegramLink(CurrentOwner.id());
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(new OwnerTelegramLink(link.botLink(), OffsetDateTime.ofInstant(link.expiresAt(), ZoneOffset.UTC)));
+    }
+
+    @Override
+    public ResponseEntity<Void> deleteOwnerTelegramLink() {
+        channels.unlinkTelegram(CurrentOwner.id());
+        return ResponseEntity.noContent().build();
+    }
+
+    @Override
+    public ResponseEntity<PhoneCodeSent> setOwnerPhone(PhoneRequest phoneRequest) {
+        OwnerChannels.CodeSent sent = channels.requestPhoneCode(CurrentOwner.id(), phoneRequest.getPhone());
+        return ResponseEntity.status(HttpStatus.ACCEPTED)
+                .body(new PhoneCodeSent(sent.smsSent(), OffsetDateTime.ofInstant(sent.expiresAt(), ZoneOffset.UTC)));
+    }
+
+    @Override
+    public ResponseEntity<Void> deleteOwnerPhone() {
+        channels.removePhone(CurrentOwner.id());
+        return ResponseEntity.noContent().build();
+    }
+
+    @Override
+    public ResponseEntity<OwnerSession> verifyOwnerPhone(PhoneCode phoneCode) {
+        channels.verifyPhone(CurrentOwner.id(), phoneCode.getCode());
+        return ResponseEntity.ok(session(logins.current(CurrentOwner.id())));
+    }
+
+    // The session with the owner's channels (contract v0.8.0).
+    private OwnerSession session(Owner owner) {
+        OwnerSession session = owner.toSession();
+        OwnerChannels.View view = channels.view(owner.id());
+        session.setTelegramLinked(view.telegramLinked());
+        session.setPhoneMasked(view.phoneMasked());
+        return session;
     }
 
     @Override
@@ -118,38 +164,6 @@ class AuthController implements AuthApi {
     public ResponseEntity<Void> completeRecovery(RecoveryComplete recoveryComplete) {
         credentials.completeRecovery(recoveryComplete, client());
         return ResponseEntity.noContent().build();
-    }
-
-    // Operations of a later contract version: the owner's channels come with DIP-43.
-    // The security configuration denies their paths until then, so these methods are never called.
-
-    @Override
-    public ResponseEntity<OwnerTelegramLink> createOwnerTelegramLink() {
-        throw notYet();
-    }
-
-    @Override
-    public ResponseEntity<Void> deleteOwnerTelegramLink() {
-        throw notYet();
-    }
-
-    @Override
-    public ResponseEntity<PhoneCodeSent> setOwnerPhone(PhoneRequest phoneRequest) {
-        throw notYet();
-    }
-
-    @Override
-    public ResponseEntity<Void> deleteOwnerPhone() {
-        throw notYet();
-    }
-
-    @Override
-    public ResponseEntity<OwnerSession> verifyOwnerPhone(PhoneCode phoneCode) {
-        throw notYet();
-    }
-
-    private static UnsupportedOperationException notYet() {
-        return new UnsupportedOperationException("Comes with a later task of the contract");
     }
 
     private String client() {

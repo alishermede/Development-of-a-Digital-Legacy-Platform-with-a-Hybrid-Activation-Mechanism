@@ -58,6 +58,15 @@ public final class DemoBusinessClock implements BusinessClock {
         return state.get().speed();
     }
 
+    /** Every answer window lasts at least this long in real time (contract, "Demo mode"). */
+    public static final Duration MIN_REAL_WINDOW = Duration.ofSeconds(15);
+
+    @Override
+    public Duration minimumWindow() {
+        BigDecimal nanos = BigDecimal.valueOf(MIN_REAL_WINDOW.toNanos()).multiply(speed());
+        return Duration.ofNanos(nanos.min(BigDecimal.valueOf(Long.MAX_VALUE)).longValueExact());
+    }
+
     /** Changes the speed from now on; business time does not jump. */
     public void setSpeed(BigDecimal speed) {
         checkSpeed(speed);

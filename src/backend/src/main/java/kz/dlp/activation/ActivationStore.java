@@ -1,0 +1,198 @@
+package kz.dlp.activation;
+
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+import kz.dlp.shared.data.OwnerLock;
+import org.jspecify.annotations.Nullable;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.stereotype.Repository;
+
+/**
+ * The tables {@code activation_process} and {@code audit_event}. The owner's name, address and language for messages
+ * are read from {@code owner} of the auth module, which depends on this module.
+ */
+@Repository
+class ActivationStore {
+
+    /** One owner's process; business times. An owner without a row is NOT_ARMED. */
+    record Process(UUID ownerId, String state, @Nullable String stage, UUID activationId,
+            @Nullable Instant lastAnswerAt, byte @Nullable [] tokenHash, boolean deliveryFault, boolean rekeyRequired,
+            @Nullable String dueEvent, @Nullable Instant dueAt) {
+
+        static Process notArmed(UUID ownerId) {
+            return new Process(ownerId, "NOT_ARMED", null, UUID.randomUUID(), null, null, false, false, null, null);
+        }
+
+        Process withState(String newState, @Nullable String newStage) {
+            return new Process(ownerId, newState, newStage, activationId, lastAnswerAt, tokenHash, deliveryFault,
+                    rekeyRequired, dueEvent, dueAt);
+        }
+
+        Process withDue(@Nullable String event, @Nullable Instant at) {
+            return new Process(ownerId, state, stage, activationId, lastAnswerAt, tokenHash, deliveryFault,
+                    rekeyRequired, event, at);
+        }
+
+        Process withToken(byte @Nullable [] hash) {
+            return new Process(ownerId, state, stage, activationId, lastAnswerAt, hash, deliveryFault, rekeyRequired,
+                    dueEvent, dueAt);
+        }
+
+        Process withFault(boolean fault) {
+            return new Process(ownerId, state, stage, activationId, lastAnswerAt, tokenHash, fault, rekeyRequired,
+                    dueEvent, dueAt);
+        }
+
+        Process answered(Instant at) {
+            return new Process(ownerId, "ACTIVE", null, activationId, at, null, false, rekeyRequired, dueEvent,
+                    dueAt);
+        }
+
+        Process cancelled(Instant at) {
+            return new Process(ownerId, "ACTIVE", null, UUID.randomUUID(), at, null, false, true, dueEvent, dueAt);
+        }
+    }
+
+    /** An event whose business time has come. */
+    record Due(UUID ownerId, String event, Instant dueAt) {
+    }
+
+    /** One line of the history. */
+    record Audit(Instant at, String type, @Nullable String from, @Nullable String to, @Nullable String channel,
+            @Nullable String result, @Nullable UUID personId, @Nullable UUID capsuleId) {
+    }
+
+    /** What a message to the owner needs. */
+    record Owner(@Nullable String name, String email, String language) {
+    }
+
+    private static final String COLUMNS = """
+            owner_id, state, stage, activation_id, last_answer_at, check_in_token_hash, delivery_fault,
+            rekey_required, due_event, due_at""";
+
+    private final JdbcClient jdbc;
+    private final OwnerLock ownerLock;
+
+    ActivationStore(JdbcClient jdbc, OwnerLock ownerLock) {
+        this.jdbc = jdbc;
+        this.ownerLock = ownerLock;
+    }
+
+    Process find(UUID ownerId) {
+        return stored(ownerId).orElseGet(() -> Process.notArmed(ownerId));
+    }
+
+    private Optional<Process> stored(UUID ownerId) {
+        return jdbc.sql("select " + COLUMNS + " from activation_process where owner_id = ?").param(ownerId)
+                .query(ActivationStore::process).optional();
+    }
+
+    /**
+     * Like {@link #find}, but an owner without a row gets a NOT_ARMED row, so every read returns the same
+     * {@code activationId} until a cancellation (contract, ActivationState). A stored row is only read: the plain
+     * select never waits for other transactions. Only the first read writes, and it takes the owner lock first, in
+     * the same order as every other writer of the row; an insert without the lock deadlocks with a concurrent first
+     * arm (its foreign-key check waits for the owner row that arm holds, while arm waits for the inserted row).
+     * Needs a transaction; 401 if the account was deleted in the meantime.
+     */
+    Process findOrCreate(UUID ownerId, Instant realNow) {
+        Optional<Process> existing = stored(ownerId);
+        if (existing.isPresent()) {
+            return existing.get();
+        }
+        ownerLock.lock(ownerId);
+        jdbc.sql("""
+                insert into activation_process (owner_id, state, activation_id, updated_at)
+                values (?, 'NOT_ARMED', ?, ?) on conflict (owner_id) do nothing""")
+                .params(ownerId, UUID.randomUUID(), utc(realNow)).update();
+        return find(ownerId);
+    }
+
+    Optional<Process> findByToken(byte[] tokenHash) {
+        return jdbc.sql("select " + COLUMNS + " from activation_process where check_in_token_hash = ?")
+                .param(tokenHash).query(ActivationStore::process).optional();
+    }
+
+    void save(Process process, Instant realNow) {
+        jdbc.sql("insert into activation_process (" + COLUMNS + ", updated_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                        + """
+                        on conflict (owner_id) do update set state = excluded.state, stage = excluded.stage,
+                            activation_id = excluded.activation_id, last_answer_at = excluded.last_answer_at,
+                            check_in_token_hash = excluded.check_in_token_hash,
+                            delivery_fault = excluded.delivery_fault, rekey_required = excluded.rekey_required,
+                            due_event = excluded.due_event, due_at = excluded.due_at,
+                            updated_at = excluded.updated_at""")
+                .params(process.ownerId(), process.state(), process.stage(), process.activationId(),
+                        utc(process.lastAnswerAt()), process.tokenHash(), process.deliveryFault(),
+                        process.rekeyRequired(), process.dueEvent(), utc(process.dueAt()), utc(realNow))
+                .update();
+    }
+
+    /** The first due event in the order of the contract: due time, then owner ID, then event type. */
+    Optional<Due> nextDue(Instant businessNow) {
+        return jdbc.sql("""
+                select owner_id, due_event, due_at from activation_process
+                 where due_at <= ? order by due_at, owner_id, due_event limit 1""")
+                .param(utc(businessNow))
+                .query((rs, row) -> new Due(rs.getObject("owner_id", UUID.class), rs.getString("due_event"),
+                        rs.getObject("due_at", OffsetDateTime.class).toInstant()))
+                .optional();
+    }
+
+    /** Waits until no other caller processes due events; held until the transaction ends (ADR 0005, point 5). */
+    void lockDueEvents() {
+        jdbc.sql("select pg_advisory_xact_lock(?)").param(DUE_EVENTS_LOCK).query((rs, row) -> 1).single();
+    }
+
+    // "DL_DUE" with a version; any constant that no other code uses.
+    private static final long DUE_EVENTS_LOCK = 0x444c5f4455450001L;
+
+    void audit(UUID ownerId, Instant at, String type, @Nullable String from, @Nullable String to,
+            @Nullable String channel, @Nullable String result) {
+        jdbc.sql("""
+                insert into audit_event (owner_id, at, type, from_state, to_state, channel, result)
+                values (?, ?, ?, ?, ?, ?, ?)""")
+                .params(ownerId, utc(at), type, from, to, channel, result).update();
+    }
+
+    List<Audit> history(UUID ownerId, @Nullable Instant before, int limit) {
+        return jdbc.sql("""
+                select at, type, from_state, to_state, channel, result, person_id, capsule_id from audit_event
+                 where owner_id = ? and (cast(? as timestamptz) is null or at < ?)
+                 order by at desc, id desc limit ?""")
+                .params(ownerId, utc(before), utc(before), limit)
+                .query((rs, row) -> new Audit(rs.getObject("at", OffsetDateTime.class).toInstant(),
+                        rs.getString("type"), rs.getString("from_state"), rs.getString("to_state"),
+                        rs.getString("channel"), rs.getString("result"), rs.getObject("person_id", UUID.class),
+                        rs.getObject("capsule_id", UUID.class)))
+                .list();
+    }
+
+    Owner owner(UUID ownerId) {
+        return jdbc.sql("select name, email, language from owner where id = ?").param(ownerId)
+                .query((rs, row) -> new Owner(rs.getString("name"), rs.getString("email"), rs.getString("language")))
+                .single();
+    }
+
+    private static Process process(ResultSet rs, int row) throws SQLException {
+        return new Process(rs.getObject("owner_id", UUID.class), rs.getString("state"), rs.getString("stage"),
+                rs.getObject("activation_id", UUID.class), instant(rs, "last_answer_at"),
+                rs.getBytes("check_in_token_hash"), rs.getBoolean("delivery_fault"), rs.getBoolean("rekey_required"),
+                rs.getString("due_event"), instant(rs, "due_at"));
+    }
+
+    private static @Nullable Instant instant(ResultSet rs, String column) throws SQLException {
+        OffsetDateTime value = rs.getObject(column, OffsetDateTime.class);
+        return value == null ? null : value.toInstant();
+    }
+
+    private static @Nullable OffsetDateTime utc(@Nullable Instant instant) {
+        return instant == null ? null : OffsetDateTime.ofInstant(instant, ZoneOffset.UTC);
+    }
+}

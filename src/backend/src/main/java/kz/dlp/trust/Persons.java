@@ -7,11 +7,13 @@ import java.util.List;
 import java.util.UUID;
 import kz.dlp.shared.clock.SecurityClock;
 import kz.dlp.shared.crypto.Tokens;
+import kz.dlp.shared.data.ActivationPhase;
 import kz.dlp.shared.data.OwnerLock;
 import kz.dlp.shared.error.ApiException;
 import kz.dlp.shared.text.Names;
 import kz.dlp.shares.ShareVault;
 import org.jspecify.annotations.Nullable;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -45,10 +47,14 @@ class Persons {
     private final InvitationLinks links;
     private final ShareVault shares;
     private final OwnerLock ownerLock;
+    private final ActivationPhase phase;
+    private final ApplicationEventPublisher events;
     private final SecurityClock clock;
 
     Persons(PersonRepository persons, InvitationLinks links, ShareVault shares, OwnerLock ownerLock,
-            SecurityClock clock) {
+            ActivationPhase phase, SecurityClock clock, ApplicationEventPublisher events) {
+        this.phase = phase;
+        this.events = events;
         this.persons = persons;
         this.links = links;
         this.shares = shares;
@@ -67,6 +73,7 @@ class Persons {
             throw ApiException.invalid("Invalid value: roles.");
         }
         ownerLock.lock(ownerId);
+        phase.requireChangesAllowed(ownerId);
         String ownerName = requireName(ownerId);
         if (persons.phoneTaken(ownerId, phone)) {
             throw ApiException.conflict(TrustCodes.PERSON_EXISTS, null);
@@ -92,6 +99,7 @@ class Persons {
     PersonRepository.PersonRow update(UUID ownerId, UUID personId, @Nullable String name,
             @Nullable Boolean trustedPerson, @Nullable Boolean recipient) {
         ownerLock.lock(ownerId);
+        phase.requireChangesAllowed(ownerId);
         PersonRepository.PersonRow person = persons.find(ownerId, personId).orElseThrow(ApiException::notFound);
         boolean newTrusted = trustedPerson == null ? person.trustedPerson() : trustedPerson;
         boolean newRecipient = recipient == null ? person.recipient() : recipient;
@@ -111,23 +119,27 @@ class Persons {
         // A name deleted after a decline or expiry (FR-INV-08) is not set again.
         String newName = person.name() == null ? null : name == null ? person.name() : cleanName(name);
         persons.update(personId, newName, newTrusted, newRecipient);
+        events.publishEvent(new TrustChanged(ownerId));
         return persons.find(ownerId, personId).orElseThrow();
     }
 
     @Transactional
     void delete(UUID ownerId, UUID personId) {
         ownerLock.lock(ownerId);
+        phase.requireChangesAllowed(ownerId);
         persons.find(ownerId, personId).orElseThrow(ApiException::notFound);
         if (persons.isRecipientOfACapsule(personId)) {
             throw ApiException.conflict(TrustCodes.RECIPIENT_IN_USE, null);
         }
         // Sealed shares of the person go with the row; the share sets then have fewer than n shares.
         persons.delete(personId);
+        events.publishEvent(new TrustChanged(ownerId));
     }
 
     @Transactional
     Invitation resend(UUID ownerId, UUID personId) {
         ownerLock.lock(ownerId);
+        phase.requireChangesAllowed(ownerId);
         PersonRepository.PersonRow person = persons.find(ownerId, personId).orElseThrow(ApiException::notFound);
         if ("ACCEPTED".equals(person.invitation())) {
             throw ApiException.conflict(TrustCodes.INVITATION_ACCEPTED, null);
@@ -152,6 +164,7 @@ class Persons {
             throw ApiException.invalid("Invalid value: publicKey.");
         }
         ownerLock.lock(ownerId);
+        phase.requireChangesAllowed(ownerId);
         PersonRepository.PersonRow person = persons.find(ownerId, personId).orElseThrow(ApiException::notFound);
         if (person.currentKey() == null || person.keyLost()
                 || !MessageDigest.isEqual(person.currentKey(), publicKey)) {

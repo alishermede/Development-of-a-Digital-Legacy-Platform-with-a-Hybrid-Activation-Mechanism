@@ -137,6 +137,15 @@ class PersonRepository {
         jdbc.sql("insert into invitation_send (owner_id, sent_at) values (?, ?)").params(ownerId, utc(now)).update();
     }
 
+    /**
+     * The k the owner saved in {@code activation_settings} of the activation module, or null before the first save.
+     * Read directly: the activation module depends on trust, so trust cannot call it.
+     */
+    @Nullable Integer savedK(UUID ownerId) {
+        return jdbc.sql("select k from activation_settings where owner_id = ?").param(ownerId).query(Integer.class)
+                .optional().orElse(null);
+    }
+
     /** The owner's language, for the invitation SMS: the invited person's language is not known yet. */
     String ownerLanguage(UUID ownerId) {
         return jdbc.sql("select language from owner where id = ?").param(ownerId).query(String.class).single();

@@ -45,7 +45,7 @@ class DatabaseMigrationTests {
                 .allSatisfy(migration -> assertThat(migration.getState().isFailed()).isFalse())
                 .extracting(MigrationInfo::getVersion)
                 .extracting(version -> version.getVersion())
-                .contains("1", "2", "3", "4", "5", "6");
+                .contains("1", "2", "3", "4", "5", "6", "7");
     }
 
     @Test

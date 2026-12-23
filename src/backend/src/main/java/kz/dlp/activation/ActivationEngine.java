@@ -1,0 +1,399 @@
+package kz.dlp.activation;
+
+import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalTime;
+import java.time.ZoneId;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.UUID;
+import kz.dlp.notifications.EmailMessage;
+import kz.dlp.notifications.EmailSender;
+import kz.dlp.notifications.SmsGateway;
+import kz.dlp.notifications.TelegramMessenger;
+import kz.dlp.shared.clock.BusinessClock;
+import kz.dlp.shared.clock.SecurityClock;
+import kz.dlp.shared.crypto.Tokens;
+import kz.dlp.shared.data.OwnerLock;
+import kz.dlp.shared.error.ApiException;
+import kz.dlp.shared.error.ProblemCodes;
+import kz.dlp.shared.security.OwnerKeyCheck;
+import kz.dlp.shared.security.WebOrigins;
+import kz.dlp.trust.TrustChanged;
+import org.jspecify.annotations.Nullable;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.event.TransactionPhase;
+import org.springframework.transaction.event.TransactionalEventListener;
+
+/**
+ * The activation process of one owner (section 7.5; contract, "Activation"): arming, check-ins and their escalation,
+ * answers, AWAITING_CONFIRMATION, cancellation, and the return to NOT_ARMED when too few trusted persons who can
+ * confirm remain ({@link Readiness#enoughTrustedPersons}). Every transition, its timer and its history line are
+ * written in one transaction under the owner lock (section 5.4b). Times are business times; tokens and transport use
+ * the real clock.
+ *
+ * <p>A check-in step counts as sent only when a chosen channel confirmed transport (FR-NOT-13): otherwise the process
+ * keeps its state, shows {@code deliveryFault}, and tries the same step again at the next check-in time. The answer
+ * window of a step starts at its confirmed sending. A step's message is sent inside its transaction; the bot and
+ * the SMS emulator give up after 5 seconds.
+ */
+@Service
+public class ActivationEngine {
+
+    /** The callback data of the Telegram check-in button before the token. */
+    public static final String CALLBACK_PREFIX = "ci:";
+
+    /** FR-ACT-03: the answer window of the final check-in. */
+    static final Duration FINAL_WINDOW = Duration.ofHours(1);
+
+    static final String NOT_READY = "NOT_READY";
+    static final String NOT_ARMED = "NOT_ARMED";
+    static final String CANCEL_REQUIRED = "CANCEL_REQUIRED";
+    static final String NOTHING_TO_CANCEL = "NOTHING_TO_CANCEL";
+
+    /** What the dashboard shows ({@code ActivationState}). */
+    record View(String state, @Nullable String stage, UUID activationId, int k, int confirmations,
+            @Nullable Instant lastAnswerAt, @Nullable Instant nextCheckInAt, @Nullable Instant waitingPeriodEndsAt,
+            boolean deliveryFault, boolean rekeyRequired, List<Readiness.Issue> issues) {
+    }
+
+    /** The check-in page ({@code CheckInPage}). */
+    record Page(String ownerName, String stage, Instant expiresAt) {
+    }
+
+    /** The result of the Telegram check-in button. */
+    public enum TelegramAnswer {
+        ANSWERED,
+        /** The check-in is over, or this is not the owner's Telegram account. */
+        GONE
+    }
+
+    private final ActivationStore store;
+    private final Readiness readiness;
+    private final ActivationSettingsService settings;
+    private final OwnerChannels channels;
+    private final TelegramMessenger telegram;
+    private final SmsGateway sms;
+    private final EmailSender email;
+    private final WebOrigins origins;
+    private final OwnerLock ownerLock;
+    private final OwnerKeyCheck keys;
+    private final BusinessClock business;
+    private final SecurityClock security;
+
+    ActivationEngine(ActivationStore store, Readiness readiness, ActivationSettingsService settings,
+            OwnerChannels channels, TelegramMessenger telegram, SmsGateway sms, EmailSender email,
+            WebOrigins origins, OwnerLock ownerLock, OwnerKeyCheck keys, BusinessClock business,
+            SecurityClock security) {
+        this.store = store;
+        this.readiness = readiness;
+        this.settings = settings;
+        this.channels = channels;
+        this.telegram = telegram;
+        this.sms = sms;
+        this.email = email;
+        this.origins = origins;
+        this.ownerLock = ownerLock;
+        this.keys = keys;
+        this.business = business;
+        this.security = security;
+    }
+
+    @Transactional
+    View view(UUID ownerId) {
+        return view(store.findOrCreate(ownerId, security.now()));
+    }
+
+    /** {@code POST /activation/arm}: from NOT_ARMED when ready; arming counts as an answer. */
+    @Transactional
+    View arm(UUID ownerId) {
+        ownerLock.lock(ownerId);
+        ActivationStore.Process process = store.find(ownerId);
+        switch (process.state()) {
+            case "ACTIVE" -> {
+                return view(process);
+            }
+            case "CHECK_IN_PENDING", "AWAITING_CONFIRMATION", "WAITING_PERIOD" ->
+                    throw ApiException.conflict(ProblemCodes.ACTIVATION_IN_PROGRESS, null);
+            case "RELEASED" -> throw ApiException.conflict(ProblemCodes.RELEASED, null);
+            default -> {
+            }
+        }
+        List<Readiness.Issue> issues = readiness.issues(ownerId, process.rekeyRequired());
+        if (!issues.isEmpty()) {
+            throw notReady(issues);
+        }
+        Instant now = business.now();
+        ActivationStore.Process armed = process.answered(now).withDue("SEND_SCHEDULED", scheduledAfter(ownerId, now));
+        store.save(armed, security.now());
+        store.audit(ownerId, now, "STATE_CHANGED", "NOT_ARMED", "ACTIVE", null, null);
+        return view(armed);
+    }
+
+    /** {@code POST /activation/check-in}: "I'm OK" from the dashboard. */
+    @Transactional
+    View checkIn(UUID ownerId) {
+        ownerLock.lock(ownerId);
+        ActivationStore.Process process = store.find(ownerId);
+        switch (process.state()) {
+            case "ACTIVE", "CHECK_IN_PENDING" -> {
+            }
+            case "NOT_ARMED" -> throw ApiException.conflict(NOT_ARMED, null);
+            case "RELEASED" -> throw ApiException.conflict(ProblemCodes.RELEASED, null);
+            default -> throw ApiException.conflict(CANCEL_REQUIRED, null);
+        }
+        return view(answer(process, "WEB"));
+    }
+
+    /** {@code GET /checkins/{token}}: opening the page changes nothing (FR-ACT-16). */
+    @Transactional(readOnly = true)
+    Page checkInPage(String token) {
+        ActivationStore.Process process = byToken(token).orElseThrow(ApiException::gone);
+        ActivationStore.Owner owner = store.owner(process.ownerId());
+        return new Page(owner.name() == null ? "" : owner.name(), String.valueOf(process.stage()),
+                Objects.requireNonNull(process.dueAt()));
+    }
+
+    /** {@code POST /checkins/{token}/answer}: the "I'm OK" button of the SMS link; the next check-in time. */
+    @Transactional
+    Instant answerByLink(String token) {
+        ActivationStore.Process found = byToken(token).orElseThrow(ApiException::gone);
+        ownerLock.lock(found.ownerId());
+        ActivationStore.Process process = byToken(token).orElseThrow(ApiException::gone);
+        return Objects.requireNonNull(answer(process, "SMS").dueAt());
+    }
+
+    /** The Telegram check-in button: counts only when the owner's linked account presses it. */
+    @Transactional
+    public TelegramAnswer answerByTelegram(String token, long telegramUserId) {
+        ActivationStore.Process found = byToken(token).orElse(null);
+        if (found == null || !Long.valueOf(telegramUserId).equals(channels.telegramUser(found.ownerId()))) {
+            return TelegramAnswer.GONE;
+        }
+        ownerLock.lock(found.ownerId());
+        ActivationStore.Process process = byToken(token).orElse(null);
+        if (process == null) {
+            return TelegramAnswer.GONE;
+        }
+        answer(process, "TELEGRAM");
+        return TelegramAnswer.ANSWERED;
+    }
+
+    /**
+     * {@code POST /activation/cancel}: only after trusted persons were asked. CANCELLED is recorded and the process
+     * returns to ACTIVE with a new activation ID and {@code rekeyRequired} (FR-ACT-10, FR-CRY-18).
+     */
+    @Transactional
+    View cancel(UUID ownerId, byte[] authKey) {
+        keys.check(ownerId, authKey);
+        ownerLock.lock(ownerId);
+        ActivationStore.Process process = store.find(ownerId);
+        switch (process.state()) {
+            case "AWAITING_CONFIRMATION", "WAITING_PERIOD" -> {
+            }
+            case "RELEASED" -> throw ApiException.conflict(ProblemCodes.RELEASED, null);
+            default -> throw ApiException.conflict(NOTHING_TO_CANCEL, null);
+        }
+        Instant now = business.now();
+        ActivationStore.Process cancelled = process.cancelled(now)
+                .withDue("SEND_SCHEDULED", scheduledAfter(ownerId, now));
+        store.save(cancelled, security.now());
+        store.audit(ownerId, now, "STATE_CHANGED", process.state(), "CANCELLED", "WEB", null);
+        store.audit(ownerId, now, "CANCELLED", null, null, "WEB", null);
+        store.audit(ownerId, now, "STATE_CHANGED", "CANCELLED", "ACTIVE", null, null);
+        return view(cancelled);
+    }
+
+    @Transactional(readOnly = true)
+    List<ActivationStore.Audit> history(UUID ownerId, @Nullable Instant before, int limit) {
+        return store.history(ownerId, before, limit);
+    }
+
+    /**
+     * One due event, inside the transaction of {@link DueEvents}, which holds the lock of due events. An event that
+     * changed meanwhile is skipped.
+     */
+    void process(ActivationStore.Due due) {
+        ownerLock.lock(due.ownerId());
+        ActivationStore.Process process = store.find(due.ownerId());
+        if (!due.event().equals(process.dueEvent()) || process.dueAt() == null
+                || process.dueAt().isAfter(business.now())) {
+            return;
+        }
+        switch (due.event()) {
+            case "SEND_SCHEDULED" -> {
+                if (readiness.enoughTrustedPersons(process.ownerId())) {
+                    send(process, "SCHEDULED");
+                } else {
+                    stop(process);
+                }
+            }
+            case "SEND_REPEATED" -> send(process, "REPEATED");
+            case "SEND_FINAL" -> send(process, "FINAL");
+            case "FINAL_EXPIRED" -> awaitConfirmation(process);
+            default -> throw new IllegalStateException("Unknown due event " + due.event());
+        }
+    }
+
+    /** After a change of the trusted persons or k: ACTIVE needs enough trusted persons who can confirm. */
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void trustChanged(TrustChanged event) {
+        ownerLock.lock(event.ownerId());
+        ActivationStore.Process process = store.find(event.ownerId());
+        if ("ACTIVE".equals(process.state()) && !readiness.enoughTrustedPersons(event.ownerId())) {
+            stop(process);
+        }
+    }
+
+    private ActivationStore.Process answer(ActivationStore.Process process, String channel) {
+        Instant now = business.now();
+        ActivationStore.Process answered = process.answered(now)
+                .withDue("SEND_SCHEDULED", scheduledAfter(process.ownerId(), now));
+        store.save(answered, security.now());
+        store.audit(process.ownerId(), now, "CHECK_IN_ANSWERED", null, null, channel, null);
+        if (!"ACTIVE".equals(process.state())) {
+            store.audit(process.ownerId(), now, "STATE_CHANGED", process.state(), "ACTIVE", null, null);
+        }
+        return answered;
+    }
+
+    private void send(ActivationStore.Process process, String stage) {
+        UUID ownerId = process.ownerId();
+        Instant now = business.now();
+        ActivationSettingsStore.Settings saved = settings.settings(ownerId);
+        ActivationTexts texts = ActivationTexts.of(store.owner(ownerId).language());
+        Tokens.Issued token = Tokens.issue();
+        boolean confirmed = false;
+        if (saved.telegram()) {
+            Long telegramUser = channels.telegramUser(ownerId);
+            boolean accepted = telegramUser != null && telegram.sendWithButton(telegramUser, texts.checkIn(stage),
+                    texts.button, CALLBACK_PREFIX + token.value());
+            store.audit(ownerId, now, "CHECK_IN_SENT", null, null, "TELEGRAM", accepted ? "ACCEPTED" : "FAILED");
+            confirmed |= accepted;
+        }
+        if (saved.sms()) {
+            String phone = channels.phone(ownerId);
+            boolean accepted = phone != null && sms.send(phone,
+                    texts.checkIn(stage) + texts.smsLink.formatted(origins.primary() + "/checkin#" + token.value()));
+            store.audit(ownerId, now, "CHECK_IN_SENT", null, null, "SMS", accepted ? "ACCEPTED" : "FAILED");
+            confirmed |= accepted;
+        }
+        if (!confirmed) {
+            store.save(process.withFault(true).withDue(process.dueEvent(), retryAt(ownerId, now)), security.now());
+            return;
+        }
+        ActivationStore.Process sent = process.withState("CHECK_IN_PENDING", stage).withToken(token.hash())
+                .withFault(false);
+        sent = switch (stage) {
+            case "SCHEDULED" -> sent.withDue("SEND_REPEATED", stepAfter(ownerId, now, 2));
+            case "REPEATED" -> sent.withDue("SEND_FINAL", stepAfter(ownerId, now, 1));
+            default -> sent.withDue("FINAL_EXPIRED", now.plus(atLeastMinimum(FINAL_WINDOW)));
+        };
+        store.save(sent, security.now());
+        if (!"CHECK_IN_PENDING".equals(process.state())) {
+            store.audit(ownerId, now, "STATE_CHANGED", process.state(), "CHECK_IN_PENDING", null, null);
+        }
+    }
+
+    // Trusted persons are asked to confirm; the requests come with the confirmations (DIP-43, part 2).
+    private void awaitConfirmation(ActivationStore.Process process) {
+        Instant now = business.now();
+        store.save(process.withState("AWAITING_CONFIRMATION", null).withToken(null).withDue(null, null),
+                security.now());
+        store.audit(process.ownerId(), now, "STATE_CHANGED", process.state(), "AWAITING_CONFIRMATION", null, null);
+    }
+
+    // Too few trusted persons who can confirm: the process stops, and the owner is told on every channel.
+    private void stop(ActivationStore.Process process) {
+        UUID ownerId = process.ownerId();
+        Instant now = business.now();
+        store.save(process.withState("NOT_ARMED", null).withToken(null).withFault(false).withDue(null, null),
+                security.now());
+        store.audit(ownerId, now, "STATE_CHANGED", process.state(), "NOT_ARMED", null, null);
+        ActivationStore.Owner owner = store.owner(ownerId);
+        ActivationTexts texts = ActivationTexts.of(owner.language());
+        String text = texts.stopped.formatted(origins.primary() + "/");
+        email.sendAfterCommit(new EmailMessage(owner.email(), texts.stoppedSubject, text));
+        // The SMTP answer comes after the commit, so the history shows the attempt without a result.
+        store.audit(ownerId, now, "NOTICE_SENT", null, null, "EMAIL", null);
+        Long telegramUser = channels.telegramUser(ownerId);
+        if (telegramUser != null) {
+            boolean accepted = telegram.send(telegramUser, texts.stoppedSubject + "\n\n" + text);
+            store.audit(ownerId, now, "NOTICE_SENT", null, null, "TELEGRAM", accepted ? "ACCEPTED" : "FAILED");
+        }
+    }
+
+    private Optional<ActivationStore.Process> byToken(String token) {
+        byte[] hash = Tokens.hash(token);
+        if (hash == null) {
+            return Optional.empty();
+        }
+        return store.findByToken(hash).filter(process -> "CHECK_IN_PENDING".equals(process.state()));
+    }
+
+    private View view(ActivationStore.Process process) {
+        UUID ownerId = process.ownerId();
+        boolean checkInDue = process.dueEvent() != null && process.dueEvent().startsWith("SEND_");
+        return new View(process.state(), process.stage(), process.activationId(),
+                readiness.confirmationsNeeded(ownerId), 0,
+                process.lastAnswerAt(), checkInDue ? process.dueAt() : null, null, process.deliveryFault(),
+                process.rekeyRequired(), readiness.issues(ownerId, process.rekeyRequired()));
+    }
+
+    // The scheduled check-in: checkInIntervalDays after the answer, at checkInTime in the owner's time zone.
+    private Instant scheduledAfter(UUID ownerId, Instant answeredAt) {
+        return stepAfter(ownerId, answeredAt, settings.settings(ownerId).checkInIntervalDays());
+    }
+
+    // The next step: that many days after the date of the last one, at the same time of day (FR-NOT-09).
+    private Instant stepAfter(UUID ownerId, Instant from, int days) {
+        ActivationSettingsStore.Settings saved = settings.settings(ownerId);
+        ZoneId zone = ZoneId.of(saved.timeZone());
+        LocalDate date = from.atZone(zone).toLocalDate().plusDays(days);
+        Instant due = date.atTime(LocalTime.parse(saved.checkInTime())).atZone(zone).toInstant();
+        Instant earliest = from.plus(business.minimumWindow());
+        return due.isBefore(earliest) ? earliest : due;
+    }
+
+    // A step that could not be sent is tried again at the next check-in time (FR-NOT-13).
+    private Instant retryAt(UUID ownerId, Instant now) {
+        ActivationSettingsStore.Settings saved = settings.settings(ownerId);
+        ZoneId zone = ZoneId.of(saved.timeZone());
+        Instant today = now.atZone(zone).toLocalDate().atTime(LocalTime.parse(saved.checkInTime())).atZone(zone)
+                .toInstant();
+        return today.isAfter(now) ? today : today.atZone(zone).plusDays(1).toInstant();
+    }
+
+    private Duration atLeastMinimum(Duration window) {
+        Duration minimum = business.minimumWindow();
+        return window.compareTo(minimum) >= 0 ? window : minimum;
+    }
+
+    private static ApiException notReady(List<Readiness.Issue> issues) {
+        ApiException refused = ApiException.conflict(NOT_READY, null);
+        refused.getBody().setProperty("readinessIssues", issues.stream().map(ActivationEngine::issue).toList());
+        return refused;
+    }
+
+    static Map<String, Object> issue(Readiness.Issue issue) {
+        Map<String, Object> json = new LinkedHashMap<>();
+        json.put("code", issue.code());
+        if (issue.capsuleId() != null) {
+            json.put("capsuleId", issue.capsuleId());
+        }
+        if (issue.personId() != null) {
+            json.put("personId", issue.personId());
+        }
+        if (issue.channel() != null) {
+            json.put("channel", issue.channel());
+        }
+        return json;
+    }
+}
