@@ -17,6 +17,8 @@ npm run dev:mock
 
 Normal development proxies /api to http://127.0.0.1:8080. Production must serve the built frontend and /api/v1 on the same HTTPS origin. The Vite dev proxy is not shipped in dist.
 
+The web image (`deploy/web/Dockerfile`) type-checks the tests too, without `@types/node`; a local build also takes it from a `node_modules` of any parent folder, so it can pass where the image fails: use no Node globals or modules in `src`.
+
 ## Entries
 
 - Production / and /connected.html use the API-backed account/cabinet entry. The visual design demo remains at the development/mock index.

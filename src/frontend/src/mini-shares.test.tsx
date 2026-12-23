@@ -204,9 +204,9 @@ describe("a capsule that does not open", () => {
   });
   it("asks nobody when the shares are good but the title has a newer format", async () => {
     const made = await released((c) => c.sealed);
-    const title = Buffer.from(made.capsule.encryptedTitle, "base64");
+    const title = fromBase64(made.capsule.encryptedTitle);
     title[0] = 2;
-    mock.miniCapsule.encryptedTitle = title.toString("base64");
+    mock.miniCapsule.encryptedTitle = toBase64(title);
     await open();
     await tap("Открыть капсулу");
     expect(text()).toContain("в более новом формате");
@@ -567,6 +567,7 @@ describe("the key check by the button of the bot", () => {
   afterEach(() => {
     delete (document as { visibilityState?: unknown }).visibilityState;
   });
+  const realTimeout = setTimeout;
   /** The countdown on fake time; everything before it runs on real time. */
   async function passed(close?: () => void) {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
@@ -580,7 +581,9 @@ describe("the key check by the button of the bot", () => {
       />,
     );
     for (let i = 0; i < 200 && !text().includes("Ключ на месте"); i++)
-      await act(async () => void (await new Promise(setImmediate)));
+      await act(
+        async () => void (await new Promise((done) => realTimeout(done, 0))),
+      );
     expect(text()).toContain("Ключ на месте");
   }
 

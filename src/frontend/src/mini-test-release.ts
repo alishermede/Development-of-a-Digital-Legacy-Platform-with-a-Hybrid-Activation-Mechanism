@@ -7,7 +7,7 @@ import {
   utf8,
   wipe,
 } from "../../crypto-core/src/index";
-import { toBase64 } from "./owner-api";
+import { fromBase64, toBase64 } from "./owner-api";
 
 /** Tests only: a capsule with real shares sealed to one recipient, for MockServer.miniSetup. */
 export async function sealedCapsule(
@@ -46,9 +46,9 @@ export async function sealedCapsule(
     seal,
     /** Does not open with any key. */
     damaged: (i: number) => {
-      const bytes = Buffer.from(sealed[i], "base64");
+      const bytes = fromBase64(sealed[i]);
       bytes[bytes.length - 1] ^= 1;
-      return bytes.toString("base64");
+      return toBase64(bytes);
     },
   };
 }
