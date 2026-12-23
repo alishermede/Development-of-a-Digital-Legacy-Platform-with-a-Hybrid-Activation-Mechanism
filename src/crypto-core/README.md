@@ -72,7 +72,7 @@ Node.js 22 or later:
 ```sh
 cd src/crypto-core
 npm ci
-npm test            # 90 tests
+npm test            # 100 tests
 npm run typecheck
 npm run bench       # benchmark page at http://127.0.0.1:5173 (laptop only, see below)
 ```
