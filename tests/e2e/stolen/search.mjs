@@ -16,14 +16,18 @@ export function forms(value) {
     out.set(`base64 at ${shift}`, Buffer.from(inner));
     out.set(`base64url at ${shift}`, Buffer.from(base64Url(inner)));
   }
+  // A byte array as a log would print it: Java writes signed numbers, JSON of a Node.js Buffer unsigned ones.
+  out.set("byte array", Buffer.from(new Int8Array(raw).join(", ")));
+  out.set("byte array, unsigned", Buffer.from(new Uint8Array(raw).join(",")));
   if (isText) {
     const url = encodeURIComponent(value);
     const escape = (char) => "\\u" + char.charCodeAt(0).toString(16).padStart(4, "0");
     out.set("url", Buffer.from(url));
     out.set("form", Buffer.from(url.replaceAll("%20", "+")));
     out.set("utf-16", Buffer.from(value, "utf16le"));
-    out.set("json", Buffer.from(JSON.stringify(value).slice(1, -1)));
-    out.set("json, ascii only", Buffer.from(value.replace(/[^\x00-\x7f]/g, escape)));
+    const json = JSON.stringify(value).slice(1, -1);
+    out.set("json", Buffer.from(json));
+    out.set("json, ascii only", Buffer.from(json.replace(/[^\x00-\x7f]/g, escape)));
   }
   return out;
 }

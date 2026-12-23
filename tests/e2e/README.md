@@ -5,7 +5,7 @@ The whole product on one machine without real Telegram, phones or email: the bac
 | Test | What it checks |
 |---|---|
 | `full-cycle.test.mjs` | From the registration to a capsule that the recipient reads, twice: with one answered check-in before the silence, and with a cancellation in the waiting period, new capsule keys and a second release |
-| `stolen/` | "Stolen database" (scenario E6, metrics M2 and M5): the database, its files and all logs are taken at three moments of a full cycle, searched for secrets, and attacked. See the [report](../../docs/verification/dip34/stolen-database.md) |
+| `stolen/` | "Stolen database" (scenario E6, metrics M2 and M5): the database, its files and all logs are taken at three moments of a full cycle, searched for secrets, and attacked. On the way, requests are refused and the database and the backend are stopped for a moment, so that the logs have lines to search. See the [report](../../docs/verification/dip34/stolen-database.md) |
 
 ## Run
 

@@ -28,10 +28,11 @@ export async function prepare(run, { owner: options, names, capsule }) {
 }
 
 /** The owner stays silent and two trusted persons confirm: the waiting period begins. */
-export async function silenceAndConfirm(run, owner, confirming) {
+export async function silenceAndConfirm(run, owner, confirming, beforeConfirmations = async () => {}) {
   await owner.nextEvent();
   assert.equal(await owner.state(), "CHECK_IN_PENDING");
   run.log("silence:", (await owner.eventsUntil("AWAITING_CONFIRMATION")).join(", "));
+  await beforeConfirmations();
   for (const [index, person] of confirming.entries()) {
     const mini = await person.openFromChat();
     await mini.confirm(owner.name);

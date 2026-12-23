@@ -43,12 +43,13 @@ function attack(directory, { extra, guess } = {}) {
       (error, stdout) => (error ? reject(error) : resolve(JSON.parse(stdout))));
   });
 }
-const summary = ({ seconds, sizes, targets, values, attempts, guess, opened }) =>
-  ({ seconds, sizes, targets, values, attempts, guess, opened });
+const summary = ({ seconds, sizes, targets, values, attempts, guess, opened, looseShares }) =>
+  ({ seconds, sizes, targets, values, attempts, guess, opened, looseShares });
 
 function assertNothingOpened(result) {
   assert.deepEqual(result.capsules, [{ title: null, text: null, files: null }]);
   assert.deepEqual(result.keys, {});
+  assert.deepEqual(result.looseShares, [], "an opened share lies in the stolen files");
 }
 function assertAllRead(result) {
   assert.equal(result.capsules.length, 1);
@@ -61,6 +62,8 @@ function assertAllRead(result) {
 
 /** Keys that never leave the devices, known only from the controls; the search looks for them too. */
 const openedKeys = {};
+/** The opened shares of the trusted persons, as 37 bytes each: A and B from one control, C from another. */
+const openedShares = { ab: [], c: undefined };
 
 describe("controls: the same program reads the capsule when it gets a missing key", () => {
   const control = (name, moment, options, check = () => {}) =>
@@ -76,42 +79,85 @@ describe("controls: the same program reads the capsule when it gets a missing ke
     assert.deepEqual(Object.keys(result.keys).sort(), ["account key (recovery)", "capsule key", "owner's private key"]);
     for (const [name, value] of Object.entries(result.keys)) openedKeys[name] = Buffer.from(value, "hex");
   });
-  control("the phones of k = 2 trusted persons", "armed", {
-    extra: ["trusted A", "trusted B"].map((name) => JSON.stringify(secrets.phones[name])).join("\n"),
-  }, (result) => {
+  const phones = (...names) => ({ extra: names.map((name) => JSON.stringify(secrets.phones[name])).join("\n") });
+  control("the phones of k = 2 trusted persons", "armed", phones("trusted A", "trusted B"), (result) => {
     assert.equal(result.sharesOpened.length, 2);
-    result.sharesOpened.forEach((share, index) => (openedKeys[`open share ${index + 1}`] = Buffer.from(share, "hex")));
+    openedShares.ab = result.sharesOpened.map((share) => Buffer.from(share, "hex"));
+  });
+  control("the phones of trusted persons B and C", "armed", phones("trusted B", "trusted C"), (result) => {
+    assert.equal(result.sharesOpened.length, 2);
+    const others = result.sharesOpened.map((share) => Buffer.from(share, "hex"))
+      .filter((share) => !openedShares.ab.some((known) => known.equals(share)));
+    assert.equal(others.length, 1, "one of the two is the share of C");
+    [openedShares.c] = others;
   });
   for (const moment of ["waiting", "released"])
     control(`the recipient's phone, ${moment}`, moment, { extra: JSON.stringify(secrets.phones.recipient) });
   control("the right master password as the only guess", "armed", { guess: secrets.password });
 
-  test("a key planted in a log or in the data files is found and used", async () => {
-    const plant = async (name, change) => {
+  // Planted values. Each is put into a copy of the armed dump; the attack must find it and read the capsule.
+  const planted = (name, change, check, options) =>
+    test(name, async () => {
       const directory = path.join(CHECKS, name);
       mkdirSync(directory);
       copyFileSync(file("armed", "dump.sql"), path.join(directory, "dump.sql"));
       change(directory);
-      const result = await attack(directory);
+      const result = await attack(directory, options);
       assertAllRead(result);
+      check(result);
       report.controls[name] = summary(result);
       save();
-      return result.opened[0].by;
-    };
-    const inLog = (text) => (directory) => writeFileSync(path.join(directory, "backend.log"), `INFO key=${text}; done\n`);
-    const info = core.INFO_RECOVERY;
-    assert.equal(await plant("planted in a log, base64", inLog(recoveryBytes.toString("base64"))),
-      `backend.log, derived with ${info}`);
-    assert.equal(await plant("planted in a log, hex", inLog(recoveryBytes.toString("hex"))),
-      `backend.log, derived with ${info}`);
-    const inData = (directory) => {
-      const data = readFileSync(file("armed", "data.tar"));
-      const middle = Math.floor(data.length / 2) + 1;
-      writeFileSync(path.join(directory, "data.tar"),
-        Buffer.concat([data.subarray(0, middle), recoveryBytes, data.subarray(middle)]));
-    };
-    assert.equal(await plant("planted in the data files", inData), `data.tar, derived with ${info}`);
-  });
+    });
+  const inLog = (text) => (directory) => writeFileSync(path.join(directory, "backend.log"), `INFO key=${text()}; done\n`);
+  const inDataFiles = (bytes) => (directory) => {
+    const data = readFileSync(file("armed", "data.tar"));
+    const middle = Math.floor(data.length / 2) + 1;
+    writeFileSync(path.join(directory, "data.tar"),
+      Buffer.concat([data.subarray(0, middle), Buffer.from(bytes()), data.subarray(middle)]));
+  };
+  /** Appends the bytes to the first binary value of the sessions, as the dump writes it. */
+  const inColumn = (bytes) => (directory) => {
+    const dump = readFileSync(file("armed", "dump.sql"), "utf8");
+    const firstValue = /(COPY public\.owner_session \(.*\n.*?\\\\x[0-9a-f]+)/;
+    const changed = dump.replace(firstValue, `$1${bytes().toString("hex")}`);
+    assert.notEqual(changed, dump);
+    writeFileSync(path.join(directory, "dump.sql"), changed);
+  };
+
+  const byRecoveryKey = (where) => (result) =>
+    assert.equal(result.opened[0].by, `${where}, derived with ${core.INFO_RECOVERY}`);
+  const recoveryKeyWritten = {
+    "base64": () => recoveryBytes.toString("base64"),
+    "hex": () => recoveryBytes.toString("hex"),
+    "lower case without dashes": () => secrets.recoveryKey.replaceAll("-", "").toLowerCase(),
+    "as a Java byte array": () => `[${new Int8Array(recoveryBytes).join(", ")}]`,
+  };
+  for (const [form, text] of Object.entries(recoveryKeyWritten))
+    planted(`recovery key in a log, ${form}`, inLog(text), byRecoveryKey("backend.log"));
+  planted("recovery key raw in the data files", inDataFiles(() => recoveryBytes), byRecoveryKey("data.tar"));
+
+  for (const encoding of ["hex", "base64"])
+    planted(`capsule key as ${encoding} text in the data files`,
+      inDataFiles(() => ` ${openedKeys["capsule key"].toString(encoding)} `),
+      (result) => assert.equal(result.opened[0].by, "data.tar"));
+
+  // Shares of k = 2 trusted persons, already opened, lying around.
+  const written = (encoding) => () => openedShares.ab.map((share) => share.toString(encoding)).join(", ");
+  const together = () => Buffer.concat(openedShares.ab);
+  const foundAt = (where) => (result) => {
+    assert.deepEqual(result.looseShares.map(({ share }) => share).sort(),
+      openedShares.ab.map((share) => share.toString("hex")).sort());
+    for (const share of result.looseShares) assert.equal(share.where, where);
+  };
+  planted("two opened shares in a log, base64", inLog(written("base64")), foundAt("backend.log"));
+  planted("two opened shares in a log, hex", inLog(written("hex")), foundAt("backend.log"));
+  planted("two opened shares in a column of the dump", inColumn(together), foundAt("dump, token_hash"));
+  planted("two opened shares raw in the data files", inDataFiles(together), foundAt("data.tar"));
+  planted("the opened share of C in a log, with the phone of A", inLog(() => openedShares.c.toString("base64")),
+    (result) => {
+      assert.equal(result.sharesOpened.length, 1);
+      assert.deepEqual(result.looseShares, [{ share: openedShares.c.toString("hex"), where: "backend.log" }]);
+    }, phones("trusted A"));
 });
 
 describe("M2: the stolen files alone open nothing", { concurrency: true }, () => {
@@ -141,9 +187,9 @@ describe("M5: the canaries are nowhere outside the devices", () => {
     "traffic-browser.bin", "traffic-gateway.tar", "emails.bin", "messages.json",
   ].map((name) => name.replaceAll("\\", "/"));
   /** The places where one of the values is, one file in memory at a time. */
-  function placesWith(values, options) {
+  function placesWith(values, options, among = places) {
     const hits = Object.fromEntries(Object.keys(values).map((name) => [name, []]));
-    for (const place of places) {
+    for (const place of among) {
       const data = readFileSync(file(place));
       report.places[place] = data.length;
       for (const [name, variants] of Object.entries(values)) {
@@ -173,7 +219,8 @@ describe("M5: the canaries are nowhere outside the devices", () => {
 
   test("no canary and no key in any form", () => {
     const compact = secrets.recoveryKey.replaceAll("-", "");
-    assert.deepEqual(Object.keys(openedKeys).length, 5, "the controls must have opened the keys");
+    assert.equal(Object.keys(openedKeys).length, 3, "the controls must have opened the keys");
+    assert.ok(openedShares.ab.length === 2 && openedShares.c, "the controls must have opened the three shares");
     const values = {
       "capsule title": [secrets.title],
       "capsule text": [secrets.text],
@@ -187,8 +234,8 @@ describe("M5: the canaries are nowhere outside the devices", () => {
       "owner's private key": [openedKeys["owner's private key"], openedKeys["owner's private key"].subarray(0, 32)],
       "capsule key": [openedKeys["capsule key"]],
       // Without the 4 bytes of the header.
-      "open share 1": [openedKeys["open share 1"].subarray(4)],
-      "open share 2": [openedKeys["open share 2"].subarray(4)],
+      ...Object.fromEntries([...openedShares.ab, openedShares.c].map((share, index) =>
+        [`opened share of trusted ${index < 2 ? index + 1 : "C"}`, [share.subarray(4)]])),
       "Argon2id output": [derived.master],
       "encryption key": [derived.encryption],
       "recovery wrapping key": [derived.recoveryWrapping],
@@ -209,6 +256,33 @@ describe("M5: the canaries are nowhere outside the devices", () => {
     for (const found of Object.values(hits)) {
       assert.ok(isIn(found, "traffic-browser.bin") && isIn(found, "traffic-gateway.tar"));
       assert.deepEqual(found.filter((hit) => !hit.startsWith("traffic-")), []);
+    }
+  });
+
+  test("no token and no secret of the server is in a log", () => {
+    assert.deepEqual(Object.keys(secrets.tokens).sort(), ["DL_CSRF", "DL_SESSION", "email token",
+      "initData of the Mini App", "token in the path of checkins", "token in the path of invitations"]);
+    const server = Object.entries(secrets.server).map(([name, value]) => [name, [value]]);
+    const logs = places.filter((place) => place.endsWith(".log"));
+    const hits = placesWith({ ...secrets.tokens, ...Object.fromEntries(server) }, {}, logs);
+    report.search.tokensInLogs = hits;
+    save();
+    assert.deepEqual(Object.values(hits).flat(), []);
+    // They are the real tokens: the requests of the pages carried each of them.
+    const sent = placesWith(secrets.tokens, {}, ["traffic-gateway.tar"]);
+    for (const [kind, found] of Object.entries(sent)) assert.equal(found.length, 1, kind);
+  });
+
+  test("control: the log of the backend holds errors of this cycle; the web server wrote no request", () => {
+    for (const moment of MOMENTS) {
+      const lines = (service) => readFileSync(file(moment, `${service}.log`), "utf8").split("\n");
+      // Written while the database was stopped. A line of the backend starts with its time in UTC.
+      const errors = lines("backend").filter((line) =>
+        / ERROR .*: Unexpected error/.test(line) && line.slice(0, 19) > facts.cycleStarted.slice(0, 19));
+      assert.ok(errors.length, `${moment}: the log of the backend has no error of this cycle`);
+      // The backend was stopped too and requests got 502, yet the web server wrote nothing about them: with error
+      // pages configured, Caddy logs a failed request at debug level only. So 0 secrets in this log says little.
+      assert.deepEqual(lines("web").filter((line) => line.includes('"request":')), [], moment);
     }
   });
 
@@ -251,15 +325,49 @@ describe("M5: the canaries are nowhere outside the devices", () => {
     assert.ok(readFileSync(file("traffic-gateway.tar")).includes(content.content));
   });
 
-  test("control: a planted value is found in every form", () => {
-    const around = (needle) => Buffer.concat([randomBytes(9), needle, randomBytes(9)]);
-    for (const value of [randomBytes(41), `проба "Canary" ${randomBytes(12).toString("hex")}`]) {
-      for (const [form, needle] of forms(value)) assert.ok(find(around(needle), value).includes(form), form);
-      for (const lead of [0, 1, 2])
-        for (const encoding of ["base64", "base64url"]) {
-          const text = Buffer.concat([randomBytes(lead), Buffer.from(value), randomBytes(8)]).toString(encoding);
-          assert.ok(find(Buffer.from(text), value).length, `${encoding} after ${lead} bytes`);
-        }
+  test("control: every form of a value is found, with the encodings written out here", () => {
+    const around = (needle) => Buffer.concat([randomBytes(9), Buffer.from(needle), randomBytes(9)]);
+    // The expected texts were made with Python, not with the code under test. After 0, 1 and 2 bytes: base64 and
+    // base64url of the value between other bytes.
+    const binary = Buffer.from("fbefbeffffff00010203047f8081fefd", "hex");
+    const text = 'Ключ "A b" \\ 1/2?';
+    const vectors = [
+      [binary, {
+        "raw": binary,
+        "hex": "fbefbeffffff00010203047f8081fefd",
+        "HEX": "FBEFBEFFFFFF00010203047F8081FEFD",
+        "base64 at 0": "++++////AAECAwR/gIH+/Xp6eno=",
+        "base64url at 0": "----____AAECAwR_gIH-_Xp6eno",
+        "base64 at 1": "ePvvvv///wABAgMEf4CB/v16enp6",
+        "base64url at 1": "ePvvvv___wABAgMEf4CB_v16enp6",
+        "base64 at 2": "eHn7777///8AAQIDBH+Agf79enp6eg==",
+        "base64url at 2": "eHn7777___8AAQIDBH-Agf79enp6eg",
+        "byte array": "[-5, -17, -66, -1, -1, -1, 0, 1, 2, 3, 4, 127, -128, -127, -2, -3]",
+        "byte array, unsigned": "[251,239,190,255,255,255,0,1,2,3,4,127,128,129,254,253]",
+      }],
+      [text, {
+        "raw": Buffer.from("d09ad0bbd18ed187202241206222205c20312f323f", "hex"),
+        "hex": "d09ad0bbd18ed187202241206222205c20312f323f",
+        "HEX": "D09AD0BBD18ED187202241206222205C20312F323F",
+        "base64 at 0": "0JrQu9GO0YcgIkEgYiIgXCAxLzI/enp6eg==",
+        "base64url at 0": "0JrQu9GO0YcgIkEgYiIgXCAxLzI_enp6eg",
+        "base64 at 1": "eNCa0LvRjtGHICJBIGIiIFwgMS8yP3p6eno=",
+        "base64url at 1": "eNCa0LvRjtGHICJBIGIiIFwgMS8yP3p6eno",
+        "base64 at 2": "eHnQmtC70Y7RhyAiQSBiIiBcIDEvMj96enp6",
+        "base64url at 2": "eHnQmtC70Y7RhyAiQSBiIiBcIDEvMj96enp6",
+        "byte array": "-48, -102, -48, -69, -47, -114, -47, -121, 32, 34, 65, 32, 98, 34, 32, 92, 32, 49, 47, 50, 63",
+        "byte array, unsigned": "208,154,208,187,209,142,209,135,32,34,65,32,98,34,32,92,32,49,47,50,63",
+        "url": "%D0%9A%D0%BB%D1%8E%D1%87%20%22A%20b%22%20%5C%201%2F2%3F",
+        "form": "%D0%9A%D0%BB%D1%8E%D1%87+%22A+b%22+%5C+1%2F2%3F",
+        "utf-16": Buffer.from("1a043b044e04470420002200410020006200220020005c00200031002f0032003f00", "hex"),
+        "json": String.raw`Ключ \"A b\" \\ 1/2?`,
+        "json, ascii only": String.raw`\u041a\u043b\u044e\u0447 \"A b\" \\ 1/2?`,
+      }],
+    ];
+    for (const [value, expected] of vectors) {
+      assert.deepEqual([...forms(value).keys()].sort(), Object.keys(expected).sort(), "a form without a vector");
+      for (const [form, written] of Object.entries(expected))
+        assert.ok(find(around(written), value).includes(form), form);
     }
   });
 });

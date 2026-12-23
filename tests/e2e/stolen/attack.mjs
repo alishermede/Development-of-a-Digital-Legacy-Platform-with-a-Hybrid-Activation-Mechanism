@@ -1,8 +1,8 @@
 // M2, part 2: a thief who has only the stolen files and the public source code tries to read the capsules.
 //   node attack.mjs <directory with dump.sql, data.tar, *.log> [--extra <text file>] [--guess <password>]
 //
-// Every 32-byte value of the stolen files is tried as a key. What opens gives new values, which are tried too, until
-// nothing new opens. --extra adds what somebody else held, such as a recovery key or the key of a phone, and goes
+// Every 32-byte value of the stolen files is tried as a key, and shares of a capsule key that somebody left open are
+// collected and put together. What opens gives new values, which are tried too, until nothing new opens. --extra adds what somebody else held, such as a recovery key or the key of a phone, and goes
 // through exactly the same steps: with it the program must succeed, otherwise its failure without it proves nothing.
 // --guess tries one master password. The result is one JSON object on the standard output.
 import { createDecipheriv, hkdfSync } from "node:crypto";
@@ -64,8 +64,37 @@ for (const { columns, rows } of tables.values())
 const curveKeys = new Map();
 for (const key of publicKeys.values()) curveKeys.set(hex(sodium.crypto_sign_ed25519_pk_to_curve25519(key)), key);
 
+// ---- Shares of the capsule keys
+
+/** Per capsule, every share that can be put together: opened here from a sealed box, or found lying open. */
 const shares = new Map(rows("capsule").map((row) => [row.id, []]));
-let sharesOpened = 0;
+/** The shares opened here from a sealed box, and those that the stolen files hold in the open. */
+const sharesOpened = [];
+const looseShares = new Map();
+let newShares = false;
+function addShare(capsuleId, share) {
+  const own = shares.get(capsuleId);
+  if (own.some((known) => Buffer.from(known).equals(share))) return;
+  // A plain Uint8Array: the library of Shamir's scheme refuses a Buffer.
+  own.push(Uint8Array.from(share));
+  newShares = true;
+}
+/**
+ * Opened shares as the crypto core packs them: version 1, scheme Shamir, k, n and 33 bytes. With k = 1 a share is
+ * the key itself, which the search for keys finds.
+ */
+const SHARE_PACKAGE = 4 + 33;
+function findShares(bytes, origin) {
+  for (const set of rows("share_set")) {
+    const header = Buffer.from([core.SHARE_FORMAT_VERSION, core.Scheme.Shamir, Number(set.k), Number(set.n)]);
+    for (let at = bytes.indexOf(header); at >= 0; at = bytes.indexOf(header, at + 1)) {
+      if (at + SHARE_PACKAGE > bytes.length) break;
+      const share = bytes.subarray(at, at + SHARE_PACKAGE);
+      if (!looseShares.has(hex(share))) looseShares.set(hex(share), origin);
+      addShare(set.capsule_id, share);
+    }
+  }
+}
 
 // ---- One value
 
@@ -140,8 +169,8 @@ function openBoxes(publicKey, secret, origin) {
       const share = sodium.crypto_box_seal_open(box.bytes, curveKey, secret);
       box.open = true;
       opened.push({ what: box.what, by: origin });
-      shares.get(box.capsuleId).push(share);
-      sharesOpened++;
+      sharesOpened.push(hex(share));
+      addShare(box.capsuleId, share);
       // With k = 1 a share is the capsule key itself.
       addWindows(Buffer.from(share), box.what);
     } catch {
@@ -166,18 +195,34 @@ function addWindows(bytes, origin) {
   for (const length of [16, 24, 32])
     for (let start = 0; start + length <= bytes.length; start++) addValue(bytes.subarray(start, start + length), origin);
 }
-/** Values written as text: hex, base64 and base64url, UUIDs, and base32 in groups, as the recovery key is shown. */
+/** Bytes that lie in the stolen files, in the open or written as text: shares in them, and every key-like window. */
+function addStolen(bytes, origin) {
+  findShares(bytes, origin);
+  addWindows(bytes, origin);
+}
+/**
+ * Values written as text: hex, base64 and base64url, UUIDs, base32 as the recovery key is shown or typed, and a byte
+ * array as Java or JavaScript prints it.
+ */
 function addText(text, origin) {
-  for (const [run] of text.matchAll(/[0-9a-fA-F]{32,}/g)) addWindows(Buffer.from(run.slice(run.length % 2), "hex"), origin);
+  // A run may begin in the middle of a byte: both ways of pairing the digits are read.
+  for (const [run] of text.matchAll(/[0-9a-fA-F]{32,}/g))
+    for (const skip of [0, 1]) addStolen(Buffer.from(run.slice(skip), "hex"), origin);
   for (const [run] of text.matchAll(/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/g))
     addValue(Buffer.from(run.replaceAll("-", ""), "hex"), origin);
   for (const [run] of text.matchAll(/[A-Za-z0-9+/_-]{22,}/g)) {
     // Hex is read above. A run may begin inside a group of four characters.
     if (/^[0-9a-fA-F]+$/.test(run)) continue;
-    for (const skip of [0, 1, 2, 3]) addWindows(Buffer.from(run.slice(skip), "base64"), origin);
+    for (const skip of [0, 1, 2, 3]) addStolen(Buffer.from(run.slice(skip), "base64"), origin);
   }
-  for (const [run] of text.matchAll(/[A-Z2-7]{4}(-[A-Z2-7]{4}){12}/g))
-    addWindows(Buffer.from(core.fromBase32(run)), origin);
+  // 52 characters carry 32 bytes: in any case, with or without dashes. A run may begin inside a group of eight.
+  for (const [run] of text.matchAll(/[A-Za-z2-7-]{52,}/g)) {
+    const letters = run.replaceAll("-", "");
+    if (letters.length < 52) continue;
+    for (let skip = 0; skip < 8; skip++) addStolen(Buffer.from(core.fromBase32(letters.slice(skip))), origin);
+  }
+  for (const [run] of text.matchAll(/-?\d{1,3}(?:,\s*-?\d{1,3}){15,}/g))
+    addStolen(Buffer.from(run.split(",").map(Number)), origin);
 }
 
 /**
@@ -196,16 +241,23 @@ async function tryFile(data, origin) {
   }
 }
 
+/** Puts the shares together again when one more is known. */
+async function combineNewShares() {
+  if (!newShares) return;
+  newShares = false;
+  await combineShares();
+}
+
 /** The goal: every title and every content. */
 const goal = ciphertexts.filter((target) => target.context.purpose === "capsule");
 const done = () => goal.every((target) => target.open);
 async function drain() {
+  await combineNewShares();
   while (queue.length && !done()) {
     // Newest first: a value from something just opened is tried before the rest of a file.
     const [value, origin, fromFile] = queue.pop();
-    const before = sharesOpened;
     tryValue(value, origin, fromFile);
-    if (sharesOpened > before) await combineShares();
+    await combineNewShares();
   }
   queue.length = 0;
 }
@@ -269,7 +321,7 @@ if (options.guess !== undefined) {
 for (const { rows } of tables.values())
   for (const row of rows)
     for (const [column, value] of Object.entries(row)) {
-      if (Buffer.isBuffer(value)) addWindows(value, `dump, ${column}`);
+      if (Buffer.isBuffer(value)) addStolen(value, `dump, ${column}`);
       else if (value !== null) addText(value, `dump, ${column}`);
     }
 await drain();
@@ -279,8 +331,13 @@ for (const file of files) {
   const data = readFileSync(path.join(directory, file));
   sizes[file] = data.length;
   if (done()) continue;
-  if (file.endsWith(".tar")) await tryFile(data, file);
-  else addText(data.toString("utf8"), file);
+  // Every file, also a log or a tar of data files, in three ways: shares as they lie, values written as text, and
+  // every window of 32 bytes that could be a random key.
+  findShares(data, file);
+  await drain();
+  addText(data.toString("latin1"), file);
+  await drain();
+  await tryFile(data, file);
   await drain();
 }
 await combineShares();
@@ -320,7 +377,8 @@ console.log(JSON.stringify({
   attempts,
   guess,
   opened,
-  sharesOpened: [...shares.values()].flat().map(hex),
+  sharesOpened,
+  looseShares: [...looseShares].map(([share, where]) => ({ share, where })),
   keys,
   capsules,
   readable,

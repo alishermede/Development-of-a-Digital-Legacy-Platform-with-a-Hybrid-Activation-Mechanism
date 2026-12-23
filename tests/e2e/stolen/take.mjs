@@ -1,6 +1,8 @@
-// A full cycle with canaries on the running stand. Saves what a thief would take at three moments, everything that
-// went over the network, and, apart from it, the secrets of the owner and the phones for the checks afterwards.
-//   node tests/e2e/stolen/take.mjs      (run by stolen-database.sh)
+// A full cycle with canaries on the running stand, with refusals and errors provoked on the way. Saves what a thief
+// would take at three moments, everything that went over the network, and, apart from it, the secrets of the owner,
+// the phones, the sessions and the server for the checks afterwards.
+//   node tests/e2e/stolen/take.mjs      (run by run.sh)
+import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { closeSync, mkdirSync, openSync, rmSync, writeFileSync } from "node:fs";
@@ -8,8 +10,11 @@ import path from "node:path";
 import { prepare, releaseAndOpen, silenceAndConfirm } from "../lib/flows.mjs";
 import { E2E, withRun } from "../lib/run.mjs";
 import { allMail, PROJECT, tg } from "../lib/stand.mjs";
+import { invalidConfirmation, oneOfEach, outages, refusals } from "./provoke.mjs";
 
 const SERVICES = ["backend", "web", "postgres", "gateway", "telegram", "mailpit"];
+const SERVER_SECRETS = ["DL_SERVER_SECRET", "DL_DEMO_TOKEN", "SPRING_DATASOURCE_PASSWORD", "DL_TELEGRAM_BOT_TOKEN",
+  "DL_SMS_EMULATOR_BOT_TOKEN"];
 const target = path.join(E2E, "state", "stolen");
 
 function dockerTo(file, ...args) {
@@ -41,6 +46,8 @@ class Traffic {
   missing = [];
   bodies = 0;
   pending = new Set();
+  /** The requests to the API, to send some of them again and to know the tokens in them. */
+  requests = [];
 
   watch(who, context) {
     context.on("request", (request) => {
@@ -59,6 +66,8 @@ class Traffic {
       this.parts.push(body);
       this.bodies++;
     }
+    if (new URL(request.url()).pathname.startsWith("/api/"))
+      this.requests.push({ method: request.method(), url: request.url(), headers, body });
     const announced = Number(headers["content-length"] ?? 0);
     if (announced !== (body?.length ?? 0))
       this.missing.push(`${what}: ${body?.length ?? 0} of ${announced} bytes of the request`);
@@ -76,12 +85,27 @@ class Traffic {
   }
 }
 
+/** Every token that a request carried, by its kind. None of them belongs in a log. */
+function tokensOf(requests) {
+  const tokens = {};
+  const add = (kind, value) => value && (tokens[kind] ??= new Set()).add(value);
+  for (const { url, headers, body } of requests) {
+    for (const [, name, value] of (headers.cookie ?? "").matchAll(/(DL_\w+)=([^;]+)/g)) add(name, value);
+    add("initData of the Mini App", headers["x-telegram-init-data"]);
+    const [, kind, token] = /\/(checkins|invitations)\/([\w-]{20,})/.exec(new URL(url).pathname) ?? [];
+    add(`token in the path of ${kind}`, token);
+    if (new URL(url).pathname.endsWith("/auth/confirm-email")) add("email token", JSON.parse(body).token);
+  }
+  return Object.fromEntries(Object.entries(tokens).map(([kind, values]) => [kind, [...values]]));
+}
+
 const mark = () => randomBytes(12).toString("hex");
 /** A name may have letters only: the digits of the mark become letters. */
 const nameMark = () => mark().replace(/\d/g, (digit) => "ghijklmnop"[digit]);
 
 rmSync(target, { recursive: true, force: true });
 await withRun("stolen-database", async (run) => {
+  const cycleStarted = new Date().toISOString();
   const traffic = new Traffic();
   run.onContext = (who, context) => traffic.watch(who, context);
   const fileBytes = randomBytes(64);
@@ -100,13 +124,26 @@ await withRun("stolen-database", async (run) => {
     },
   });
   const { owner, trusted, recipient, capsule } = all;
-  // One more login, so that the password is used after the registration too.
-  await owner.logout();
-  await owner.login();
+  // A wrong password, a right one again, so that the password is used after the registration too, and a refused upload.
+  await refusals(run, owner, "Wrong password " + mark());
+  // Then errors, while a check-in is asked: the link in the SMS holds its token.
+  const beforeQuestion = await owner.telegram.lastMessageId();
+  await owner.nextEvent();
+  const question = await owner.telegram.waitMessage(/./, { after: beforeQuestion });
+  const sms = await owner.telegram.waitMessage(/#/, { bot: "sms", after: beforeQuestion });
+  const checkIn = await owner.context.newPage();
+  await Promise.all([
+    checkIn.waitForResponse(/\/api\/v1\/checkins\//),
+    checkIn.goto(/https:\/\/\S+\/checkin#[\w-]+/.exec(sms.text)[0]),
+  ]);
+  await checkIn.close();
+  await traffic.all();
+  const outageCounts = await outages(run, owner, oneOfEach(traffic.requests));
+  assert.equal(await owner.telegram.press(question), "Спасибо, ответ записан.");
   steal("armed");
   run.log("taken: checks are running");
 
-  await silenceAndConfirm(run, owner, trusted.slice(0, 2));
+  await silenceAndConfirm(run, owner, trusted.slice(0, 2), () => invalidConfirmation(run, trusted[0], owner.name));
   steal("waiting");
   run.log("taken: the waiting period runs");
 
@@ -124,6 +161,8 @@ await withRun("stolen-database", async (run) => {
 
   const git = (...args) => execFileSync("git", args, { cwd: E2E, encoding: "utf8" }).trim();
   writeFileSync(path.join(target, "facts.json"), JSON.stringify({
+    cycleStarted,
+    outageCounts,
     takenAt: new Date().toISOString(),
     commit: git("rev-parse", "HEAD"),
     uncommittedFiles: git("status", "--porcelain").split("\n").filter(Boolean),
@@ -146,6 +185,10 @@ await withRun("stolen-database", async (run) => {
     fileBytes: fileBytes.toString("base64"),
     password,
     recoveryKey: owner.recoveryKey,
+    tokens: tokensOf(traffic.requests),
+    // Invented by up.sh; read from the container that uses them.
+    server: Object.fromEntries(SERVER_SECRETS.map((name) =>
+      [name, output("exec", container("backend"), "printenv", name)])),
     phones: Object.fromEntries([
       ...trusted.map((person, index) => ["trusted " + "ABC"[index], person.secrets()]),
       ["recipient", recipient.secrets()],
