@@ -684,15 +684,14 @@ class CapsulesTests {
         }
     }
 
-    /**
-     * An upload with exactly the given headers besides the session. The answer is not checked against the contract:
-     * v0.8.0 does not list 415 for this operation yet.
-     */
+    /** An upload with exactly the given headers besides the session; the answer is checked against the contract. */
     private HttpResponse<String> rawUpload(String path, byte[] body, String... headers) {
         HttpRequest request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
                 .headers(owner.owner().headers(headers)).PUT(BodyPublishers.ofByteArray(body)).build();
         try {
-            return CLIENT.send(request, BodyHandlers.ofString());
+            HttpResponse<String> response = CLIENT.send(request, BodyHandlers.ofString());
+            TestHttp.assertMatchesContract(Method.PUT, path, response);
+            return response;
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         } catch (InterruptedException e) {

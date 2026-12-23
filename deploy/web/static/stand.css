@@ -1,0 +1,110 @@
+/* The look of the MURA cabinet (src/frontend: styles.css, connected.css, BrandMark.css) for the plain pages of the
+   web server: the owner's clock and the 404 page. Only files of this origin: the cabinet's font is used when the
+   browser has it, otherwise the cabinet's own fallbacks. */
+:root {
+  --green: #214d40;
+  --green-dark: #173d31;
+  --ink: #233c32;
+  --muted: #596d60;
+  --line: #dce2d9;
+  --soft: #f0f4ed;
+  font-family: "Golos Text Variable", "Segoe UI", Arial, sans-serif;
+  font-size: 16px;
+  font-synthesis: none;
+  color: var(--ink);
+  background: #f6f7f3;
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+}
+main {
+  max-width: 620px;
+  margin: auto;
+  padding: 32px 24px;
+}
+header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: 28px;
+  border-bottom: 1px solid var(--line);
+}
+.mura-wordmark {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--green);
+  font-size: 24px;
+  font-weight: 650;
+  letter-spacing: 3px;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.mura-wordmark svg {
+  width: 27px;
+  height: 30px;
+  flex-shrink: 0;
+}
+h1 {
+  margin: 32px 0 12px;
+  font-size: 30px;
+  font-weight: 600;
+}
+p {
+  color: var(--muted);
+  line-height: 1.6;
+}
+a {
+  color: var(--green);
+}
+section {
+  margin-top: 24px;
+  padding: 28px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: white;
+}
+button,
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 11px 18px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: var(--green);
+  color: white;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background 0.18s, transform 0.18s, box-shadow 0.18s;
+}
+button:hover:not(:disabled),
+.button:hover {
+  background: var(--green-dark);
+  box-shadow: 0 4px 14px #153c3212;
+  transform: translateY(-1px);
+}
+button.secondary {
+  background: #f8faf5;
+  border-color: #dce4d6;
+  color: var(--ink);
+}
+button.secondary:hover:not(:disabled) {
+  background: var(--soft);
+}
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+button:focus-visible,
+a:focus-visible {
+  outline: 3px solid #91af67;
+  outline-offset: 4px;
+}

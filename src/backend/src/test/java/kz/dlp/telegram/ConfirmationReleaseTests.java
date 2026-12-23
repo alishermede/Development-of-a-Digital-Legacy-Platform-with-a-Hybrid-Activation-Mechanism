@@ -495,6 +495,55 @@ class ConfirmationReleaseTests {
         assertThat(state.path("rekeyRequired").asBoolean()).as("every capsule has a new key version").isFalse();
     }
 
+    // Deleting the account (FR-OWN-11)
+
+    @Test
+    void deletingTheAccountDeletesEveryRowOfTheOwner() {
+        UUID both = UUID.fromString(owner.expect(201, "POST", "/api/v1/persons", "{\"roles\":[\"TRUSTED_PERSON\","
+                + "\"RECIPIENT\"],\"name\":\"Данияр\",\"phone\":\"+7705" + ThreadLocalRandom.current()
+                .nextInt(1_000_000, 10_000_000) + "\"}").path("personId").asString());
+        ready(1, 30, true);
+        armAndEscalate();
+        Holder holder = trusted.get(0);
+        confirm(holder, mini(holder, "GET", "/api/v1/mini/confirmations/" + id(), null, 200, null),
+                clock.now().toString(), 202, null);
+        moveTo(instant(owner.expect(200, "GET", "/api/v1/activation", null), "waitingPeriodEndsAt"));
+        assertThat(owner.expect(200, "GET", "/api/v1/activation", null).path("state").asString()).isEqualTo("RELEASED");
+        owner.expect(201, "POST", "/api/v1/account/telegram-link", null);
+        owner.expect(202, "PUT", "/api/v1/account/phone", "{\"phone\":\"+77070000001\"}");
+        jdbc.sql("insert into owner_phone (owner_id, phone, verified_at) values (?, '+77070000002', now())")
+                .param(id()).update();
+        // The owner's clock exists only in the demo profile; its row is what the demo would write.
+        jdbc.sql("insert into owner_clock (owner_id, moved_micros) values (?, 0)").param(id()).update();
+        jdbc.sql("insert into rekey_baseline (owner_id, capsule_id, key_version) values (?, ?, 1)")
+                .params(id(), capsule).update();
+
+        UUID ownerId = id();
+        List<UUID> persons = jdbc.sql("select id from person where owner_id = ?").param(ownerId).query(UUID.class)
+                .list();
+        assertThat(persons).contains(both, holder.personId(), recipient.personId(), secondRecipient.personId());
+        List<UUID> capsules = List.of(capsule);
+        List<String> tables = ownerTables();
+        // Every table that can hold a row of the owner holds one now, so the check below proves something. The one
+        // exception is a registration before its confirmation: confirming it creates the owner and deletes the row.
+        List<String> empty = tables.stream().filter(table -> rowsOf(table, ownerId, persons, capsules) == 0)
+                .toList();
+        assertThat(empty).as("tables without a row of this owner before the deletion")
+                .containsExactlyInAnyOrder("pending_registration");
+
+        owner.expect(204, "DELETE", "/api/v1/account", "{\"authKey\":\"" + b64(authKey) + "\"}");
+        for (String table : tables) {
+            assertThat(rowsOf(table, ownerId, persons, capsules)).as(table).isZero();
+        }
+        // The scheduled notice of the deleted capsule finds nothing to do and tells nobody.
+        telegram.sent.clear();
+        emails.sent.clear();
+        clock.tick(Duration.ofDays(31));
+        dueEvents.processDue();
+        assertThat(telegram.sent).isEmpty();
+        assertThat(emails.sent).isEmpty();
+    }
+
     // Helpers
 
     /** All three confirm; the second recipient loses the key before the third. What that recipient sees at the end. */
@@ -730,6 +779,47 @@ class ConfirmationReleaseTests {
         }
         assertThat(response.statusCode()).as(response.body()).isEqualTo(status);
         return response.body().isEmpty() ? JSON.createObjectNode() : TestHttp.json(response);
+    }
+
+    /** Tables with a column that names an owner, a person or a capsule (information_schema). */
+    private List<String> ownerTables() {
+        return jdbc.sql("""
+                select distinct table_name from information_schema.columns
+                 where table_schema = current_schema()
+                   and (column_name in ('owner_id', 'person_id', 'recipient_id', 'capsule_id')
+                        or (column_name = 'id' and table_name in ('owner', 'person', 'capsule')))
+                 order by table_name""").query(String.class).list();
+    }
+
+    /** Rows of this table that belong to the owner, its persons or its capsules. */
+    private int rowsOf(String table, UUID ownerId, List<UUID> persons, List<UUID> capsules) {
+        List<String> columns = jdbc.sql("""
+                select column_name from information_schema.columns
+                 where table_schema = current_schema() and table_name = ?""").param(table).query(String.class).list();
+        List<String> conditions = new ArrayList<>();
+        List<Object> params = new ArrayList<>();
+        for (String column : columns) {
+            // The key of owner, person and capsule is "id"; elsewhere the column says what it names.
+            String names = "id".equals(column) ? table + "_id" : column;
+            switch (names) {
+                case "owner_id" -> {
+                    conditions.add(column + " = ?");
+                    params.add(ownerId);
+                }
+                case "person_id", "recipient_id" -> {
+                    conditions.add(column + " = any(?)");
+                    params.add(persons.toArray(UUID[]::new));
+                }
+                case "capsule_id" -> {
+                    conditions.add(column + " = any(?)");
+                    params.add(capsules.toArray(UUID[]::new));
+                }
+                default -> {
+                }
+            }
+        }
+        return jdbc.sql("select count(*) from " + table + " where " + String.join(" or ", conditions))
+                .params(params).query(Integer.class).single();
     }
 
     private static Instant instant(JsonNode node, String field) {
