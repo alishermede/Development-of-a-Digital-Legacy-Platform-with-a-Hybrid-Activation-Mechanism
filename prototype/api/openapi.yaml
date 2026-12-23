@@ -1,10 +1,10 @@
 openapi: 3.0.3
 info:
   title: Digital Legacy Platform API
-  version: 0.8.0
+  version: 0.9.0
   description: |
     Contract between the owner web application, the Telegram Mini App and the backend (DIP-35).
-    Version 0.6.0 is the working contract for implementation: the backend (DIP-31) and both clients
+    This is the working contract for implementation: the backend (DIP-31) and both clients
     (DIP-33, DIP-45) are built against it, and changes go through a pull request that edits this file first.
 
     **What the server receives.** Only ciphertext, sealed shares, public keys, signatures and the
@@ -22,16 +22,37 @@ info:
       recovery with another case before `@` does not find the account (known limitation).
     - Errors use `application/problem+json` (RFC 9457) with a machine-readable `code`. Codes that any operation can
       return: `UNAUTHENTICATED` (401: no or invalid credentials), `FORBIDDEN` (403), `NOT_FOUND` (404: does not exist
-      or is not the caller's, NFR-SEC-10), `METHOD_NOT_ALLOWED` (405), `NOT_ACCEPTABLE` (406),
-      `UNSUPPORTED_MEDIA_TYPE` (415), `TOO_LARGE` (413), `GONE` (410: a token or link that is used, expired or
-      replaced), `INVALID` (422: malformed JSON, wrong type, explicit `null`, missing or out-of-range value),
-      `RATE_LIMITED` (429), `INTERNAL` (500, no details). Codes of one operation, such
-      as `STALE_VERSION`, are named in its description. `detail` is for people and never contains submitted values.
+      or is not the caller's, NFR-SEC-10), `NOT_ACCEPTABLE` (406), `UNSUPPORTED_MEDIA_TYPE` (415), `TOO_LARGE`
+      (413), `GONE` (410: a token or link that is used, expired or replaced), `INVALID` (422: malformed JSON, wrong
+      type, explicit `null`, missing or out-of-range value), `RATE_LIMITED` (429), `INTERNAL` (500, no details).
+      Codes of one operation, such as `STALE_VERSION`, are named in its description. `detail` is for people and
+      never contains submitted values. Every operation declares the errors it can return, except the ones that do
+      not depend on the operation: `406`, `415` for a JSON body with another `Content-Type`, and `500`.
+    - Unknown paths and methods: a path under `/api/v1` that this file does not define, or a method other than
+      HEAD and OPTIONS that this file does not define for a path, answers `404` `NOT_FOUND` (problem+json), with or
+      without a session. The API never answers `405` for such a request, and `401` only for the paths in "Known
+      limits". It answers `403` when a check of the "Authentication" section comes first: a POST, PUT, PATCH or
+      DELETE with a valid session cookie and without its CSRF token gets `403` `CSRF`, and a POST under `/checkins/`
+      without the right `Origin` gets `403` `FORBIDDEN`. Paths under `/mini/` and `/checkins/` ignore the session
+      cookie, so they never answer `CSRF`. HEAD and OPTIONS on a defined path are answered by the framework: HEAD, where
+      GET is defined, like GET without a body and with the authentication of GET; OPTIONS with an `Allow` header and
+      with the authentication that every operation of the path needs. The operations of this file keep their
+      authentication as described for each of them. "Known limits" lists the paths that are answered in another way.
+    - Request bodies defined by this file follow the next two rules. The one exception is `POST /telegram/webhook`:
+      its body is Telegram's own, and a `422` would make Telegram deliver the update again.
+    - Types are strict. A value of another JSON type than the schema says (a number for a string, a string or a
+      fraction for an integer, a string for a boolean) is `422` `INVALID`; the server never converts it. An explicit
+      `null` is refused in the same way, also as an item of an array. An array with `uniqueItems` that holds a value
+      twice, or with more items than `maxItems`, is `422` `INVALID`; it is never shortened or merged.
+    - Strings: no JSON string may contain NUL (U+0000); one that does is `422` `INVALID`. Names that the server sends
+      to other people in Telegram or SMS messages (the owner's name and a person's name) also may not contain control
+      characters (Unicode category Cc) or the bidirectional controls U+202A to U+202E and U+2066 to U+2069
+      (`422` `INVALID`), so a name cannot change how the message around it is shown.
     - Conflicts with the activation process: operations that change capsules, persons or settings answer `409`
       `ACTIVATION_IN_PROGRESS` in CHECK_IN_PENDING, AWAITING_CONFIRMATION and WAITING_PERIOD (the owner first
       answers the check-in or cancels), and `409` `RELEASED` after the release.
     - Limits per owner: at most 20 capsules and 20 persons, at most 5 of them trusted persons (FR-ACT-04).
-      An operation that would go beyond them answers `409` `LIMIT_REACHED`.
+      Persons who declined are not counted; the whole list, with these entries, has at most 100. An operation that would go beyond them answers `409` `LIMIT_REACHED`.
     - Sizes of encrypted capsule values: `encryptedTitle` 29 to 4,096 bytes, `ownerWrappedKey` 29 to 1,024 bytes,
       `sealedShare` 1 to 1,024 bytes, content 29 to 50,000,029 bytes. A smaller or larger value gets `422`; content
       above the limit gets `413`.
@@ -53,15 +74,15 @@ info:
       with every login and password change. Every POST, PUT, PATCH and DELETE with `ownerSession` must send the
       header `X-DL-CSRF` with the cookie value; otherwise `403` with code `CSRF`. Endpoints without a session
       (`/auth/prelogin`, `/auth/register`, `/auth/login`, `/auth/confirm-email`, `/auth/confirm-email/resend`,
-      `/auth/recovery/*`) instead
-      require an `Origin` header equal to the application origin; without it they answer `403` `FORBIDDEN`. Browsers
-      send the header with every POST, so the client adds nothing.
+      `/auth/recovery/*`, and every POST under `/checkins/`) ignore the session cookie and instead require an `Origin`
+      header equal to the application origin; without it they answer `403` `FORBIDDEN`. Browsers send the header with
+      every POST, so the client adds nothing. The Mini App operations ignore the session cookie too and need neither.
     - `telegramInitData`: the raw `initData` string of the Mini App in the header `X-Telegram-Init-Data`.
       The server checks the HMAC-SHA-256 signature with constant-time comparison, rejects `auth_date` older
       than 1 hour by the real clock and never uses `initDataUnsafe` (NFR-SEC-09).
     - Check-in links and invitations: single-use tokens of 256 bits in the path (FR-ACT-16, FR-INV-06).
       The server stores only SHA-256 of each token.
-    - Telegram bot: long polling in development; webhook with the secret token header in deployment.
+    - Telegram bot: long polling now; a webhook with the secret token header is planned for deployment ("Known limits").
 
     **Invitations.** How a person accepts (FR-INV-02 to FR-INV-08):
     1. The SMS, or the owner's own Telegram message (FR-INV-03), carries `botLink`:
@@ -103,13 +124,22 @@ info:
     - SMS: `PUT /account/phone` sends a 6-digit code to the number by SMS, valid for 10 minutes of the real clock and
       for 5 attempts; `POST /account/phone/verify` with the code makes it the owner's SMS number.
       `DELETE /account/phone` removes it.
+    - Limits of the real clock, per owner: at most one code a minute and at most 10 codes in 24 hours
+      (`PUT /account/phone`), and the same for Telegram links (`POST /account/telegram-link`). Every code is a paid
+      SMS to a number the owner typed, which may belong to someone else, so the limits bound the cost and the number
+      of such SMS from one account; a mistyped number costs one minute, not a day. A refused request answers `429`
+      with `Retry-After` in seconds and sends nothing.
     - A channel of `ActivationSettings.channels` that is not linked is the readiness issue `CHANNEL_NOT_LINKED`.
     - Once Telegram is linked, notices to the owner go by Telegram as well as by email.
 
     **Activation.** One process per owner (FR-ACT-14), on the business clock; every transition is in the history.
     - `arm` starts it from NOT_ARMED when the configuration is ready; arming counts as an answer. In ACTIVE the
-      process needs at least k trusted persons whose keys are VERIFIED. When that stops (a decline, a removal, a lost
-      key, a larger k), it returns to NOT_ARMED and the owner is notified. Other readiness issues are only shown.
+      process needs enough trusted persons who can confirm (next point). When that stops (a decline, a removal, a
+      lost key, a larger k), it returns to NOT_ARMED and the owner is notified. Other readiness issues are only shown.
+    - Confirmations needed (`ActivationState.k`): the largest of the owner's k and the k of the stored shares of every
+      capsule. After a smaller k is saved, a capsule keeps the shares of the larger k until the cabinet commits new
+      ones, and fewer confirmations could not open it. A trusted person can confirm when their key is VERIFIED and
+      they hold a share of every capsule with shares, sealed to exactly this key.
     - Check-ins: the scheduled one is due `checkInIntervalDays` after the last answer, at `checkInTime` in
       `timeZone`. Sending it moves ACTIVE to CHECK_IN_PENDING with stage SCHEDULED. Without an answer, the repeated
       one follows 2 days later (REPEATED) and the final one 1 day after that (FINAL), at the same time of day. One
@@ -126,16 +156,22 @@ info:
       or the SMS gateway accepted the SMS. Otherwise `deliveryFault` is true, the step is sent again at the next
       `checkInTime`, and its answer window starts only after a confirmed send (FR-NOT-13).
     - In AWAITING_CONFIRMATION every trusted person gets a Telegram message with a button to the Mini App, or an SMS
-      with the bot link when Telegram does not accept it (FR-NOT-04). The k-th distinct valid confirmation starts
-      WAITING_PERIOD. The owner is notified on every channel (SMS, Telegram, email) at its start and every 24 hours
-      (FR-ACT-09). When none of the owner's channels confirms a notice, the countdown pauses, and the next confirmed
+      with the bot link when Telegram does not accept it (FR-NOT-04).
+    - A valid confirmation counts only when the person, at the moment of confirming, can confirm in the sense above: a
+      VERIFIED key and a current share of every capsule with shares. Otherwise it is accepted and its shares are
+      stored, but it is not in `ActivationState.confirmations` and does not bring WAITING_PERIOD closer. A key lost
+      or a role given up after a counted confirmation does not undo it.
+    - WAITING_PERIOD starts with the counted confirmation that reaches the number needed; every capsule then has at
+      least the k shares it was split with for each recipient whose key stayed VERIFIED while the persons confirmed.
+      The owner is notified on every channel (SMS, Telegram, email) at its start and every 24 hours (FR-ACT-09). When none of the owner's channels confirms a notice, the countdown pauses, and the next confirmed
       notice starts the full waiting period again (FR-NOT-14).
     - `POST /activation/cancel` works in AWAITING_CONFIRMATION and WAITING_PERIOD: CANCELLED is recorded, the process
       returns to ACTIVE with a new `activationId`, submitted confirmations are deleted, trusted persons are notified,
       and `rekeyRequired` is set until every capsule has committed a new key version (FR-ACT-10, FR-CRY-18).
     - When the waiting period ends, the process is RELEASED. Each capsule becomes AVAILABLE to its recipients at
       once, or stays SCHEDULED until its release delay ends (FR-ACT-15); recipients are notified when it becomes
-      AVAILABLE (FR-NOT-06). A recipient gets the shares that the confirmations sealed to their key.
+      AVAILABLE (FR-NOT-06). A recipient gets the shares that the confirmations sealed to their key,
+      if there are at least as many as the k the capsule's shares were made with.
     - A recipient whose key is not VERIFIED when a trusted person confirms is left out of that confirmation
       (`blockedRecipients`) and gets nothing from this activation: a new key could be trusted only after the owner
       compared its safety code. The owner is warned as soon as such a key appears (readiness issue and email).
@@ -154,6 +190,32 @@ info:
     to compare timings with the Monte Carlo model; that comparison uses `/dev/clock/advance`. The `/dev/clock`
     endpoints exist only in the `demo` profile, are bound to localhost and are never exposed through the
     public tunnel; the demo token is not part of any client bundle.
+
+    **The owner's clock (demo profile only).** So that testers of one stand can move time without the shared
+    clock and without affecting each other, an owner can move only their own process forward with
+    `/dev/owner-clock`. These operations are reachable through the public address with the owner session and CSRF,
+    like the other owner operations, and exist only in the `demo` profile. Moving the process forward by a duration
+    moves its stored business times back by that duration: the schedule and the last answer, the waiting period,
+    the received confirmations, the release times of its capsules and the recipients' notices. The shared business
+    clock does not change, and real-clock values (sessions, invitations, challenges, `issuedAt`, uploads) never
+    move. Trusted persons and recipients of this owner see the owner's process in its moved state.
+
+    **Known limits.** Accepted for the prototype:
+    - Name lengths (`maxLength` of the owner's and persons' names) count UTF-16 code units, like the HTML
+      `maxlength` attribute, not characters: an emoji takes two, so 80 emoji are refused.
+    - Capsule IDs are UUID v4 chosen by the browser and unique over all owners. Creating a capsule with the ID of
+      another owner's capsule answers `409` `CAPSULE_EXISTS`; this tells nothing useful, because a v4 ID cannot be
+      guessed.
+    - The recovery key stays valid after a recovery and can be used again; the prototype does not rotate it. The
+      owner keeps it offline.
+    - A path with an encoded NUL (`%00`) is refused by the servlet container before the application, with the
+      container's own HTML `400` page, not problem+json.
+    - A path that the application's firewall refuses, such as one with `;` or `//`, answers `422` `INVALID`, also when
+      this file does not define it.
+    - `GET /capsules/` and `GET /mini/capsules/` (with a slash at the end) answer `401` without authentication, not
+      `404`. Any path or method under `/dev/clock` that this file does not define answers `401` without a session and
+      `403` `FORBIDDEN` with one. Other paths with a slash at the end answer `404`.
+    - `POST /telegram/webhook` is defined but not served while the bot uses long polling: it answers `404`.
 servers:
   - url: /api/v1
     description: Same origin as the web application (local Docker Compose or the development tunnel)
@@ -176,6 +238,8 @@ tags:
     description: Health check
   - name: dev
     description: Demo profile only, localhost only. Business clock control
+  - name: owner-clock
+    description: "Demo profile only. The owner's own clock: moves only this owner's process (owner session)"
 
 security:
   - ownerSession: []
@@ -219,6 +283,8 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/KdfParams' }
               example: { algorithm: argon2id13, opsLimit: 3, memLimitBytes: 67108864, salt: "8f1cXq0yU2Fh3kLmN5pQ7w==" }
+        '403': { $ref: '#/components/responses/OriginRefused' }
+        '422': { $ref: '#/components/responses/Invalid' }
         '429': { $ref: '#/components/responses/RateLimited' }
 
   /auth/register:
@@ -266,6 +332,7 @@ paths:
               timeZone: Asia/Almaty
       responses:
         '201': { description: "Accepted; the same answer whether or not the address has an account" }
+        '403': { $ref: '#/components/responses/OriginRefused' }
         '422': { $ref: '#/components/responses/Invalid' }
         '429': { $ref: '#/components/responses/RateLimited' }
 
@@ -287,7 +354,9 @@ paths:
             schema: { $ref: '#/components/schemas/TokenRequest' }
       responses:
         '204': { description: Account created }
+        '403': { $ref: '#/components/responses/OriginRefused' }
         '410': { $ref: '#/components/responses/Gone' }
+        '422': { $ref: '#/components/responses/Invalid' }
         '429': { $ref: '#/components/responses/RateLimited' }
 
   /auth/confirm-email/resend:
@@ -308,6 +377,7 @@ paths:
             example: { email: owner@example.kz }
       responses:
         '204': { description: "Accepted; the same answer in every case" }
+        '403': { $ref: '#/components/responses/OriginRefused' }
         '422': { $ref: '#/components/responses/Invalid' }
         '429': { $ref: '#/components/responses/RateLimited' }
 
@@ -318,7 +388,8 @@ paths:
       summary: Log in with the authentication key; the master password is never sent (FR-CRY-12, NFR-SEC-06)
       description: |
         A wrong key, an unknown address and an unconfirmed registration all get the same `401` (NFR-SEC-13).
-        TOTP (NFR-SEC-06) is not available yet: no operation enables it, so `403` does not occur until it is added.
+        TOTP (NFR-SEC-06) is not available yet: no operation enables it, so `TOTP_REQUIRED` does not occur until it is
+        added.
       security: []
       requestBody:
         required: true
@@ -335,7 +406,8 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/OwnerSession' }
         '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { description: "TOTP is enabled and `totp` is missing (code TOTP_REQUIRED)", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '403': { description: "The `Origin` header is missing or is not the application's (code FORBIDDEN); or TOTP is enabled and `totp` is missing (code TOTP_REQUIRED)", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '422': { $ref: '#/components/responses/Invalid' }
         '429': { $ref: '#/components/responses/RateLimited' }
 
   /auth/logout:
@@ -345,6 +417,7 @@ paths:
       summary: End the session
       responses:
         '204': { description: Logged out }
+        '403': { $ref: '#/components/responses/CsrfRefused' }
 
   /auth/session:
     get:
@@ -376,6 +449,9 @@ paths:
       responses:
         '204': { description: Changed; other sessions are ended and the CSRF token is replaced }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/CsrfRefused' }
+        '422': { $ref: '#/components/responses/Invalid' }
+        '429': { $ref: '#/components/responses/RateLimited' }
 
   /auth/recovery/start:
     post:
@@ -402,6 +478,8 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/RecoveryStartResponse' }
               example: { ownerId: "3d6f0a51-7c2e-4b8a-9f13-5e7d2c4b1a90", encryptedAccountKeyByRecoveryKey: "AX7kLpAA" }
+        '403': { $ref: '#/components/responses/OriginRefused' }
+        '422': { $ref: '#/components/responses/Invalid' }
         '429': { $ref: '#/components/responses/RateLimited' }
 
   /auth/recovery/complete:
@@ -421,6 +499,8 @@ paths:
       responses:
         '204': { description: New password set; all sessions ended }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/OriginRefused' }
+        '422': { $ref: '#/components/responses/Invalid' }
         '429': { $ref: '#/components/responses/RateLimited' }
 
   /account/telegram-link:
@@ -432,6 +512,9 @@ paths:
         Start with the link binds the owner to the Telegram account that pressed it and replaces an earlier binding.
         A Telegram account that already belongs to another owner is refused by the bot. A new link replaces the
         previous one.
+
+        At most one link a minute and 10 links in 24 hours of the real clock per owner (see "The owner's channels");
+        beyond that `429` with `Retry-After`, and the previous link stays valid.
       responses:
         '201':
           description: Link created
@@ -440,6 +523,7 @@ paths:
               schema: { $ref: '#/components/schemas/OwnerTelegramLink' }
               example: { botLink: "https://t.me/dl_test_bot?start=own_q8Zr…", expiresAt: "2026-12-24T10:15:00+05:00" }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/CsrfRefused' }
         '429': { $ref: '#/components/responses/RateLimited' }
     delete:
       operationId: deleteOwnerTelegramLink
@@ -449,6 +533,7 @@ paths:
       responses:
         '204': { description: "Unbound, also when nothing was bound" }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/CsrfRefused' }
         '409': { description: "ACTIVATION_IN_PROGRESS or RELEASED", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
 
   /account/phone:
@@ -459,6 +544,9 @@ paths:
       description: |
         The code has 6 digits and is valid for 10 minutes of the real clock and for 5 attempts; a new request replaces
         it. The number becomes the owner's SMS number only after `POST /account/phone/verify`.
+
+        At most one code a minute and 10 codes in 24 hours of the real clock per owner (SMS cost, see "The owner's
+        channels"); beyond that `429` with `Retry-After`, and no SMS is sent.
       requestBody:
         required: true
         content:
@@ -472,6 +560,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/PhoneCodeSent' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/CsrfRefused' }
         '422': { $ref: '#/components/responses/Invalid' }
         '429': { $ref: '#/components/responses/RateLimited' }
     delete:
@@ -482,6 +571,7 @@ paths:
       responses:
         '204': { description: "Removed, also when there was none" }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/CsrfRefused' }
         '409': { description: "ACTIVATION_IN_PROGRESS or RELEASED", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
 
   /account/phone/verify:
@@ -498,8 +588,9 @@ paths:
       responses:
         '200': { description: The number is the owner's SMS number, content: { application/json: { schema: { $ref: '#/components/schemas/OwnerSession' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/CsrfRefused' }
         '410': { description: "No code, or it expired or used its 5 attempts", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
-        '422': { description: "Wrong code (code WRONG_CODE); the attempt is counted", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '422': { description: "Wrong code (code WRONG_CODE); the attempt is counted. A code that is not 6 digits is INVALID and is not counted", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
 
   /account:
     patch:
@@ -523,6 +614,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/OwnerSession' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/CsrfRefused' }
         '422': { $ref: '#/components/responses/Invalid' }
     delete:
       operationId: deleteAccount
@@ -536,6 +628,9 @@ paths:
       responses:
         '204': { description: Deleted }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/CsrfRefused' }
+        '422': { $ref: '#/components/responses/Invalid' }
+        '429': { $ref: '#/components/responses/RateLimited' }
 
   /capsules:
     get:
@@ -550,6 +645,7 @@ paths:
               schema:
                 type: array
                 items: { $ref: '#/components/schemas/Capsule' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
     post:
       operationId: createCapsule
       tags: [capsules]
@@ -560,7 +656,8 @@ paths:
         content and shares of version 1 are committed.
 
         Every ID in `recipientIds` must be one of the owner's persons with the role RECIPIENT, otherwise `422`.
-        The recipient does not need to have accepted yet; `arm` checks that later.
+        The recipient does not need to have accepted yet; `arm` checks that later. A person who declined is refused
+        with `422`.
       requestBody:
         required: true
         content:
@@ -574,6 +671,8 @@ paths:
               recipientIds: ["0b7e5f3a-2c1d-4e8f-9a6b-5c4d3e2f1a0b"]
       responses:
         '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/Capsule' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/CsrfRefused' }
         '409': { description: "A capsule with this ID exists (CAPSULE_EXISTS), 20 capsules already (LIMIT_REACHED), ACTIVATION_IN_PROGRESS or RELEASED", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
         '422': { $ref: '#/components/responses/Invalid' }
 
@@ -586,7 +685,9 @@ paths:
       summary: Get capsule metadata
       responses:
         '200': { description: Capsule, content: { application/json: { schema: { $ref: '#/components/schemas/Capsule' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Invalid' }
     patch:
       operationId: updateCapsule
       tags: [capsules]
@@ -595,7 +696,8 @@ paths:
         A new `encryptedTitle` must be encrypted with the current capsule key and sent together with `keyVersion`
         equal to the current version; while an upload is pending the title changes only through `PUT /shares`.
         Changing recipients invalidates readiness (see `ActivationState.readinessIssues`). Recipients follow the
-        rule of `createCapsule`.
+        rule of `createCapsule`, but a person who declined and is already a recipient of this capsule may stay in
+        the list until the owner removes them.
       requestBody:
         required: true
         content:
@@ -603,6 +705,8 @@ paths:
             schema: { $ref: '#/components/schemas/CapsuleUpdate' }
       responses:
         '200': { description: Updated, content: { application/json: { schema: { $ref: '#/components/schemas/Capsule' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/CsrfRefused' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { description: "keyVersion is not current (STALE_VERSION), a new title while an upload is pending (UPLOAD_PENDING), ACTIVATION_IN_PROGRESS or RELEASED", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
         '422': { $ref: '#/components/responses/Invalid' }
@@ -612,7 +716,11 @@ paths:
       summary: Delete the capsule, its ciphertext and shares in one transaction (FR-OWN-05)
       responses:
         '204': { description: Deleted }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/CsrfRefused' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: "ACTIVATION_IN_PROGRESS or RELEASED", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '422': { $ref: '#/components/responses/Invalid' }
 
   /capsules/{capsuleId}/content:
     parameters:
@@ -633,7 +741,9 @@ paths:
         24 hours of the real clock is deleted.
 
         The server checks the capsule, the header and the process before it reads the body, and stores the body
-        without holding it in memory.
+        without holding it in memory. A body without `Content-Type: application/octet-stream` (missing or another
+        type) gets `415` `UNSUPPORTED_MEDIA_TYPE`. A missing `X-DL-Key-Version`, or one that is not a whole number of
+        at least 1, gets `422` `INVALID`; the problem names the header `X-DL-Key-Version`.
       parameters:
         - { name: X-DL-Key-Version, in: header, required: true, schema: { type: integer, minimum: 1 }, description: "Must be the current key version + 1" }
       requestBody:
@@ -647,9 +757,12 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/PendingUpload' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/CsrfRefused' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { description: "X-DL-Key-Version is not current + 1 (STALE_VERSION), ACTIVATION_IN_PROGRESS or RELEASED", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
         '413': { description: "Ciphertext larger than 50,000,029 bytes (TOO_LARGE)", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '415': { description: "Content-Type missing or not application/octet-stream (UNSUPPORTED_MEDIA_TYPE)", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
         '422': { $ref: '#/components/responses/Invalid' }
     get:
       operationId: downloadCapsuleContent
@@ -664,7 +777,9 @@ paths:
           content:
             application/octet-stream:
               schema: { type: string, format: binary }
+        '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Invalid' }
 
   /capsules/{capsuleId}/shares:
     parameters:
@@ -679,7 +794,10 @@ paths:
           `encryptedTitle`, `ownerWrappedKey` and shares in one transaction. No reader ever sees a title, wrapped key,
           content or shares of different versions.
         - **Re-split of the current key** (`keyVersion` = current, no `uploadId`): replaces the shares after adding a
-          trusted person or changing k. Not allowed while `rekeyRequired` is set.
+          trusted person or changing k. While `rekeyRequired` is set it answers `409` `REKEY_REQUIRED`; a new key
+          version is accepted.
+
+        The first commit of an owner saves the k in force, also the default one (see `getActivationSettings`).
 
         Validation: 1 ≤ k ≤ n ≤ 5; `shares` has exactly n items with distinct `trustedPersonId`; `scheme` is `copy`
         exactly when k = 1 (otherwise `422`). The shares go exactly to the owner's trusted persons whose keys are
@@ -707,6 +825,8 @@ paths:
                 - { trustedPersonId: "1a2b3c4d-0000-4000-8000-000000000003", sealedShare: "Lm2rS8AA" }
       responses:
         '204': { description: Stored }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/CsrfRefused' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { description: "Key not verified (KEY_NOT_VERIFIED), shares do not match the trusted persons or k (SHARES_MISMATCH), unknown or replaced upload (STALE_UPLOAD), version mismatch (STALE_VERSION), rekey required (REKEY_REQUIRED), ACTIVATION_IN_PROGRESS or RELEASED", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
         '422': { $ref: '#/components/responses/Invalid' }
@@ -725,6 +845,7 @@ paths:
               schema:
                 type: array
                 items: { $ref: '#/components/schemas/Person' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
     post:
       operationId: createPerson
       tags: [persons]
@@ -745,6 +866,8 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/InvitationCreated' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/CsrfRefused' }
         '409': { description: "The phone is already in the list (PERSON_EXISTS), a limit is reached (LIMIT_REACHED), the owner has no name yet (NAME_REQUIRED), ACTIVATION_IN_PROGRESS or RELEASED", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
         '422': { $ref: '#/components/responses/Invalid' }
         '429': { $ref: '#/components/responses/RateLimited' }
@@ -757,9 +880,10 @@ paths:
       tags: [persons]
       summary: Rename a person or change roles (FR-OWN-06)
       description: |
-        A role change invalidates readiness: affected capsules lose `sharesReady` and the process goes back to NOT_ARMED
-        until the owner re-splits and arms again. The role RECIPIENT cannot be removed while a capsule lists the person
-        (`RECIPIENT_IN_USE`): the owner first changes the recipients of that capsule.
+        When the person's key is VERIFIED, a change of the role TRUSTED_PERSON takes `sharesReady` from the capsules
+        until the owner re-splits their keys; `readinessIssues` shows it. In ACTIVE the process returns to NOT_ARMED
+        only when too few trusted persons who can confirm remain (see "Activation"); otherwise it goes on. The role RECIPIENT cannot be removed while a capsule lists the person (`RECIPIENT_IN_USE`): the owner first
+        changes the recipients of that capsule.
       requestBody:
         required: true
         content:
@@ -767,6 +891,8 @@ paths:
             schema: { $ref: '#/components/schemas/PersonUpdate' }
       responses:
         '200': { description: Updated, content: { application/json: { schema: { $ref: '#/components/schemas/Person' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/CsrfRefused' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { description: "RECIPIENT_IN_USE, a sixth trusted person (LIMIT_REACHED), ACTIVATION_IN_PROGRESS or RELEASED", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
         '422': { $ref: '#/components/responses/Invalid' }
@@ -774,11 +900,16 @@ paths:
       operationId: deletePerson
       tags: [persons]
       summary: Remove a person; the owner client must re-split affected capsule keys (FR-CRY-08)
-      description: Same readiness rules as a role change. Shares sealed to the person are deleted at once.
+      description: |
+        Same rules for `sharesReady` and the process as in `updatePerson`. Shares sealed to the person are deleted at
+        once.
       responses:
         '204': { description: Removed }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/CsrfRefused' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { description: "A capsule lists the person as a recipient (RECIPIENT_IN_USE), ACTIVATION_IN_PROGRESS or RELEASED", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '422': { $ref: '#/components/responses/Invalid' }
 
   /persons/{personId}/resend:
     parameters:
@@ -790,8 +921,11 @@ paths:
       description: Counts toward the invitation limit of `createPerson`.
       responses:
         '201': { description: Sent, content: { application/json: { schema: { $ref: '#/components/schemas/InvitationCreated' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/CsrfRefused' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '409': { description: "Already accepted (INVITATION_ACCEPTED), or declined, or expired with the name and phone already deleted (INVITATION_CLOSED, FR-INV-08): add the person again. NAME_REQUIRED as in createPerson", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '409': { description: "Already accepted (INVITATION_ACCEPTED), or declined, or expired with the name and phone already deleted (INVITATION_CLOSED, FR-INV-08): add the person again. NAME_REQUIRED as in createPerson. ACTIVATION_IN_PROGRESS or RELEASED", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '422': { $ref: '#/components/responses/Invalid' }
         '429': { $ref: '#/components/responses/RateLimited' }
 
   /persons/{personId}/verify-key:
@@ -811,8 +945,10 @@ paths:
             schema: { $ref: '#/components/schemas/PublicKeyRequest' }
       responses:
         '204': { description: Marked as verified }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/CsrfRefused' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '409': { description: "The key is not the person's current key: it changed or was reported lost since the code was shown (KEY_CHANGED)", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '409': { description: "The key is not the person's current key: it changed or was reported lost since the code was shown (KEY_CHANGED); ACTIVATION_IN_PROGRESS or RELEASED", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
         '422': { $ref: '#/components/responses/Invalid' }
 
   /activation/settings:
@@ -820,18 +956,23 @@ paths:
       operationId: getActivationSettings
       tags: [activation]
       summary: Owner-level activation settings (FR-OWN-07, FR-ACT-14)
-      description: Before the first save the defaults are returned, with the channel TELEGRAM; the default k is 1 while the owner has one trusted person, otherwise 2 (FR-ACT-04).
+      description: |
+        Before the first save the defaults are returned, with the channel TELEGRAM. The default k is 1 while the owner
+        has one trusted person who did not decline, otherwise 2 (FR-ACT-04). The first commit of capsule shares saves
+        the k in force: after it only `updateActivationSettings` changes k, not an invitation or a removal.
       responses:
         '200': { description: Settings, content: { application/json: { schema: { $ref: '#/components/schemas/ActivationSettings' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
     put:
       operationId: updateActivationSettings
       tags: [activation]
       summary: Update activation settings (FR-ACT-01, FR-ACT-02, FR-ACT-04, FR-ACT-05, FR-NOT-09)
       description: |
-        A change of k invalidates readiness like a role change. k may be larger than the current number of trusted
-        persons; `arm` then reports NOT_ENOUGH_TRUSTED_PERSONS. A channel needs no link to be saved; `arm` reports a
-        channel without its link as CHANNEL_NOT_LINKED. A new interval or time of day applies from the next scheduled
-        check-in.
+        A change of k has the same effect on `sharesReady` and the process as a role change in `updatePerson`. k may
+        be larger than the current number of trusted persons; `arm` then reports NOT_ENOUGH_TRUSTED_PERSONS. A smaller k
+        lowers the confirmations needed only when every capsule has new shares (see "Activation"). A channel
+        needs no link to be saved; `arm` reports a channel without its link as CHANNEL_NOT_LINKED. A new interval or
+        time of day applies from the next scheduled check-in.
       requestBody:
         required: true
         content:
@@ -845,6 +986,8 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ActivationSettingsResult' }
               example: { totalSilenceDays: 33, rekeyRequired: false }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/CsrfRefused' }
         '409': { description: "ACTIVATION_IN_PROGRESS or RELEASED", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
         '422': { $ref: '#/components/responses/Invalid' }
 
@@ -856,6 +999,7 @@ paths:
       description: "`readinessIssues` are listed in every state; outside NOT_ARMED they are warnings (see \"Activation\" above)."
       responses:
         '200': { description: State, content: { application/json: { schema: { $ref: '#/components/schemas/ActivationState' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
 
   /activation/arm:
     post:
@@ -865,12 +1009,19 @@ paths:
       description: |
         Refused with the list of `readinessIssues` unless all of the following hold: `rekeyRequired` is false; no upload
         is pending; every capsule has title, content, wrapped key and shares of the same current key version; the
-        shares follow the current k and trusted persons; at least k distinct trusted persons have accepted with
-        VERIFIED keys; every recipient of every capsule has accepted with a VERIFIED key; every chosen check-in
+        shares follow the current k and trusted persons; there are enough trusted persons who can confirm (see
+        "Activation"); every recipient of every capsule has accepted with a VERIFIED key; every chosen check-in
         channel is linked. Accepted invitations alone are not enough. Arming counts as an answer: the first check-in
         is due `checkInIntervalDays` later. In ACTIVE it changes nothing.
+
+        Reasons about persons: `INVITATION_NOT_ACCEPTED`, `KEY_NOT_VERIFIED` and `KEY_LOST` name one recipient each
+        (`personId`) and are reported for recipients only. Trusted persons are counted instead: fewer of them who
+        can confirm than confirmations needed (see "Activation") is one `NOT_ENOUGH_TRUSTED_PERSONS` without
+        `personId`. Together with `SHARES_OUTDATED` it may mean that only new shares are missing, not persons.
       responses:
         '200': { description: ACTIVE, content: { application/json: { schema: { $ref: '#/components/schemas/ActivationState' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/CsrfRefused' }
         '409': { description: "Configuration not ready (code NOT_READY, with `readinessIssues`), ACTIVATION_IN_PROGRESS or RELEASED", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
 
   /activation/check-in:
@@ -880,6 +1031,8 @@ paths:
       summary: '"I''m OK" from the dashboard; counts as an answer to the current check-in (FR-NOT-02)'
       responses:
         '200': { description: Answer counted, content: { application/json: { schema: { $ref: '#/components/schemas/ActivationState' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/CsrfRefused' }
         '409': { description: "Not armed (NOT_ARMED); in AWAITING_CONFIRMATION and WAITING_PERIOD the owner must cancel instead (CANCEL_REQUIRED); RELEASED", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
 
   /activation/cancel:
@@ -900,7 +1053,9 @@ paths:
       responses:
         '200': { description: ACTIVE, content: { application/json: { schema: { $ref: '#/components/schemas/ActivationState' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/CsrfRefused' }
         '409': { description: "Trusted persons were not asked yet: NOT_ARMED, ACTIVE or CHECK_IN_PENDING (code NOTHING_TO_CANCEL; answer the check-in instead); RELEASED", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '422': { $ref: '#/components/responses/Invalid' }
         '429': { $ref: '#/components/responses/RateLimited' }
 
   /activation/history:
@@ -923,6 +1078,8 @@ paths:
               schema:
                 type: array
                 items: { $ref: '#/components/schemas/AuditEvent' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '422': { $ref: '#/components/responses/Invalid' }
 
   /checkins/{token}:
     parameters:
@@ -941,6 +1098,7 @@ paths:
               schema: { $ref: '#/components/schemas/CheckInPage' }
               example: { ownerName: "Alexei", stage: REPEATED, expiresAt: "2026-12-14T10:00:00+05:00" }
         '410': { $ref: '#/components/responses/Gone' }
+        '422': { $ref: '#/components/responses/Invalid' }
 
   /checkins/{token}/answer:
     parameters:
@@ -957,7 +1115,9 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/CheckInAnswer' }
               example: { nextCheckInAt: "2027-01-10T10:00:00+05:00" }
+        '403': { $ref: '#/components/responses/OriginRefused' }
         '410': { description: "Token used, expired or replaced; also after the check-in stage ended, so the link can never stop AWAITING_CONFIRMATION or WAITING_PERIOD (FR-ACT-16)", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '422': { $ref: '#/components/responses/Invalid' }
         '429': { $ref: '#/components/responses/RateLimited' }
 
   /mini/me:
@@ -997,6 +1157,7 @@ paths:
               example: { ownerName: "Alexei", roles: [TRUSTED_PERSON], phoneVerified: false, expiresAt: "2026-12-24T10:00:00+05:00" }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '410': { $ref: '#/components/responses/Gone' }
+        '422': { $ref: '#/components/responses/Invalid' }
 
   /mini/invitations/{token}/accept:
     parameters:
@@ -1043,6 +1204,7 @@ paths:
         '204': { description: Declined }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '410': { $ref: '#/components/responses/Gone' }
+        '422': { $ref: '#/components/responses/Invalid' }
 
   /mini/owners/{ownerId}/decline-role:
     parameters:
@@ -1061,6 +1223,7 @@ paths:
         '204': { description: Role removed; the owner is notified }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { description: This Telegram user has no accepted role with this owner, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '422': { $ref: '#/components/responses/Invalid' }
 
   /mini/key-check:
     get:
@@ -1151,10 +1314,10 @@ paths:
       tags: [mini-app]
       summary: The trusted person's own sealed shares and recipients' verified keys; only in AWAITING CONFIRMATION
       description: |
-        Lists every capsule where this trusted person holds a share of the current key version, with its recipients.
+        Lists every capsule where this trusted person holds a share of the current key version sealed to their current
+        key, with its recipients. A share sealed to an earlier key is left out: the phone cannot open it.
         Only recipients whose key is VERIFIED are listed; a recipient whose key is LOST or UNVERIFIED appears in
-        `blockedRecipients` and is notified to restore the key (how the share reaches them later is an open question
-        of DIP-42).
+        `blockedRecipients` and gets nothing from this activation (see "Activation").
       security:
         - telegramInitData: []
       responses:
@@ -1164,8 +1327,9 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ConfirmationTask' }
         '401': { $ref: '#/components/responses/Unauthorized' }
-        '404': { description: This Telegram user is not an accepted trusted person of this owner, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '404': { description: "This Telegram user is not an accepted trusted person of this owner, or has no share to re-seal for a recipient with a VERIFIED key", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
         '409': { description: "Not in AWAITING_CONFIRMATION (code NOT_AWAITING_CONFIRMATION), or this person's key is LOST (KEY_LOST)", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '422': { $ref: '#/components/responses/Invalid' }
     post:
       operationId: miniSubmitConfirmation
       tags: [mini-app]
@@ -1178,9 +1342,9 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/Confirmation' }
       responses:
-        '202': { description: "Recorded; the number of other confirmations is not returned (FR-TRU-02). A second confirmation of the same person replaces the first and is counted once" }
+        '202': { description: "Recorded; the number of other confirmations is not returned (FR-TRU-02). A second confirmation of the same person replaces the first and is counted at most once; whether it counts is described in Activation" }
         '401': { $ref: '#/components/responses/Unauthorized' }
-        '404': { description: This Telegram user is not an accepted trusted person of this owner, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '404': { description: "This Telegram user is not an accepted trusted person of this owner, or has no share to re-seal for a recipient with a VERIFIED key", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
         '409': { description: "Not in AWAITING_CONFIRMATION (NOT_AWAITING_CONFIRMATION), activationId is not current (STALE_ACTIVATION), or this person's key is LOST (KEY_LOST)", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
         '422': { description: "Signature does not verify (SIGNATURE_INVALID), items do not match the task exactly (ITEMS_MISMATCH), or issuedAt is outside 10 minutes of the real clock (ISSUED_AT_OUT_OF_RANGE); not counted", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
         '429': { $ref: '#/components/responses/RateLimited' }
@@ -1199,7 +1363,8 @@ paths:
         '204': { description: "Withdrawn, also when there was no confirmation" }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { description: This Telegram user is not an accepted trusted person of this owner, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
-        '409': { description: "Waiting period already started (code WAITING_PERIOD), or activationId is not the current episode (code STALE_ACTIVATION); nothing changes", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '409': { description: "Waiting period already started, also after the release (code WAITING_PERIOD), or activationId is not the current episode (code STALE_ACTIVATION); nothing changes", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '422': { $ref: '#/components/responses/Invalid' }
 
   /mini/capsules:
     get:
@@ -1219,6 +1384,7 @@ paths:
               schema:
                 type: array
                 items: { $ref: '#/components/schemas/RecipientCapsule' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
 
   /mini/capsules/{capsuleId}:
     parameters:
@@ -1243,6 +1409,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { description: "SCHEDULED, not AVAILABLE yet (code NOT_AVAILABLE)", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
         '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Invalid' }
 
   /mini/capsules/{capsuleId}/content:
     parameters:
@@ -1262,6 +1429,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { description: "SCHEDULED, not AVAILABLE yet (code NOT_AVAILABLE)", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
         '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Invalid' }
 
   /telegram/webhook:
     post:
@@ -1269,9 +1437,9 @@ paths:
       tags: [telegram]
       summary: Telegram Bot API updates (Start with invitation token, contact sharing, check-in buttons)
       description: |
-        Used in deployment. In development the bot uses long polling and this endpoint is disabled. A shared contact
-        counts only when `message.contact.user_id` equals `message.from.id`; the number is then compared with the
-        invited number and the link is bound to that Telegram user.
+        Planned for deployment. Now the bot uses long polling and this endpoint is not served: it answers `404`. A
+        shared contact counts only when `message.contact.user_id` equals `message.from.id`; the number is then
+        compared with the invited number and the link is bound to that Telegram user.
       security:
         - telegramWebhookSecret: []
       requestBody:
@@ -1282,6 +1450,7 @@ paths:
       responses:
         '200': { description: Processed }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { description: Not served while the bot uses long polling, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
 
   /dev/clock:
     get:
@@ -1293,6 +1462,7 @@ paths:
         - demoToken: []
       responses:
         '200': { description: Clock, content: { application/json: { schema: { $ref: '#/components/schemas/DemoClock' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
     put:
       operationId: setDemoClockSpeed
       tags: [dev]
@@ -1307,6 +1477,8 @@ paths:
             schema: { $ref: '#/components/schemas/DemoClockSpeed' }
       responses:
         '200': { description: Clock, content: { application/json: { schema: { $ref: '#/components/schemas/DemoClock' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '422': { $ref: '#/components/responses/Invalid' }
 
   /dev/clock/advance:
     post:
@@ -1326,7 +1498,61 @@ paths:
             schema: { $ref: '#/components/schemas/DemoClockAdvance' }
       responses:
         '200': { description: Clock, content: { application/json: { schema: { $ref: '#/components/schemas/DemoClock' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
         '422': { $ref: '#/components/responses/Invalid' }
+
+  /dev/owner-clock:
+    get:
+      operationId: getOwnerClock
+      tags: [owner-clock]
+      summary: Demo profile only. How far the owner's process was moved and its next event
+      description: |
+        Demo profile only; without it the path does not exist (`404`). Reachable through the public address with the
+        owner session; reads only this owner's process. See "The owner's clock" in the description.
+      responses:
+        '200': { description: The owner's clock, content: { application/json: { schema: { $ref: '#/components/schemas/OwnerClock' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { description: Without the demo profile, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+
+  /dev/owner-clock/advance:
+    post:
+      operationId: advanceOwnerClock
+      tags: [owner-clock]
+      summary: Demo profile only. Move the owner's process forward by whole days and process its due events
+      description: |
+        Demo profile only. The events of this owner that fall due within the duration are processed one by one in
+        order of due time, each at its own moment, as if that time had passed; then the rest of the duration is added.
+        An event that is scheduled by a processed one is processed too when it also falls within the duration.
+        Processing stops after 100 events, and the answer then shows the next one. Other owners' processes are not
+        touched. When nothing is scheduled for this owner (no next event, as for `next-event`), the answer is `409`
+        `NOTHING_SCHEDULED` and no move is recorded: `movedBy` does not change.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OwnerClockAdvance' }
+      responses:
+        '200': { description: The owner's clock after the move, content: { application/json: { schema: { $ref: '#/components/schemas/OwnerClock' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/CsrfRefused' }
+        '404': { description: Without the demo profile, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '409': { description: "Nothing is scheduled for this owner: not armed, stopped, released or waiting for confirmations (NOTHING_SCHEDULED); no move is recorded", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '422': { $ref: '#/components/responses/Invalid' }
+
+  /dev/owner-clock/next-event:
+    post:
+      operationId: advanceOwnerClockToNextEvent
+      tags: [owner-clock]
+      summary: Demo profile only. Move the owner's process to its next event and process it
+      description: |
+        Demo profile only. Moves the process forward exactly to its next event, processes that event and answers with
+        the next one. When the next event is already due, it is processed without a move.
+      responses:
+        '200': { description: The owner's clock after the event, content: { application/json: { schema: { $ref: '#/components/schemas/OwnerClock' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/CsrfRefused' }
+        '404': { description: Without the demo profile, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '409': { description: "Nothing is scheduled for this owner: not armed, stopped, released or waiting for confirmations (NOTHING_SCHEDULED)", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
 
 components:
   securitySchemes:
@@ -1361,6 +1587,12 @@ components:
   responses:
     Unauthorized:
       description: Missing or invalid credentials
+      content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } }
+    CsrfRefused:
+      description: "The request has a session but no valid X-DL-CSRF header (code CSRF)"
+      content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } }
+    OriginRefused:
+      description: "The Origin header is missing or is not the application's (code FORBIDDEN)"
       content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } }
     NotFound:
       description: Not found or not owned by the caller (NFR-SEC-10)
@@ -1574,12 +1806,12 @@ components:
       required: [roles, name, phone]
       properties:
         roles: { type: array, items: { $ref: '#/components/schemas/Role' }, minItems: 1, maxItems: 2, uniqueItems: true }
-        name: { type: string, minLength: 1, maxLength: 80, description: "Spaces around the name are removed" }
+        name: { type: string, minLength: 1, maxLength: 80, pattern: '^[^\u0000-\u001F\u007F-\u009F\u202A-\u202E\u2066-\u2069]*$', description: "Spaces around the name are removed. No control characters and no bidirectional controls (see Conventions); the name is sent in messages to the person" }
         phone: { type: string, pattern: '^\+7[0-9]{10}$' }
     PersonUpdate:
       type: object
       properties:
-        name: { type: string, minLength: 1, maxLength: 80 }
+        name: { type: string, minLength: 1, maxLength: 80, pattern: '^[^\u0000-\u001F\u007F-\u009F\u202A-\u202E\u2066-\u2069]*$', description: "As in PersonCreate" }
         roles: { type: array, items: { $ref: '#/components/schemas/Role' }, minItems: 1, maxItems: 2, uniqueItems: true }
     PublicKeyRequest:
       type: object
@@ -1598,11 +1830,13 @@ components:
       type: string
       minLength: 1
       maxLength: 60
+      pattern: '^[^\u0000-\u001F\u007F-\u009F\u202A-\u202E\u2066-\u2069]*$'
       description: |
         Letters of any alphabet, spaces, dots, hyphens and apostrophes; starts with a letter and ends with a letter or a
-        dot. No digits and no links, because the name goes into messages to invited persons. The server checks this
-        (`422` otherwise); the rule is not a `pattern` here, because Unicode letter classes are not portable between
-        the validators. Absent until the owner sets it.
+        dot. No digits, no links, no control characters and no bidirectional controls, because the name goes into
+        messages to invited persons. The server checks this (`422` otherwise). The `pattern` here covers only the
+        control characters; the letter rule is not a `pattern`, because Unicode letter classes are not portable
+        between the validators. Absent until the owner sets it.
     OwnerTelegramLink:
       type: object
       required: [botLink, expiresAt]
@@ -1652,7 +1886,7 @@ components:
         checkInIntervalDays: { type: integer, minimum: 1, maximum: 180, default: 30 }
         checkInTime: { type: string, pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$', default: "10:00" }
         timeZone: { type: string, default: Asia/Almaty }
-        channels: { type: array, items: { type: string, enum: [SMS, TELEGRAM] }, minItems: 1 }
+        channels: { type: array, items: { type: string, enum: [SMS, TELEGRAM] }, minItems: 1, maxItems: 2, description: "Each channel at most once; a repeated channel is 422 INVALID" }
         k: { type: integer, minimum: 1, maximum: 5, default: 2 }
         waitingPeriodDays: { type: integer, minimum: 1, maximum: 60, default: 7 }
     ActivationSettingsResult:
@@ -1666,8 +1900,8 @@ components:
       required: [code]
       properties:
         code: { type: string, enum: [REKEY_REQUIRED, UPLOAD_PENDING, NO_CAPSULES, SHARES_MISSING, SHARES_OUTDATED, NOT_ENOUGH_TRUSTED_PERSONS, INVITATION_NOT_ACCEPTED, KEY_NOT_VERIFIED, KEY_LOST, CHANNEL_NOT_LINKED] }
-        capsuleId: { type: string, format: uuid }
-        personId: { type: string, format: uuid }
+        capsuleId: { type: string, format: uuid, description: "The capsule of UPLOAD_PENDING, SHARES_MISSING and SHARES_OUTDATED" }
+        personId: { type: string, format: uuid, description: "The recipient of INVITATION_NOT_ACCEPTED, KEY_NOT_VERIFIED and KEY_LOST" }
         channel: { type: string, enum: [SMS, TELEGRAM], description: "Only for CHANNEL_NOT_LINKED" }
     ActivationState:
       type: object
@@ -1675,9 +1909,9 @@ components:
       properties:
         state: { type: string, enum: [NOT_ARMED, ACTIVE, CHECK_IN_PENDING, AWAITING_CONFIRMATION, WAITING_PERIOD, RELEASED, CANCELLED] }
         stage: { type: string, enum: [SCHEDULED, REPEATED, FINAL], description: "Only in CHECK_IN_PENDING" }
-        activationId: { type: string, format: uuid, description: "Current activation episode; changes after cancellation" }
-        k: { type: integer }
-        confirmations: { type: integer }
+        activationId: { type: string, format: uuid, description: "Current activation episode. Every read returns the same value in every state, NOT_ARMED included, and arming keeps it; only a cancellation starts a new episode with a new value" }
+        k: { type: integer, description: "Confirmations needed to start the waiting period: the largest of the owner's k and the k of the stored shares of every capsule; may be larger than ActivationSettings.k until every capsule has new shares" }
+        confirmations: { type: integer, description: "Confirmations that count towards k: from different trusted persons who had a VERIFIED key and a current share of every capsule when they confirmed. `MiniMe` shows CONFIRMED also to a person whose confirmation does not count" }
         lastCheckInAnsweredAt: { type: string, format: date-time }
         nextCheckInAt: { type: string, format: date-time }
         waitingPeriodEndsAt: { type: string, format: date-time }
@@ -1782,11 +2016,14 @@ components:
         binary encoding of ownerId, trustedPersonId, activationId, issuedAt (the exact string sent) and every item
         (capsuleId, keyVersion, recipientId, sealedShare) in the order sent. The server takes ownerId from the path and
         trustedPersonId from the link found through the verified initData, rebuilds the encoding from the received
-        values and counts the confirmation only if:
+        values and accepts the confirmation only if:
         - the signature verifies against this person's current key, whose status is not LOST;
         - `issuedAt` is within 10 minutes of the **real** clock;
         - the items cover exactly the pairs (capsuleId, recipientId) of the current task, once each, with the current
           keyVersion of each capsule; an empty list is refused.
+
+        An accepted confirmation counts towards the waiting period only if the person has a VERIFIED key and a current
+        share of every capsule with shares at that moment (see "Activation").
       properties:
         activationId: { type: string, format: uuid }
         issuedAt:
@@ -1822,7 +2059,7 @@ components:
         id: { type: string, format: uuid }
         keyVersion: { type: integer, minimum: 1 }
         encryptedTitle: { type: string, format: byte }
-        sealedShares: { type: array, minItems: 1, items: { type: string, format: byte }, description: "Shares of keyVersion sealed to this recipient, at least k" }
+        sealedShares: { type: array, minItems: 1, items: { type: string, format: byte }, description: "Shares of keyVersion sealed to this recipient, at least as many as the k they were made with" }
     DemoClock:
       type: object
       required: [now, speed]
@@ -1834,6 +2071,30 @@ components:
       required: [speed]
       properties:
         speed: { type: number, minimum: 1, maximum: 86400 }
+    OwnerClock:
+      type: object
+      required: [now, speed, movedBy]
+      properties:
+        now: { type: string, format: date-time, description: "The shared business clock" }
+        speed: { type: number, description: "Speed of the shared business clock" }
+        movedBy: { type: string, example: "P7D", description: "ISO 8601 duration by which this owner's process was moved forward in total; P0D when never" }
+        nextEvent:
+          $ref: '#/components/schemas/OwnerClockEvent'
+    OwnerClockEvent:
+      type: object
+      description: The next event of the owner's process; absent when nothing is scheduled
+      required: [type, at]
+      properties:
+        type:
+          type: string
+          enum: [SCHEDULED_CHECK_IN, REPEATED_CHECK_IN, FINAL_CHECK_IN, CHECK_INS_EXPIRED, WAITING_NOTICE, WAITING_END, CAPSULE_AVAILABLE]
+          description: "CHECK_INS_EXPIRED asks the trusted persons for confirmations; CAPSULE_AVAILABLE releases a capsule or repeats a recipient's notice"
+        at: { type: string, format: date-time, description: "Business time in the moved process" }
+    OwnerClockAdvance:
+      type: object
+      required: [days]
+      properties:
+        days: { type: integer, minimum: 1, maximum: 60 }
     DemoClockAdvance:
       type: object
       required: [duration]
