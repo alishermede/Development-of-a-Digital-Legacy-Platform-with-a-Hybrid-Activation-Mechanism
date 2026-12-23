@@ -23,9 +23,9 @@ Nothing is sent inside the transaction of a report or an answer. The rows are co
 | Case | Result |
 |---|---|
 | The queue is full, or the server restarts before the right was taken | Not lost. The job `ShareRequestsJob` (every minute, `dl.activation.share-requests-tick`) finds the open requests and reports nobody was told of, for 7 days |
-| A report within 24 hours of the last message | The job sends one message when the 24 hours are over, if a request is still open. Without a new report there are no reminders |
+| A report within 24 hours of the last message | The job sends one message when the 24 hours are over: to a trusted person only if a request is still open, to the owner in any case, because the notice is about the report. Without a new report there are no reminders |
 | The server stops between taking the right and the sending | Lost. The person still sees `SHARE_REQUESTED` in the Mini App, and a report after 24 hours sends a message again |
-| Neither Telegram nor the SMS gateway accepts it | The same; the history shows the failed attempts |
+| No channel accepts it | Not lost. The job tries again after an hour, until one message is accepted or 7 days after the last report are over: at most 168 attempts for a report, however many capsules it concerns. A refused attempt does not use up the 24 hours. The history shows every attempt |
 | The message to the recipient about a new share finds the queue full, or a restart cuts it off | Lost. The recipient finds the share with the next try to open the capsule |
 
 **What is kept.** Every answer stays whole in `share_answer` and `share_answer_item`: the signed time, the signature, and all shares in the order they were signed. The recipient gets the newest share of each person. So every stored signature can be checked later (T-19), also when only one pair was requested again. For the same reason `confirmation_share` now has the position of each share.
@@ -45,6 +45,8 @@ Nothing is sent inside the transaction of a report or an answer. The rows are co
 
 **Not covered.** Two reports of all shares in a row do not say who cheated; with fewer than k good shares nobody can know. A recipient who lost the key gets nothing (section "Known limits" of [`activation.md`](activation.md)).
 
+**More than 204 messages due at once** (4 being sent and 200 places in the queue), for example after a long stop: the rest is refused and comes with a later run of the job. While the queue is full, the Telegram copies of other notices to owners (`PersonNotices`) are dropped; their emails still go. This is not expected at the size of this project.
+
 The frontend does not report or answer yet.
 
 ## Rules and their tests
@@ -60,6 +62,10 @@ The code is `InvalidShares` in the `activation` module, with migration `V13__inv
 | One request in 24 hours (429 with `Retry-After`), five in 30 days (409 `REPORT_LIMIT`), by the real clock also when the demo runs faster; 20 reports an hour | `aReportIsLimitedToOneADayAndFiveInThirtyDays`, `theDayBetweenReportsIsRealTimeAlsoWhenTheDemoRunsFaster`, `reportsThatAskNobodyAreLimitedToTwentyAnHour` |
 | With a Telegram that does not answer, a report and an answer return at once, no connection is in use, the persons already see the request and the recipient the new share | `messagesGoAfterTheCommitAndASlowTelegramHoldsNothing` |
 | One message to a person and one notice to the owner in 24 hours for several capsules; a later request is told after that time, once, and only while it is open | `aPersonGetsOneMessageADayForAnOwnerWhateverTheNumberOfCapsules` |
+| A message that no channel accepted is tried every hour until one is accepted, then the 24 hours count; after 7 days it is given up | `aMessageNoChannelAcceptedIsTriedAgainEveryHourUntilOneIsAccepted`, `aMessageIsGivenUpSevenDaysAfterTheReport` |
+| The 24 hours and the 7 days of the messages are real time | `theDayBetweenMessagesIsRealTimeAlsoWhenTheDemoRunsFaster`, `theSevenDaysOfAWaitingMessageAreRealTimeAlsoWhenTheDemoRunsFaster` |
+| The job runs by itself, and waits while earlier messages are in the queue | [`ShareRequestsJobTests`](../../../src/backend/src/test/java/kz/dlp/activation/ShareRequestsJobTests.java), `theJobWaitsWhileEarlierMessagesAreInTheQueue` |
+| At a stop the queue closes after the jobs and the web server | `theQueueStopsAfterTheJobsAndTheWebServer` |
 | A message the queue refused goes with the next run of the job | `aMessageThatWasNotSentGoesWithTheNextRunOfTheJob`, `theJobAlsoFindsARenewedRequestButTellsNobodyWhoCannotAnswer` |
 | A report waits for the owner lock and then sees the shares of now | `aReportWaitsForTheOwnerLock` |
 | A person who did not answer is asked again, also when their share is not in the new report; one with a new key shows no request | `aPersonWhoDidNotAnswerIsAskedAgainAndOneWhoCannotAnswerIsNot` |
@@ -71,5 +77,5 @@ Deliberate faults, each caught by at least one of these tests:
 - with every share reported, none counts as possibly good; with some reported, all count; the comparison with k is left out;
 - no limit in 30 days, in 24 hours or in an hour; the 24 hours run on the business clock; the report takes no owner lock; an unknown value or a key that is not VERIFIED is accepted;
 - the task after the release lists every capsule and recipient; an answer leaves the request open; a new share goes to every recipient of the capsule;
-- a message is sent inside the transaction; the limit of one message a day is left out; the job forgets who was told or does not see that a request was renewed; a person who cannot answer is told;
+- a message is sent inside the transaction; the limit of one message a day is left out; the job forgets who was told or does not see that a request was renewed; the job is not scheduled, or runs while messages are waiting; there is no limit of 7 days; the times of the messages run on the business clock; a refused message counts as sent, or is tried again at once; the queue stops before the web server; a person who cannot answer is told;
 - the order of the signed shares is not kept; an older answer wins over a newer one; equal shares count as different values.
