@@ -116,11 +116,6 @@ export function DecryptedFile({
           <Download size={18} aria-hidden="true" />
           {tr(preparing ? "Подготавливаем файл…" : prepared ? "Открыть браузер и сохранить" : "Сохранить файл")}
         </button>
-        {browserExport && !prepared && (
-          <button type="button" disabled={preparing} onClick={() => void prepareBrowser()}>
-            {tr("Сохранить через браузер")}
-          </button>
-        )}
       </div>
       {preview && url && <img src={url} alt={file.name} />}
       {notice && <p role="status">{notice}</p>}

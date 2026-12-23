@@ -17,10 +17,13 @@ it("offers a real-browser action when the webview has no file share, without ope
   const openBrowser = vi.fn();
   const browserExport = vi.fn(async () => ({ token: "A".repeat(43), expiresAt: new Date(Date.now() + 300000).toISOString(), url: "https://stand.example/save-file.html#private" }));
   page = await renderDom(<DecryptedFile file={file} browserExport={browserExport} openBrowser={openBrowser} />);
+  expect(document.querySelectorAll("button").length).toBe(1);
+  expect(text()).not.toContain("Сохранить через браузер");
   await click(button("Сохранить файл"));
   await waitFor("prepared file", () => text().includes("Файл подготовлен"));
   expect(browserExport).toHaveBeenCalledTimes(1);
   expect(openBrowser).not.toHaveBeenCalled();
+  expect(document.querySelectorAll("button").length).toBe(1);
   await click(button("Открыть браузер и сохранить"));
   expect(openBrowser).toHaveBeenCalledWith("https://stand.example/save-file.html#private");
 });

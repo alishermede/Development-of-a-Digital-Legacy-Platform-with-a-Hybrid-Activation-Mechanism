@@ -23,7 +23,15 @@ No plaintext endpoint, plaintext upload or bot sendDocument workaround is added.
 
 A lost upload/download or expired/used link requires preparing a new copy from the still-open Mini App. The source capsule is untouched. Large files still require memory for encryption/decryption on the phone; near-limit phone testing remains required. Browser launch and actual download depend on the installed clients; desktop tests cannot establish that Android works.
 
-Retest with Alisher after deploying **both backend and frontend from this branch**, preserving the current database and existing capsule. Open the same released capsule on Android; tap Save file (or Save through browser), wait for preparation, tap Open browser and save, download the TXT. Compare downloaded bytes/hash to the original. Also recheck iOS native share, an expired/used link, a failed connection, and a non-text attachment. Do not close #85 until the phone pass succeeds.
+Retest after deploying **both backend and frontend from this branch**, preserving the current database and existing capsule. Open the same released capsule on Android; tap Save file, wait for preparation, tap Open browser and save, download the TXT. There is one save action: it uses native sharing when supported, otherwise prepares the browser export. Also recheck iOS native share, an expired/used link, a failed connection, and a non-text attachment. Near-limit files still require phone testing.
+
+### Actual Android phone result, 24 December
+
+The user accepted the invitation on the local real-backend stand, supplied the matching device safety code, and confirmed the demo event. The backend moved from WAITING_PERIOD (1 of 1) to RELEASED through the owner's demo clock. The Android Mini App opened the released capsule; the user exported the TXT through the external browser and returned the downloaded file. Its SHA256 is `6C7A18A0871F4FFB29245583771CEA2352F8815CB972B8E32586933A74B795BB`, exactly matching the original 264-byte attachment. This verifies the selected TXT's actual Android save, not all Android clients or file types. Client version/model was not independently recorded.
+
+The success screenshot also exposed redundant save actions: on this client both went to the browser export. Removed the duplicate secondary action. The remaining Save file button prepares the export and then becomes Open browser and save; the second click is needed to launch the browser with a fresh user gesture. Native file sharing remains available through the same initial button. The regression checks one save action before and after preparation.
+
+![Android Mini App after successful TXT download, before duplicate-action cleanup](android-file-export/android-download-success-before-cleanup.jpg)
 
 ## Validation log
 
@@ -31,4 +39,4 @@ Local frontend: 348 tests in 37 files passed, TypeScript passed. GitHub frontend
 
 Real Chromium browser against the isolated local fixture: the export page removed its fragment, displayed the filename, and its download action produced `android-export-fixture.txt`. SHA256 matched the original 264-byte TXT: `6C7A18A0871F4FFB29245583771CEA2352F8815CB972B8E32586933A74B795BB`. This establishes browser export bytes, not Android Telegram behavior. The save page drops its downloadable object URL and File state on pagehide, including a browser-history restore; another export is then needed.
 
-Unit and HTTP tests cover relay limits, expiry, replacement, one-use/HEAD, authentication and binary streaming. Frontend tests cover byte roundtrip, URL stripping/key cleanup, authenticated upload vs anonymous read, explicit browser click, preparation error and expired capability. Remaining: deployment by Alisher, actual Android Mini App-to-browser save, and iPhone/native-share regression check.
+Unit and HTTP tests cover relay limits, expiry, replacement, one-use/HEAD, authentication and binary streaming. Frontend tests cover byte roundtrip, URL stripping/key cleanup, authenticated upload vs anonymous read, explicit browser click, preparation error and expired capability. Actual Android TXT save subsequently passed with matching SHA256 as recorded above. Remaining: deployment by Alisher and iPhone/native-share regression check of the new build.
