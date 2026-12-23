@@ -206,10 +206,11 @@ OwnerCommitsShares ==
 (* The trusted persons                                                     *)
 (***************************************************************************)
 \* Confirmations.submit with the current activation ID, and
-\* Release.startWaiting when it completes the quorum
+\* Release.startWaiting when it completes the quorum.  A second confirmation
+\* of the same person replaces the first one (ReleaseStore.confirm).
 PersonConfirms(p) ==
     /\ up /\ state = "AWAITING_CONFIRMATION"
-    /\ person[p] # "lost" /\ conf[p] = "none"
+    /\ person[p] # "lost"
     /\ conf' = [conf EXCEPT ![p] = IF person[p] = "able" THEN "counted"
                                                          ELSE "uncounted"]
     /\ given' = IF person[p] = "able" THEN given \cup {p} ELSE given
@@ -223,7 +224,7 @@ PersonConfirms(p) ==
 \* 409 STALE_ACTIVATION, nothing changes
 PersonSendsStaleConfirmation(p) ==
     /\ up /\ stale /\ state = "AWAITING_CONFIRMATION"
-    /\ person[p] # "lost" /\ conf[p] = "none"
+    /\ person[p] # "lost"
     /\ IF Variant = "stale-id"
        THEN /\ conf' = [conf EXCEPT ![p] = "counted"]
             /\ UNCHANGED <<state, stage, due, left, endsIn, paused, oldKeys,
