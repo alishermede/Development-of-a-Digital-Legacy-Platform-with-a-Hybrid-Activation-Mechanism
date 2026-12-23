@@ -704,6 +704,30 @@ describe("a new key instead of new shares (FR-CRY-08)", () => {
     expect((await client.open(id)).bundle.text).toContain(text);
   }, 30000);
 
+  it("makes a new key when a holder leaves between the plan and the new shares", async () => {
+    const id = await withK1();
+    const old = { ...mock.capsules.get(id) };
+    const gone = removedId(old, 1);
+    await addTrustee("Доверенное лицо 3");
+    await compareAll();
+    const loaded = await client.load();
+    // A third holder needs only new shares, until the second one leaves.
+    let reads = 0;
+    browser.hook = (path, method, when) => {
+      if (path === "/persons" && method === "GET" && when === "before") reads++;
+      if (reads === 2)
+        mock.persons.splice(
+          0,
+          mock.persons.length,
+          ...mock.persons.filter((p) => p.id !== gone),
+        );
+    };
+    updater.consider(loaded);
+    await finished();
+    expect(versions()).toEqual([2]);
+    await revoked(old, 1, id);
+  }, 30000);
+
   it("rotates when k is higher and when a holder has another key", async () => {
     const id = await withK1();
     const old = { ...mock.capsules.get(id) };
