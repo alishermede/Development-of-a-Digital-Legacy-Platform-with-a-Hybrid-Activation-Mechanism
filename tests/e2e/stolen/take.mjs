@@ -1,0 +1,155 @@
+// A full cycle with canaries on the running stand. Saves what a thief would take at three moments, everything that
+// went over the network, and, apart from it, the secrets of the owner and the phones for the checks afterwards.
+//   node tests/e2e/stolen/take.mjs      (run by stolen-database.sh)
+import { execFileSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { closeSync, mkdirSync, openSync, rmSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { prepare, releaseAndOpen, silenceAndConfirm } from "../lib/flows.mjs";
+import { E2E, withRun } from "../lib/run.mjs";
+import { allMail, PROJECT, tg } from "../lib/stand.mjs";
+
+const SERVICES = ["backend", "web", "postgres", "gateway", "telegram", "mailpit"];
+const target = path.join(E2E, "state", "stolen");
+
+function dockerTo(file, ...args) {
+  const output = openSync(file, "w");
+  try {
+    execFileSync("docker", args, { stdio: ["ignore", output, args[0] === "logs" ? output : "inherit"] });
+  } finally {
+    closeSync(output);
+  }
+}
+const container = (service) => `${PROJECT}-${service}-1`;
+const output = (...args) => execFileSync("docker", args, { encoding: "utf8" }).trim();
+
+/** The SQL dump, the data files with the WAL, the logs of all containers, the temporary files of the backend. */
+function steal(moment) {
+  const directory = path.join(target, moment);
+  mkdirSync(directory, { recursive: true });
+  const postgres = container("postgres");
+  dockerTo(path.join(directory, "dump.sql"), "exec", postgres, "pg_dump", "-U", "dl", "-d", "dl");
+  output("exec", postgres, "psql", "-U", "dl", "-d", "dl", "-c", "checkpoint");
+  dockerTo(path.join(directory, "data.tar"), "exec", postgres, "tar", "-C", "/var/lib/postgresql/18", "-cf", "-", "docker");
+  dockerTo(path.join(directory, "backend-tmp.tar"), "exec", container("backend"), "tar", "-C", "/tmp", "-cf", "-", ".");
+  for (const service of SERVICES) dockerTo(path.join(directory, `${service}.log`), "logs", container(service));
+}
+
+/** Records every request and answer of a browser context as the page sent or got it, inside TLS. */
+class Traffic {
+  parts = [];
+  missing = [];
+  bodies = 0;
+  pending = new Set();
+
+  watch(who, context) {
+    context.on("request", (request) => {
+      const what = `${who} ${request.method()} ${new URL(request.url()).pathname}`;
+      const work = this.record(what, request).catch((error) => this.missing.push(`${what}: ${error.message}`));
+      this.pending.add(work);
+      void work.finally(() => this.pending.delete(work));
+    });
+  }
+
+  async record(what, request) {
+    const headers = await request.allHeaders();
+    this.parts.push(Buffer.from(`\n\n${what}\n${request.url()}\n${JSON.stringify(headers)}\n`));
+    const body = request.postDataBuffer();
+    if (body) {
+      this.parts.push(body);
+      this.bodies++;
+    }
+    const announced = Number(headers["content-length"] ?? 0);
+    if (announced !== (body?.length ?? 0))
+      this.missing.push(`${what}: ${body?.length ?? 0} of ${announced} bytes of the request`);
+    const response = await request.response();
+    if (!response) throw new Error("no answer");
+    this.parts.push(Buffer.from(`\n${response.status()} ${JSON.stringify(await response.allHeaders())}\n`));
+    // The pages and scripts are the same for everybody; the answers of the API are what matters.
+    if (!new URL(request.url()).pathname.startsWith("/api/") || response.status() === 204) return;
+    this.parts.push(await response.body());
+  }
+
+  async all() {
+    await Promise.all([...this.pending]);
+    return Buffer.concat(this.parts);
+  }
+}
+
+const mark = () => randomBytes(12).toString("hex");
+/** A name may have letters only: the digits of the mark become letters. */
+const nameMark = () => mark().replace(/\d/g, (digit) => "ghijklmnop"[digit]);
+
+rmSync(target, { recursive: true, force: true });
+await withRun("stolen-database", async (run) => {
+  const traffic = new Traffic();
+  run.onContext = (who, context) => traffic.watch(who, context);
+  const fileBytes = randomBytes(64);
+  const password = "Canary pass " + mark();
+  const all = await prepare(run, {
+    owner: { name: "Canary Owner " + nameMark(), password },
+    names: ["Trusted A " + nameMark(), "Trusted B " + nameMark(), "Trusted C " + nameMark(), "Recipient " + nameMark()],
+    capsule: {
+      title: "Canary title " + mark(),
+      text: "Canary text " + mark(),
+      files: [{
+        name: `canary-${mark()}.bin`,
+        mimeType: "application/octet-stream",
+        buffer: Buffer.concat([randomBytes(5), fileBytes, randomBytes(7)]),
+      }],
+    },
+  });
+  const { owner, trusted, recipient, capsule } = all;
+  // One more login, so that the password is used after the registration too.
+  await owner.logout();
+  await owner.login();
+  steal("armed");
+  run.log("taken: checks are running");
+
+  await silenceAndConfirm(run, owner, trusted.slice(0, 2));
+  steal("waiting");
+  run.log("taken: the waiting period runs");
+
+  await releaseAndOpen(run, all);
+  steal("released");
+  run.log("taken: the capsule is released");
+
+  const recorded = await traffic.all();
+  writeFileSync(path.join(target, "traffic-browser.bin"), recorded);
+  // The same traffic at the other end of TLS, byte by byte; it also has what Chrome does not show, see facts.json.
+  const gatewayFile = path.join(target, "traffic-gateway.tar");
+  dockerTo(gatewayFile, "exec", container("gateway"), "tar", "-C", "/tmp", "-cf", "-", "traffic");
+  writeFileSync(path.join(target, "emails.bin"), Buffer.concat(await allMail()));
+  writeFileSync(path.join(target, "messages.json"), JSON.stringify(await tg("GET", "/messages")));
+
+  const git = (...args) => execFileSync("git", args, { cwd: E2E, encoding: "utf8" }).trim();
+  writeFileSync(path.join(target, "facts.json"), JSON.stringify({
+    takenAt: new Date().toISOString(),
+    commit: git("rev-parse", "HEAD"),
+    uncommittedFiles: git("status", "--porcelain").split("\n").filter(Boolean),
+    postgres: output("exec", container("postgres"), "postgres", "--version"),
+    chrome: run.browser.version(),
+    requestBodies: traffic.bodies,
+    notRecorded: traffic.missing,
+    // Stored or sent openly by design: the search must find them.
+    open: {
+      ownerName: owner.name,
+      email: owner.email,
+      ownerPhone: owner.telegram.phone,
+      persons: [...trusted, recipient].map(({ firstName, phone, id }) => ({ name: firstName, phone, telegramId: id })),
+    },
+  }, null, 2));
+  writeFileSync(path.join(target, "secrets.json"), JSON.stringify({
+    title: capsule.title,
+    text: capsule.text,
+    fileName: capsule.files[0].name,
+    fileBytes: fileBytes.toString("base64"),
+    password,
+    recoveryKey: owner.recoveryKey,
+    phones: Object.fromEntries([
+      ...trusted.map((person, index) => ["trusted " + "ABC"[index], person.secrets()]),
+      ["recipient", recipient.secrets()],
+    ]),
+  }, null, 2));
+  run.log(`${traffic.bodies} request bodies, ${traffic.missing.length} parts of the traffic not recorded`);
+});
