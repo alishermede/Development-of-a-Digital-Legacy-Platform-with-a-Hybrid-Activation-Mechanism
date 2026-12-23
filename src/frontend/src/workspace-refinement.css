@@ -51,7 +51,7 @@
   padding: 0 44px;
   border-bottom: 1px solid #e0e5da;
   font-size: 11px;
-  color: #72806f;
+  color: var(--mura-muted);
 }
 .workspace-breadcrumb {
   margin-left: 12px;
@@ -80,7 +80,7 @@
 .workspace-page-description {
   margin: 9px 0 0;
   font-size: 12px;
-  color: #72806f;
+  color: var(--mura-muted);
   line-height: 1.6;
 }
 .connected-shell .workspace-actions {
@@ -115,7 +115,7 @@
 }
 .workspace-sync {
   max-width: 100px;
-  color: #7d8878;
+  color: var(--mura-muted);
   font-size: 10px;
   line-height: 1.4;
 }
@@ -138,7 +138,7 @@
   letter-spacing: 1.8px;
   font-size: 9px;
   font-weight: 500;
-  color: #647758;
+  color: var(--mura-muted);
   margin-bottom: 16px;
 }
 .workspace-story h2 {
@@ -242,7 +242,7 @@
   letter-spacing: 0;
 }
 .connected-shell .workspace-activation.is-compact p {
-  color: #74806b;
+  color: var(--mura-muted);
   font-size: 11px;
 }
 .connected-shell .workspace-activation.is-compact > svg {
@@ -271,7 +271,7 @@
   gap: 12px;
   align-items: center;
   padding: 23px 18px;
-  color: #87917e;
+  color: var(--mura-muted);
   font-size: 11px;
 }
 .activation-journey li + li {
@@ -280,7 +280,7 @@
 .activation-journey__number {
   font-size: 15px;
   font-variant-numeric: tabular-nums;
-  color: #a8b29d;
+  color: var(--mura-muted);
 }
 .activation-journey li.is-current {
   color: #214d40;
@@ -338,7 +338,7 @@
   place-items: center;
   width: 46px;
   height: 54px;
-  color: #648455;
+  color: var(--mura-muted);
   background: #eef2e5;
   border: 1px solid #dbe4ce;
   border-radius: 7px 14px 7px 7px;
@@ -350,7 +350,7 @@
   justify-self: start;
   font-size: 10px;
   background: #f3f5ed;
-  color: #627b53;
+  color: var(--mura-muted);
 }
 .connected-shell .workspace-card-open h3 {
   grid-column: 2;
@@ -366,7 +366,7 @@
   grid-column: 2;
   grid-row: 2;
   margin: 0;
-  color: #7b8773;
+  color: var(--mura-muted);
   font-size: 11px;
   line-height: 1.6;
 }
@@ -379,7 +379,7 @@
   border-radius: 6px;
   text-decoration: none;
   font-size: 11px;
-  color: #718068;
+  color: var(--mura-muted);
 }
 .connected-shell .people-grid {
   display: grid;
@@ -431,7 +431,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  color: #87917e;
+  color: var(--mura-muted);
   font-size: 11px;
   margin: 0 0 18px;
 }
@@ -443,7 +443,7 @@
   background: #a2ad97;
 }
 .connected-shell .person-invitation.is-accepted {
-  color: #56784c;
+  color: var(--mura-muted);
 }
 .person-invitation.is-accepted::before {
   background: #6b8f59;
@@ -458,7 +458,7 @@
 .person-key-status small {
   display: block;
   margin-top: 8px;
-  color: #7f8976;
+  color: var(--mura-muted);
   font-size: 11px;
   line-height: 1.6;
   font-weight: 400;
@@ -482,7 +482,7 @@
 }
 .connected-shell .workspace-form p {
   font-size: 12px;
-  color: #74806b;
+  color: var(--mura-muted);
   line-height: 1.7;
 }
 .connected-shell .workspace-form h3 {
@@ -518,7 +518,7 @@
 }
 .connected-shell .workspace-form small {
   display: block;
-  color: #7f8976;
+  color: var(--mura-muted);
   margin-top: 7px;
   font-size: 11px;
   line-height: 1.5;
@@ -551,7 +551,7 @@
 .connected-shell legend {
   padding: 0 6px;
   font-size: 12px;
-  color: #647659;
+  color: var(--mura-muted);
 }
 .connected-shell .workspace-form .name-saved {
   color: #31552e;
@@ -586,10 +586,6 @@
   grid-column: 1;
   grid-row: 1;
 }
-.account-panel > .feedback {
-  grid-column: 1/-1;
-  margin: 0;
-}
 .account-profile form {
   max-width: 540px;
   grid-column: 2;
@@ -622,7 +618,8 @@
 }
 .activation-settings > h2,
 .activation-settings > p,
-.activation-settings > fieldset {
+.activation-settings > fieldset,
+.activation-settings > .feedback {
   grid-column: 1/-1;
 }
 .activation-settings > .button {
@@ -658,7 +655,7 @@
   margin: 0 0 12px;
 }
 .connected-shell .empty p {
-  color: #74806b;
+  color: var(--mura-muted);
   font-size: 13px;
 }
 .activation-history {
@@ -685,7 +682,7 @@
   flex-direction: column;
   gap: 5px;
   font-variant-numeric: tabular-nums;
-  color: #859079;
+  color: var(--mura-muted);
   font-size: 10px;
   line-height: 1.5;
 }
@@ -703,13 +700,7 @@
   display: inline-block;
   margin: 7px 8px 0 0;
   font-size: 10px;
-  color: #7c8970;
-}
-.event-channel {
-  padding: 3px 7px;
-  border: 1px solid #e1e7d9;
-  border-radius: 4px;
-  background: #fafbf7;
+  color: var(--mura-muted);
 }
 .connected-shell .overlay {
   background: #10291f70;
@@ -741,7 +732,7 @@
 .connected-shell .dialog p {
   font-size: 13px;
   line-height: 1.7;
-  color: #6b7b61;
+  color: var(--mura-muted);
 }
 .connected-shell .dialog .workspace-form {
   padding: 0;
@@ -1168,4 +1159,162 @@
 .connected-shell input[type="time"]::-webkit-date-and-time-value {
   min-width: 0;
   text-align: left;
+}
+
+/* Reasons and results next to the field or action they belong to. */
+.connected-shell .workspace-form .field-error,
+.connected-shell .dialog .field-error,
+.connected-shell .person-card .field-error {
+  color: #843c29;
+}
+.connected-shell .activation-settings > .feedback {
+  margin-top: 0;
+}
+.capsule-save-hint,
+.capsule-details p,
+.connected-shell .workspace-form .checkbox {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.capsule-save-hint p {
+  margin: 8px 0 12px;
+}
+.capsule-save-hint .button {
+  max-width: 100%;
+  height: auto;
+  min-height: 44px;
+  white-space: normal;
+}
+.capsule-save-hint ul {
+  margin: 8px 0 0;
+  padding-left: 18px;
+}
+.capsule-save-hint li + li {
+  margin-top: 4px;
+}
+
+/* Person actions, copyable links and dialog buttons. */
+.person-card__heading > div {
+  min-width: 0;
+}
+.connected-shell .person-card .person-phone {
+  margin: 4px 0 0;
+  color: var(--mura-muted);
+  font-size: 12px;
+}
+.connected-shell .person-card .person-hint {
+  margin: 0;
+  color: var(--mura-muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.person-name {
+  overflow-wrap: anywhere;
+}
+.person-actions,
+.dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 18px;
+}
+.connected-shell .person-actions .text-button {
+  min-height: 44px;
+  margin: 0;
+  padding: 7px 11px;
+  border: 1px solid #e3e8dc;
+  border-radius: 6px;
+  text-decoration: none;
+  font-size: 11px;
+  color: var(--mura-muted);
+}
+.copy-field {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: flex-end;
+  margin-bottom: 16px;
+}
+.connected-shell .copy-field label {
+  flex: 1 1 200px;
+  min-width: 0;
+  margin: 0;
+}
+.connected-shell .copy-field .button {
+  min-height: 46px;
+  margin: 0;
+}
+.connected-shell .copy-field small {
+  flex-basis: 100%;
+  margin: 0;
+}
+.copy-field small:empty {
+  display: none;
+}
+.connected-shell .dialog small {
+  display: block;
+  color: var(--mura-muted);
+  margin-top: 7px;
+  font-size: 11px;
+  line-height: 1.5;
+}
+.connected-shell .password-form {
+  max-width: 540px;
+  margin-top: 20px;
+}
+
+/* Neutral work surface; green remains reserved for navigation and emphasis. */
+:root {
+  background: #fff;
+}
+.connected-shell,
+.connected-shell .main-shell,
+.workspace-topbar {
+  background: #fff;
+}
+.connected-shell input:not([type="checkbox"]):not([type="file"]),
+.connected-shell textarea,
+.connected-shell select {
+  background: #fff;
+}
+
+/* Helper fields and hidden parts of a dialog stay hidden whatever their own display is. */
+.connected-shell [hidden] {
+  display: none !important;
+}
+
+/* Capsule form: chosen files and recipients. */
+.selected-files .icon-button {
+  flex: 0 0 auto;
+  min-width: 44px;
+  min-height: 44px;
+}
+.connected-shell .selected-files-total {
+  margin: -8px 0 20px;
+}
+.recipient-option {
+  margin-bottom: 8px;
+}
+.connected-shell .recipient-option small {
+  margin: -4px 0 10px;
+}
+
+.connected-shell .button-reasons {
+  list-style: none;
+  margin: 14px 0 0;
+  padding: 0;
+  color: var(--mura-muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.connected-shell .phone-steps {
+  margin: 0 0 18px;
+  color: var(--mura-muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.phone-steps ol {
+  margin: 6px 0 0;
+  padding-left: 18px;
 }

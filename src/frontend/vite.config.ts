@@ -18,6 +18,14 @@ export default defineConfig(({ mode }) => ({
       },
     },
   ],
+  resolve: {
+    alias: {
+      // Component tests name it in their first line: @vitest-environment mura-dom.
+      "vitest-environment-mura-dom": fileURLToPath(
+        new URL("./src/test-environment.ts", import.meta.url),
+      ),
+    },
+  },
   server: {
     host: "127.0.0.1",
     fs: {

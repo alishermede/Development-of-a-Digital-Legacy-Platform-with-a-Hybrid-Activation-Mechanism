@@ -1,6 +1,14 @@
-import { createWorkspaceActivity, watchWorkspaceRefresh } from "./workspace-activity";
+import {
+  createWorkspaceActivity,
+  watchWorkspaceRefresh,
+} from "./workspace-activity";
 import { OwnerAccountPanel } from "./OwnerAccountPanel";
 import { ActivationActions } from "./ActivationActions";
+import { AccountSecurity } from "./AccountSecurity";
+import { KeyUpdateNotice } from "./KeyUpdateNotice";
+import { useKeyUpdater } from "./use-key-updater";
+import { whoConfirms } from "./key-update-messages";
+import { processKey } from "./process-note";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Plus,
@@ -10,29 +18,52 @@ import {
   LogOut,
   RefreshCw,
   FileText,
-  Upload,
   ShieldCheck,
   Send,
 } from "lucide-react";
 import { Dialog } from "./components/Dialog";
 import { DecryptedFile } from "./components/DecryptedFile";
 import { BrandMark } from "./components/BrandMark";
-import { LegacyLetter } from "./components/LegacyLetter";
-import { AddressBook } from "./components/AddressBook";
+import { ArchiveScene } from "./components/ArchiveScene";
 import { ActivationJourney } from "./components/ActivationJourney";
 import { Feedback } from "./components/Feedback";
+import { CopyField } from "./components/CopyField";
+import {
+  canResend,
+  compareBlocker,
+  initials,
+  invitationText,
+  newTrustedKeys,
+  trustChangeNotes,
+} from "./person-view";
 import { loadWorkspace, type AuditEvent } from "./workspace-loader";
 import {
   CabinetApi,
+  SettingsChanged,
   cabinetMessage,
-  IncompleteSave,
+  holderNames,
+  shareHolders,
+  isKnownTimeZone,
+  knownTimeZones,
   type Workspace,
   type Person,
   type CapsuleView,
-  type SaveStage,
   type Settings,
+  type Activation,
 } from "./cabinet-api";
-import { OwnerApi, type UnlockedOwner } from "./owner-api";
+import { isResultUnknown, OwnerApi, type UnlockedOwner } from "./owner-api";
+import { activationNotes, buttonReasons, ownerTime } from "./activation-view";
+import { CapsuleForm } from "./CapsuleForm";
+import {
+  conflictText,
+  openSettings,
+  refreshSettings,
+  resolveConflicts,
+  savedText,
+  typeSettings,
+  type SettingsEdit,
+} from "./settings-merge";
+import { changeBlock, sameNameMessage, sameNamePerson } from "./capsule-form";
 import { wipe, type CapsuleBundle } from "../../crypto-core/src/index";
 import "./styles.css";
 import "./motion.css";
@@ -62,29 +93,18 @@ const stateNames: Record<string, string> = {
   RELEASED: "Данные переданы",
   CANCELLED: "Передача отменена",
 };
-const stages: Record<SaveStage, string> = {
-  encrypting: "Шифруем на устройстве",
-  creating: "Создаём капсулу",
-  uploading: "Загружаем зашифрованные данные",
-  committing: "Подтверждаем сохранение",
-};
-function initials(name: string) {
-  return name
-    .trim()
-    .split(/\s+/)
-    .slice(0, 2)
-    .map((s) => s[0])
-    .join("");
-}
-
 export function ConnectedCabinet({
   api,
   owner,
   onLogout,
+  onDeleted,
+  onLoginAgain,
 }: {
   api: OwnerApi;
   owner: UnlockedOwner;
   onLogout: () => void;
+  onDeleted: () => void;
+  onLoginAgain: (message: string, error?: boolean) => void;
 }) {
   const [client] = useState(() => new CabinetApi(api, owner));
   const [data, setData] = useState<Workspace>();
@@ -94,18 +114,36 @@ export function ConnectedCabinet({
       ? requested
       : "capsules";
   });
-  function navigate(next: string) {
+  function show(next: string) {
     setMessage("");
     setMessageError(false);
+    setPersonError(undefined);
     setPage(next);
     window.scrollTo({ top: 0, behavior: "auto" });
-    history.replaceState(
-      history.state,
-      "",
-      `${location.pathname}${location.search}#${next}`,
-    );
+  }
+  const address = (section: string) =>
+    `${location.pathname}${location.search}#${section}`;
+  function navigate(next: string) {
+    // Each section is a step of the browser history.
+    if (next !== page) history.pushState(null, "", address(next));
+    show(next);
   }
   const [busy, setBusy] = useState(false);
+  // A password change is running: leaving the page would lose its result.
+  const [stay, setStay] = useState(false);
+  // Back and Forward move between the sections; a dialog takes the first Back (Dialog.tsx).
+  const showSection = useRef<() => void>(() => {});
+  showSection.current = () => {
+    const section = location.hash.slice(1) || "capsules";
+    if (!Object.hasOwn(pageTitles, section) || section === page) return;
+    if (stay) history.pushState(null, "", address(page));
+    else show(section);
+  };
+  useEffect(() => {
+    const listen = () => showSection.current();
+    window.addEventListener("popstate", listen);
+    return () => window.removeEventListener("popstate", listen);
+  }, []);
   const [loading, setLoading] = useState(true);
   const [message, setMessage] = useState("");
   const [messageError, setMessageError] = useState(false);
@@ -121,6 +159,7 @@ export function ConnectedCabinet({
     };
   }, [activity]);
   const requestVersion = useRef(0);
+  const shownActivation = useRef<Activation>();
   const [refreshedAt, setRefreshedAt] = useState<Date>();
   const [create, setCreate] = useState(false);
   const [invite, setInvite] = useState(false);
@@ -130,7 +169,13 @@ export function ConnectedCabinet({
     bundle: CapsuleBundle;
   }>();
   const [remove, setRemove] = useState<CapsuleView>();
-  const [link, setLink] = useState("");
+  const [link, setLink] = useState<{ url: string; resent?: boolean }>();
+  const [editPerson, setEditPerson] = useState<Person>();
+  const [removePerson, setRemovePerson] = useState<Person>();
+  const [personError, setPersonError] = useState<{
+    id: string;
+    text: string;
+  }>();
   const [fixtures, setFixtures] = useState<Record<string, string>>();
   function openInvite() {
     if (!owner.session.name?.trim()) {
@@ -149,6 +194,17 @@ export function ConnectedCabinet({
     try {
       const result = await loadWorkspace(client, page === "activation");
       if (version !== requestVersion.current) return false;
+      const { activation } = result.workspace;
+      // A result of the old state may contradict the new one. A result of the action that
+      // changed the state is set after this.
+      if (
+        shownActivation.current &&
+        processKey(shownActivation.current) !== processKey(activation)
+      ) {
+        setMessage("");
+        setMessageError(false);
+      }
+      shownActivation.current = activation;
       setData(result.workspace);
       setEvents(result.events);
       setRefreshedAt(new Date());
@@ -168,14 +224,28 @@ export function ConnectedCabinet({
       requestVersion.current++;
     };
   }, [reload]);
+  const {
+    updater,
+    state: keyUpdate,
+    updating,
+  } = useKeyUpdater(client, owner, () => void reload());
+  useEffect(() => {
+    if (data && !busy && !stay) updater?.consider(data);
+  }, [updater, data, busy, stay]);
+  // Changes wait for the key update; reading does not.
+  const blocked = busy || updating;
+  // The server refuses changes of capsules, persons and settings in these states.
+  const stateBlock = data ? changeBlock(data.activation.state) : "";
   useEffect(() => {
     if (page !== "activation") return;
     return watchWorkspaceRefresh(
       activity,
-      () => { void reload(); },
-      () => !busy && !loading,
+      () => {
+        void reload();
+      },
+      () => !busy && !loading && !updating,
     );
-  }, [page, busy, loading, reload, activity]);
+  }, [page, busy, loading, updating, reload, activity]);
   useEffect(
     () => () => {
       opened?.bundle.files.forEach((f) => wipe(f.data));
@@ -184,6 +254,7 @@ export function ConnectedCabinet({
   );
   async function run(action: () => Promise<unknown>, success?: string) {
     setBusy(true);
+    setPersonError(undefined);
     setMessage("");
     setMessageError(false);
     try {
@@ -196,6 +267,41 @@ export function ConnectedCabinet({
     } finally {
       setBusy(false);
     }
+  }
+  // The pressed button disappears with its notice or message, sometimes only after several
+  // renders; then focus goes to the content and not to the start of the page.
+  const keepFocus = useRef(false);
+  useEffect(() => {
+    if (!keepFocus.current || document.querySelector('[role="dialog"]')) return;
+    const frame = requestAnimationFrame(() => {
+      const main = document.getElementById("workspace-content");
+      const active = document.activeElement;
+      if (active === document.body || active === null)
+        main?.focus({ preventScroll: true });
+      else if (active.closest(".key-update")) return;
+      keepFocus.current = false;
+    });
+    return () => cancelAnimationFrame(frame);
+  });
+  // The button that opened the dialog may be gone, so focus would fall to the page.
+  async function finishPersonChange(success: string) {
+    await run(async () => {}, success);
+    if (document.activeElement === document.body)
+      document.getElementById("workspace-content")?.focus();
+  }
+  // A refusal is shown on the person's card; the list is refreshed either way.
+  async function resend(person: Person) {
+    await run(async () => {
+      try {
+        const created = await client.resendInvitation(person.id);
+        setLink({ url: created.botLink, resent: true });
+      } catch (e) {
+        setPersonError({
+          id: person.id,
+          text: cabinetMessage(e, "personName"),
+        });
+      }
+    });
   }
   async function open(capsule: CapsuleView) {
     setBusy(true);
@@ -233,6 +339,7 @@ export function ConnectedCabinet({
                 key={String(id)}
                 className={page === id ? "selected" : ""}
                 aria-current={page === id ? "page" : undefined}
+                disabled={stay}
                 onClick={() => navigate(String(id))}
               >
                 <Glyph size={19} aria-hidden="true" />
@@ -300,7 +407,8 @@ export function ConnectedCabinet({
               {page === "capsules" && !!data?.capsules.length && (
                 <button
                   className="button primary"
-                  disabled={!data || busy}
+                  disabled={!data || blocked || !!stateBlock}
+                  aria-describedby={stateBlock ? "state-block" : undefined}
                   onClick={() => setCreate(true)}
                 >
                   <Plus size={18} />
@@ -310,7 +418,7 @@ export function ConnectedCabinet({
               {page === "people" && (
                 <button
                   className="button primary"
-                  disabled={busy}
+                  disabled={blocked}
                   onClick={openInvite}
                 >
                   <Plus size={18} />
@@ -319,7 +427,51 @@ export function ConnectedCabinet({
               )}
             </div>
           </div>
-          {message && <Feedback error={messageError}>{message}</Feedback>}
+          {message && (
+            <Feedback
+              error={messageError}
+              onClose={() => {
+                keepFocus.current = true;
+                setMessage("");
+              }}
+            >
+              {message}
+            </Feedback>
+          )}
+          {stateBlock && page !== "activation" && (
+            <p className="capsule-save-hint" id="state-block" role="note">
+              {stateBlock}
+            </p>
+          )}
+          <KeyUpdateNotice
+            state={keyUpdate}
+            newKeys={
+              data && !stateBlock
+                ? newTrustedKeys(data.persons, data.capsules)
+                : []
+            }
+            disabled={blocked}
+            onRetry={() => {
+              keepFocus.current = true;
+              updater?.retry();
+            }}
+            onApprove={(token) => {
+              keepFocus.current = true;
+              updater?.approve(token);
+            }}
+            onArm={() => {
+              keepFocus.current = true;
+              updater?.armAgain();
+            }}
+            onClose={() => {
+              keepFocus.current = true;
+              updater?.dismiss();
+            }}
+            onCompare={setCompare}
+            onActivation={
+              page === "activation" ? undefined : () => navigate("activation")
+            }
+          />
           {page !== "settings" && !owner.session.name && (
             <div className="workspace-name-prompt">
               <p>Укажите имя, чтобы близкие узнали ваше приглашение.</p>
@@ -333,6 +485,7 @@ export function ConnectedCabinet({
           )}
           {page === "settings" && (
             <OwnerAccountPanel
+              paused={updating}
               api={api}
               owner={owner}
               changed={async () => {
@@ -366,7 +519,10 @@ export function ConnectedCabinet({
                     {!data.capsules.length && (
                       <button
                         className="button primary"
-                        disabled={busy}
+                        disabled={blocked || !!stateBlock}
+                        aria-describedby={
+                          stateBlock ? "state-block" : undefined
+                        }
                         onClick={() => setCreate(true)}
                       >
                         Создать первую капсулу
@@ -380,7 +536,7 @@ export function ConnectedCabinet({
                     )}
                   </div>
                   <div className="workspace-story__art">
-                    <LegacyLetter />
+                    <ArchiveScene />
                   </div>
                 </section>
               )}
@@ -398,7 +554,7 @@ export function ConnectedCabinet({
                     </span>
                   </div>
                   <div className="workspace-story__art">
-                    <AddressBook />
+                    <ArchiveScene kind="people" />
                   </div>
                 </section>
               )}
@@ -419,33 +575,47 @@ export function ConnectedCabinet({
                       {data.activation.nextCheckInAt && (
                         <p>
                           Следующая проверка:{" "}
-                          {new Date(
+                          {ownerTime(
                             data.activation.nextCheckInAt,
-                          ).toLocaleString("ru-RU")}
+                            data.settings.timeZone,
+                          )}
                         </p>
                       )}
-                      {data.activation.deliveryFault && (
-                        <p>Есть проблема с доставкой уведомлений.</p>
+                      {activationNotes(data.activation, data.settings).map(
+                        (note) => (
+                          <p key={note}>{note}</p>
+                        ),
                       )}
                       {data.activation.rekeyRequired && (
                         <p>
-                          Перед новой активацией нужно обновить ключи капсул.
+                          После отмены капсулам нужны новые ключи. Пока они не
+                          обновлены, передача не начнётся.
                         </p>
                       )}
-                      {data.activation.readinessIssues.length > 0 && (
-                        <p>
-                          Условия передачи ещё не выполнены:{" "}
-                          {data.activation.readinessIssues.length}.
+                      {data.activation.state !== "RELEASED" &&
+                        data.activation.readinessIssues.length > 0 && (
+                          <p>
+                            Условия передачи ещё не выполнены:{" "}
+                            {data.activation.readinessIssues.length}.
+                          </p>
+                        )}
+                      {buttonReasons(data.activation.state).checkIn && (
+                        <p id="check-in-reason">
+                          «Со мной всё хорошо»:{" "}
+                          {buttonReasons(data.activation.state).checkIn}
                         </p>
                       )}
                     </div>
                     <button
                       className="button secondary"
                       disabled={
-                        busy ||
-                        !["ACTIVE", "CHECK_IN_PENDING"].includes(
-                          data.activation.state,
-                        )
+                        blocked ||
+                        !!buttonReasons(data.activation.state).checkIn
+                      }
+                      aria-describedby={
+                        buttonReasons(data.activation.state).checkIn
+                          ? "check-in-reason"
+                          : undefined
                       }
                       onClick={() =>
                         run(() => client.checkIn(), "Ответ сохранён.")
@@ -467,10 +637,14 @@ export function ConnectedCabinet({
                       api={api}
                       owner={owner}
                       state={data.activation}
+                      paused={updating}
                       changed={async () => {
                         await reload();
+                        return shownActivation.current;
                       }}
                       history={events}
+                      persons={data.persons}
+                      capsules={data.capsules}
                       refreshing={loading}
                     />
                   )}
@@ -514,7 +688,10 @@ export function ConnectedCabinet({
                           </button>
                           <button
                             className="text-button"
-                            disabled={busy}
+                            disabled={blocked || !!stateBlock}
+                            aria-describedby={
+                              stateBlock ? "state-block" : undefined
+                            }
                             onClick={() => setRemove(c)}
                           >
                             Удалить
@@ -533,7 +710,7 @@ export function ConnectedCabinet({
                       <p>Назначьте доверенное лицо или получателя капсулы.</p>
                       <button
                         className="button primary"
-                        disabled={busy}
+                        disabled={blocked}
                         onClick={openInvite}
                       >
                         Создать приглашение
@@ -544,10 +721,15 @@ export function ConnectedCabinet({
                     {data.persons.map((p) => (
                       <article className="person-card" key={p.id}>
                         <div className="person-card__heading">
-                          <span className="avatar large">
-                            {initials(p.name ?? "")}
+                          <span className="avatar large" aria-hidden="true">
+                            {initials(p.name ?? "") || "?"}
                           </span>
-                          <h3>{p.name}</h3>
+                          <div>
+                            <h3>{p.name ?? "Имя удалено"}</h3>
+                            {p.phoneMasked && (
+                              <p className="person-phone">{p.phoneMasked}</p>
+                            )}
+                          </div>
                         </div>
                         <div className="person-roles" aria-label="Роли">
                           {p.roles.map((r) => (
@@ -561,11 +743,7 @@ export function ConnectedCabinet({
                         <p
                           className={`person-invitation ${p.invitation === "ACCEPTED" ? "is-accepted" : ""}`}
                         >
-                          {p.invitation === "ACCEPTED"
-                            ? "Приглашение принято"
-                            : p.invitation === "EXPIRED"
-                              ? "Приглашение истекло"
-                              : "Ожидает ответа"}
+                          {invitationText(p)}
                         </p>
                         {p.keyStatus === "VERIFIED" && (
                           <p className="person-key-status">
@@ -578,21 +756,49 @@ export function ConnectedCabinet({
                             )}
                           </p>
                         )}
-                        {!client.isCompared(p) && (
+                        {compareBlocker(p) && (
+                          <p className="person-hint">{compareBlocker(p)}</p>
+                        )}
+                        {!client.isCompared(p) && !compareBlocker(p) && (
                           <button
                             className="button secondary"
-                            disabled={
-                              busy ||
-                              p.invitation !== "ACCEPTED" ||
-                              !p.publicKey ||
-                              p.keyStatus === "LOST"
-                            }
+                            disabled={blocked}
                             onClick={() => setCompare(p)}
                           >
                             {p.keyStatus === "VERIFIED"
                               ? "Повторить сверку"
                               : "Сверить код"}
                           </button>
+                        )}
+                        <div className="person-actions">
+                          {canResend(p) && (
+                            <button
+                              className="text-button"
+                              disabled={blocked}
+                              onClick={() => void resend(p)}
+                            >
+                              Новая ссылка
+                            </button>
+                          )}
+                          {p.name && p.invitation !== "DECLINED" && (
+                            <button
+                              className="text-button"
+                              disabled={blocked}
+                              onClick={() => setEditPerson(p)}
+                            >
+                              Изменить
+                            </button>
+                          )}
+                          <button
+                            className="text-button"
+                            disabled={blocked}
+                            onClick={() => setRemovePerson(p)}
+                          >
+                            Удалить
+                          </button>
+                        </div>
+                        {personError?.id === p.id && (
+                          <Feedback error>{personError.text}</Feedback>
                         )}
                       </article>
                     ))}
@@ -602,16 +808,33 @@ export function ConnectedCabinet({
               {page === "settings" && (
                 <SettingsForm
                   value={data.settings}
-                  busy={busy}
-                  save={(value) =>
-                    run(
-                      () => client.updateSettings(value),
-                      "Настройки сохранены.",
-                    )
-                  }
+                  holders={shareHolders(data.persons).length}
+                  busy={blocked || !!stateBlock}
+                  read={() => client.readSettings()}
+                  save={async (form) => {
+                    const settings = await client.updateSettings(
+                      form.draft,
+                      form,
+                    );
+                    // Known to the whole page, also when the reload fails.
+                    setData((now) => now && { ...now, settings });
+                    return settings;
+                  }}
+                  reload={reload}
                 />
               )}
             </>
+          )}
+          {page === "settings" && (
+            <AccountSecurity
+              api={api}
+              owner={owner}
+              onDeleted={onDeleted}
+              onLoginAgain={onLoginAgain}
+              paused={updating}
+              beforeDelete={async () => updater?.stop()}
+              onBusy={setStay}
+            />
           )}
           {mock && (
             <details className="mock-tools">
@@ -646,21 +869,23 @@ export function ConnectedCabinet({
         </main>
       </div>
       {create && data && (
-        <CreateForm
+        <CapsuleForm
           client={client}
+          paused={updating}
           persons={data.persons}
           k={data.settings.k}
-          onClose={() => setCreate(false)}
+          capsules={data.capsules}
+          refresh={reload}
+          onClose={(changed) => {
+            setCreate(false);
+            if (changed) void reload();
+          }}
           onSaved={async () => {
             setCreate(false);
             await reload();
-            setMessage("Капсула сохранена.");
-          }}
-          onIncomplete={async () => {
-            setCreate(false);
-            await reload();
+            setMessageError(false);
             setMessage(
-              "Сохранение не подтверждено. Проверьте черновик в списке.",
+              `Капсула сохранена. ${whoConfirms({ k: data.settings.k, names: holderNames(data.persons) })}`,
             );
           }}
         />
@@ -668,9 +893,11 @@ export function ConnectedCabinet({
       {compare && (
         <CompareForm
           client={client}
+          paused={updating}
           person={compare}
           close={() => setCompare(undefined)}
           saved={async () => {
+            keepFocus.current = true;
             setCompare(undefined);
             await reload();
           }}
@@ -679,23 +906,57 @@ export function ConnectedCabinet({
       {invite && (
         <InviteForm
           client={client}
+          paused={updating}
+          persons={data?.persons ?? []}
           close={() => setInvite(false)}
           saved={async (value) => {
             setInvite(false);
-            setLink(value);
+            setLink({ url: value });
             await reload();
           }}
         />
       )}
       {link && (
-        <Dialog title="Приглашение создано" onClose={() => setLink("")}>
+        <Dialog
+          title={
+            link.resent ? "Новая ссылка приглашения" : "Приглашение создано"
+          }
+          onClose={() => setLink(undefined)}
+        >
           <p>
             Скопируйте ссылку и передайте человеку. После закрытия она больше не
-            будет показана.
+            будет показана, но вы сможете создать новую в карточке человека.
           </p>
-          <input aria-label="Ссылка приглашения" readOnly value={link} />
+          {link.resent && <p>Прежняя ссылка больше не действует.</p>}
+          <CopyField label="Ссылка приглашения" value={link.url} />
           <p>Отправка ссылки не означает, что человек принял приглашение.</p>
         </Dialog>
+      )}
+      {editPerson && data && (
+        <EditPersonForm
+          client={client}
+          paused={updating}
+          person={editPerson}
+          data={data}
+          close={() => setEditPerson(undefined)}
+          saved={async () => {
+            setEditPerson(undefined);
+            await finishPersonChange("Данные человека сохранены.");
+          }}
+        />
+      )}
+      {removePerson && data && (
+        <RemovePersonDialog
+          client={client}
+          paused={updating}
+          person={removePerson}
+          data={data}
+          close={() => setRemovePerson(undefined)}
+          removed={async () => {
+            setRemovePerson(undefined);
+            await finishPersonChange("Человек удалён из списка.");
+          }}
+        />
       )}
       {opened && (
         <Dialog
@@ -709,227 +970,84 @@ export function ConnectedCabinet({
         </Dialog>
       )}
       {remove && (
-        <Dialog
-          title="Удалить капсулу?"
-          onClose={() => !busy && setRemove(undefined)}
-        >
-          <p>{remove.title}</p>
-          <p>Содержимое и доли ключа будут удалены с сервера.</p>
-          <button
-            className="button secondary"
-            disabled={busy}
-            onClick={() => setRemove(undefined)}
-          >
-            Оставить
-          </button>
-          <button
-            className="button primary"
-            disabled={busy}
-            onClick={() =>
-              run(async () => {
-                await client.remove(remove.id);
-                setRemove(undefined);
-              }, "Капсула удалена.")
-            }
-          >
-            Удалить капсулу
-          </button>
-        </Dialog>
+        <RemoveCapsuleDialog
+          client={client}
+          paused={updating}
+          capsule={remove}
+          close={(failed) => {
+            setRemove(undefined);
+            if (failed) void reload();
+          }}
+          removed={async () => {
+            setRemove(undefined);
+            await finishPersonChange("Капсула удалена.");
+          }}
+        />
       )}
     </div>
   );
 }
 
-function CreateForm({
+function RemoveCapsuleDialog({
   client,
-  persons,
-  k,
-  onClose,
-  onSaved,
-  onIncomplete,
+  paused,
+  capsule,
+  close,
+  removed,
 }: {
   client: CabinetApi;
-  persons: Person[];
-  k: number;
-  onClose: () => void;
-  onSaved: () => Promise<void>;
-  onIncomplete: () => Promise<void>;
+  /** The capsule keys are being updated: nothing can be saved. */
+  paused: boolean;
+  capsule: CapsuleView;
+  close: (failed: boolean) => void;
+  removed: () => Promise<void>;
 }) {
-  const [title, setTitle] = useState(""),
-    [text, setText] = useState(""),
-    [files, setFiles] = useState<File[]>([]);
-  const [recipients, setRecipients] = useState<string[]>([]);
-  const trustees = persons.filter(
-    (p) =>
-      p.roles.includes("TRUSTED_PERSON") &&
-      p.invitation === "ACCEPTED" &&
-      p.keyStatus === "VERIFIED" &&
-      p.publicKey,
-  );
-  const [delay, setDelay] = useState(0),
-    [busy, setBusy] = useState(false),
-    [stage, setStage] = useState<SaveStage>(),
+  const [busy, setBusy] = useState(false),
     [error, setError] = useState("");
-  const people = (
-    role: "RECIPIENT" | "TRUSTED_PERSON",
-    ids: string[],
-    setIds: (v: string[]) => void,
-  ) =>
-    persons
-      .filter((p) => p.roles.includes(role))
-      .map((p) => (
-        <label className="checkbox" key={p.id}>
-          <input
-            type="checkbox"
-            disabled={busy}
-            checked={ids.includes(p.id)}
-            onChange={(e) =>
-              setIds(
-                e.target.checked
-                  ? [...ids, p.id]
-                  : ids.filter((id) => id !== p.id),
-              )
-            }
-          />
-          {p.name}
-        </label>
-      ));
   return (
-    <Dialog title="Новая капсула" wide onClose={() => !busy && onClose()}>
-      <form
-        className="workspace-form"
-        onSubmit={async (e) => {
-          e.preventDefault();
+    <Dialog title="Удалить капсулу?" busy={busy} onClose={() => close(!!error)}>
+      <p>{capsule.title}</p>
+      <p>Содержимое и доли ключа будут удалены с сервера.</p>
+      {error && <Feedback error>{error}</Feedback>}
+      <button
+        className="button secondary"
+        disabled={busy}
+        onClick={() => close(!!error)}
+      >
+        Оставить
+      </button>
+      <button
+        className="button primary"
+        disabled={busy || paused}
+        onClick={async () => {
           setBusy(true);
           setError("");
           try {
-            await client.create(
-              {
-                title,
-                text,
-                files,
-                recipientIds: recipients,
-                releaseDelayDays: delay,
-              },
-              setStage,
-            );
-            await onSaved();
+            await client.remove(capsule.id);
           } catch (e) {
-            if (e instanceof IncompleteSave) await onIncomplete();
-            else setError(cabinetMessage(e));
-          } finally {
+            setError(cabinetMessage(e));
             setBusy(false);
+            return;
           }
+          await removed();
         }}
       >
-        <label>
-          Название
-          <input
-            required
-            maxLength={80}
-            value={title}
-            disabled={busy}
-            onChange={(e) => setTitle(e.target.value)}
-          />
-        </label>
-        <label>
-          Сообщение
-          <textarea
-            rows={4}
-            value={text}
-            disabled={busy}
-            onChange={(e) => setText(e.target.value)}
-          />
-        </label>
-        <label className="file-picker">
-          <Upload size={23} strokeWidth={1.5} aria-hidden="true" />
-          <span>
-            <strong>Добавить файлы</strong>
-            <small>Сообщение и вложения — до 50 МБ</small>
-          </span>
-          <input
-            type="file"
-            aria-label="Файлы"
-            multiple
-            disabled={busy}
-            onChange={(e) => setFiles(Array.from(e.target.files || []))}
-          />
-        </label>
-        {files.length > 0 && (
-          <ul className="selected-files">
-            {files.map((file, i) => (
-              <li key={i}>
-                <FileText size={16} aria-hidden="true" />
-                <span>{file.name}</span>
-                <small>{(file.size / 1024).toFixed(0)} КБ</small>
-              </li>
-            ))}
-          </ul>
-        )}
-        <fieldset>
-          <legend>Получатели</legend>
-          {people("RECIPIENT", recipients, setRecipients)}
-        </fieldset>
-        <details className="capsule-details">
-          <summary>
-            Доверенных лиц: {trustees.length} · Подтверждений нужно: {k}
-          </summary>
-          <p>
-            Доверенные лица общие для владельца. Доли получат все{" "}
-            {trustees.length} доверенных лиц со сверенными ключами. Порог
-            подтверждений: {k}.
-          </p>
-        </details>
-        <label>
-          Дополнительная задержка, дней
-          <input
-            type="number"
-            min={0}
-            max={365}
-            required
-            value={delay}
-            disabled={busy}
-            onChange={(e) => setDelay(Number(e.target.value))}
-          />
-          <small>После общего периода ожидания.</small>
-        </label>
-        {error && <p role="alert">{error}</p>}
-        {busy && stage && <p role="status">{stages[stage]}…</p>}
-        {!busy &&
-          (!recipients.length ||
-            trustees.length < k ||
-            trustees.some((p) => !client.isCompared(p))) && (
-            <div className="capsule-save-hint" role="note">
-              {!recipients.length
-                ? "Выберите хотя бы одного получателя."
-                : trustees.length < k
-                  ? `Для сохранения нужны доверенные лица со сверенными ключами: ${trustees.length} из ${k}.`
-                  : "Перед сохранением повторите сверку кодов доверенных лиц в разделе «Близкие люди»."}
-            </div>
-          )}
-        <button
-          className="button primary"
-          disabled={
-            busy ||
-            !recipients.length ||
-            trustees.length < k ||
-            trustees.some((p) => !client.isCompared(p))
-          }
-        >
-          Сохранить капсулу
-        </button>
-      </form>
+        Удалить капсулу
+      </button>
     </Dialog>
   );
 }
 
 function CompareForm({
   client,
+  paused,
   person,
   close,
   saved,
 }: {
   client: CabinetApi;
+  /** The capsule keys are being updated: nothing can be saved. */
+  paused: boolean;
   person: Person;
   close: () => void;
   saved: () => Promise<void>;
@@ -954,6 +1072,7 @@ function CompareForm({
         onSubmit={async (e) => {
           e.preventDefault();
           setBusy(true);
+          setError("");
           try {
             await client.comparePerson(person, code);
             await saved();
@@ -975,10 +1094,10 @@ function CompareForm({
             onChange={(e) => setCode(e.target.value)}
           />
         </label>
-        {error && <p role="alert">{error}</p>}
+        {error && <Feedback error>{error}</Feedback>}
         <button
           className="button primary"
-          disabled={busy || code.replace(/[\s-]/g, "").length !== 12}
+          disabled={busy || paused || code.replace(/[\s-]/g, "").length !== 12}
         >
           Подтвердить совпадение
         </button>
@@ -989,10 +1108,15 @@ function CompareForm({
 
 function InviteForm({
   client,
+  paused,
+  persons,
   close,
   saved,
 }: {
   client: CabinetApi;
+  /** The capsule keys are being updated: nothing can be saved. */
+  paused: boolean;
+  persons: Person[];
   close: () => void;
   saved: (link: string) => Promise<void>;
 }) {
@@ -1007,7 +1131,12 @@ function InviteForm({
       <form
         onSubmit={async (e) => {
           e.preventDefault();
+          if (sameNamePerson(persons, name)) {
+            setError(sameNameMessage(name));
+            return;
+          }
           setBusy(true);
+          setError("");
           try {
             const r = await client.invite({
               name: name.trim(),
@@ -1019,7 +1148,7 @@ function InviteForm({
             });
             await saved(r.botLink);
           } catch (e) {
-            setError(cabinetMessage(e));
+            setError(cabinetMessage(e, "personName"));
           } finally {
             setBusy(false);
           }
@@ -1029,7 +1158,7 @@ function InviteForm({
           Имя
           <input
             required
-            maxLength={100}
+            maxLength={80}
             disabled={busy}
             value={name}
             onChange={(e) => setName(e.target.value)}
@@ -1046,30 +1175,20 @@ function InviteForm({
             value={phone}
             onChange={(e) => setPhone(e.target.value)}
           />
+          <small>Формат: +7 и 10 цифр без пробелов.</small>
         </label>
-        <label className="checkbox">
-          <input
-            type="checkbox"
-            disabled={busy}
-            checked={recipient}
-            onChange={(e) => setRecipient(e.target.checked)}
-          />
-          Получатель
-        </label>
-        <label className="checkbox">
-          <input
-            type="checkbox"
-            disabled={busy}
-            checked={trustee}
-            onChange={(e) => setTrustee(e.target.checked)}
-          />
-          Доверенное лицо
-        </label>
+        <RoleFields
+          recipient={recipient}
+          trustee={trustee}
+          setRecipient={setRecipient}
+          setTrustee={setTrustee}
+          busy={busy}
+        />
         <p>Человек сам принимает приглашение и даёт согласие.</p>
-        {error && <p role="alert">{error}</p>}
+        {error && <Feedback error>{error}</Feedback>}
         <button
           className="button primary"
-          disabled={busy || (!recipient && !trustee)}
+          disabled={busy || paused || (!recipient && !trustee)}
         >
           Создать приглашение
         </button>
@@ -1078,23 +1197,286 @@ function InviteForm({
   );
 }
 
+function RoleFields({
+  recipient,
+  trustee,
+  setRecipient,
+  setTrustee,
+  busy,
+}: {
+  recipient: boolean;
+  trustee: boolean;
+  setRecipient: (v: boolean) => void;
+  setTrustee: (v: boolean) => void;
+  busy: boolean;
+}) {
+  return (
+    <fieldset>
+      <legend>Роли</legend>
+      <label className="checkbox">
+        <input
+          type="checkbox"
+          disabled={busy}
+          checked={recipient}
+          onChange={(e) => setRecipient(e.target.checked)}
+        />
+        Получатель
+      </label>
+      <label className="checkbox">
+        <input
+          type="checkbox"
+          disabled={busy}
+          checked={trustee}
+          onChange={(e) => setTrustee(e.target.checked)}
+        />
+        Доверенное лицо
+      </label>
+      {!recipient && !trustee && (
+        <p className="field-error">Выберите хотя бы одну роль.</p>
+      )}
+    </fieldset>
+  );
+}
+
+function EditPersonForm({
+  client,
+  paused,
+  person,
+  data,
+  close,
+  saved,
+}: {
+  client: CabinetApi;
+  /** The capsule keys are being updated: nothing can be saved. */
+  paused: boolean;
+  person: Person;
+  data: Workspace;
+  close: () => void;
+  saved: () => Promise<void>;
+}) {
+  const [name, setName] = useState(person.name ?? ""),
+    [recipient, setRecipient] = useState(person.roles.includes("RECIPIENT")),
+    [trustee, setTrustee] = useState(person.roles.includes("TRUSTED_PERSON")),
+    [busy, setBusy] = useState(false),
+    [error, setError] = useState("");
+  const roles = [
+    ...(recipient ? ["RECIPIENT" as const] : []),
+    ...(trustee ? ["TRUSTED_PERSON" as const] : []),
+  ];
+  const rolesChanged =
+    roles.length !== person.roles.length ||
+    roles.some((r) => !person.roles.includes(r));
+  const wasTrustee = person.roles.includes("TRUSTED_PERSON");
+  const notes =
+    trustee === wasTrustee
+      ? []
+      : trustChangeNotes(data, person, trustee ? "gained" : "lost");
+  return (
+    <Dialog title="Изменить данные человека" onClose={() => !busy && close()}>
+      <form
+        onSubmit={async (e) => {
+          e.preventDefault();
+          if (
+            name.trim() !== person.name &&
+            sameNamePerson(data.persons, name, person.id)
+          ) {
+            setError(sameNameMessage(name));
+            return;
+          }
+          setBusy(true);
+          setError("");
+          try {
+            await client.updatePerson(person.id, {
+              ...(name.trim() !== person.name ? { name: name.trim() } : {}),
+              ...(rolesChanged ? { roles } : {}),
+            });
+            await saved();
+          } catch (e) {
+            setError(cabinetMessage(e, "personEdit"));
+          } finally {
+            setBusy(false);
+          }
+        }}
+      >
+        <label>
+          Имя
+          <input
+            required
+            maxLength={80}
+            disabled={busy}
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+          />
+        </label>
+        <RoleFields
+          recipient={recipient}
+          trustee={trustee}
+          setRecipient={setRecipient}
+          setTrustee={setTrustee}
+          busy={busy}
+        />
+        {notes.map((note) => (
+          <p key={note}>{note}</p>
+        ))}
+        {error && <Feedback error>{error}</Feedback>}
+        <button
+          className="button primary"
+          disabled={
+            busy ||
+            paused ||
+            !name.trim() ||
+            !roles.length ||
+            (!rolesChanged && name.trim() === person.name)
+          }
+        >
+          Сохранить
+        </button>
+      </form>
+    </Dialog>
+  );
+}
+
+function RemovePersonDialog({
+  client,
+  paused,
+  person,
+  data,
+  close,
+  removed,
+}: {
+  client: CabinetApi;
+  /** The capsule keys are being updated: nothing can be saved. */
+  paused: boolean;
+  person: Person;
+  data: Workspace;
+  close: () => void;
+  removed: () => Promise<void>;
+}) {
+  const [busy, setBusy] = useState(false),
+    [error, setError] = useState("");
+  return (
+    <Dialog title="Удалить человека?" onClose={() => !busy && close()}>
+      <p className="person-name">
+        <strong>{person.name ?? "Имя удалено"}</strong>
+        {person.phoneMasked ? `, ${person.phoneMasked}` : ""}
+      </p>
+      {person.invitation === "SENT" && (
+        <p>Ссылка приглашения перестанет действовать.</p>
+      )}
+      {trustChangeNotes(data, person, "lost").map((note) => (
+        <p key={note}>{note}</p>
+      ))}
+      {person.roles.includes("RECIPIENT") && (
+        <p>
+          Если человек указан получателем капсулы, удалить его нельзя, пока эта
+          капсула есть.
+        </p>
+      )}
+      {error && <Feedback error>{error}</Feedback>}
+      <div className="dialog-actions">
+        <button className="button secondary" disabled={busy} onClick={close}>
+          Оставить
+        </button>
+        <button
+          className="button primary"
+          disabled={busy || paused}
+          onClick={async () => {
+            setBusy(true);
+            setError("");
+            try {
+              await client.deletePerson(person.id);
+              await removed();
+            } catch (e) {
+              setError(cabinetMessage(e));
+            } finally {
+              setBusy(false);
+            }
+          }}
+        >
+          Удалить
+        </button>
+      </div>
+    </Dialog>
+  );
+}
+
 function SettingsForm({
   value,
-  busy,
+  holders,
+  busy: pageBusy,
+  read,
   save,
+  reload,
 }: {
+  /** A new object after every load, also with the same values. */
   value: Settings;
+  /** Trusted persons with VERIFIED keys: the process needs at least k of them. */
+  holders: number;
   busy: boolean;
-  save: (v: Settings) => Promise<void>;
+  read: () => Promise<Settings>;
+  /** Returns the settings that the server has after the save. */
+  save: (form: SettingsEdit) => Promise<Settings>;
+  /** Reads everything again; a failure is shown by the page. */
+  reload: () => Promise<unknown>;
 }) {
-  const [draft, setDraft] = useState(value);
-  useEffect(() => setDraft(value), [value]);
+  const [form, setForm] = useState(() => openSettings(value));
+  const { draft } = form;
+  const [saving, setSaving] = useState(false);
+  const [note, setNote] = useState<{ text: string; error?: boolean }>();
+  const [zones] = useState(knownTimeZones);
+  // Every load counts, also one with the values of the load before: this form may have read
+  // others in between. What the owner is typing stays.
+  useEffect(() => setForm((form) => refreshSettings(form, value)), [value]);
+  const busy = pageBusy || saving;
+  const edit = (next: Settings) => {
+    setForm((form) => typeSettings(form, next));
+    setNote(undefined);
+  };
+  // Another tab may have saved something. One request when the owner returns to this tab and
+  // never a timer, which would keep the idle session alive.
+  const saves = useRef(0);
+  const refreshForm = useRef(async () => {});
+  refreshForm.current = async () => {
+    if (document.visibilityState !== "visible" || busy || form.typed.length)
+      return;
+    const save = saves.current;
+    // Without an answer the values are read again before the save.
+    const now = await read().catch(() => undefined);
+    if (now && save === saves.current)
+      setForm((form) => refreshSettings(form, now));
+  };
+  useEffect(() => {
+    const listen = () => void refreshForm.current();
+    document.addEventListener("visibilitychange", listen);
+    return () => document.removeEventListener("visibilitychange", listen);
+  }, []);
+  const zoneUnknown = !!draft.timeZone && !isKnownTimeZone(draft.timeZone);
   return (
     <form
       className="workspace-form activation-settings"
-      onSubmit={(e) => {
+      onSubmit={async (e) => {
         e.preventDefault();
-        void save(draft);
+        saves.current++;
+        setSaving(true);
+        setNote(undefined);
+        try {
+          const held = await save(form);
+          setForm(openSettings(held));
+          await reload();
+          setNote({ text: savedText(draft, held) });
+        } catch (error) {
+          if (error instanceof SettingsChanged) {
+            const { now, conflicts } = error;
+            setForm(resolveConflicts(form, now, conflicts));
+            setNote({ text: conflictText(now, conflicts), error: true });
+          } else {
+            // The server may have saved it: the form has to know the present values.
+            if (isResultUnknown(error)) await reload();
+            setNote({ text: cabinetMessage(error, "settings"), error: true });
+          }
+        } finally {
+          setSaving(false);
+        }
       }}
     >
       <h2>Условия передачи</h2>
@@ -1109,7 +1491,7 @@ function SettingsForm({
           value={draft.checkInIntervalDays}
           disabled={busy}
           onChange={(e) =>
-            setDraft({ ...draft, checkInIntervalDays: Number(e.target.value) })
+            edit({ ...draft, checkInIntervalDays: Number(e.target.value) })
           }
         />
       </label>
@@ -1120,17 +1502,34 @@ function SettingsForm({
           required
           value={draft.checkInTime}
           disabled={busy}
-          onChange={(e) => setDraft({ ...draft, checkInTime: e.target.value })}
+          onChange={(e) => edit({ ...draft, checkInTime: e.target.value })}
         />
       </label>
       <label>
         Часовой пояс
         <input
           required
+          list="time-zones"
+          autoComplete="off"
+          aria-invalid={zoneUnknown || undefined}
+          aria-describedby="time-zone-note"
           value={draft.timeZone}
           disabled={busy}
-          onChange={(e) => setDraft({ ...draft, timeZone: e.target.value })}
+          onChange={(e) => edit({ ...draft, timeZone: e.target.value })}
         />
+        <small
+          id="time-zone-note"
+          className={zoneUnknown ? "field-error" : undefined}
+        >
+          {zoneUnknown
+            ? "Неизвестный часовой пояс. Выберите из списка, например Asia/Almaty."
+            : "Название из списка, например Asia/Almaty."}
+        </small>
+        <datalist id="time-zones">
+          {zones.map((z) => (
+            <option key={z} value={z} />
+          ))}
+        </datalist>
       </label>
       <label>
         Период ожидания, дней
@@ -1142,7 +1541,7 @@ function SettingsForm({
           value={draft.waitingPeriodDays}
           disabled={busy}
           onChange={(e) =>
-            setDraft({ ...draft, waitingPeriodDays: Number(e.target.value) })
+            edit({ ...draft, waitingPeriodDays: Number(e.target.value) })
           }
         />
       </label>
@@ -1155,8 +1554,15 @@ function SettingsForm({
           required
           value={draft.k}
           disabled={busy}
-          onChange={(e) => setDraft({ ...draft, k: Number(e.target.value) })}
+          aria-describedby={draft.k > holders ? "k-note" : undefined}
+          onChange={(e) => edit({ ...draft, k: Number(e.target.value) })}
         />
+        {draft.k > holders && (
+          <small id="k-note">
+            Доверенных лиц со сверенными ключами сейчас {holders}. Пока их
+            меньше, проверки связи не работают.
+          </small>
+        )}
       </label>
       <fieldset>
         <legend>Каналы проверки связи</legend>
@@ -1167,7 +1573,7 @@ function SettingsForm({
               disabled={busy}
               checked={draft.channels.includes(channel)}
               onChange={(e) =>
-                setDraft({
+                edit({
                   ...draft,
                   channels: e.target.checked
                     ? [...draft.channels, channel]
@@ -1178,10 +1584,14 @@ function SettingsForm({
             {channel === "TELEGRAM" ? "Telegram" : "SMS"}
           </label>
         ))}
+        {!draft.channels.length && (
+          <p className="field-error">Выберите хотя бы один канал связи.</p>
+        )}
       </fieldset>
+      {note && <Feedback error={note.error}>{note.text}</Feedback>}
       <button
         className="button primary"
-        disabled={busy || !draft.channels.length}
+        disabled={busy || !draft.channels.length || zoneUnknown}
       >
         Сохранить настройки
       </button>

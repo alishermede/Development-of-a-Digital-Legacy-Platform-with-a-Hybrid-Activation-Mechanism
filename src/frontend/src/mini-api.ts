@@ -15,6 +15,7 @@ import {
   decodeShare,
   decryptField,
   decryptContent,
+  CryptoCoreError,
   type Identity,
   type CapsuleBundle,
 } from "../../crypto-core/src/index";
@@ -126,6 +127,10 @@ export class MiniKeyStore {
     }
   }
 }
+/** The confirmation can no longer be withdrawn. */
+export const isFinal = (error: unknown) =>
+  error instanceof ApiError &&
+  ["NOT_AWAITING_CONFIRMATION", "WAITING_PERIOD"].includes(error.code);
 /** initData is an opaque credential; identity and roles come from the backend. */
 export class MiniApi {
   private expired = false;
@@ -188,8 +193,33 @@ export class MiniApi {
       "POST",
     );
   }
+  /**
+   * 404 has three causes that the answer does not tell apart: no recipient of the capsules has
+   * a VERIFIED key, no shares for the present key of this person (for example after a new
+   * key), or no accepted trusted person (any more).
+   */
+  private async confirmation<T>(
+    ownerId: string,
+    method = "GET",
+    body?: S["Confirmation"],
+  ) {
+    try {
+      return await this.request<T>(
+        "/confirmations/" + encodeURIComponent(ownerId),
+        method,
+        body,
+      );
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 404)
+        throw new MiniError("NO_SHARES");
+      throw error;
+    }
+  }
   task(ownerId: string) {
-    return this.request<Task>("/confirmations/" + encodeURIComponent(ownerId));
+    return this.confirmation<Task>(ownerId);
+  }
+  submit(ownerId: string, confirmation: S["Confirmation"]) {
+    return this.confirmation<void>(ownerId, "POST", confirmation);
   }
   withdraw(ownerId: string, activationId: string) {
     return this.request<void>(
@@ -203,7 +233,25 @@ export class MiniApi {
   capsules() {
     return this.request<ReceivedCapsule[]>("/capsules");
   }
+  /**
+   * Owners whose confirmation of this person is final: the waiting period has begun. The role
+   * stays CONFIRMED then, but the server has no confirmation task any more.
+   */
+  async finalConfirmations(me: MiniMe): Promise<Set<string>> {
+    const final = new Set<string>();
+    for (const role of me.roles.filter((r) => r.status === "CONFIRMED"))
+      try {
+        await this.task(role.ownerId);
+      } catch (error) {
+        if (isFinal(error)) final.add(role.ownerId);
+        // Without this answer the button stays; pressing it explains the reason.
+        else if (error instanceof ApiError && error.status === 401) throw error;
+      }
+    return final;
+  }
 }
+/** What a sealed box adds to its content; something shorter is damaged for every key. */
+const SEALED_BOX_BYTES = 48;
 export class MiniClient {
   private busy = false;
   constructor(
@@ -402,16 +450,12 @@ export class MiniClient {
             sealedShare: fromBase64(i.sealedShare),
           })),
         });
-        await this.api.request<void>(
-          "/confirmations/" + encodeURIComponent(ownerId),
-          "POST",
-          {
-            activationId: task.activationId,
-            issuedAt,
-            items,
-            signature: toBase64(signature),
-          } satisfies S["Confirmation"],
-        );
+        await this.api.submit(ownerId, {
+          activationId: task.activationId,
+          issuedAt,
+          items,
+          signature: toBase64(signature),
+        });
       } finally {
         wipe(key.secretKey);
       }
@@ -423,6 +467,7 @@ export class MiniClient {
     const identity = await this.identity(await this.api.me());
     const shares: Uint8Array[] = [];
     let unopened = 0;
+    let wrongKey = 0;
     let rebuilt: Uint8Array | undefined;
     try {
       const meta = await this.api.request<S["RecipientCapsuleKeys"]>(
@@ -435,16 +480,16 @@ export class MiniClient {
         meta.sealedShares.length > 5
       )
         throw new MiniError("INVALID_CAPSULE");
-      const content = await this.api.raw(
-        "/capsules/" + encodeURIComponent(id) + "/content",
-      );
-      if (content.headers.get("X-DL-Key-Version") !== String(meta.keyVersion))
-        throw new MiniError("VERSION_CHANGED");
-      const bytes = new Uint8Array(await content.arrayBuffer());
       for (const sealed of meta.sealedShares) {
         let share: Uint8Array | undefined;
         try {
-          share = await openSealed(identity, fromBase64(sealed));
+          const box = fromBase64(sealed);
+          try {
+            share = await openSealed(identity, box);
+          } catch (error) {
+            if (box.length > SEALED_BOX_BYTES) wrongKey++;
+            throw error;
+          }
           decodeShare(share);
           shares.push(share);
         } catch {
@@ -452,6 +497,15 @@ export class MiniClient {
           unopened++;
         }
       }
+      // One damaged share leaves others that open; a replaced key opens none of them.
+      if (wrongKey === meta.sealedShares.length)
+        throw new MiniError("SHARES_FOR_OTHER_KEY");
+      const content = await this.api.raw(
+        "/capsules/" + encodeURIComponent(id) + "/content",
+      );
+      if (content.headers.get("X-DL-Key-Version") !== String(meta.keyVersion))
+        throw new MiniError("VERSION_CHANGED");
+      const bytes = new Uint8Array(await content.arrayBuffer());
       const result = await reconstructKey(shares, async (candidate) => {
         try {
           await decryptField(
@@ -513,12 +567,15 @@ export function miniMessage(error: unknown): string {
       STALE_ACTIVATION: "Эпизод активации изменился. Обновите экран.",
       WAITING_PERIOD:
         "Период ожидания уже начался. Отозвать подтверждение нельзя.",
-      NOT_AWAITING_CONFIRMATION: "Сейчас подтверждение не требуется.",
+      NOT_AWAITING_CONFIRMATION:
+        "Сейчас подтверждать или отзывать нечего: состояние передачи изменилось.",
       ISSUED_AT_OUT_OF_RANGE:
         "Проверьте дату и время телефона, затем повторите подтверждение.",
     };
     if (specific[error.code]) return specific[error.code];
     if (error.status === 403) return "Действие недоступно для вашего аккаунта.";
+    if (error.status === 404)
+      return "Сервер не нашёл этих данных, или они вам больше недоступны. Обновите экран.";
     if (error.status === 409)
       return "Данные изменились. Обновите экран перед повторной попыткой.";
     if (error.status === 410)
@@ -530,10 +587,18 @@ export function miniMessage(error: unknown): string {
       (
         {
           OPEN_IN_TELEGRAM: "Откройте приложение из бота Telegram.",
+          INVITATION_DAMAGED:
+            "Ссылка приглашения повреждена. Откройте её в боте ещё раз или попросите владельца отправить новую.",
           SESSION_EXPIRED:
             "Вход устарел. Закройте приложение и откройте его из бота.",
           EMPTY_TASK:
             "Нет доступных пар для подтверждения. Обновите экран или свяжитесь с владельцем.",
+          NO_SHARES:
+            "Подтвердить событие в этот раз не получится. Возможные причины: ни у одного получателя нет сверенного ключа, у вас нет долей для нынешнего ключа или вы больше не доверенное лицо этого владельца. Ваш ключ может быть в порядке: если он на этом устройстве, не сообщайте о его потере.",
+          NO_SHARES_TO_WITHDRAW:
+            "Отозвать подтверждение здесь не получится. Возможные причины: ни у одного получателя нет сверенного ключа, у вас нет долей для нынешнего ключа или вы больше не доверенное лицо этого владельца. Ваш ключ может быть в порядке: если он на этом устройстве, не сообщайте о его потере. Если владелец на связи, попросите его отменить передачу в кабинете.",
+          SHARES_FOR_OTHER_KEY:
+            "Эту капсулу нельзя открыть вашим нынешним ключом. Так бывает, если её передали для прежнего ключа, а потом ключ заменили. Новый ключ к ней не подходит.",
           KEY_NOT_LOST:
             "Замена доступна только после сообщения о потере ключа.",
           KEY_MISSING:
@@ -557,5 +622,7 @@ export function miniMessage(error: unknown): string {
         } as Record<string, string>
       )[error.message] ?? "Не удалось выполнить действие."
     );
+  if (error instanceof CryptoCoreError)
+    return "Не удалось расшифровать данные: они повреждены или частей ключа не хватает. Обновите экран и попробуйте ещё раз.";
   return "Не удалось выполнить действие. Проверьте соединение и обновите экран. Запрос записи не повторяется автоматически.";
 }

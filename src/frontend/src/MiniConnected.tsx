@@ -1,3 +1,4 @@
+import { dateText } from "./date-text";
 import { tr } from "./i18n";
 import { useTranslation } from "react-i18next";
 import React, { useEffect, useState, useRef } from "react";
@@ -6,12 +7,14 @@ import {
   MiniClient,
   MiniKeyStore,
   MiniError,
+  isFinal,
   miniMessage,
   type MiniMe,
   type Invitation,
   type ReceivedCapsule,
 } from "./mini-api";
 import { ApiError } from "./owner-api";
+import { dropToken } from "./kept-token";
 import type { SdkStorage } from "./telegram-sdk";
 import { wipe, type CapsuleBundle } from "../../crypto-core/src/index";
 import {
@@ -40,6 +43,8 @@ export function MiniConnected({
   );
   const [me, setMe] = useState<MiniMe>();
   const [invitation, setInvitation] = useState<Invitation>();
+  // Owners whose waiting period has begun: the confirmation cannot be withdrawn.
+  const [final, setFinal] = useState<Set<string>>(new Set());
   const [capsules, setCapsules] = useState<ReceivedCapsule[]>([]);
   const [consent, setConsent] = useState(false),
     [busy, setBusy] = useState(false),
@@ -74,6 +79,12 @@ export function MiniConnected({
   const [declinePrompt, setDeclinePrompt] = useState<string>();
   const [keyHelp, setKeyHelp] = useState(false);
   const [token, setToken] = useState(invitationToken);
+  function forgetInvitation() {
+    dropToken("mura_invitation");
+    setToken("");
+    setInvitation(undefined);
+    setConsent(false);
+  }
   const [refreshFailed, setRefreshFailed] = useState(false);
   const [blockedCount, setBlockedCount] = useState(0);
   const [storageDiagnostic, setStorageDiagnostic] = useState<string>();
@@ -120,15 +131,20 @@ export function MiniConnected({
     setRefreshFailed(false);
     setMe(current);
     let invitationError: unknown;
+    let usedInvitation = false;
     if (inviteToken) {
       try {
         setInvitation(await api.invitation(inviteToken));
       } catch (error) {
-        if (!(error instanceof ApiError) || error.status !== 410) throw error;
-        setToken("");
-        setInvitation(undefined);
-        setConsent(false);
-        invitationError = error;
+        if (!(error instanceof ApiError) || ![410, 422].includes(error.status))
+          throw error;
+        forgetInvitation();
+        // The server refuses a cut or changed token before it looks for the invitation.
+        if (error.status === 422)
+          invitationError = new MiniError("INVITATION_DAMAGED");
+        // After an acceptance the same button of the bot opens an already used link.
+        else if (current.roles.length) usedInvitation = true;
+        else invitationError = error;
       }
     }
     await client.reconcileKey(current);
@@ -137,7 +153,12 @@ export function MiniConnected({
         ? await api.capsules()
         : [],
     );
+    setFinal(await api.finalConfirmations(current));
     if (invitationError) throw invitationError;
+    if (usedInvitation)
+      setMessage(
+        "Эта ссылка уже использована или устарела. Если вы приняли приглашение, ничего делать не нужно.",
+      );
   }
   async function run(action: () => Promise<void>, success?: string) {
     setBusy(true);
@@ -220,10 +241,12 @@ export function MiniConnected({
                     <span className="mini-icon">
                       <Mail size={22} aria-hidden="true" />
                     </span>
-                    <h2>
-                      {tr("Приглашение от")} {invitation.ownerName}
-                    </h2>
+                    <h2>{tr("Вас приглашают")}</h2>
                   </div>
+                  <p>
+                    {tr("Кто приглашает:")}{" "}
+                    <strong>{invitation.ownerName}</strong>
+                  </p>
                   <p className="mini-role">
                     {invitation.roles
                       .map((r) =>
@@ -273,8 +296,7 @@ export function MiniConnected({
                           document.visibilityState !== "hidden"
                         )
                           setCode(value);
-                        setToken("");
-                        setInvitation(undefined);
+                        forgetInvitation();
                         try {
                           await load("");
                         } catch {
@@ -292,8 +314,7 @@ export function MiniConnected({
                     onClick={() =>
                       run(async () => {
                         await api.decline(token);
-                        setToken("");
-                        setInvitation(undefined);
+                        forgetInvitation();
                         setMe(await api.me());
                       }, "Приглашение отклонено.")
                     }
@@ -475,6 +496,20 @@ export function MiniConnected({
                         {tr("Подтвердить событие")}
                       </button>
                     </>
+                  ) : role.status === "CONFIRMED" && final.has(role.ownerId) ? (
+                    <>
+                      <p>{tr("Ваше подтверждение записано.")}</p>
+                      <p>
+                        {tr(
+                          "Отозвать его уже нельзя: идёт период ожидания перед передачей.",
+                        )}
+                      </p>
+                      <p>
+                        {tr(
+                          "Если владелец на связи, сразу попросите его открыть кабинет, раздел «Передача», и нажать «Отменить передачу».",
+                        )}
+                      </p>
+                    </>
                   ) : role.status === "CONFIRMED" ? (
                     <>
                       <p>{tr("Ваше подтверждение записано.")}</p>
@@ -482,8 +517,20 @@ export function MiniConnected({
                         disabled={busy}
                         onClick={() =>
                           run(async () => {
-                            const task = await api.task(role.ownerId);
-                            await api.withdraw(role.ownerId, task.activationId);
+                            try {
+                              const task = await api.task(role.ownerId);
+                              await api.withdraw(
+                                role.ownerId,
+                                task.activationId,
+                              );
+                            } catch (error) {
+                              // The waiting period began meanwhile: the card explains what to do.
+                              if (isFinal(error)) await load();
+                              throw error instanceof MiniError &&
+                                error.message === "NO_SHARES"
+                                ? new MiniError("NO_SHARES_TO_WITHDRAW")
+                                : error;
+                            }
                             await load();
                           }, "Подтверждение отозвано.")
                         }
@@ -600,16 +647,24 @@ export function MiniConnected({
                       <LegacyLetter />
                     </div>
                     <h3>{tr("Пока нет капсул")}</h3>
-                    <p>{tr("Они появятся здесь после передачи.")}</p>
+                    <p>{tr(
+                        "Здесь видны капсулы, которые вам уже передали. Получить их можно, только если до передачи владелец сверил ваш код безопасности.",
+                      )}</p>
                   </div>
                 )}
                 {capsules.map((c) => (
                   <div key={c.id}>
                     <h3>
-                      {tr("От")} {c.ownerName}
+                      {tr("Отправитель:")} {c.ownerName}
                     </h3>
                     {c.status === "SCHEDULED" ? (
-                      <p>{tr("Период ожидания ещё не завершён.")}</p>
+                      <p>
+                        {c.availableFrom
+                          ? tr("Будет доступна {{date}}", {
+                              date: dateText(c.availableFrom, i18n.language),
+                            })
+                          : tr("Капсула откроется позже.")}
+                      </p>
                     ) : (
                       <button
                         disabled={busy}

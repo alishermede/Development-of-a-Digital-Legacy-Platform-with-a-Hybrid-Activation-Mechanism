@@ -4,7 +4,7 @@
  */
 import { canDecrypt, decrypt, encrypt, importAesKey } from "./aead.js";
 import { decodeBundle, encodeBundle, type CapsuleBundle } from "./bundle.js";
-import { randomBytes } from "./encoding.js";
+import { randomBytes, wipe } from "./encoding.js";
 import { openSealed, sealTo, type Identity } from "./identity.js";
 import { reconstructKey, splitKey, type Reconstruction } from "./sharing.js";
 
@@ -57,12 +57,19 @@ export interface SealedShare {
  * Splits the capsule key with threshold k and seals one share to each trusted
  * person's public key before anything leaves the browser (FR-CRY-04, FR-CRY-05).
  * Callers pass only keys whose safety code has been verified (FR-CRY-17).
+ * The plain shares are wiped: with k = 1 each of them is the capsule key.
  */
 export async function splitAndSeal(capsuleKey: Uint8Array, k: number, trustedKeys: Uint8Array[]): Promise<SealedShare[]> {
   const shares = await splitKey(capsuleKey, k, trustedKeys.length);
-  return Promise.all(
-    shares.map(async (share, i) => ({ publicKey: trustedKeys[i], sealedShare: await sealTo(trustedKeys[i], share) })),
-  );
+  try {
+    const sealed: SealedShare[] = [];
+    // One by one: after an error no other seal still reads a wiped share.
+    for (const [i, share] of shares.entries())
+      sealed.push({ publicKey: trustedKeys[i], sealedShare: await sealTo(trustedKeys[i], share) });
+    return sealed;
+  } finally {
+    shares.forEach(wipe);
+  }
 }
 
 /**

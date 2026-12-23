@@ -1,28 +1,49 @@
 import React, { useState } from "react";
-import { OwnerApi, type UnlockedOwner } from "./owner-api";
-import { cabinetMessage } from "./cabinet-api";
+import { ApiError, OwnerApi, type UnlockedOwner } from "./owner-api";
+import {
+  forgetPhoneCode,
+  phoneCodePending,
+  rememberPhoneCode,
+} from "./phone-code";
+import { cabinetMessage, type MessageContext } from "./cabinet-api";
 import { Feedback } from "./components/Feedback";
+import { CopyField } from "./components/CopyField";
 import { MessageCircle, Smartphone } from "lucide-react";
 import type { components } from "./api.generated";
 type S = components["schemas"];
+type Block = "name" | "telegram" | "phone";
 export function OwnerAccountPanel({
   api,
   owner,
   changed,
+  paused,
 }: {
   api: OwnerApi;
   owner: UnlockedOwner;
   changed: () => Promise<void>;
+  /** The capsule keys are being updated: nothing can be saved. */
+  paused: boolean;
 }) {
   const [session, setSession] = useState(owner.session);
   const [name, setName] = useState(session.name ?? "");
   const [phone, setPhone] = useState(""),
     [code, setCode] = useState("");
   const [link, setLink] = useState(""),
-    [codeRequested, setCodeRequested] = useState(false);
-  const [busy, setBusy] = useState(false),
-    [message, setMessage] = useState("");
-  const [messageError, setMessageError] = useState(false);
+    [codeRequested, setCodeRequested] = useState(() =>
+      phoneCodePending(owner.session.ownerId),
+    );
+  function closeCode() {
+    forgetPhoneCode();
+    setCodeRequested(false);
+    setCode("");
+  }
+  const [working, setBusy] = useState(false),
+    [note, setNote] = useState<{
+      block: Block;
+      text: string;
+      error?: boolean;
+    }>();
+  const busy = working || paused;
   const [nameSaved, setNameSaved] = useState(false);
   async function update(value: S["OwnerSession"]) {
     Object.assign(owner.session, value, {
@@ -33,25 +54,35 @@ export function OwnerAccountPanel({
     setSession({ ...value });
     await changed();
   }
-  async function run(action: () => Promise<void>) {
+  // Each block shows its own result next to its fields.
+  async function run(
+    block: Block,
+    action: () => Promise<void>,
+    context: MessageContext = "default",
+  ) {
     setBusy(true);
-    setMessage("");
-    setMessageError(false);
+    setNote(undefined);
+    setNameSaved(false);
     try {
       await action();
     } catch (e) {
-      setMessageError(true);
-      setMessage(cabinetMessage(e));
+      // The code has expired or its attempts are used up.
+      if (context === "phoneCode" && e instanceof ApiError && e.status === 410)
+        closeCode();
+      setNote({ block, text: cabinetMessage(e, context), error: true });
     } finally {
       setBusy(false);
     }
   }
+  const noteFor = (block: Block) =>
+    note?.block === block && (
+      <Feedback error={note.error}>{note.text}</Feedback>
+    );
   return (
     <section
       className="workspace-form account-panel"
       aria-label="Аккаунт и каналы связи"
     >
-      {message && <Feedback error={messageError}>{message}</Feedback>}
       <div className="account-profile">
         <div className="account-profile__heading">
           <h2>Профиль</h2>
@@ -60,17 +91,21 @@ export function OwnerAccountPanel({
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            void run(async () => {
-              await update(
-                await api.request<S["OwnerSession"]>(
-                  "/account",
-                  "PATCH",
-                  { name: name.trim() },
-                  true,
-                ),
-              );
-              setNameSaved(true);
-            });
+            void run(
+              "name",
+              async () => {
+                await update(
+                  await api.request<S["OwnerSession"]>(
+                    "/account",
+                    "PATCH",
+                    { name: name.trim() },
+                    true,
+                  ),
+                );
+                setNameSaved(true);
+              },
+              "accountName",
+            );
           }}
         >
           <label>
@@ -96,6 +131,7 @@ export function OwnerAccountPanel({
               Имя сохранено. Можно продолжить в разделе «Близкие люди».
             </p>
           )}
+          {noteFor("name")}
         </form>
       </div>
       <section className="channel-card">
@@ -112,34 +148,60 @@ export function OwnerAccountPanel({
           className="button secondary"
           disabled={busy}
           onClick={() =>
-            run(async () => {
-              const value = await api.request<S["OwnerTelegramLink"]>(
-                "/account/telegram-link",
-                "POST",
-                undefined,
-                true,
-              );
-              const url = new URL(value.botLink);
-              if (url.protocol !== "https:" || url.hostname !== "t.me")
-                throw Error("Unexpected link");
-              setLink(url.href);
-            })
+            run(
+              "telegram",
+              async () => {
+                const value = await api.request<S["OwnerTelegramLink"]>(
+                  "/account/telegram-link",
+                  "POST",
+                  undefined,
+                  true,
+                );
+                const url = new URL(value.botLink);
+                if (url.protocol !== "https:" || url.hostname !== "t.me")
+                  throw Error("Unexpected link");
+                setLink(url.href);
+              },
+              "telegramLink",
+            )
           }
         >
           Подключить Telegram
         </button>
         {link && (
           <div>
-            <label>
-              Откройте ссылку в Telegram
-              <input readOnly value={link} />
-            </label>
+            <CopyField label="Откройте ссылку в Telegram" value={link} />
+            <p>
+              <a href={link} target="_blank" rel="noopener noreferrer">
+                Открыть в Telegram
+              </a>
+              . Ссылка действует 15 минут, новая заменяет прежнюю.
+            </p>
             <button
               className="button secondary"
               onClick={() =>
-                run(async () => {
-                  await update(await api.session());
-                  setLink("");
+                run("telegram", async () => {
+                  const before = session.telegramLinked;
+                  const now = await api.session();
+                  await update(now);
+                  if (!now.telegramLinked)
+                    setNote({
+                      block: "telegram",
+                      text: "Telegram ещё не привязан. Откройте ссылку, нажмите в боте Start и проверьте снова.",
+                    });
+                  else if (before)
+                    // The server only says that some account is linked.
+                    setNote({
+                      block: "telegram",
+                      text: "Telegram привязан. Если вы меняете аккаунт, дождитесь в новом аккаунте ответа бота о привязке: до него проверки приходят в прежний.",
+                    });
+                  else {
+                    setLink("");
+                    setNote({
+                      block: "telegram",
+                      text: "Готово: Telegram подключён к вашему кабинету.",
+                    });
+                  }
                 })
               }
               disabled={busy}
@@ -153,7 +215,7 @@ export function OwnerAccountPanel({
             className="button secondary"
             disabled={busy}
             onClick={() =>
-              run(async () => {
+              run("telegram", async () => {
                 await api.request(
                   "/account/telegram-link",
                   "DELETE",
@@ -161,12 +223,14 @@ export function OwnerAccountPanel({
                   true,
                 );
                 await update(await api.session());
+                setLink("");
               })
             }
           >
             Отвязать Telegram
           </button>
         )}
+        {noteFor("telegram")}
       </section>
       <section className="channel-card">
         <div className="channel-card__heading">
@@ -176,24 +240,51 @@ export function OwnerAccountPanel({
           </span>
         </div>
         <p>{session.phoneMasked ?? "Номер не подтверждён"}</p>
+        <div className="phone-steps">
+          <p>
+            Пока MURA — прототип, SMS приходят в Telegram: их присылает второй,
+            отдельный бот. До отправки кода:
+          </p>
+          <ol>
+            <li>
+              Откройте бота для SMS в Telegram с этим же номером. Ссылку на него
+              даёт тот, кто прислал вам адрес MURA.
+            </li>
+            <li>Нажмите Start, затем «Поделиться своим номером».</li>
+            <li>Вернитесь сюда и отправьте код.</li>
+          </ol>
+        </div>
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            void run(async () => {
-              const result = await api.request<S["PhoneCodeSent"]>(
-                "/account/phone",
-                "PUT",
-                { phone },
-                true,
-              );
-              setCodeRequested(true);
-              setCode("");
-              setMessage(
-                result.smsSent
-                  ? "Код принят каналом отправки. Проверьте сообщения."
-                  : "Канал не подтвердил отправку кода. Проверьте подключение эмулятора SMS.",
-              );
-            });
+            void run(
+              "phone",
+              async () => {
+                const result = await api.request<S["PhoneCodeSent"]>(
+                  "/account/phone",
+                  "PUT",
+                  { phone },
+                  true,
+                );
+                if (!result.smsSent) {
+                  closeCode();
+                  setNote({
+                    block: "phone",
+                    text: "Код не отправлен. Скорее всего, этот номер не подключён к боту, который заменяет SMS. Выполните шаги выше и через минуту запросите код снова.",
+                    error: true,
+                  });
+                  return;
+                }
+                rememberPhoneCode(session.ownerId, result.expiresAt);
+                setCodeRequested(true);
+                setCode("");
+                setNote({
+                  block: "phone",
+                  text: "Код принят каналом отправки. Он придёт от бота с SMS и действует 10 минут.",
+                });
+              },
+              "phone",
+            );
           }}
         >
           <label>
@@ -208,6 +299,7 @@ export function OwnerAccountPanel({
               disabled={busy}
               onChange={(e) => setPhone(e.target.value)}
             />
+            <small>Формат: +7 и 10 цифр без пробелов.</small>
           </label>
           <button className="button secondary" disabled={busy}>
             Отправить код
@@ -219,19 +311,23 @@ export function OwnerAccountPanel({
               e.preventDefault();
               const value = code;
               setCode("");
-              void run(async () => {
-                await update(
-                  await api.request<S["OwnerSession"]>(
-                    "/account/phone/verify",
-                    "POST",
-                    { code: value },
-                    true,
-                  ),
-                );
-                setCodeRequested(false);
-                setPhone("");
-                setMessage("Номер подтверждён.");
-              });
+              void run(
+                "phone",
+                async () => {
+                  await update(
+                    await api.request<S["OwnerSession"]>(
+                      "/account/phone/verify",
+                      "POST",
+                      { code: value },
+                      true,
+                    ),
+                  );
+                  closeCode();
+                  setPhone("");
+                  setNote({ block: "phone", text: "Номер подтверждён." });
+                },
+                "phoneCode",
+              );
             }}
           >
             <label>
@@ -258,8 +354,9 @@ export function OwnerAccountPanel({
             className="button secondary"
             disabled={busy}
             onClick={() =>
-              run(async () => {
+              run("phone", async () => {
                 await api.request("/account/phone", "DELETE", undefined, true);
+                closeCode();
                 await update(await api.session());
               })
             }
@@ -267,6 +364,7 @@ export function OwnerAccountPanel({
             Удалить номер
           </button>
         )}
+        {noteFor("phone")}
       </section>
     </section>
   );
