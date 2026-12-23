@@ -518,6 +518,11 @@ class ConfirmationReleaseTests {
         jdbc.sql("insert into rekey_baseline (owner_id, capsule_id, key_version) values (?, ?, 1)")
                 .params(id(), capsule).update();
 
+        jdbc.sql("insert into share_report (capsule_id, recipient_id, reported_at) values (?, ?, now())")
+                .params(capsule, recipient.personId()).update();
+        jdbc.sql("insert into share_request (capsule_id, recipient_id, person_id) values (?, ?, ?)")
+                .params(capsule, recipient.personId(), holder.personId()).update();
+
         UUID ownerId = id();
         List<UUID> persons = jdbc.sql("select id from person where owner_id = ?").param(ownerId).query(UUID.class)
                 .list();
@@ -544,7 +549,210 @@ class ConfirmationReleaseTests {
         assertThat(emails.sent).isEmpty();
     }
 
+    // A released capsule that no k of its shares open (FR-CRY-15)
+
+    @Test
+    void afterAReportOfEveryShareThePersonsWhoCanSendANewOneAreAskedAndTheirSharesReachTheRecipient() {
+        releasedByTwoOfThree(false);
+        List<String> before = shares();
+        int counted = owner.expect(200, "GET", "/api/v1/activation", null).path("confirmations").asInt();
+        telegram.sent.clear();
+        emails.sent.clear();
+
+        assertThat(report(before)).isEqualTo("REQUESTED");
+        for (Holder holder : trusted) {
+            assertThat(lastTo(holder.telegramUserId()).getText())
+                    .startsWith("MURA: получатель не может открыть капсулу, которую оставил человек по имени Алексей:")
+                    .doesNotContain("Айгерим");
+            assertThat(status(holder)).isEqualTo("SHARE_REQUESTED");
+        }
+        assertThat(emails.to(email()).getLast().subject()).isEqualTo("MURA: получатель не смог открыть капсулу");
+        assertThat(emails.to(email()).getLast().text()).doesNotContain("Айгерим");
+        assertThat(lastTo(ownerTelegram()).getText()).startsWith("MURA: получатель не смог открыть капсулу");
+        assertThat(shares()).as("a report deletes nothing").isEqualTo(before);
+
+        Holder third = trusted.get(2);
+        JsonNode task = mini(third, "GET", "/api/v1/mini/confirmations/" + id(), null, 200, null);
+        assertThat(task.path("afterRelease").asBoolean()).isTrue();
+        mini(third, "POST", "/api/v1/mini/confirmations/" + id(), confirmation(third, task, clock.now().toString(),
+                new Ed25519PrivateKeyParameters(RANDOM), true), 422, "SIGNATURE_INVALID");
+        mini(third, "POST", "/api/v1/mini/confirmations/" + id(), confirmation(third, task, clock.now().toString(),
+                third.key(), false), 422, "ITEMS_MISMATCH");
+        assertThat(shares()).isEqualTo(before);
+        telegram.sent.clear();
+        String added = confirm(third, task, clock.now().toString(), 202, null);
+        assertThat(shares()).hasSize(3).containsAll(before).contains(added);
+        assertThat(lastTo(recipient.telegramUserId()).getText())
+                .startsWith("MURA: для капсулы пришла новая часть ключа.").doesNotContain("Алексей", "Айгерим");
+        assertThat(status(third)).isEqualTo("ACCEPTED");
+        mini(third, "GET", "/api/v1/mini/confirmations/" + id(), null, 409, "NOT_AWAITING_CONFIRMATION");
+        confirm(third, task, clock.now().toString(), 409, "NOT_AWAITING_CONFIRMATION");
+
+        Holder first = trusted.get(0);
+        String replaced = confirm(first, mini(first, "GET", "/api/v1/mini/confirmations/" + id(), null, 200, null),
+                clock.now().toString(), 202, null);
+        assertThat(shares()).as("one share per person, the new one").hasSize(3).contains(added, replaced);
+        assertThat(shares().stream().filter(before::contains)).as("the second person has not answered").hasSize(1);
+
+        expectConfirmations(counted, "RELEASED");
+        List<String> types = new ArrayList<>();
+        owner.expect(200, "GET", "/api/v1/activation/history", null).forEach(line -> types.add(line.path("type")
+                .asString()));
+        assertThat(types).contains("SHARES_REQUESTED", "SHARE_SENT");
+    }
+
+    @Test
+    void aShareNobodyReportedIsNotAskedForAgain() {
+        releasedByTwoOfThree(false);
+        Holder good = trusted.get(0);
+        String bad = shareOf(trusted.get(1));
+        assertThat(report(List.of(bad))).isEqualTo("REQUESTED");
+        assertThat(status(good)).isEqualTo("ACCEPTED");
+        mini(good, "GET", "/api/v1/mini/confirmations/" + id(), null, 409, "NOT_AWAITING_CONFIRMATION");
+        assertThat(status(trusted.get(1))).isEqualTo("SHARE_REQUESTED");
+        assertThat(status(trusted.get(2))).isEqualTo("SHARE_REQUESTED");
+    }
+
+    @Test
+    void onlyTheRecipientWhoReportedGetsNewShares() {
+        releasedByTwoOfThree(true);
+        JsonNode others = mini(secondRecipient, "GET", "/api/v1/mini/capsules/" + capsule, null, 200, null)
+                .path("sealedShares");
+        report(shares());
+        Holder first = trusted.get(0);
+        JsonNode task = mini(first, "GET", "/api/v1/mini/confirmations/" + id(), null, 200, null);
+        assertThat(task.path("capsules").get(0).path("recipients")).hasSize(1);
+        assertThat(task.path("capsules").get(0).path("recipients").get(0).path("recipientId").asString())
+                .isEqualTo(recipient.personId().toString());
+        telegram.sent.clear();
+        confirm(first, task, clock.now().toString(), 202, null);
+        assertThat(telegram.sent).hasSize(1);
+        assertThat(mini(secondRecipient, "GET", "/api/v1/mini/capsules/" + capsule, null, 200, null)
+                .path("sealedShares")).isEqualTo(others);
+    }
+
+    @Test
+    void theRecipientLearnsWhenTooFewPersonsAreLeft() {
+        releasedByTwoOfThree(false);
+        List<String> all = shares();
+        String bad = shareOf(trusted.get(1));
+        replaceKey(trusted.get(1));
+        jdbc.sql("update contact set key_lost = true where telegram_user_id = ?")
+                .param(trusted.get(2).telegramUserId()).update();
+        telegram.sent.clear();
+        emails.sent.clear();
+        assertThat(report(List.of(bad))).as("one good share, nobody who could send the second")
+                .isEqualTo("NOT_ENOUGH_PERSONS");
+        assertThat(telegram.sent).isEmpty();
+        assertThat(emails.sent).isEmpty();
+        assertThat(report(all)).as("not counted; the first can send again, and the share of the second may be good")
+                .isEqualTo("REQUESTED");
+        assertThat(status(trusted.get(0))).isEqualTo("SHARE_REQUESTED");
+        assertThat(status(trusted.get(1))).as("the new key cannot open the share").isEqualTo("ACCEPTED");
+    }
+
+    @Test
+    void aPersonWhoseShareIsSealedToAnEarlierKeyIsNotAsked() {
+        ready(3, 0);
+        settings(2);
+        commit(2, 2);
+        owner.expect(200, "POST", "/api/v1/activation/arm", null);
+        Holder replaced = replaceKey(trusted.get(2));
+        verify(replaced);
+        escalate();
+        confirmNow(trusted.get(0));
+        confirmNow(trusted.get(1));
+        moveTo(instant(owner.expect(200, "GET", "/api/v1/activation", null), "waitingPeriodEndsAt"));
+        telegram.sent.clear();
+        assertThat(report(shares())).isEqualTo("REQUESTED");
+        assertThat(telegram.sent).extracting(SendMessage::getChatId).containsExactlyInAnyOrder(
+                Long.toString(trusted.get(0).telegramUserId()), Long.toString(trusted.get(1).telegramUserId()),
+                Long.toString(ownerTelegram()));
+        assertThat(status(replaced)).isEqualTo("ACCEPTED");
+    }
+
+    @Test
+    void theGoodSharesAndThePersonsToAskMustReachK() {
+        ready(3, 0);
+        armAndEscalate();
+        trusted.forEach(this::confirmNow);
+        moveTo(instant(owner.expect(200, "GET", "/api/v1/activation", null), "waitingPeriodEndsAt"));
+        String first = shareOf(trusted.get(0));
+        String second = shareOf(trusted.get(1));
+        replaceKey(trusted.get(0));
+        assertThat(report(List.of(first, second))).as("k = 3: one good share and one person")
+                .isEqualTo("NOT_ENOUGH_PERSONS");
+        assertThat(report(List.of(second))).as("two good shares and one person").isEqualTo("REQUESTED");
+    }
+
+    @Test
+    void aReportIsLimitedToOneADayAndFiveInTotal() {
+        releasedByTwoOfThree(false);
+        for (int i = 0; i < 5; i++) {
+            assertThat(report(shares())).isEqualTo("REQUESTED");
+            HttpResponse<String> tooEarly = send(recipient, "POST", reports(), body(shares()));
+            assertThat(tooEarly.statusCode()).isEqualTo(i < 4 ? 429 : 409);
+            if (i < 4) {
+                assertThat(tooEarly.headers().firstValue("Retry-After")).hasValue("86400");
+            }
+            clock.tick(Duration.ofHours(24));
+        }
+        mini(recipient, "POST", reports(), body(shares()), 409, "REPORT_LIMIT");
+    }
+
+    @Test
+    void aReportNeedsTheRecipientsOwnCurrentSharesAndAVerifiedKey() {
+        releasedByTwoOfThree(false);
+        String unknown = b64(TestOwners.bytes(80));
+        mini(recipient, "POST", reports(), body(List.of(shares().getFirst(), unknown)), 409, "SHARES_CHANGED");
+        mini(recipient, "POST", reports(), "{\"sealedShares\":[]}", 422, "INVALID");
+        mini(recipient, "POST", reports(), "{\"sealedShares\":[null]}", 422, "INVALID");
+        mini(trusted.get(0), "POST", reports(), body(shares()), 404, "NOT_FOUND");
+        String body = body(shares());
+        mini(replaceKey(recipient), "POST", reports(), body, 409, "KEY_NOT_VERIFIED");
+        assertThat(jdbc.sql("select count(*) from share_request where capsule_id = ?").param(capsule)
+                .query(Integer.class).single()).isZero();
+    }
+
+    @Test
+    void aScheduledCapsuleCannotBeReported() {
+        ready(1, 30);
+        armAndEscalate();
+        confirmNow(trusted.get(0));
+        moveTo(instant(owner.expect(200, "GET", "/api/v1/activation", null), "waitingPeriodEndsAt"));
+        mini(recipient, "POST", reports(), body(List.of(b64(TestOwners.bytes(80)))), 403, "NOT_AVAILABLE");
+    }
+
     // Helpers
+
+    /** k = 2 of three trusted persons; the first two confirmed, and the capsule is AVAILABLE. */
+    private void releasedByTwoOfThree(boolean twoRecipients) {
+        ready(3, 0, twoRecipients);
+        settings(2);
+        commit(2, 2);
+        armAndEscalate();
+        confirmNow(trusted.get(0));
+        confirmNow(trusted.get(1));
+        moveTo(instant(owner.expect(200, "GET", "/api/v1/activation", null), "waitingPeriodEndsAt"));
+        assertThat(shares()).hasSize(2);
+    }
+
+    private String shareOf(Holder holder) {
+        return b64(jdbc.sql("select sealed_share from confirmation_share where person_id = ? and recipient_id = ?")
+                .params(holder.personId(), recipient.personId()).query(byte[].class).single());
+    }
+
+    private String report(List<String> shares) {
+        return mini(recipient, "POST", reports(), body(shares), 200, null).path("outcome").asString();
+    }
+
+    private String reports() {
+        return "/api/v1/mini/capsules/" + capsule + "/invalid-shares";
+    }
+
+    private static String body(List<String> shares) {
+        return "{\"sealedShares\":[\"" + String.join("\",\"", shares) + "\"]}";
+    }
 
     /** All three confirm; the second recipient loses the key before the third. What that recipient sees at the end. */
     private JsonNode releaseWithTwoSharesForTheSecondRecipient() {

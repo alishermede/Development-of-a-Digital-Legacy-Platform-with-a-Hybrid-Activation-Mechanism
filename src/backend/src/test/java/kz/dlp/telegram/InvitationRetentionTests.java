@@ -79,7 +79,8 @@ class InvitationRetentionTests {
             "activation_process.stage", "activation_process.check_in_token_hash", "activation_process.due_event",
             "audit_event.type", "audit_event.from_state", "audit_event.to_state", "audit_event.channel",
             "audit_event.result", "confirmation.issued_at", "confirmation.signature",
-            "confirmation_share.sealed_share");
+            "confirmation_share.sealed_share", "share_request.issued_at", "share_request.signature",
+            "share_request.sealed_share");
 
     @LocalServerPort
     int port;

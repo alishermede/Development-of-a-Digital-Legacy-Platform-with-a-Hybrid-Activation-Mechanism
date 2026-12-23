@@ -4,15 +4,20 @@ import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.TreeMap;
 import java.util.UUID;
 import org.jspecify.annotations.Nullable;
+import org.springframework.jdbc.core.RowCallbackHandler;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
 /**
  * The tables of the second half of the process: {@code confirmation}, {@code confirmation_share},
- * {@code released_capsule} and {@code rekey_baseline}. Business times.
+ * {@code released_capsule} and {@code rekey_baseline}. Business times. Also the requests for new shares after the
+ * release, {@code share_report} (real time) and {@code share_request}.
  */
 @Repository
 class ReleaseStore {
@@ -76,14 +81,69 @@ class ReleaseStore {
                 .update();
     }
 
-    /** The shares sealed to this recipient for this capsule and key version, one per trusted person. */
-    List<byte[]> sharesFor(UUID ownerId, UUID activationId, UUID capsuleId, int keyVersion, UUID recipientId) {
-        return jdbc.sql("""
-                select sealed_share from confirmation_share
-                 where owner_id = ? and activation_id = ? and capsule_id = ? and key_version = ? and recipient_id = ?
-                 order by person_id""")
-                .params(ownerId, activationId, capsuleId, keyVersion, recipientId)
-                .query((rs, row) -> rs.getBytes(1)).list();
+    /**
+     * The shares sealed to this recipient for this capsule and key version, by trusted person: a share sent after a
+     * report takes the place of the one in the person's confirmation.
+     */
+    Map<UUID, byte[]> sharesFor(UUID ownerId, UUID activationId, UUID capsuleId, int keyVersion, UUID recipientId) {
+        Map<UUID, byte[]> shares = new TreeMap<>();
+        RowCallbackHandler put = rs -> shares.put(rs.getObject("person_id", UUID.class), rs.getBytes("sealed_share"));
+        jdbc.sql("""
+                select person_id, sealed_share from confirmation_share
+                 where owner_id = ? and activation_id = ? and capsule_id = ? and key_version = ? and recipient_id = ?""")
+                .params(ownerId, activationId, capsuleId, keyVersion, recipientId).query(put);
+        jdbc.sql("""
+                select person_id, sealed_share from share_request
+                 where capsule_id = ? and recipient_id = ? and sealed_share is not null""")
+                .params(capsuleId, recipientId).query(put);
+        return shares;
+    }
+
+    // New shares after the release (FR-CRY-15)
+
+    /** A recipient's capsule for which a trusted person was asked for a new share. */
+    record ShareRequest(UUID capsuleId, UUID recipientId) {
+    }
+
+    /** The reports of this recipient and capsule that asked somebody, oldest first. */
+    List<Instant> shareReports(UUID capsuleId, UUID recipientId) {
+        return jdbc.sql("select reported_at from share_report where capsule_id = ? and recipient_id = ? order by id")
+                .params(capsuleId, recipientId)
+                .query((rs, row) -> rs.getObject(1, OffsetDateTime.class).toInstant()).list();
+    }
+
+    void reportShares(UUID capsuleId, UUID recipientId, Instant now) {
+        jdbc.sql("insert into share_report (capsule_id, recipient_id, reported_at) values (?, ?, ?)")
+                .params(capsuleId, recipientId, utc(now)).update();
+    }
+
+    /** Opens the request, again if it was answered; the answer stays until a new one replaces it. */
+    void requestShare(UUID capsuleId, UUID recipientId, UUID personId) {
+        jdbc.sql("""
+                insert into share_request (capsule_id, recipient_id, person_id) values (?, ?, ?)
+                on conflict (capsule_id, recipient_id, person_id) do update set open = true""")
+                .params(capsuleId, recipientId, personId).update();
+    }
+
+    /** The persons asked for this recipient's capsule who have not answered. */
+    Set<UUID> openRequestsFor(UUID capsuleId, UUID recipientId) {
+        return jdbc.sql("select person_id from share_request where capsule_id = ? and recipient_id = ? and open")
+                .params(capsuleId, recipientId).query(UUID.class).set();
+    }
+
+    /** What this person was asked for and has not answered. */
+    Set<ShareRequest> openRequestsOf(UUID personId) {
+        return jdbc.sql("select capsule_id, recipient_id from share_request where person_id = ? and open")
+                .param(personId)
+                .query((rs, row) -> new ShareRequest(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class))).set();
+    }
+
+    void answerShareRequest(UUID personId, String issuedAt, byte[] signature, Item item) {
+        jdbc.sql("""
+                update share_request set open = false, issued_at = ?, signature = ?, sealed_share = ?
+                 where capsule_id = ? and recipient_id = ? and person_id = ?""")
+                .params(issuedAt, signature, item.sealedShare(), item.capsuleId(), item.recipientId(), personId)
+                .update();
     }
 
     /** Releases a capsule to the recipients who have enough of its shares to rebuild the key (review of #63). */
