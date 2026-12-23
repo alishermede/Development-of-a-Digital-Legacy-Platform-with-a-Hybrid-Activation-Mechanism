@@ -93,7 +93,8 @@ class InvitationsTests {
         SendMessage welcome = only();
         assertThat(welcome.getChatId()).isEqualTo(Long.toString(person));
         assertThat(welcome.getText()).startsWith("Здравствуйте! Алексей приглашает вас в MURA")
-                .contains("доверенное лицо", "получатель", "добровольное", "14 дней").doesNotContain(phone);
+                .contains("доверенное лицо", "получатель", "добровольное", "Если вы откажетесь, они будут удалены.",
+                        "14 дней", "пока владелец не удалит приглашение").doesNotContain(phone);
         KeyboardButton share = ((ReplyKeyboardMarkup) welcome.getReplyMarkup()).getKeyboard().getFirst().getFirst();
         assertThat(share.getRequestContact()).isTrue();
         assertThat(share.getWebApp()).as("never a Mini App from a reply keyboard").isNull();
