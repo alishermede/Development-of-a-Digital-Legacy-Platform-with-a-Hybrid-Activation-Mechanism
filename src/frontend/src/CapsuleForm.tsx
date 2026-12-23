@@ -33,7 +33,7 @@ import {
   type CapsuleEdit,
   type EditResult,
 } from "./capsule-edit";
-import { editFailure } from "./capsule-edit-messages";
+import { UNKNOWN_RECIPIENT, editFailure } from "./capsule-edit-messages";
 import { Dialog } from "./components/Dialog";
 import { Feedback } from "./components/Feedback";
 import { splitQuestion } from "./key-update-messages";
@@ -66,6 +66,7 @@ const codeOf = (error: unknown): string | undefined =>
 /** The edited version is out of date: nothing can be saved from this form any more. */
 const OUTDATED: Record<string, string> = {
   CAPSULE_CHANGED: "Капсула изменилась после открытия формы.",
+  CAPSULE_CHANGED_TOO: "Капсулу одновременно изменили в другом месте.",
   CAPSULE_GONE: "Этой капсулы больше нет.",
 };
 
@@ -134,6 +135,12 @@ export function CapsuleForm({
   const candidates = persons.filter(
     (p) => selectable.includes(p) || edit?.isRecipient(p),
   );
+  // Never dropped silently: the owner sees that somebody is there.
+  const unknown = edit?.unknownRecipients(persons) ?? [];
+  const toggle = (id: string, chosen: boolean) =>
+    setRecipients(
+      chosen ? [...recipients, id] : recipients.filter((r) => r !== id),
+    );
   const hiddenCount =
     persons.filter((p) => p.roles.includes("RECIPIENT")).length -
     candidates.length;
@@ -142,8 +149,8 @@ export function CapsuleForm({
     title,
     text,
     files,
-    recipientIds: recipients.filter((id) =>
-      candidates.some((p) => p.id === id),
+    recipientIds: recipients.filter(
+      (id) => unknown.includes(id) || candidates.some((p) => p.id === id),
     ),
     releaseDelayDays: delay,
     split: splitToken(persons, k),
@@ -216,13 +223,15 @@ export function CapsuleForm({
   const unsaved = edit
     ? edit.isDirty(draft)
       ? `Несохранённые изменения будут потеряны. ${
-          edit.leavesNewCapsule
-            ? "Прежняя капсула останется. В списке может появиться и новая, её можно удалить."
-            : edit.isUnsettled
-              ? "Неизвестно, сохранила ли капсулу последняя попытка: проверьте её в списке."
-              : edit.hasWritten
-                ? "То, что уже сохранено, останется."
-                : "Сохранённая капсула останется прежней."
+          outdated
+            ? "Что сейчас на сервере, видно в списке капсул."
+            : edit.leavesNewCapsule
+              ? "Прежняя капсула останется. В списке может появиться и новая, её можно удалить."
+              : edit.isUnsettled
+                ? "Неизвестно, сохранила ли капсулу последняя попытка: проверьте её в списке."
+                : edit.hasWritten
+                  ? "То, что уже сохранено, останется."
+                  : "Сохранённая капсула останется прежней."
         }`
       : undefined
     : isDraftEmpty(draft)
@@ -325,13 +334,7 @@ export function CapsuleForm({
                     recipientStatus(p) ? `recipient-${p.id}` : undefined
                   }
                   checked={recipients.includes(p.id)}
-                  onChange={(e) =>
-                    setRecipients(
-                      e.target.checked
-                        ? [...recipients, p.id]
-                        : recipients.filter((id) => id !== p.id),
-                    )
-                  }
+                  onChange={(e) => toggle(p.id, e.target.checked)}
                 />
                 {distinctName(p, persons)}
               </label>
@@ -340,7 +343,28 @@ export function CapsuleForm({
               )}
             </div>
           ))}
-          {!candidates.length && <p>Получателей пока нет.</p>}
+          {unknown.map((id, i) => (
+            <div className="recipient-option" key={id}>
+              <label className="checkbox">
+                <input
+                  type="checkbox"
+                  disabled={busy}
+                  aria-describedby={`recipient-${id}`}
+                  checked={recipients.includes(id)}
+                  onChange={(e) => toggle(id, e.target.checked)}
+                />
+                {UNKNOWN_RECIPIENT}
+                {unknown.length > 1 && ` ${i + 1}`}
+              </label>
+              <small id={`recipient-${id}`}>
+                Есть в капсуле, но не в загруженном списке людей. Имя появится,
+                если закрыть форму и обновить данные.
+              </small>
+            </div>
+          ))}
+          {!candidates.length && !unknown.length && (
+            <p>Получателей пока нет.</p>
+          )}
           {hiddenCount > 0 && (
             <p>
               Не показаны те, кто отказался или не принял приглашение вовремя:{" "}

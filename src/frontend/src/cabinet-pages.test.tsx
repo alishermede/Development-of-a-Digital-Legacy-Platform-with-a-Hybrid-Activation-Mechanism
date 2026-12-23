@@ -720,6 +720,32 @@ describe("editing a saved capsule", () => {
     30000,
   );
 
+  it("shows a recipient whom another tab added after this page was loaded", async () => {
+    await open();
+    const other = new CabinetApi(browser.tab(), owner);
+    const { personId } = await other.invite({
+      name: "Марат",
+      phone: "+77010000499",
+      roles: ["RECIPIENT"],
+    });
+    mock.acceptAll();
+    const recipientIds = [mock.persons[0].id, personId];
+    await other.api.request(
+      `/capsules/${stored().meta.id}`,
+      "PATCH",
+      { recipientIds },
+      true,
+    );
+    await click(editButton());
+    await loaded();
+    expect(field("Марат").checked).toBe(true);
+    // Nothing was changed here, so nothing is sent.
+    await click(button("Сохранить изменения"));
+    await closed();
+    expect(text()).toContain("Изменений не было");
+    expect(stored().meta.recipientIds).toEqual(recipientIds);
+  }, 30000);
+
   it("is not offered for an unfinished first save", async () => {
     stored().meta.keyVersion = 0;
     await open();

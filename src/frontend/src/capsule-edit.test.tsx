@@ -100,7 +100,7 @@ const create = (recipientIds: string[], releaseDelayDays = 0) =>
     recipientIds,
     releaseDelayDays,
   });
-const element = (paused = false) => (
+const element = (paused = false, refresh?: () => Promise<unknown>) => (
   <CapsuleEditor
     client={client}
     owner={owner}
@@ -109,10 +109,13 @@ const element = (paused = false) => (
     persons={data.persons}
     k={data.settings.k}
     capsules={data.capsules}
-    refresh={async () => {
-      data = await client.load();
-      await page!.rerender(element());
-    }}
+    refresh={
+      refresh ??
+      (async () => {
+        data = await client.load();
+        await page!.rerender(element());
+      })
+    }
     onClose={onClose}
     onSaved={onSaved}
   />
@@ -165,7 +168,7 @@ async function fails() {
     () => !document.querySelector("textarea")!.disabled && alert(),
   );
   expect(onSaved).not.toHaveBeenCalled();
-  return message;
+  return message as string;
 }
 const outdated = () =>
   document.querySelector("#capsule-save-hint")?.textContent ?? "";
@@ -462,7 +465,14 @@ describe("content and recipients together", () => {
         ? Response.json({ status: 503 }, { status: 503 })
         : undefined;
     const message = await fails();
-    expect(message).toContain("Изменения не сохранены.");
+    // A 503 of a proxy does not say whether the server got the request.
+    expect(message).toContain(
+      "Неизвестно, сохранилось ли: удаление получателей (Получатель 1); дополнительная задержка (5 дн.).",
+    );
+    expect(message).toContain(
+      "Не сохранено: название, сообщение и файлы; новые получатели (Получатель 3).",
+    );
+    expect(message).not.toContain("Изменения не сохранены.");
     expect(message).not.toContain("Уже сохранено");
     expect(writes()).toEqual([]);
     expect(stored().meta).toMatchObject({
@@ -489,7 +499,7 @@ describe("content and recipients together", () => {
     expect(stored().meta.recipientIds).toEqual([r2, r3]);
   }, 30000);
 
-  it("says that only the new recipient is missing when the last step fails", async () => {
+  it("says that only the new recipient is not confirmed when the last step fails", async () => {
     await mixed(3);
     let patched = 0;
     browser.hook = (_, method, when) => {
@@ -500,7 +510,10 @@ describe("content and recipients together", () => {
     expect(message).toContain(
       "Уже сохранено: название, сообщение и файлы; удаление получателей (Получатель 1).",
     );
-    expect(message).toContain("Не сохранено: новые получатели (Получатель 3).");
+    expect(message).toContain(
+      "Неизвестно, сохранилось ли: новые получатели (Получатель 3).",
+    );
+    expect(message).not.toContain("Не сохранено");
     expect(message).toContain("Сервер не ответил");
     browser.hook = undefined;
     await saved();
@@ -518,7 +531,79 @@ describe("content and recipients together", () => {
     // The form read the persons again.
     expect(text()).not.toContain("Получатель 3");
   }, 30000);
+
+  it("reads the persons again when the added person declines right before the last step", async () => {
+    await open();
+    await edit();
+    await click(field("Получатель 3"));
+    browser.hook = (_, method, when) => {
+      if (method === "PATCH" && when === "before") {
+        browser.hook = undefined;
+        mock.decline(r3);
+      }
+    };
+    const message = await fails();
+    expect(message).toContain(
+      "Уже сохранено: название, сообщение и файлы. Не сохранено: новые получатели",
+    );
+    expect(message).toContain("больше не участвует");
+    expect(document.querySelectorAll(".recipient-option")).toHaveLength(2);
+    // Nothing is left to add, so the next press only confirms what is saved.
+    await saved();
+    expect(stored().meta).toMatchObject({ keyVersion: 2, recipientIds: [r1] });
+  }, 30000);
+
+  it("still names what the first attempt saved after a second failure", async () => {
+    id = await create([r1, r2]);
+    await open();
+    await edit();
+    await click(field("Получатель 1"));
+    for (let i = 0; i < 2; i++) {
+      mock.failNext = "upload";
+      const message = await fails();
+      expect(message).toContain(
+        "Уже сохранено: удаление получателей (Получатель 1). Не сохранено: название, сообщение и файлы.",
+      );
+      expect(message).not.toContain("Изменения не сохранены.");
+    }
+  }, 30000);
+
+  it("tells the saved text from a later one that is not saved", async () => {
+    await open();
+    await edit("Второй текст");
+    await click(field("Получатель 3"));
+    let patched = false;
+    browser.hook = (_, method, when) => {
+      if (method === "PATCH" && when === "before") patched = true;
+      if (patched) throw new TypeError("offline");
+    };
+    expect(await fails()).toContain(
+      "Уже сохранено: название, сообщение и файлы.",
+    );
+    browser.hook = undefined;
+    await edit("Третий текст");
+    mock.failNext = "upload";
+    const message = await fails();
+    expect(message).toContain(
+      "Уже сохранено: прежний вариант названия, сообщения и файлов.",
+    );
+    expect(message).toMatch(/Не сохранено: название, сообщение и файлы/);
+  }, 30000);
 });
+
+/** Another device opens a capsule and saves another text. */
+async function changeTextOf(
+  capsuleId: string,
+  value = "Правка на другом устройстве",
+) {
+  const { CapsuleEdit } = await import("./capsule-edit");
+  const other = await CapsuleEdit.open(
+    await unlock(browser.tab()),
+    owner,
+    capsuleId,
+  );
+  await other.save({ ...other.saved, text: value });
+}
 
 describe("new content for new recipients only", () => {
   async function replaced() {
@@ -550,7 +635,7 @@ describe("new content for new recipients only", () => {
     const old = snapshot();
     // The commit is carried out, but no answer arrives.
     lose(COMMIT, "after");
-    expect(await fails()).toContain("Прежняя капсула не изменилась.");
+    expect(await fails()).toContain("В прежнюю капсулу ничего не записано.");
     expect(stored().meta).toEqual(old.meta);
     browser.hook = undefined;
     await saved();
@@ -589,6 +674,125 @@ describe("new content for new recipients only", () => {
       await saved("old-left");
       expect(mock.capsules.size).toBe(2);
       expect(stored().meta.recipientIds).toEqual([r1]);
+    },
+    30000,
+  );
+
+  /** The commit of the new capsule is carried out, and from then on nothing is answered. */
+  function loseConnectionAfterCommit() {
+    let committed = false;
+    browser.hook = (path, method, when) => {
+      if (COMMIT.test(`${method} ${path}`) && when === "after")
+        committed = true;
+      if (committed) throw new TypeError("offline");
+    };
+  }
+
+  it("says after a second failure that the new capsule may exist", async () => {
+    await replaced();
+    loseConnectionAfterCommit();
+    expect(await fails()).toContain("Сервер не подтвердил сохранение капсулы");
+    const message = await fails();
+    expect(message).not.toContain("Изменения не сохранены.");
+    expect(message).toContain("В прежнюю капсулу ничего не записано.");
+    expect(message).toContain(
+      "Новая капсула от предыдущей попытки могла сохраниться",
+    );
+  }, 30000);
+
+  it("names both the foreign change of the old capsule and the possible new one", async () => {
+    await replaced();
+    loseConnectionAfterCommit();
+    await fails();
+    browser.hook = undefined;
+    await changeTextOf(id);
+    const message = await fails();
+    expect(message).toContain("изменили в другой вкладке");
+    expect(message).toContain("могла сохраниться");
+    expect(message).not.toContain("Изменения не сохранены.");
+    // The owner looks into the list, and nothing is said about its state.
+    await press("Escape");
+    expect(text()).toContain("Что сейчас на сервере, видно в списке капсул.");
+    expect(text()).not.toContain("Прежняя капсула останется");
+  }, 30000);
+
+  it("does not call the old capsule unchanged after a removal in it", async () => {
+    id = await create([r1, r2]);
+    await open();
+    await edit();
+    await click(field("Получатель 1"));
+    mock.failNext = "upload";
+    await fails();
+    // Now nobody of the present recipients stays.
+    await click(field("Получатель 2"));
+    await click(field("Получатель 3"));
+    mock.failNext = "upload";
+    const message = await fails();
+    expect(message).not.toContain("В прежнюю капсулу ничего не записано.");
+    expect(message).toContain(
+      "В прежней капсуле уже сохранено: удаление получателей (Получатель 1).",
+    );
+  }, 30000);
+
+  it("explains the limit of 20 capsules", async () => {
+    await replaced();
+    for (let i = 0; i < 25 && mock.capsules.size < 20; i++)
+      mock.capsules.set(`x${i}`, {
+        ownerId: owner.session.ownerId,
+        meta: { id: `x${i}`, keyVersion: 0, recipientIds: [] },
+      });
+    const message = await fails();
+    expect(message).toContain("Достигнут предел");
+    expect(message).toContain("нужно место для ещё одной капсулы");
+    expect(stored().meta.keyVersion).toBe(1);
+  }, 30000);
+
+  it.each<
+    [string, (newId: string) => Promise<unknown>, () => Promise<unknown>]
+  >([
+    [
+      "a new text, and a present recipient is chosen again",
+      changeTextOf,
+      () => click(field("Получатель 1")),
+    ],
+    [
+      "another delay, and a present recipient is chosen again",
+      (newId) =>
+        browser
+          .tab()
+          .request(
+            `/capsules/${newId}`,
+            "PATCH",
+            { releaseDelayDays: 9 },
+            true,
+          ),
+      () => click(field("Получатель 1")),
+    ],
+    [
+      "a new text, and the text is changed here",
+      changeTextOf,
+      () => edit("Ещё"),
+    ],
+  ])(
+    "does not delete the new capsule after another device gave it %s",
+    async (_, elsewhere, change) => {
+      await replaced();
+      loseConnectionAfterCommit();
+      await fails();
+      browser.hook = undefined;
+      const [newId] = others();
+      await elsewhere(newId);
+      const theirs = snapshot(newId);
+      await change();
+      since = mock.calls.length;
+      const message = await fails();
+      expect(message).toContain("Новую капсулу, которую сохранила");
+      expect(message).not.toContain("Изменения не сохранены.");
+      expect(writes()).toEqual([]);
+      // The owner knows now; the next press saves here and leaves that capsule alone.
+      await saved();
+      expect(stored(newId).meta).toEqual(theirs.meta);
+      expect(stored(newId).content).toBe(theirs.content);
     },
     30000,
   );
@@ -648,6 +852,103 @@ describe("lost answers", () => {
     expect((await read()).text).toBe("Третий текст");
     // The third attempt found the second commit and sent nothing again.
     expect(stored().meta.keyVersion).toBe(3);
+  }, 30000);
+
+  it.each<[string, () => Promise<unknown>, RegExp, string]>([
+    ["commit", edit, COMMIT, "название, сообщение и файлы"],
+    [
+      "removal",
+      () => click(field("Получатель 1")),
+      PATCH,
+      "удаление получателей (Получатель 1)",
+    ],
+  ])(
+    "still calls the %s unknown when the second attempt is offline too",
+    async (_, change, what, part) => {
+      id = await create([r1, r2]);
+      await open();
+      await change();
+      let sent = false;
+      browser.hook = (path, method, when) => {
+        if (what.test(`${method} ${path}`) && when === "after") sent = true;
+        if (sent) throw new TypeError("offline");
+      };
+      for (let i = 0; i < 2; i++) {
+        const message = await fails();
+        expect(message).toContain(`Неизвестно, сохранилось ли: ${part}.`);
+        expect(message).not.toContain("Изменения не сохранены.");
+        expect(message).not.toContain("Не сохранено");
+      }
+      browser.hook = undefined;
+      since = mock.calls.length;
+      await saved();
+      expect(writes()).toEqual([]);
+    },
+    30000,
+  );
+
+  it("does not mix an unknown earlier text with the present one", async () => {
+    await open();
+    await edit("Второй текст");
+    let committed = false;
+    browser.hook = (path, method, when) => {
+      if (COMMIT.test(`${method} ${path}`) && when === "after")
+        committed = true;
+      if (committed) throw new TypeError("offline");
+    };
+    await fails();
+    await edit("Третий текст");
+    const message = await fails();
+    expect(message).toContain(
+      "Неизвестно, сохранилось ли то, что отправила предыдущая попытка.",
+    );
+    expect(message).toContain("Не сохранено: название, сообщение и файлы.");
+    // Also when the text of the opened version is back.
+    await edit("Старый текст");
+    expect(await fails()).toMatch(/^Неизвестно, сохранилось ли то/);
+  }, 30000);
+
+  it("is not sure about a commit that the server may still carry out", async () => {
+    await open();
+    await edit();
+    let late: (() => Promise<unknown>) | undefined;
+    const original = mock.fetch;
+    mock.fetch = (async (input: any, init: any) => {
+      if (
+        init?.method === "PUT" &&
+        String(input).endsWith("/shares") &&
+        !late
+      ) {
+        late = () => original.call(mock, input, init);
+        throw new TypeError("timeout");
+      }
+      return original.call(mock, input, init);
+    }) as any;
+    const message = await fails();
+    expect(message).toContain(
+      "Неизвестно, сохранилось ли: название, сообщение и файлы.",
+    );
+    expect(message).not.toContain("Изменения не сохранены.");
+    await late!();
+    since = mock.calls.length;
+    await saved();
+    expect(writes()).toEqual([]);
+    expect((await read()).text).toBe("Новый текст");
+  }, 30000);
+
+  it("knows after a new upload that an older commit cannot come any more", async () => {
+    await open();
+    await edit();
+    lose(COMMIT, "before");
+    expect(await fails()).toContain("Неизвестно");
+    // The second attempt commits; only the later step fails.
+    await click(field("Получатель 3"));
+    await edit("Третий текст");
+    lose(PATCH, "before");
+    const message = await fails();
+    expect(message).toContain("Уже сохранено: название, сообщение и файлы.");
+    expect(message).not.toContain("предыдущая попытка");
+    expect(message).not.toContain("прежний вариант");
   }, 30000);
 
   it("restores the old text after a commit without an answer", async () => {
@@ -777,7 +1078,10 @@ describe("another tab or device", () => {
       }
     };
     const message = await fails();
-    expect(message).toContain("Уже сохранено: удаление получателей");
+    // R1 is back, so the removal is not called saved now.
+    expect(message).toContain(
+      "До этого было сохранено: удаление получателей (Получатель 1).",
+    );
     expect(message).toContain("изменили в другой вкладке");
     // R1 is back, so the new content did not come.
     expect(stored().meta).toMatchObject({
@@ -799,6 +1103,161 @@ describe("another tab or device", () => {
     expect((await read()).text).toBe("Текст другой вкладки");
   }, 30000);
 
+  /** The other tab writes right before our matching request reaches the server. */
+  const rightBefore = (what: RegExp, other: () => Promise<unknown>) => {
+    browser.hook = async (path, method, when) => {
+      if (what.test(`${method} ${path}`) && when === "before") {
+        browser.hook = undefined;
+        await other();
+      }
+    };
+  };
+  const together = (message: string, written: string) => {
+    expect(message).toContain(`Уже сохранено: ${written}.`);
+    expect(message).toContain("Одновременно капсулу изменили");
+    expect(message).not.toContain("ничего не записано");
+    expect(message).not.toContain("Изменения не сохранены.");
+    expect(saveButton().disabled).toBe(true);
+    expect(outdated()).toContain("одновременно изменили");
+  };
+
+  it("names our PATCH as saved when a new version came right before it", async () => {
+    await open();
+    await click(field("Получатель 3"));
+    rightBefore(PATCH, newVersionElsewhere);
+    const message = await fails();
+    expect(stored().meta).toMatchObject({
+      keyVersion: 2,
+      recipientIds: [r1, r3],
+    });
+    together(message, "новые получатели (Получатель 3)");
+    expect(message).not.toContain("Не сохранено");
+  }, 30000);
+
+  it("does not claim the delay of the other tab as its own", async () => {
+    await open();
+    await click(field("Получатель 3"));
+    rightBefore(PATCH, () => elsewhere({ releaseDelayDays: 9 }));
+    const message = await fails();
+    expect(stored().meta).toMatchObject({
+      releaseDelayDays: 9,
+      recipientIds: [r1, r3],
+    });
+    together(message, "новые получатели (Получатель 3)");
+    expect(message).not.toContain("задержка");
+  }, 30000);
+
+  it("reads the capsule after the check of the added person, right before the PATCH", async () => {
+    await open();
+    await click(field("Получатель 3"));
+    browser.hook = async (path, method, when) => {
+      if (/^GET \/persons/.test(`${method} ${path}`) && when === "after") {
+        browser.hook = undefined;
+        await newVersionElsewhere();
+      }
+    };
+    const message = await fails();
+    expect(message).toContain("Поверх чужих изменений ничего не записано.");
+    expect(patches()).toEqual([]);
+    expect(stored().meta.recipientIds).toEqual([r1]);
+  }, 30000);
+
+  it.each<[string, boolean]>([
+    ["with an answer", true],
+    ["without an answer", false],
+  ])(
+    "tells that a removed recipient came back right before the commit, %s",
+    async (_, answered) => {
+      id = await create([r1, r2]);
+      await open();
+      await edit();
+      await click(field("Получатель 1"));
+      let back = false;
+      browser.hook = async (path, method, when) => {
+        if (!COMMIT.test(`${method} ${path}`)) return;
+        if (when === "before" && !back) {
+          back = true;
+          await elsewhere({ recipientIds: [r1, r2] });
+        } else if (when === "after" && !answered)
+          throw new TypeError("offline");
+      };
+      const message = await fails();
+      expect(stored().meta).toMatchObject({
+        keyVersion: 2,
+        recipientIds: [r1, r2],
+      });
+      together(
+        message,
+        "название, сообщение и файлы; удаление получателей (Получатель 1)",
+      );
+    },
+    30000,
+  );
+
+  it("claims nothing about a PATCH without an answer after a foreign change", async () => {
+    await open();
+    await click(field("Получатель 3"));
+    browser.hook = async (_, method, when) => {
+      if (method !== "PATCH") return;
+      if (when === "before") {
+        const inner = browser.hook;
+        browser.hook = undefined;
+        await elsewhere({ releaseDelayDays: 9 });
+        browser.hook = inner;
+      } else throw new TypeError("offline");
+    };
+    const message = await fails();
+    expect(stored().meta.recipientIds).toEqual([r1, r3]);
+    expect(message).toContain(
+      "Неизвестно, сохранилось ли: новые получатели (Получатель 3).",
+    );
+    expect(message).toContain("изменили в другой вкладке");
+    expect(message).not.toContain("ничего не записано");
+  }, 30000);
+
+  it("tells that the capsule was deleted right after the commit", async () => {
+    await open();
+    await edit();
+    browser.hook = async (path, method, when) => {
+      if (COMMIT.test(`${method} ${path}`) && when === "after") {
+        browser.hook = undefined;
+        await browser
+          .tab()
+          .request(`/capsules/${id}`, "DELETE", undefined, true);
+      }
+    };
+    expect(await fails()).toContain("удалили в другой вкладке");
+    // Nothing is promised about a capsule that is gone.
+    await edit("Ещё");
+    await press("Escape");
+    expect(text()).toContain("Закрыть без сохранения?");
+    expect(text()).not.toContain("останется");
+  }, 30000);
+
+  it("keeps the typed text when another tab replaced the upload", async () => {
+    await open();
+    await edit();
+    rightBefore(COMMIT, () =>
+      browser
+        .tab()
+        .raw(
+          `/capsules/${id}/content`,
+          "PUT",
+          new Blob([new Uint8Array(40)]),
+          true,
+          {
+            "X-DL-Key-Version": "2",
+            "Content-Type": "application/octet-stream",
+          },
+        ),
+    );
+    const message = await fails();
+    expect(message).toContain("Загрузку этой капсулы заменила другая");
+    expect(message).not.toContain("Обновите страницу");
+    await saved();
+    expect((await read()).text).toBe("Новый текст");
+  }, 30000);
+
   it("does not bring a deleted capsule back", async () => {
     await open();
     await edit();
@@ -816,6 +1275,74 @@ describe("another tab or device", () => {
     mock.moveTo("CHECK_IN_PENDING");
     expect(await fails()).toContain("Идёт проверка связи");
     expect(stored().meta.keyVersion).toBe(1);
+  }, 30000);
+});
+
+describe("a recipient whom this page does not know yet", () => {
+  let marat: string;
+  /** Another tab invites Marat and adds Marat after this page has read its data. */
+  async function openStale(refresh?: () => Promise<unknown>) {
+    opened = id;
+    data = await client.load();
+    const tab = await unlock(browser.tab());
+    marat = (
+      await tab.invite({
+        name: "Марат",
+        phone: "+77010000499",
+        roles: ["RECIPIENT"],
+      })
+    ).personId;
+    mock.acceptAll();
+    await tab.api.request(
+      `/capsules/${id}`,
+      "PATCH",
+      { recipientIds: [r1, marat] },
+      true,
+    );
+    page = await renderDom(element(false, refresh));
+    await waitFor("the form", () => document.querySelector("textarea"));
+    since = mock.calls.length;
+  }
+
+  it("is shown, stays, and makes no change of an untouched form", async () => {
+    await openStale();
+    expect(field("Марат").checked).toBe(true);
+    await press("Escape");
+    expect(onClose).toHaveBeenCalled();
+    await saved("unchanged");
+    expect(mock.calls).toHaveLength(since);
+  }, 30000);
+
+  it("stays with a new text", async () => {
+    await openStale();
+    await edit();
+    await saved();
+    expect(patches()).toEqual([]);
+    expect(stored().meta.recipientIds).toEqual([r1, marat]);
+  }, 30000);
+
+  it.each<[string, () => Promise<unknown>]>([
+    ["gives nothing", async () => false],
+    ["fails", () => Promise.reject(new TypeError("offline"))],
+  ])(
+    "is still visible and kept when the refresh %s",
+    async (_, refresh) => {
+      await openStale(refresh);
+      expect(field("Неизвестный получатель").checked).toBe(true);
+      expect(text()).toContain("Есть в капсуле, но не в загруженном списке");
+      await type(field("Дополнительная задержка"), "5");
+      await saved();
+      expect(patches()).toEqual([{ releaseDelayDays: 5 }]);
+      expect(stored().meta.recipientIds).toEqual([r1, marat]);
+    },
+    30000,
+  );
+
+  it("can be removed only by the owner", async () => {
+    await openStale(async () => false);
+    await click(field("Неизвестный получатель"));
+    await saved();
+    expect(patches()).toEqual([{ recipientIds: [r1] }]);
   }, 30000);
 });
 

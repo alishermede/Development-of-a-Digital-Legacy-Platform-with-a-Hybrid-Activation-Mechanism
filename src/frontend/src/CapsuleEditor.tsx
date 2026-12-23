@@ -46,7 +46,14 @@ export function CapsuleEditor({
         setReceived(bytes);
       },
     }).then(
-      (opened) => {
+      async (opened) => {
+        // Another tab may have added a person whom this page does not know yet. Without an
+        // answer the form shows them as unknown.
+        if (
+          opened.unknownRecipients(form.persons).length &&
+          !abort.signal.aborted
+        )
+          await Promise.resolve(form.refresh()).catch(() => {});
         if (!abort.signal.aborted) setEdit(opened);
       },
       (e) => {

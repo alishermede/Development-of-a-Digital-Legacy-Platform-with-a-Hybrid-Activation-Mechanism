@@ -53,14 +53,20 @@ export type EditParts = {
  */
 export type EditResult = "unchanged" | "saved" | "old-left";
 
-/** Exactly what an edit left on the server. */
+/** Exactly what an edit left on the server, counted from the opening of the form. */
 export class IncompleteEdit extends Error {
   constructor(
     public cause: unknown,
+    /** Confirmed by an answer or by a reading, also in an earlier attempt. */
     public saved: EditParts,
+    /** Certainly not saved. */
     public left: EditParts,
-    /** Sent, but neither the answer nor the state of the capsule could be read. */
-    public unsure?: EditParts,
+    /** Sent without an answer: it may be saved, or may still be carried out. */
+    public unsure: EditParts,
+    /** The same about something that an earlier attempt sent and the form shows no more. */
+    public unsureBefore: boolean,
+    /** An earlier attempt may have saved the new capsule of a "replace". */
+    public mayHaveNewCapsule: boolean,
   ) {
     super("INCOMPLETE_EDIT");
   }
@@ -102,8 +108,14 @@ export class CapsuleEdit {
   private content: Content;
   private lost: Lost[] = [];
   /** The new capsule of a failed "replace"; a retry uses the same ID. */
-  private replacement?: { capsuleId: string; draft: CapsuleDraft };
+  private replacement?: {
+    capsuleId: string;
+    draft: CapsuleDraft;
+    maybeSaved: boolean;
+  };
   private wrote = false;
+  /** The capsule when the form was opened: a later message still names what is saved. */
+  private readonly origin: { access: Access; content: Content };
 
   private constructor(
     private client: CabinetApi,
@@ -113,6 +125,7 @@ export class CapsuleEdit {
   ) {
     this.base = meta;
     this.content = content;
+    this.origin = { access: meta, content };
   }
 
   /** Reads and decrypts the capsule. Nothing is written, and an abort leaves nothing behind. */
@@ -158,8 +171,14 @@ export class CapsuleEdit {
     };
   }
   /** Present recipients may stay, also when they cannot be chosen any more. */
-  isRecipient(person: Person) {
+  isRecipient(person: Pick<Person, "id">) {
     return this.base.recipientIds.includes(person.id);
+  }
+  /** Recipients whom the page does not know: another tab or device added them. */
+  unknownRecipients(persons: Person[]) {
+    return this.base.recipientIds.filter(
+      (id) => !persons.some((p) => p.id === id),
+    );
   }
   /** Only a new title or content needs a new key, and so k, the holders and their codes. */
   needsNewVersion(draft: CapsuleDraft) {
@@ -192,15 +211,19 @@ export class CapsuleEdit {
       throw new CabinetError("INVALID_PEOPLE");
     if (!this.isDirty(draft)) return this.result;
     const release = this.client.holdKeyUpdate();
-    const before = { access: this.base as Access, content: this.content };
-    let step: Step | undefined;
+    const mayHaveNewCapsule = !!this.replacement?.maybeSaved;
+    let checked = false;
     try {
       for (;;) {
         this.adopt(await this.read());
         await this.dropReplacement(draft);
-        step = this.next(draft);
+        const step = this.next(draft);
         if (!step) return this.result;
-        await this.checkRecipients(draft);
+        if (!checked && (await this.checkRecipients(draft))) {
+          checked = true;
+          // PATCH carries no version, so nothing stands between the reading and the PATCH.
+          if (step === "narrow" || step === "access") continue;
+        }
         if (step === "replace") return await this.replace(draft, progress);
         try {
           await this.perform(step, draft, progress);
@@ -208,20 +231,18 @@ export class CapsuleEdit {
           await this.settle(error, step, draft);
         }
         if (!this.next(draft)) return this.result;
-        step = undefined;
+        checked = false;
       }
     } catch (error) {
-      const cause = error instanceof Unsettled ? error.cause : error;
-      const left = this.partsTo(draft);
-      const unsure =
-        error instanceof Unsettled && step
-          ? partsOf(step, left, this.base)
-          : undefined;
+      const { access, content } = this.origin;
+      const { left, unsure, unsureBefore } = this.unsettled(draft);
       throw new IncompleteEdit(
-        cause,
-        parts(before.access, before.content, this.base, this.content),
-        unsure ? without(left, unsure) : left,
+        error,
+        parts(access, content, this.base, this.content),
+        left,
         unsure,
+        unsureBefore,
+        mayHaveNewCapsule,
       );
     } finally {
       release();
@@ -231,15 +252,48 @@ export class CapsuleEdit {
   private get result(): EditResult {
     return this.wrote ? "saved" : "unchanged";
   }
-  /** Somebody may have declined since the form was opened; then nothing is sent. */
+  /** What the draft still needs, without the writes that have no answer. */
+  private unsettled(draft: CapsuleDraft) {
+    const left = this.partsTo(draft);
+    const unsure: EditParts = { content: false, removed: [], added: [] };
+    let unsureBefore = false;
+    const sort = (wanted: boolean, note: () => void) =>
+      wanted ? note() : void (unsureBefore = true);
+    for (const lost of this.lost) {
+      const sent = parts(
+        this.base,
+        this.content,
+        lost.access ?? this.base,
+        lost.content ?? this.content,
+      );
+      if (sent.content)
+        sort(
+          sameContent(lost.content!, draft),
+          () => void (unsure.content = true),
+        );
+      for (const part of ["removed", "added"] as const)
+        for (const id of sent[part])
+          sort(left[part].includes(id), () => {
+            if (!unsure[part].includes(id)) unsure[part].push(id);
+          });
+      if (sent.delay !== undefined)
+        sort(sent.delay === left.delay, () => void (unsure.delay = sent.delay));
+    }
+    return { left: without(left, unsure), unsure, unsureBefore };
+  }
+  /**
+   * Somebody may have declined since the form was opened; then nothing is sent. Returns whether
+   * there was anybody to check.
+   */
   private async checkRecipients(draft: CapsuleDraft) {
     const { added } = this.partsTo(draft);
-    if (!added.length) return;
+    if (!added.length) return false;
     const candidates = recipientCandidates(
       await this.client.api.request<Person[]>("/persons"),
     );
     if (added.some((id) => !candidates.some((p) => p.id === id)))
       throw new CabinetError("INVALID_PEOPLE");
+    return true;
   }
 
   private partsTo(draft: CapsuleDraft) {
@@ -316,8 +370,15 @@ export class CapsuleEdit {
       (!version && !sameKey(now, base)) ||
       (!access && !sameAccess(now, base)) ||
       (!version && !access && !this.lost.length)
-    )
-      throw new CabinetError("CAPSULE_CHANGED");
+    ) {
+      if (!version && !access) throw new CabinetError("CAPSULE_CHANGED");
+      // Our write is there too, only not alone.
+      this.lost = this.lost.filter((l) => l !== version && l !== access);
+      this.wrote = true;
+      if (version?.content) this.content = version.content;
+      if (access?.access) this.base = { ...base, ...access.access };
+      throw new CabinetError("CAPSULE_CHANGED_TOO");
+    }
     this.lost = this.lost.filter((l) => l !== version && l !== access);
     this.base = now;
     if (version || access) this.wrote = true;
@@ -339,8 +400,7 @@ export class CapsuleEdit {
     try {
       now = await this.read();
     } catch (reading) {
-      if (reading instanceof CabinetError) throw reading;
-      throw !known && this.lost.length ? new Unsettled(error) : error;
+      throw reading instanceof CabinetError ? reading : error;
     }
     const sealed = this.sealed;
     this.adopt(now);
@@ -388,10 +448,20 @@ export class CapsuleEdit {
         change,
         true,
       ),
-    );
+    ).catch((error) => {
+      // Somebody declined after the check. The page has to read the persons again.
+      throw error instanceof ApiError &&
+        error.status === 422 &&
+        change.recipientIds
+        ? new CabinetError("INVALID_PEOPLE")
+        : error;
+    });
     this.owner.assertOpen();
-    if (!sameKey(now, base) || !sameAccess(now, access))
-      throw new CabinetError("CAPSULE_CHANGED");
+    if (!sameKey(now, base) || !sameAccess(now, access)) {
+      // Written, but on another state than the one that was read. Only our part is ours.
+      this.base = { ...base, ...access };
+      throw new CabinetError("CAPSULE_CHANGED_TOO");
+    }
     this.base = now;
   }
 
@@ -433,6 +503,8 @@ export class CapsuleEdit {
             this.adopt(await this.read());
             if (!sameKey(this.base, base) || !sameAccess(this.base, base))
               throw new CabinetError("SAVE_OVERTAKEN");
+            // The new upload has replaced theirs, so earlier commits cannot come any more.
+            this.lost = this.lost.filter((l) => !l.commit);
             commit = lost.commit = next;
             this.sealed = { ...sealed, commit: next };
             this.lost.push(lost);
@@ -453,9 +525,16 @@ export class CapsuleEdit {
     };
     this.content = content;
     // Without an answer the next change of the holders makes a new key, which is always safe.
-    const now = await this.read().catch(() => undefined);
+    const now = await this.read().catch((error) => {
+      if (error instanceof CabinetError && error.code === "CAPSULE_GONE")
+        throw error;
+      return undefined;
+    });
     if (this.sealed) this.remember(this.sealed, now);
     this.owner.assertOpen();
+    // Too late to prevent: another tab or device wrote right before or after the commit.
+    if (now && (!sameKey(now, this.base) || !sameAccess(now, this.base)))
+      throw new CabinetError("CAPSULE_CHANGED_TOO");
   }
   private remember(
     { commit, split, token }: Sealed & { commit: VersionCommit },
@@ -478,6 +557,8 @@ export class CapsuleEdit {
   ): Promise<EditResult> {
     const { client, replacement } = this;
     try {
+      if (replacement && !sameDraft(replacement.draft, draft))
+        await this.assertOwnReplacement();
       await client.create(
         draft,
         progress,
@@ -493,7 +574,13 @@ export class CapsuleEdit {
         e instanceof IncompleteSave &&
         (!replacement || e.stage === "committing")
       )
-        this.replacement = { capsuleId: e.capsuleId, draft };
+        this.replacement = {
+          capsuleId: e.capsuleId,
+          draft,
+          maybeSaved:
+            e.stage === "committing" &&
+            !(e.cause instanceof ApiError && e.cause.status < 500),
+        };
       throw e;
     }
     this.replacement = undefined;
@@ -517,9 +604,28 @@ export class CapsuleEdit {
       return "old-left";
     }
   }
+  /**
+   * The new capsule of an earlier attempt is about to be deleted. If its commit had succeeded,
+   * another device may have edited it since: then it stays, and the owner decides.
+   */
+  private async assertOwnReplacement() {
+    const { capsuleId, draft } = this.replacement!;
+    let now: CapsuleMeta;
+    try {
+      now = await this.client.api.request<CapsuleMeta>(capsulePath(capsuleId));
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 404) return;
+      throw error;
+    }
+    if (now.keyVersion < 1 || (now.keyVersion === 1 && sameAccess(now, draft)))
+      return;
+    this.replacement = undefined;
+    throw new CabinetError("NEW_CAPSULE_CHANGED");
+  }
   /** The owner chose a present recipient again after a failed "replace". */
   private async dropReplacement(draft: CapsuleDraft) {
     if (!this.replacement || this.next(draft) === "replace") return;
+    await this.assertOwnReplacement();
     try {
       await this.client.remove(this.replacement.capsuleId);
     } catch (error) {
@@ -527,13 +633,6 @@ export class CapsuleEdit {
     }
     this.replacement = undefined;
     this.wrote = true;
-  }
-}
-
-/** The answer to a write was lost, and the capsule could not be read after it. */
-class Unsettled extends Error {
-  constructor(public cause: unknown) {
-    super("UNSETTLED");
   }
 }
 
@@ -550,19 +649,6 @@ function parts(
     ...(from.releaseDelayDays === to.releaseDelayDays
       ? {}
       : { delay: to.releaseDelayDays }),
-  };
-}
-/** What one step of the edit saves. */
-function partsOf(step: Step, left: EditParts, base: Access): EditParts {
-  if (step === "content") return { content: true, removed: [], added: [] };
-  if (step !== "narrow") return left;
-  return {
-    content: false,
-    removed: left.removed,
-    added: [],
-    ...(left.delay !== undefined && left.delay > base.releaseDelayDays
-      ? { delay: left.delay }
-      : {}),
   };
 }
 const without = (all: EditParts, part: EditParts): EditParts => ({
