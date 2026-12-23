@@ -636,6 +636,22 @@ describe("a trusted person with a new key", () => {
   }, 30000);
 });
 
+it("shows an expired invitation whose name was deleted", async () => {
+  mock.expireInvitation(mock.persons[0].id);
+  await open("people");
+  const card = document.querySelector(".person-card")!;
+  expect(card.textContent).toContain("Имя удалено");
+  expect(card.textContent).toContain("Приглашение не приняли вовремя");
+  expect(card.textContent).toContain("добавьте человека заново");
+  expect(card.textContent).not.toContain("undefined");
+  // Only a deletion is possible.
+  expect(
+    Array.from(card.querySelectorAll("button"), (b) => b.textContent),
+  ).toEqual(["Удалить"]);
+  await click(card.querySelector("button")!);
+  expect(dialog()!.textContent).toContain("Имя удалено");
+});
+
 it("names the person whose key is lost", async () => {
   mock.capsules.set("c1", {
     ownerId: owner.session.ownerId,

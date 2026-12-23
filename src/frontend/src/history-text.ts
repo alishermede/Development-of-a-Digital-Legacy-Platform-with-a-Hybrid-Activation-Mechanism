@@ -41,9 +41,12 @@ export function historyText(
   persons: Named[],
   capsules: Titled[],
 ): { title: string; note: string } {
+  const listed = persons.find((p) => p.id === event.personId);
   const person = event.personId
-    ? persons.find((p) => p.id === event.personId)?.name ||
-      "человек, которого уже нет в списке"
+    ? listed?.name ||
+      (listed
+        ? "человек, имя которого удалено"
+        : "человек, которого уже нет в списке")
     : "";
   const capsule = capsules.find(
     (c) => c.id === event.capsuleId && !c.unreadable,
@@ -113,6 +116,20 @@ export function historyText(
         title: capsule
           ? `Капсула «${capsule}» доступна получателям`
           : "Капсула доступна получателям",
+        note: "",
+      };
+    case "SHARES_REQUESTED":
+      return {
+        title: person
+          ? `Получатель не смог открыть капсулу. Кто: ${person}`
+          : "Получатель не смог открыть капсулу",
+        note: note(about, "доверенных лиц попросили передать части ключа"),
+      };
+    case "SHARE_SENT":
+      return {
+        title: person
+          ? `Передана новая часть ключа. Кто: ${person}`
+          : "Доверенное лицо передало новую часть ключа",
         note: "",
       };
     default:

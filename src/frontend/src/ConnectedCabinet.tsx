@@ -34,6 +34,7 @@ import {
   initials,
   invitationText,
   newTrustedKeys,
+  personName,
   trustChangeNotes,
 } from "./person-view";
 import { loadWorkspace, type AuditEvent } from "./workspace-loader";
@@ -684,8 +685,8 @@ export function ConnectedCabinet({
                               {c.recipientIds
                                 .map(
                                   (id) =>
-                                    data.persons.find((p) => p.id === id)
-                                      ?.name || "Получатель недоступен",
+                                    personName(data.persons, id) ||
+                                    "Получатель недоступен",
                                 )
                                 .join(", ")}
                             </p>
@@ -744,7 +745,7 @@ export function ConnectedCabinet({
                             {initials(p.name ?? "") || "?"}
                           </span>
                           <div>
-                            <h3>{p.name ?? "Имя удалено"}</h3>
+                            <h3>{personName([p], p.id)}</h3>
                             {p.phoneMasked && (
                               <p className="person-phone">{p.phoneMasked}</p>
                             )}
@@ -1408,7 +1409,7 @@ function RemovePersonDialog({
   return (
     <Dialog title="Удалить человека?" onClose={() => !busy && close()}>
       <p className="person-name">
-        <strong>{person.name ?? "Имя удалено"}</strong>
+        <strong>{personName([person], person.id)}</strong>
         {person.phoneMasked ? `, ${person.phoneMasked}` : ""}
       </p>
       {person.invitation === "SENT" && (
