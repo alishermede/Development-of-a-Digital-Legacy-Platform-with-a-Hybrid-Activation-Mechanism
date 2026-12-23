@@ -30,6 +30,8 @@ import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandl
  *       if there is one and clears the cookies in any case, so an expired session can still log out.</li>
  *   <li>Owner session ({@code ownerSession}): the owner's own operations. The session and its CSRF token are
  *       checked by a {@link RequestAuthenticator} of the auth module.</li>
+ *   <li>Telegram {@code initData} ({@code telegramInitData}): the Mini App operations. The signature and age of
+ *       {@code initData} are checked by a {@link RequestAuthenticator} of the telegram module.</li>
  *   <li>The business clock of the demo profile ({@code /dev/clock}) is never served on this port: 401 or 403,
  *       with or without the profile, so the public address does not tell whether the profile is on.</li>
  *   <li>Everything else is decided by {@link UnmappedRequests}: a path or method that no operation has goes on to
@@ -69,6 +71,7 @@ class SecurityConfiguration {
                                 "/api/v1/auth/logout").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/auth/session").hasRole(OwnerAuthentication.ROLE)
                         .requestMatchers(HttpMethod.PUT, "/api/v1/auth/password").hasRole(OwnerAuthentication.ROLE)
+                        .requestMatchers(HttpMethod.PATCH, "/api/v1/account").hasRole(OwnerAuthentication.ROLE)
                         .requestMatchers(HttpMethod.DELETE, "/api/v1/account").hasRole(OwnerAuthentication.ROLE)
                         // Capsules, persons and activation settings (DIP-39).
                         .requestMatchers(HttpMethod.GET, "/api/v1/capsules", "/api/v1/capsules/*",
@@ -84,6 +87,12 @@ class SecurityConfiguration {
                         .hasRole(OwnerAuthentication.ROLE)
                         .requestMatchers(HttpMethod.DELETE, "/api/v1/capsules/*", "/api/v1/persons/*")
                         .hasRole(OwnerAuthentication.ROLE)
+                        // Invitations in the Mini App (DIP-41).
+                        .requestMatchers(HttpMethod.GET, "/api/v1/mini/me", "/api/v1/mini/invitations/*")
+                        .hasRole(TelegramAuthentication.ROLE)
+                        .requestMatchers(HttpMethod.POST, "/api/v1/mini/invitations/*/accept",
+                                "/api/v1/mini/invitations/*/decline")
+                        .hasRole(TelegramAuthentication.ROLE)
                         .requestMatchers("/api/v1/dev/clock", "/api/v1/dev/clock/**").denyAll()
                         .anyRequest().access(unmapped))
                 .build();

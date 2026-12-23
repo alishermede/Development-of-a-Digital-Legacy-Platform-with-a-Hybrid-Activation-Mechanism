@@ -15,6 +15,10 @@ spring:
     host: ${DL_SMTP_HOST:localhost}
     port: ${DL_SMTP_PORT:1025}
 
+# The long polling starter of TelegramBots (ADR 0004) runs only when the bot polls.
+telegrambots:
+  enabled: ${dl.telegram.long-polling}
+
 server:
   # The client address for rate limits (NFR-SEC-05): the right-most address in X-Forwarded-For that is not private.
   # Private peers are the web server of the stand and the tunnels on this machine; a value the client wrote itself
@@ -37,6 +41,11 @@ dl:
     # From DL_TELEGRAM_BOT_USERNAME in .env, without @: the test bot of this stand, for invitation links. Every stand
     # has its own bot, so there is no default and the backend does not start without it.
     bot-username: ${DL_TELEGRAM_BOT_USERNAME:}
+    # From TELEGRAM_BOT_TOKEN in .env: checks the initData of the Mini App and sends the bot's messages. Without it
+    # the bot is off and every Mini App request gets 401. Never put a value in this file.
+    bot-token: ${DL_TELEGRAM_BOT_TOKEN:}
+    # Long polling in development (ADR 0004). Only one process may poll a bot, so tests switch it off.
+    long-polling: ${DL_TELEGRAM_LONG_POLLING:true}
   # Read only with the Spring profile "demo" (ADR 0003, contract "Demo mode").
   demo:
     # Business clock speed: 8640 makes 1 day pass in 10 seconds.

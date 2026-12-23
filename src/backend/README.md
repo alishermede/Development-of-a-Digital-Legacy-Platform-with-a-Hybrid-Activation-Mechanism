@@ -18,7 +18,7 @@ The build generates the Spring interfaces and models from [`prototype/api/openap
 
 The Java extension of VS Code compiles into the same `target/classes`. If a test fails with `NoClassDefFoundError` or a class looks out of date, run `./mvnw clean verify`.
 
-What the 253 tests check: [`docs/verification/dip36/backend-skeleton.md`](../../docs/verification/dip36/backend-skeleton.md); for the crypto formats and the hash of the authentication key [`docs/verification/dip37/hashing.md`](../../docs/verification/dip37/hashing.md); for registration, login and sessions [`docs/verification/dip38/owner-auth.md`](../../docs/verification/dip38/owner-auth.md); for capsules, persons and shares [`docs/verification/dip39/capsules.md`](../../docs/verification/dip39/capsules.md). The compatibility check of TelegramBots is a separate project: [`tests/telegram-compat`](../../tests/telegram-compat/).
+What the 277 tests check: [`docs/verification/dip36/backend-skeleton.md`](../../docs/verification/dip36/backend-skeleton.md); for the crypto formats and the hash of the authentication key [`docs/verification/dip37/hashing.md`](../../docs/verification/dip37/hashing.md); for registration, login and sessions [`docs/verification/dip38/owner-auth.md`](../../docs/verification/dip38/owner-auth.md); for capsules, persons and shares [`docs/verification/dip39/capsules.md`](../../docs/verification/dip39/capsules.md); for invitations through the bot and the Mini App [`docs/verification/dip41/invitations.md`](../../docs/verification/dip41/invitations.md). The compatibility check of TelegramBots is a separate project: [`tests/telegram-compat`](../../tests/telegram-compat/).
 
 ## Run with Docker
 
@@ -108,6 +108,14 @@ Every error is `application/problem+json` with a `code` (contract, "Conventions"
 - Content is stored by `FileStorage` (`DatabaseFileStorage`, table `capsule_content`). An upload is counted into a temporary file and written from a stream; a download reads slices of 1 MiB. The body of `PUT /capsules/{id}/content` goes to `StreamingUploads`, never into a byte array: the default reader of `Resource` would read up to 50 MB into memory.
 - Limits: 20 capsules, 20 persons of whom 5 trusted persons, 20 invitations in 24 hours per owner; the sizes of the encrypted values are in the contract, "Conventions".
 - Until the bot and the Mini App can accept invitations (DIP-41, DIP-42), tests write an accepted contact and its key directly with `TestOwners`.
+
+### Invitations, the bot and the Mini App (DIP-41)
+
+- `TELEGRAM_BOT_TOKEN` from `.env` (Compose passes it as `DL_TELEGRAM_BOT_TOKEN`): the token of the bot named in `DL_TELEGRAM_BOT_USERNAME`. With it the backend polls the bot (`dl.telegram.long-polling`, on by default) and checks the Mini App's `initData`. Without it, or with the placeholder, the bot is off and every Mini App request gets 401.
+- Only one process may poll a bot. Do not run a second backend with the same token, for example `./mvnw spring-boot:run` next to the stand; tests switch polling off.
+- The Mini App opens from the bot only over HTTPS: the button uses the first of `DL_WEB_ORIGINS`, which the stand scripts set to the tunnel's address. Without a tunnel the bot says that the Mini App is not available.
+- A Mini App request is authenticated by `X-Telegram-Init-Data` (`InitDataAuthenticator` of the `telegram` module); read the user with `CurrentTelegramUser.get()` and open the path in `SecurityConfiguration` with `hasRole(TelegramAuthentication.ROLE)`.
+- The bot's texts are in `BotTexts` until the templates of DIP-46.
 
 ### Demo profile
 

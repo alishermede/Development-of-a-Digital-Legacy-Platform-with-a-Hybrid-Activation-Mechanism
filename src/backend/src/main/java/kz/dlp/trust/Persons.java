@@ -17,8 +17,9 @@ import org.springframework.transaction.annotation.Transactional;
 
 /**
  * An owner's trusted persons and recipients (FR-OWN-06) and their invitations (FR-INV-02, FR-INV-06). Invitation
- * times use the real clock. Sending the SMS comes with the SMS emulator (DIP-41); until then {@code smsSent} is
- * false and the owner shares the bot link from their own Telegram (FR-INV-03).
+ * times use the real clock. Sending the SMS comes with the SMS emulator (DIP-42); until then {@code smsSent} is
+ * false and the owner shares the bot link from their own Telegram (FR-INV-03). An owner without a name cannot invite:
+ * the person must know who invites them (FR-INV-04).
  */
 @Service
 class Persons {
@@ -62,6 +63,7 @@ class Persons {
             throw ApiException.invalid("Invalid value: roles.");
         }
         ownerLock.lock(ownerId);
+        requireName(ownerId);
         if (persons.phoneTaken(ownerId, phone)) {
             throw ApiException.conflict(TrustCodes.PERSON_EXISTS, null);
         }
@@ -128,6 +130,7 @@ class Persons {
         if ("DECLINED".equals(person.invitation()) || person.phone() == null) {
             throw ApiException.conflict(TrustCodes.INVITATION_CLOSED, null);
         }
+        requireName(ownerId);
         Instant now = clock.now();
         countInvitation(ownerId, now);
         Tokens.Issued token = Tokens.issue();
@@ -149,6 +152,12 @@ class Persons {
             throw ApiException.conflict(TrustCodes.KEY_CHANGED, null);
         }
         persons.markVerified(personId, publicKey);
+    }
+
+    private void requireName(UUID ownerId) {
+        if (persons.ownerName(ownerId) == null) {
+            throw ApiException.conflict(TrustCodes.NAME_REQUIRED, null);
+        }
     }
 
     private long trustedCount(UUID ownerId) {

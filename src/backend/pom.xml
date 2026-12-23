@@ -26,6 +26,8 @@
         <archunit.version>1.5.1</archunit.version>
         <!-- Ed25519, BLAKE2b and Argon2id on the server (DIP-37); Spring Boot does not manage its version. -->
         <bouncycastle.version>1.87</bouncycastle.version>
+        <!-- Checked with Spring Boot 4.2 in tests/telegram-compat (ADR 0004). -->
+        <telegrambots.version>10.4.0</telegrambots.version>
     </properties>
 
     <dependencyManagement>
@@ -65,6 +67,17 @@
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-mail</artifactId>
+        </dependency>
+        <!-- Bot API types, the sending client and long polling in development (ADR 0004). -->
+        <dependency>
+            <groupId>org.telegram</groupId>
+            <artifactId>telegrambots-client</artifactId>
+            <version>${telegrambots.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.telegram</groupId>
+            <artifactId>telegrambots-springboot-longpolling-starter</artifactId>
+            <version>${telegrambots.version}</version>
         </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>
@@ -195,6 +208,8 @@
                         <!-- DL_SERVER_SECRET of the tests; the application refuses to start without one. -->
                         <dl.auth.server-secret>test-only-server-secret-0123456789</dl.auth.server-secret>
                         <dl.telegram.bot-username>example_test_bot</dl.telegram.bot-username>
+                        <dl.telegram.bot-token>123456:test-only-bot-token</dl.telegram.bot-token>
+                        <dl.telegram.long-polling>false</dl.telegram.long-polling>
                     </systemPropertyVariables>
                 </configuration>
             </plugin>
