@@ -7,18 +7,35 @@ import {
   openSealed,
   type Identity,
 } from "../../crypto-core/src/index";
+import * as core from "../../crypto-core/src/index";
 import { MiniConnected } from "./MiniConnected";
-import { CLOSE_AFTER_MS } from "./MiniKeyCheck";
+import { CLOSE_AFTER_MS, keyFault } from "./MiniKeyCheck";
 import i18n from "./i18n";
-import { MiniApi, MiniClient, MiniKeyStore } from "./mini-api";
+import { MiniApi, MiniClient, MiniError, MiniKeyStore } from "./mini-api";
 import { fromBase64, toBase64 } from "./owner-api";
 import { sealedCapsule } from "./mini-test-release";
-import { button, click, press, renderDom, text, waitFor } from "./test-dom";
+import {
+  button,
+  click,
+  press,
+  renderDom,
+  settle,
+  text,
+  waitFor,
+} from "./test-dom";
+
+vi.mock("../../crypto-core/src/index", async (original) => ({
+  ...(await original<typeof core>()),
+}));
 
 const initData = "fixture&start_param=inv_token";
 const memory = new Map<string, string>();
+const restorable = new Set<string>();
 const storage = {
-  getItem: async (k: string) => ({ value: memory.get(k) ?? null }),
+  getItem: async (k: string) => ({
+    value: memory.get(k) ?? null,
+    canRestore: restorable.has(k),
+  }),
   setItem: async (k: string, v: string) => void memory.set(k, v),
   deleteItem: async (k: string) => void memory.delete(k),
 };
@@ -35,6 +52,7 @@ const has = (name: string) =>
 
 beforeEach(async () => {
   memory.clear();
+  restorable.clear();
   sessionStorage.clear();
   await i18n.changeLanguage("ru");
   mock = await new MockServer().init();
@@ -61,7 +79,13 @@ const idle = () =>
   waitFor("the screen", () =>
     document.querySelector('.mini-actions [aria-busy="false"]'),
   );
-async function open(props: { keyCheck?: boolean; close?: () => void } = {}) {
+async function open(
+  props: {
+    keyCheck?: boolean;
+    close?: () => void;
+    invitationToken?: string;
+  } = {},
+) {
   page = await renderDom(
     <MiniConnected
       initData={initData}
@@ -178,7 +202,90 @@ describe("a capsule that does not open", () => {
     expect(text()).toContain("Открыть эту капсулу нельзя");
     expect(mock.miniCapsule.reports).toHaveLength(0);
   });
-  it("asks five times at most", async () => {
+  it("asks nobody when the shares are good but the title has a newer format", async () => {
+    const made = await released((c) => c.sealed);
+    const title = Buffer.from(made.capsule.encryptedTitle, "base64");
+    title[0] = 2;
+    mock.miniCapsule.encryptedTitle = title.toString("base64");
+    await open();
+    await tap("Открыть капсулу");
+    expect(text()).toContain("в более новом формате");
+    expect(reports()).toHaveLength(0);
+  });
+  it("sends equal shares once", async () => {
+    await released((c) => [c.damaged(0), c.damaged(0), undefined]);
+    await open();
+    await tap("Открыть капсулу");
+    expect(reports()[0].body.sealedShares).toHaveLength(1);
+    expect(text()).toContain("Мы попросили доверенных лиц");
+  });
+  it.each([
+    [401, "UNAUTHENTICATED", "Откройте приложение заново через бота"],
+    [403, "NOT_AVAILABLE", "Действие недоступно"],
+    [404, "NOT_FOUND", "Сервер не нашёл этих данных"],
+  ])(
+    "gives the real reason when the report is refused with %s",
+    async (status, code, reason) => {
+      await released((c) => [c.damaged(0), c.damaged(1), undefined]);
+      refuse = (path) =>
+        path.endsWith("/invalid-shares")
+          ? Response.json({ code }, { status })
+          : undefined;
+      await open();
+      await tap("Открыть капсулу").catch(() => {});
+      expect(text()).toContain(reason);
+      expect(text()).not.toContain("Мы не знаем");
+    },
+    30000,
+  );
+  it("names the capsule that did not open, not the others", async () => {
+    const { capsule } = await released((c) => [
+      c.damaged(0),
+      c.damaged(1),
+      undefined,
+    ]);
+    refuse = (path) =>
+      path === "/capsules"
+        ? Response.json(
+            [crypto.randomUUID(), capsule.id].map((id) => ({
+              id,
+              ownerName: "Людмила",
+              status: "AVAILABLE",
+            })),
+          )
+        : undefined;
+    await open();
+    const buttons = Array.from(document.querySelectorAll("button")).filter(
+      (b) => b.textContent === "Открыть капсулу",
+    );
+    expect(buttons).toHaveLength(2);
+    await click(buttons[1]);
+    await idle();
+    expect(buttons[0].parentElement!.textContent).not.toContain("не открылась");
+    expect(buttons[1].parentElement!.textContent).toContain("не открылась");
+  });
+  it.each([true, false])(
+    "wipes the secret key after an opening (it opens: %s)",
+    async (opens) => {
+      await released((c) =>
+        opens ? c.sealed : [c.damaged(0), c.damaged(1), undefined],
+      );
+      const read = vi.spyOn(MiniKeyStore.prototype, "read");
+      try {
+        const client = new MiniClient(
+          new MiniApi(initData),
+          new MiniKeyStore(storage),
+        );
+        await client.open(mock.miniCapsule.id).catch(() => {});
+        const keys = await Promise.all(read.mock.results.map((r) => r.value));
+        expect(keys).toHaveLength(1);
+        expect(keys[0].secretKey.every((b: number) => b === 0)).toBe(true);
+      } finally {
+        read.mockRestore();
+      }
+    },
+  );
+  it("asks five times in 30 days at most", async () => {
     await released((c) => [c.damaged(0), c.damaged(1), undefined]);
     let now = Date.now();
     mock.now = () => now;
@@ -189,7 +296,10 @@ describe("a capsule that does not open", () => {
       now += 86400000;
     }
     await tap("Открыть капсулу");
-    expect(text()).toContain("уже просили пять раз");
+    expect(text()).toContain("уже просили пять раз за последние 30 дней");
+    now += 25 * 86400000;
+    await tap("Открыть капсулу");
+    expect(text()).toContain("Мы попросили доверенных лиц");
   });
   it("asks to open again when a new share arrived meanwhile", async () => {
     const made = await released((c) => [c.sealed[0], c.damaged(1), undefined]);
@@ -288,8 +398,12 @@ describe("a request for a new share", () => {
     const { recipient, share } = await asked("RELEASED");
     await open();
     expect(text()).toContain("отправитель: Тестовый владелец");
-    expect(text()).toContain("Подтверждать событие ещё раз не нужно");
-    expect(text()).toContain("Больше ничего не изменится");
+    expect(text()).toContain("Нужна ваша часть");
+    expect(text()).toContain("Это не подтверждение события");
+    expect(text()).toContain("с вашей частью капсула может открыться");
+    expect(text()).toContain("Если владелец на связи, не передавайте её");
+    // Also asked: persons who never confirmed and never sent a share.
+    expect(text()).not.toMatch(/нов\S+ копи|ещё раз|ничего не изменится/);
     expect(has("Подтвердить событие")).toBe(false);
     await tap("Передать часть ключа");
     expect(text()).toContain("Часть ключа передана");
@@ -314,6 +428,95 @@ describe("a request for a new share", () => {
     await tap("Обновить");
     expect(has("Передать часть ключа")).toBe(false);
   });
+  it("says that it is over when the shares are gone, without a word about a confirmation", async () => {
+    await asked("RELEASED");
+    await open();
+    refuse = (path) =>
+      path.startsWith("/confirmations/")
+        ? Response.json({ code: "NOT_FOUND" }, { status: 404 })
+        : undefined;
+    await tap("Передать часть ключа");
+    expect(text()).toContain("её больше не просят");
+    expect(text()).not.toContain("Подтвердить событие");
+  });
+  it("is not called a failure when only the refresh failed", async () => {
+    await asked("RELEASED");
+    await open();
+    refuse = () => {
+      if (post().length) throw new TypeError("Failed to fetch");
+    };
+    await tap("Передать часть ключа");
+    expect(text()).toContain("Часть ключа передана");
+    expect(text()).toContain("обновить экран не удалось");
+    expect(text()).not.toContain("Не удалось выполнить действие");
+  });
+  it("does not speak of a confirmation when the phone's clock is wrong", async () => {
+    await asked("RELEASED");
+    await open();
+    mock.now = () => Date.now() + 3600000;
+    await tap("Передать часть ключа");
+    expect(text()).toContain("дату и время телефона");
+    expect(text()).not.toContain("повторите подтверждение");
+  });
+  it("signs nothing for another owner than the one on the card", async () => {
+    await asked("RELEASED");
+    const task = await mock.fetch(
+      "/api/v1/mini/confirmations/a3073587-5d12-4b96-94c8-1bfc7ea77879",
+      { headers: { "X-Telegram-Init-Data": initData } },
+    );
+    const other = { ...(await task.json()), ownerId: crypto.randomUUID() };
+    refuse = (path, method) =>
+      path.startsWith("/confirmations/") && method === "GET"
+        ? Response.json(other)
+        : undefined;
+    await open();
+    await tap("Передать часть ключа");
+    expect(post()).toHaveLength(0);
+    expect(text()).not.toContain("Часть ключа передана");
+  });
+  it("replaces an open confirmation when the release happens meanwhile", async () => {
+    await asked("AWAITING_CONFIRMATION");
+    await open();
+    await tap("Подтвердить событие");
+    expect(has("Я подтверждаю событие")).toBe(true);
+    mock.miniTrusted.state = "RELEASED";
+    mock.miniTrusted.open = true;
+    await tap("Обновить");
+    expect(has("Передать часть ключа")).toBe(true);
+    expect(has("Я подтверждаю событие")).toBe(false);
+  });
+  it("withdraws a confirmation, but not after the waiting period began", async () => {
+    await asked("AWAITING_CONFIRMATION");
+    await open();
+    await tap("Подтвердить событие");
+    await tap("Я подтверждаю событие");
+    await tap("Отозвать подтверждение");
+    expect(text()).toContain("Подтверждение отозвано.");
+    expect(has("Подтвердить событие")).toBe(true);
+    await tap("Подтвердить событие");
+    await tap("Я подтверждаю событие");
+    const { activationId } = mock.miniTrusted;
+    mock.miniTrusted.state = "WAITING_PERIOD";
+    const api = new MiniApi(initData);
+    const owner = "a3073587-5d12-4b96-94c8-1bfc7ea77879";
+    await expect(api.withdraw(owner, activationId)).rejects.toMatchObject({
+      code: "WAITING_PERIOD",
+    });
+    await expect(
+      api.withdraw(owner, crypto.randomUUID()),
+    ).rejects.toMatchObject({ code: "STALE_ACTIVATION" });
+  });
+  it.each(["AWAITING_CONFIRMATION", "RELEASED"] as const)(
+    "keeps the app open after a key check (%s)",
+    async (state) => {
+      await asked(state);
+      await open({ keyCheck: true, close: () => {} });
+      expect(text()).toContain("Ключ на месте.");
+      expect(text()).toContain("Ниже есть просьба, которая ждёт вашего ответа");
+      expect(text()).not.toContain("закроется само");
+      expect(text()).not.toContain("можно закрыть");
+    },
+  );
   it("never confirms the event instead of sending a share, or the other way round", async () => {
     const client = () =>
       new MiniClient(new MiniApi(initData), new MiniKeyStore(storage));
@@ -433,14 +636,95 @@ describe("the key check by the button of the bot", () => {
   });
   it("works in a client that cannot close the app", async () => {
     await open({ keyCheck: true });
-    expect(text()).toContain("Ключ на месте. Больше ничего делать не нужно.");
+    expect(text()).toContain("Ключ на месте. Проверка закончена.");
     expect(text()).toContain("Приложение можно закрыть");
     expect(text()).not.toContain("закроется само");
   });
-  it("does nothing without the parameter", async () => {
-    await open({ close: () => {} });
-    expect(text()).not.toContain("Проверка ключа");
-    expect(mock.calls.some((c) => /key-check/.test(c.path))).toBe(false);
+  it("keeps the app open when an invitation waits for an answer", async () => {
+    mock.miniInvitationUsed = false;
+    await open({
+      keyCheck: true,
+      close: () => {},
+      invitationToken: "token",
+    });
+    expect(text()).toContain("Вас приглашают");
+    expect(text()).toContain("Ниже есть просьба");
+    expect(text()).not.toContain("закроется само");
+  });
+  it("starts no countdown before the requests of the person are loaded", async () => {
+    let answer!: () => void;
+    const wait = new Promise<void>((done) => (answer = done));
+    const through = globalThis.fetch;
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      if (url.endsWith("/me") && sent("/key-check").length) await wait;
+      return through(url, init);
+    });
+    const opening = open({ keyCheck: true, close: () => {} });
+    await waitFor("the check", () => sent("/key-check").length === 1);
+    await settle(50);
+    expect(text()).toContain("Проверяем ключ…");
+    expect(text()).not.toContain("закроется само");
+    answer();
+    await opening;
+    expect(text()).toContain("закроется само");
+  });
+  it("shows an error of the refresh after a pass and does not close", async () => {
+    refuse = (path) =>
+      path === "/capsules" ? Response.json({}, { status: 503 }) : undefined;
+    await open({ keyCheck: true, close: () => {} });
+    expect(text()).toContain("Ключ на месте.");
+    expect(text()).toContain("Не удалось выполнить действие");
+    expect(text()).not.toContain("закроется само");
+  });
+  it("shows an error of the refresh also when the key is missing", async () => {
+    memory.clear();
+    refuse = (path) =>
+      path === "/capsules" ? Response.json({}, { status: 503 }) : undefined;
+    await open({ keyCheck: true });
+    expect(text()).toContain("На этом телефоне нет вашего ключа");
+    expect(text()).toContain("Не удалось выполнить действие");
+  });
+  it("finishes a replacement of the key before it checks", async () => {
+    // The answer to PUT /mini/key was lost: the registered key is still in the pending record.
+    memory.set("mura_identity_v1_pending", memory.get("mura_identity_v1")!);
+    await new MiniKeyStore(storage).save(await generateIdentity());
+    await open({ keyCheck: true });
+    expect(text()).toContain("Ключ на месте.");
+    expect(memory.has("mura_identity_v1_pending")).toBe(false);
+  });
+  it("ignores a damaged pending record while the registered key is good", async () => {
+    memory.set("mura_identity_v1_pending", "{half");
+    await open({ keyCheck: true });
+    expect(text()).toContain("Ключ на месте.");
+    expect(text()).not.toContain("повреждён");
+    expect(memory.get("mura_identity_v1_pending")).toBe("{half");
+  });
+  it("does not ignore it when the registered key is not here", async () => {
+    memory.set("mura_identity_v1_pending", "{half");
+    await new MiniKeyStore(storage).save(await generateIdentity());
+    await open({ keyCheck: true });
+    expect(text()).toContain("не подходит к зарегистрированному");
+  });
+  it("warns against a loss report when Telegram can restore the key", async () => {
+    memory.clear();
+    restorable.add("mura_identity_v1");
+    await open({ keyCheck: true });
+    expect(text()).toContain("Не сообщайте о потере");
+    expect(has("Ключа больше нет")).toBe(false);
+  });
+  it.each([
+    [410, "GONE"],
+    [429, "RATE_LIMITED"],
+    [409, "NO_KEY"],
+  ])("takes %s %s neither for a pass nor for a loss", async (status, code) => {
+    refuse = (path, method) =>
+      path === "/key-check" && method === "POST"
+        ? Response.json({ code }, { status })
+        : undefined;
+    await open({ keyCheck: true, close: () => {} });
+    expect(text()).toContain("Проверка не завершена.");
+    expect(text()).not.toContain("Ключ на месте");
+    expect(has("Ключа больше нет")).toBe(false);
   });
   it.each<[string, () => unknown, string]>([
     ["is missing", () => memory.clear(), "На этом телефоне нет вашего ключа"],
@@ -506,6 +790,7 @@ describe("the key check by the button of the bot", () => {
     try {
       await open({ keyCheck: true });
       expect(text()).toContain("Хранилище ключей не ответило");
+      expect(text()).not.toContain("Приглашение");
       expect(has("Ключа больше нет")).toBe(false);
     } finally {
       storage.getItem = getItem;
@@ -521,5 +806,193 @@ describe("the key check by the button of the bot", () => {
     await open({ keyCheck: true });
     expect(text()).toContain("Проверять пока нечего");
     expect(sent("/key-check")).toHaveLength(0);
+  });
+});
+
+describe("the silent key check at every opening", () => {
+  const checks = () => sent("/key-check").length;
+  const challenges = () => sent("/key-check", "GET").length;
+  beforeEach(() => mock.miniSetup({}));
+  it("counts an opening without the button of the bot, once, and shows nothing", async () => {
+    const close = vi.fn();
+    await open({ close });
+    await waitFor("the check", () => checks() === 1);
+    await settle();
+    expect(text()).not.toContain("Проверка ключа");
+    expect(text()).not.toContain("закроется само");
+    await tap("Обновить");
+    await settle();
+    expect(checks()).toBe(1);
+    expect(close).not.toHaveBeenCalled();
+  });
+  it("runs with the first successful load", async () => {
+    refuse = () => {
+      throw new TypeError("Failed to fetch");
+    };
+    await open();
+    refuse = undefined;
+    await tap("Повторить подключение");
+    await waitFor("the check", () => checks() === 1);
+  });
+  it("does not hold the screen or an action", async () => {
+    let answer!: () => void;
+    const wait = new Promise<void>((done) => (answer = done));
+    const through = globalThis.fetch;
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      if (url.endsWith("/key-check")) await wait;
+      return through(url, init);
+    });
+    await open();
+    await tap("Отказаться от участия");
+    await tap("Подтвердить отказ");
+    expect(text()).toContain("Участие прекращено.");
+    // The button joins the running check: a second challenge would make the first one invalid.
+    await click(button("Проверить ключ"));
+    answer();
+    await waitFor("the pass", () => text().includes("подтверждён сервером"));
+    expect([challenges(), checks()]).toEqual([1, 1]);
+  });
+  it.each<[string, () => unknown, string]>([
+    ["missing", () => memory.clear(), "На этом телефоне нет вашего ключа"],
+    [
+      "another one",
+      async () => new MiniKeyStore(storage).save(await generateIdentity()),
+      "не подходит к зарегистрированному",
+    ],
+  ])(
+    "shows the card and asks the server nothing when the key is %s",
+    async (_, prepare, reason) => {
+      await prepare();
+      const close = vi.fn();
+      await open({ close });
+      await waitFor("the card", () => text().includes(reason));
+      expect(has("Ключа больше нет")).toBe(true);
+      expect(challenges() + checks()).toBe(0);
+    },
+  );
+  it("never closes the app, also after a repeated check", async () => {
+    const saved = memory.get("mura_identity_v1")!;
+    memory.clear();
+    await open({ close: () => {} });
+    await waitFor("the card", () => has("Проверить ещё раз"));
+    memory.set("mura_identity_v1", saved);
+    await tap("Проверить ещё раз");
+    expect(text()).toContain("Ключ на месте.");
+    expect(text()).not.toContain("закроется само");
+  });
+  it("finds a missing key behind a damaged pending record", async () => {
+    memory.clear();
+    memory.set("mura_identity_v1_pending", "{half");
+    await open();
+    await waitFor("the card", () =>
+      text().includes("На этом телефоне нет вашего ключа"),
+    );
+    // The record of an unfinished replacement is not the key.
+    expect(keyFault(new MiniError("KEY_CORRUPT", "PENDING_JSON"))).toBe("");
+  });
+  it("finds a damaged key by its own signature, so the owners get no message", async () => {
+    const record = JSON.parse(memory.get("mura_identity_v1")!);
+    const secret = fromBase64(record.secretKey);
+    secret[0] ^= 1;
+    memory.set(
+      "mura_identity_v1",
+      JSON.stringify({ ...record, secretKey: toBase64(secret) }),
+    );
+    await open();
+    await waitFor("the card", () => text().includes("повреждён"));
+    expect(checks()).toBe(0);
+  });
+  it("does not start the countdown after a request was answered", async () => {
+    mock.miniInvitationUsed = false;
+    await open({ keyCheck: true, close: () => {}, invitationToken: "token" });
+    await tap("Отклонить");
+    expect(text()).toContain("Ключ на месте.");
+    expect(text()).not.toContain("закроется само");
+  });
+  it("forgets a result that is older than the report of a loss", async () => {
+    let answer!: () => void;
+    const wait = new Promise<void>((done) => (answer = done));
+    const get = storage.getItem;
+    storage.getItem = async (key) => {
+      if (key === "mura_identity_v1") {
+        await wait;
+        return { value: null, canRestore: false };
+      }
+      return get(key);
+    };
+    try {
+      await open();
+      await tap("Сообщить о потере ключа");
+      await tap("Подтвердить потерю");
+      answer();
+      await settle(50);
+      expect(text()).toContain("Потеря ключа отмечена");
+      expect(text()).not.toContain("Проверка ключа");
+    } finally {
+      storage.getItem = get;
+    }
+  });
+  it("does not send a signature that this phone made wrong", async () => {
+    const sign = vi
+      .spyOn(core, "signKeyCheck")
+      .mockResolvedValue(new Uint8Array(64));
+    try {
+      await open();
+      await waitFor("the challenge", () => challenges() === 1);
+      await settle(100);
+      expect(sign).toHaveBeenCalled();
+      expect(checks()).toBe(0);
+      expect(text()).not.toContain("Проверка ключа");
+    } finally {
+      sign.mockRestore();
+    }
+  });
+  it.each<[string, () => void]>([
+    [
+      "no connection",
+      () => {
+        refuse = (path) => {
+          if (path === "/key-check") throw new TypeError("Failed to fetch");
+        };
+      },
+    ],
+    [
+      "410",
+      () => {
+        refuse = (path, method) =>
+          path === "/key-check" && method === "POST"
+            ? Response.json({ code: "GONE" }, { status: 410 })
+            : undefined;
+      },
+    ],
+    [
+      "a key that Telegram can restore",
+      () => {
+        memory.clear();
+        restorable.add("mura_identity_v1");
+      },
+    ],
+  ])("stays silent after %s", async (_, prepare) => {
+    prepare();
+    await open();
+    await settle(100);
+    expect(text()).not.toContain("Проверка ключа");
+    expect(text()).not.toContain("Проверьте соединение");
+  });
+  it.each<[string, () => void]>([
+    ["was reported lost", () => void (mock.miniKeyLost = true)],
+    ["does not exist yet", () => void (mock.miniPublicKey = "")],
+  ])("is left out when the key %s", async (_, prepare) => {
+    prepare();
+    await open();
+    await settle(50);
+    expect(challenges()).toBe(0);
+    expect(text()).not.toContain("Проверка ключа");
+  });
+  it("runs although the pending record is damaged, and keeps the screen working", async () => {
+    memory.set("mura_identity_v1_pending", "{half");
+    await open();
+    await waitFor("the check", () => checks() === 1);
+    expect(text()).not.toContain("повреждён");
   });
 });

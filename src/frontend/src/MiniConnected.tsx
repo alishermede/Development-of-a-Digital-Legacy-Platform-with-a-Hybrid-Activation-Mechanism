@@ -26,9 +26,14 @@ import {
   Info,
   CircleHelp,
 } from "lucide-react";
-import { MiniKeyCheck, type KeyCheck } from "./MiniKeyCheck";
+import { MiniKeyCheck, keyFault, type KeyCheck } from "./MiniKeyCheck";
 import { LegacyLetter } from "./components/LegacyLetter";
 import { DecryptedFile } from "./components/DecryptedFile";
+/** The remainder of a replacement is damaged: the key itself is still to be checked. */
+function onlyDamagedRemainder(error: unknown) {
+  if (!(error instanceof MiniError) || error.message !== "KEY_CORRUPT")
+    throw error;
+}
 export function MiniConnected({
   initData,
   storage,
@@ -36,7 +41,7 @@ export function MiniConnected({
   keyCheck: checkAtLaunch = false,
   close,
 }: {
-  /** The bot asked for a key check; it runs by itself, once per opening. */
+  /** The bot asked for a key check: its result is shown, and then the app closes. */
   keyCheck?: boolean;
   /** Missing in a client that cannot close the Mini App. */
   close?: () => void;
@@ -93,6 +98,10 @@ export function MiniConnected({
     lossPanel.current?.scrollIntoView({ block: "center" });
   }, [showLoss]);
   const checkOnLoad = useRef(checkAtLaunch);
+  // Every opening counts as a check (FR-CRY-10); without the button of the bot it is silent.
+  const silentCheckDue = useRef(!checkAtLaunch);
+  // Changes with a loss or a replacement: the result of an older check says nothing any more.
+  const keyEpoch = useRef(0);
   const [keyCheck, setKeyCheck] = useState<KeyCheck>();
   // What became of a capsule that did not open; shown next to its button.
   const [capsuleNote, setCapsuleNote] = useState<{
@@ -170,7 +179,12 @@ export function MiniConnected({
         else invitationError = error;
       }
     }
-    await client.reconcileKey(current);
+    const reconciled = client.reconcileKey(current);
+    if (silentCheckDue.current) {
+      silentCheckDue.current = false;
+      void checkSilently(current, reconciled);
+    }
+    await reconciled;
     setCapsules(
       current.roles.some((r) => r.roles.includes("RECIPIENT"))
         ? await api.capsules()
@@ -183,11 +197,23 @@ export function MiniConnected({
         "Эта ссылка уже использована или устарела. Если вы приняли приглашение, ничего делать не нужно.",
       );
   }
+  /** Shows only that the key itself is unusable; the screen does not wait for the result. */
+  async function checkSilently(current: MiniMe, reconciled: Promise<unknown>) {
+    const epoch = keyEpoch.current;
+    try {
+      await reconciled.catch(onlyDamagedRemainder);
+      if (current.keyStatus === "NONE" || current.keyStatus === "LOST") return;
+      await client.proveKey(current);
+    } catch (error) {
+      if (keyFault(error) && epoch === keyEpoch.current)
+        setKeyCheck({ status: "failed", error });
+    }
+  }
   /** Never registers, replaces or reports a key: the person does that in the key section. */
   async function runKeyCheck(): Promise<KeyCheck> {
     try {
       const current = await api.me();
-      await client.reconcileKey(current);
+      await client.reconcileKey(current).catch(onlyDamagedRemainder);
       if (current.keyStatus === "LOST") return { status: "lost" };
       if (current.keyStatus === "NONE") return { status: "none" };
       await client.checkKey();
@@ -199,18 +225,22 @@ export function MiniConnected({
   async function checkAndLoad() {
     setKeyCheck({ status: "running" });
     const result = await runKeyCheck();
-    setKeyCheck(result);
+    // A pass starts the countdown, so first the person's requests must be on the screen.
+    if (result.status !== "passed") setKeyCheck(result);
     try {
       await load();
+      if (result.status === "passed") setKeyCheck(result);
     } catch (error) {
+      if (result.status === "passed") setKeyCheck({ ...result, stay: true });
       // The card already names the problem, for example no connection.
-      if (result.status !== "failed") throw error;
+      if (result.status !== "failed" || keyFault(result.error)) throw error;
     }
   }
   async function run(action: () => Promise<void>, success?: string) {
     setBusy(true);
     setMessage("");
     setCapsuleNote(undefined);
+    setKeyCheck((c) => (c?.status === "passed" ? { ...c, stay: true } : c));
     setStorageDiagnostic(undefined);
     try {
       await action();
@@ -285,7 +315,15 @@ export function MiniConnected({
               canReport={
                 !!me && me.keyStatus !== "NONE" && me.keyStatus !== "LOST"
               }
-              close={close}
+              waiting={
+                !!(token && invitation) ||
+                !!me?.roles.some((r) =>
+                  ["CONFIRMATION_REQUESTED", "SHARE_REQUESTED"].includes(
+                    r.status,
+                  ),
+                )
+              }
+              close={checkAtLaunch ? close : undefined}
               onRetry={() => run(checkAndLoad)}
               onLost={() => {
                 setLossPrompt(true);
@@ -472,6 +510,7 @@ export function MiniConnected({
                       disabled={busy}
                       onClick={() =>
                         run(async () => {
+                          keyEpoch.current++;
                           await client.reportLost();
                           setCode("");
                           setLossPrompt(false);
@@ -503,6 +542,7 @@ export function MiniConnected({
                       onClick={() =>
                         run(async () => {
                           const epoch = visibilityEpoch.current;
+                          keyEpoch.current++;
                           const value = await client.replaceLostKey();
                           if (
                             epoch === visibilityEpoch.current &&
@@ -542,13 +582,13 @@ export function MiniConnected({
                     <>
                       <p>
                         {tr(
-                          "Получатель не смог открыть капсулу (отправитель: {{name}}): одна из частей ключа не подошла. Нужна новая копия вашей части ключа.",
+                          "Получатель не смог открыть уже переданную капсулу (отправитель: {{name}}): подходящих частей ключа не хватило. Нужна ваша часть.",
                           { name: role.ownerName },
                         )}
                       </p>
                       <p>
                         {tr(
-                          "Подтверждать событие ещё раз не нужно. Больше ничего не изменится: капсулы уже переданы, получатели и сроки остаются прежними.",
+                          "Это не подтверждение события. Получатели и сроки не изменятся, но с вашей частью капсула может открыться. Решать вам. Если владелец на связи, не передавайте её и сообщите ему.",
                         )}
                       </p>
                       <button
@@ -556,7 +596,11 @@ export function MiniConnected({
                         onClick={() =>
                           run(async () => {
                             await client.sendNewShare(role.ownerId);
-                            await load();
+                            try {
+                              await load();
+                            } catch {
+                              setRefreshFailed(true);
+                            }
                           }, "Часть ключа передана. Бот сообщит получателю.")
                         }
                       >
@@ -638,7 +682,8 @@ export function MiniConnected({
                   ) : (
                     <p>{tr("Сейчас подтверждение не требуется.")}</p>
                   )}
-                  {ownerToConfirm === role.ownerId && (
+                  {role.status === "CONFIRMATION_REQUESTED" &&
+                    ownerToConfirm === role.ownerId && (
                     <div
                       className="mini-confirm"
                       ref={confirmationPanel}

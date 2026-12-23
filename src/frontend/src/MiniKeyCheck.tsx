@@ -6,7 +6,9 @@ import { ApiError } from "./owner-api";
 
 /** The key check that a button of the bot asks for (FR-TRU-07). */
 export type KeyCheck =
-  | { status: "running" | "passed" | "lost" | "none" }
+  | { status: "running" | "lost" | "none" }
+  /** stay: the person did something meanwhile or an error is on the screen, so no countdown. */
+  | { status: "passed"; stay?: boolean }
   | { status: "failed"; error: unknown };
 
 /** Long enough to read two short sentences; counted only while the page is visible. */
@@ -24,7 +26,11 @@ export function keyFault(error: unknown): string {
         ? error.message
         : "";
   if (code === "KEY_MISSING") return "На этом телефоне нет вашего ключа.";
-  if (code === "KEY_CORRUPT")
+  // PENDING_*: the remainder of a replacement, not the key.
+  if (
+    code === "KEY_CORRUPT" &&
+    (error as MiniError).diagnostic?.startsWith("KEY_")
+  )
     return "Ключ, сохранённый на этом телефоне, повреждён.";
   if (code === "KEY_MISMATCH" || code === "KEY_CHECK_FAILED")
     return "Ключ на этом телефоне не подходит к зарегистрированному.";
@@ -35,6 +41,7 @@ export function MiniKeyCheck({
   check,
   busy,
   canReport,
+  waiting,
   close,
   onRetry,
   onLost,
@@ -43,6 +50,8 @@ export function MiniKeyCheck({
   busy: boolean;
   /** The key section with the report of a loss is on the screen. */
   canReport: boolean;
+  /** An invitation or a request on the screen waits for the person. */
+  waiting: boolean;
   /** Missing in a client that cannot close the Mini App. */
   close?: () => void;
   onRetry: () => void;
@@ -62,7 +71,11 @@ export function MiniKeyCheck({
         {check.status === "passed" && (
           <p>
             <strong>{tr("Ключ на месте.")}</strong>{" "}
-            {tr("Больше ничего делать не нужно.")}
+            {tr(
+              waiting
+                ? "Ниже есть просьба, которая ждёт вашего ответа."
+                : "Проверка закончена.",
+            )}
           </p>
         )}
         {check.status === "none" && (
@@ -98,7 +111,12 @@ export function MiniKeyCheck({
             </p>
           ))}
       </div>
-      {check.status === "passed" && <Closing close={close} />}
+      {check.status === "passed" && !waiting && (
+        <Closing
+          key={String(!!check.stay)}
+          close={check.stay ? undefined : close}
+        />
+      )}
       {fault && canReport && (
         <button disabled={busy} onClick={onLost}>
           {tr("Ключа больше нет")}

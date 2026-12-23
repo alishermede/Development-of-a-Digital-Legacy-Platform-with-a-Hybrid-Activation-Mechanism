@@ -8,6 +8,7 @@ import {
   wipe,
   safetyCode,
   signKeyCheck,
+  verifyKeyCheck,
   openSealed,
   sealTo,
   signConfirmation,
@@ -16,6 +17,10 @@ import {
   decryptField,
   decryptContent,
   CryptoCoreError,
+  DecryptionError,
+  ReconstructionError,
+  SharingError,
+  UnsupportedVersionError,
   type Identity,
   type CapsuleBundle,
 } from "../../crypto-core/src/index";
@@ -87,6 +92,7 @@ export class MiniKeyStore {
         throw Error();
       stage = "ENCODING";
       secret = fromBase64(record.secretKey);
+      if (secret.length !== 64) throw Error();
       stage = "IDENTITY";
       const identity = await identityFromSecretKey(secret);
       stage = "MATCH";
@@ -95,8 +101,9 @@ export class MiniKeyStore {
       return identity;
     } catch {
       if (secret) wipe(secret);
+      // The record has the right form, so it is the library that did not start.
       throw new MiniError(
-        "KEY_CORRUPT",
+        stage === "IDENTITY" ? "CRYPTO_UNAVAILABLE" : "KEY_CORRUPT",
         `${this.recordKey.endsWith("_pending") ? "PENDING" : "KEY"}_${stage}`,
       );
     }
@@ -262,6 +269,7 @@ export class MiniApi {
 }
 export class MiniClient {
   private busy = false;
+  private checking?: Promise<void>;
   constructor(
     public api: MiniApi,
     private keys: MiniKeyStore,
@@ -321,7 +329,12 @@ export class MiniClient {
   /** Reconcile a committed PUT whose response was lost, without generating or submitting another key. */
   async reconcileKey(me: MiniMe) {
     const pending = this.keys.pending();
-    const candidate = await pending.read();
+    const candidate = await pending.read().catch(async (error) => {
+      // An unreadable remainder does no harm while the registered key is here. It stays.
+      if (error instanceof MiniError && (await this.hasRegisteredKey(me)))
+        return undefined;
+      throw error;
+    });
     try {
       if (
         !candidate ||
@@ -337,13 +350,24 @@ export class MiniClient {
       if (candidate) wipe(candidate.secretKey);
     }
   }
+  private async hasRegisteredKey(me: MiniMe) {
+    if (!me.publicKey) return false;
+    try {
+      wipe((await this.identity(me)).secretKey);
+      return true;
+    } catch {
+      return false;
+    }
+  }
   async reportLost() {
     return this.serial(async () => {
+      this.checking = undefined;
       await this.api.request<void>("/key/lost", "POST");
     });
   }
   async replaceLostKey() {
     return this.serial(async () => {
+      this.checking = undefined;
       const me = await this.api.me();
       const pending = this.keys.pending();
       let candidate = await pending.read();
@@ -395,25 +419,43 @@ export class MiniClient {
     }
   }
   async checkKey() {
-    return this.serial(async () => {
-      const key = await this.identity(await this.api.me());
-      try {
-        const challenge =
-          await this.api.request<S["KeyCheckChallenge"]>("/key-check");
-        const bytes = fromBase64(challenge.challenge);
-        if (
-          bytes.length !== 32 ||
-          !Number.isFinite(Date.parse(challenge.expiresAt))
-        )
-          throw new MiniError("CHALLENGE_EXPIRED");
-        await this.api.request<void>("/key-check", "POST", {
-          challenge: challenge.challenge,
-          signature: toBase64(await signKeyCheck(key, bytes)),
-        } satisfies S["KeyCheckResponse"]);
-      } finally {
-        wipe(key.secretKey);
-      }
+    return this.serial(() => this.proveKey());
+  }
+  /**
+   * The check without the lock of the actions, so that a check in the background refuses none of
+   * them. A second caller joins the running check: a new challenge makes the former one invalid.
+   */
+  proveKey(me?: MiniMe): Promise<void> {
+    if (this.checking) return this.checking;
+    const running: Promise<void> = this.answerChallenge(me).finally(() => {
+      if (this.checking === running) this.checking = undefined;
     });
+    return (this.checking = running);
+  }
+  private async answerChallenge(me?: MiniMe) {
+    const key = await this.identity(me ?? (await this.api.me()));
+    try {
+      const challenge =
+        await this.api.request<S["KeyCheckChallenge"]>("/key-check");
+      const bytes = fromBase64(challenge.challenge);
+      if (
+        bytes.length !== 32 ||
+        !Number.isFinite(Date.parse(challenge.expiresAt))
+      )
+        throw new MiniError("CHALLENGE_EXPIRED");
+      const signature = await signKeyCheck(key, bytes);
+      // The server tells the owners about a wrong signature, so it never gets one from here.
+      if (!(await verifyKeyCheck(key.publicKey, bytes, signature)))
+        throw (await canSign(bytes))
+          ? new MiniError("KEY_CORRUPT", "KEY_SIGNATURE")
+          : new MiniError("CRYPTO_UNAVAILABLE");
+      await this.api.request<void>("/key-check", "POST", {
+        challenge: challenge.challenge,
+        signature: toBase64(signature),
+      } satisfies S["KeyCheckResponse"]);
+    } finally {
+      wipe(key.secretKey);
+    }
   }
   /** Answers a request for new shares after the release (FR-CRY-15); it confirms no event. */
   async sendNewShare(ownerId: string) {
@@ -569,8 +611,10 @@ export class MiniClient {
             fromBase64(meta.encryptedTitle),
           );
           return true;
-        } catch {
-          return false;
+        } catch (error) {
+          // For example a newer format: then the shares may be good.
+          if (error instanceof DecryptionError) return false;
+          throw error;
         }
       };
       let good = 0;
@@ -581,7 +625,11 @@ export class MiniClient {
           good = split.length - result.invalid.length;
           break;
         } catch (error) {
-          if (!(error instanceof CryptoCoreError)) throw error;
+          if (
+            !(error instanceof ReconstructionError) &&
+            !(error instanceof SharingError)
+          )
+            throw error;
         }
       if (!rebuilt) {
         // Too few shares open: the others are the bad ones. Otherwise nobody can tell.
@@ -626,12 +674,25 @@ export class MiniClient {
     }
   }
 }
+/** Whether this phone makes a good signature with a fresh key: then a bad one is due to the stored key. */
+async function canSign(challenge: Uint8Array) {
+  const probe = await generateIdentity();
+  try {
+    return await verifyKeyCheck(
+      probe.publicKey,
+      challenge,
+      await signKeyCheck(probe, challenge),
+    );
+  } finally {
+    wipe(probe.secretKey);
+  }
+}
 export function miniMessage(error: unknown): string {
   if (error instanceof Error) {
     if (error.message === "STORAGE_UNAVAILABLE")
       return "Хранилище ключей недоступно. Закройте Mini App и откройте его снова через бота. Новый ключ не создавайте.";
     if (error.message === "STORAGE_TIMEOUT")
-      return "Хранилище ключей не ответило вовремя. Приглашение могло остаться непринятым. Откройте приложение заново и обновите состояние.";
+      return "Хранилище ключей не ответило вовремя. Действие могло не выполниться. Откройте приложение заново и обновите состояние.";
     if (error.name === "TimeoutError" || error.name === "AbortError")
       return "Ответ сервера не получен вовремя. Обновите экран, чтобы узнать результат. Запрос записи не повторяется автоматически.";
   }
@@ -653,7 +714,7 @@ export function miniMessage(error: unknown): string {
       NOT_AWAITING_CONFIRMATION:
         "Сейчас подтверждать или отзывать нечего: состояние передачи изменилось.",
       ISSUED_AT_OUT_OF_RANGE:
-        "Проверьте дату и время телефона, затем повторите подтверждение.",
+        "Проверьте дату и время телефона, затем повторите.",
       KEY_CHECK_FAILED:
         "Ключ на этом телефоне не прошёл проверку: он не подходит к зарегистрированному.",
       ITEMS_MISMATCH:
@@ -697,7 +758,7 @@ export function miniMessage(error: unknown): string {
           KEY_NOT_VERIFIED:
             "Капсула не открылась: части ключа не подошли. Попросить новые нельзя, потому что ваш нынешний ключ не сверен с владельцем.",
           REPORT_LIMIT:
-            "Капсула не открылась: части ключа не подошли. Новые части уже просили пять раз, больше нельзя. Если кто-то ещё ответит, бот напишет вам.",
+            "Капсула не открылась: части ключа не подошли. Новые части уже просили пять раз за последние 30 дней. Попробуйте позже. Если кто-то ещё ответит, бот напишет вам.",
           REPORT_UNKNOWN:
             "Капсула не открылась: части ключа не подошли. Мы не знаем, дошла ли просьба о новых частях: сервер не подтвердил её. Попробуйте открыть капсулу позже.",
           REQUEST_CLOSED:
@@ -710,7 +771,9 @@ export function miniMessage(error: unknown): string {
             "На устройстве нет ключа. Не создавайте новый без восстановления доступа.",
           KEY_CORRUPT: "Сохранённый ключ повреждён. Действие остановлено.",
           KEY_RESTORE_REQUIRED:
-            "Telegram сообщает, что ключ можно восстановить. Создание нового ключа остановлено.",
+            "Telegram сообщает, что ключ можно восстановить. Не сообщайте о потере и не создавайте новый ключ. Само приложение восстановить его пока не может. Если прежний телефон у вас, откройте MURA на нём.",
+          CRYPTO_UNAVAILABLE:
+            "Телефон не смог выполнить шифрование. Это не значит, что ключ потерян. Обновите Telegram и откройте приложение снова.",
           KEY_MISMATCH:
             "Ключ устройства отличается от зарегистрированного. Действие остановлено.",
           KEY_LOST:
@@ -727,6 +790,8 @@ export function miniMessage(error: unknown): string {
         } as Record<string, string>
       )[error.message] ?? "Не удалось выполнить действие."
     );
+  if (error instanceof UnsupportedVersionError)
+    return "Эти данные записаны в более новом формате. Закройте приложение и откройте его снова через бота.";
   if (error instanceof CryptoCoreError)
     return "Не удалось расшифровать данные: они повреждены или частей ключа не хватает. Обновите экран и попробуйте ещё раз.";
   return "Не удалось выполнить действие. Проверьте соединение и обновите экран. Запрос записи не повторяется автоматически.";
