@@ -1,4 +1,4 @@
-import { invitationFromUrl } from "./mini-launch";
+import { invitationFromUrl, keyCheckFromUrl } from "./mini-launch";
 import {
   init,
   retrieveLaunchParams,
@@ -33,10 +33,14 @@ import type { SdkStorage } from "./telegram-sdk";
 const launchInvitation = invitationFromUrl(location.href);
 if (new URL(location.href).searchParams.has("invitation"))
   history.replaceState(history.state, "", launchInvitation.cleanUrl);
+const launchKeyCheck = keyCheckFromUrl(location.href);
+if (new URL(location.href).searchParams.has("key-check"))
+  history.replaceState(history.state, "", launchKeyCheck.cleanUrl);
 const invitationToken = keepToken("mura_invitation", launchInvitation.token);
 let liveStorage: SdkStorage | undefined;
 let app: TelegramApp | undefined;
 let sdkReady = false;
+let closeApp: (() => void) | undefined;
 try {
   const launch = retrieveLaunchParams();
   init({ acceptCustomStyles: false });
@@ -52,6 +56,7 @@ try {
   );
   if (miniApp.ready.isAvailable()) miniApp.ready();
   if (viewport.expand.isAvailable()) viewport.expand();
+  if (miniApp.close.isAvailable()) closeApp = () => miniApp.close();
   sdkReady = true;
   if (supported(app))
     liveStorage = {
@@ -149,6 +154,8 @@ function Mini() {
                 : app!.initData
             }
             storage={liveStorage}
+            keyCheck={launchKeyCheck.keyCheck}
+            close={closeApp}
           />
         ) : (
           <>

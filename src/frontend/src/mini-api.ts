@@ -33,6 +33,8 @@ export class MiniError extends Error {
     super(code);
   }
 }
+/** No k shares open the capsule (FR-CRY-15); the code says what became of the request for new ones. */
+export class CapsuleNotOpened extends MiniError {}
 /** SecureStorage only. Missing, corrupt and unavailable are different states. */
 export class MiniKeyStore {
   private creating = false;
@@ -233,6 +235,14 @@ export class MiniApi {
   capsules() {
     return this.request<ReceivedCapsule[]>("/capsules");
   }
+  /** Asks trusted persons for new shares; `sealedShares` exactly as received. */
+  reportInvalidShares(id: string, sealedShares: string[]) {
+    return this.request<S["InvalidSharesResult"]>(
+      "/capsules/" + encodeURIComponent(id) + "/invalid-shares",
+      "POST",
+      { sealedShares } satisfies S["InvalidShares"],
+    );
+  }
   /**
    * Owners whose confirmation of this person is final: the waiting period has begun. The role
    * stays CONFIRMED then, but the server has no confirmation task any more.
@@ -250,8 +260,6 @@ export class MiniApi {
     return final;
   }
 }
-/** What a sealed box adds to its content; something shorter is damaged for every key. */
-const SEALED_BOX_BYTES = 48;
 export class MiniClient {
   private busy = false;
   constructor(
@@ -407,13 +415,33 @@ export class MiniClient {
       }
     });
   }
-  /** Re-fetches the task on explicit confirmation; writes are never automatically retried. */
-  async confirm(ownerId: string) {
+  /** Answers a request for new shares after the release (FR-CRY-15); it confirms no event. */
+  async sendNewShare(ownerId: string) {
+    try {
+      await this.confirm(ownerId, true);
+    } catch (error) {
+      if (
+        (error instanceof MiniError && error.message === "NO_SHARES") ||
+        (error instanceof ApiError &&
+          error.code === "NOT_AWAITING_CONFIRMATION")
+      )
+        throw new MiniError("REQUEST_CLOSED");
+      throw error;
+    }
+  }
+  /**
+   * Re-fetches the task on explicit confirmation; writes are never automatically retried.
+   * Both kinds of task have the same signature format, so a task of the other kind than the
+   * person was asked about is refused.
+   */
+  async confirm(ownerId: string, afterRelease = false) {
     return this.serial(async () => {
       const key = await this.identity(await this.api.me());
       try {
         const task = await this.api.task(ownerId);
         if (task.ownerId !== ownerId) throw new MiniError("INVALID_TASK");
+        if (!!task.afterRelease !== afterRelease)
+          throw new MiniError("TASK_CHANGED");
         if (!task.capsules.length) throw new MiniError("EMPTY_TASK");
         const items: S["Confirmation"]["items"] = [];
         const seen = new Set<string>();
@@ -461,13 +489,46 @@ export class MiniClient {
       }
     });
   }
+  /**
+   * Asks for new shares and returns the error that tells the person what came of it. A
+   * failure of the report is not a failure of the connection only: the capsule did not open.
+   */
+  private async reportShares(
+    id: string,
+    sealedShares: string[],
+    noneOpens: boolean,
+  ): Promise<Error> {
+    try {
+      const { outcome } = await this.api.reportInvalidShares(id, [
+        ...new Set(sealedShares),
+      ]);
+      if (outcome === "REQUESTED")
+        return new CapsuleNotOpened("SHARES_REQUESTED");
+      if (outcome === "NOT_ENOUGH_PERSONS")
+        return new CapsuleNotOpened("NOT_ENOUGH_PERSONS");
+    } catch (error) {
+      if (error instanceof MiniError) return error;
+      if (error instanceof ApiError) {
+        if ([401, 403, 404].includes(error.status)) return error;
+        if (error.status === 429)
+          return new CapsuleNotOpened("REPORT_TOO_SOON");
+        // Usual reason: the capsule was handed over for the key before a replacement.
+        if (error.code === "KEY_NOT_VERIFIED")
+          return new CapsuleNotOpened(
+            noneOpens ? "SHARES_FOR_OTHER_KEY" : "KEY_NOT_VERIFIED",
+          );
+        if (["SHARES_CHANGED", "REPORT_LIMIT"].includes(error.code))
+          return new CapsuleNotOpened(error.code);
+      }
+    }
+    return new CapsuleNotOpened("REPORT_UNKNOWN");
+  }
   async open(
     id: string,
   ): Promise<{ title: string; bundle: CapsuleBundle; invalidShares: number }> {
     const identity = await this.identity(await this.api.me());
     const shares: Uint8Array[] = [];
-    let unopened = 0;
-    let wrongKey = 0;
+    const unopened: string[] = [];
     let rebuilt: Uint8Array | undefined;
     try {
       const meta = await this.api.request<S["RecipientCapsuleKeys"]>(
@@ -483,30 +544,23 @@ export class MiniClient {
       for (const sealed of meta.sealedShares) {
         let share: Uint8Array | undefined;
         try {
-          const box = fromBase64(sealed);
-          try {
-            share = await openSealed(identity, box);
-          } catch (error) {
-            if (box.length > SEALED_BOX_BYTES) wrongKey++;
-            throw error;
-          }
+          share = await openSealed(identity, fromBase64(sealed));
           decodeShare(share);
           shares.push(share);
         } catch {
           if (share) wipe(share);
-          unopened++;
+          unopened.push(sealed);
         }
       }
-      // One damaged share leaves others that open; a replaced key opens none of them.
-      if (wrongKey === meta.sealedShares.length)
-        throw new MiniError("SHARES_FOR_OTHER_KEY");
-      const content = await this.api.raw(
-        "/capsules/" + encodeURIComponent(id) + "/content",
-      );
-      if (content.headers.get("X-DL-Key-Version") !== String(meta.keyVersion))
-        throw new MiniError("VERSION_CHANGED");
-      const bytes = new Uint8Array(await content.arrayBuffer());
-      const result = await reconstructKey(shares, async (candidate) => {
+      // Shares of one split have the same header. A false share with another header must not
+      // keep the good ones from being tried.
+      const splits = new Map<string, Uint8Array[]>();
+      for (const share of shares) {
+        const { scheme, k, n } = decodeShare(share);
+        const split = [scheme, k, n].join();
+        splits.set(split, [...(splits.get(split) ?? []), share]);
+      }
+      const opensTitle = async (candidate: Uint8Array) => {
         try {
           await decryptField(
             candidate,
@@ -518,8 +572,33 @@ export class MiniClient {
         } catch {
           return false;
         }
-      });
-      rebuilt = result.key;
+      };
+      let good = 0;
+      for (const split of splits.values())
+        try {
+          const result = await reconstructKey(split, opensTitle);
+          rebuilt = result.key;
+          good = split.length - result.invalid.length;
+          break;
+        } catch (error) {
+          if (!(error instanceof CryptoCoreError)) throw error;
+        }
+      if (!rebuilt) {
+        // Too few shares open: the others are the bad ones. Otherwise nobody can tell.
+        const tooFew =
+          splits.size === 1 && shares.length < decodeShare(shares[0]).k;
+        throw await this.reportShares(
+          id,
+          tooFew && unopened.length ? unopened : meta.sealedShares,
+          !shares.length,
+        );
+      }
+      const content = await this.api.raw(
+        "/capsules/" + encodeURIComponent(id) + "/content",
+      );
+      if (content.headers.get("X-DL-Key-Version") !== String(meta.keyVersion))
+        throw new MiniError("VERSION_CHANGED");
+      const bytes = new Uint8Array(await content.arrayBuffer());
       const title = new TextDecoder("utf-8", { fatal: true }).decode(
         await decryptField(
           rebuilt,
@@ -535,7 +614,11 @@ export class MiniClient {
         bundle.files.forEach((f) => wipe(f.data));
         throw error;
       }
-      return { title, bundle, invalidShares: unopened + result.invalid.length };
+      return {
+        title,
+        bundle,
+        invalidShares: meta.sealedShares.length - good,
+      };
     } finally {
       wipe(identity.secretKey);
       shares.forEach(wipe);
@@ -571,6 +654,10 @@ export function miniMessage(error: unknown): string {
         "Сейчас подтверждать или отзывать нечего: состояние передачи изменилось.",
       ISSUED_AT_OUT_OF_RANGE:
         "Проверьте дату и время телефона, затем повторите подтверждение.",
+      KEY_CHECK_FAILED:
+        "Ключ на этом телефоне не прошёл проверку: он не подходит к зарегистрированному.",
+      ITEMS_MISMATCH:
+        "Данные изменились. Обновите экран перед повторной попыткой.",
     };
     if (specific[error.code]) return specific[error.code];
     if (error.status === 403) return "Действие недоступно для вашего аккаунта.";
@@ -599,6 +686,24 @@ export function miniMessage(error: unknown): string {
             "Отозвать подтверждение здесь не получится. Возможные причины: ни у одного получателя нет сверенного ключа, у вас нет долей для нынешнего ключа или вы больше не доверенное лицо этого владельца. Ваш ключ может быть в порядке: если он на этом устройстве, не сообщайте о его потере. Если владелец на связи, попросите его отменить передачу в кабинете.",
           SHARES_FOR_OTHER_KEY:
             "Эту капсулу нельзя открыть вашим нынешним ключом. Так бывает, если её передали для прежнего ключа, а потом ключ заменили. Новый ключ к ней не подходит.",
+          SHARES_REQUESTED:
+            "Капсула не открылась: части ключа не подошли. Мы попросили доверенных лиц передать новые. Ответят ли они, заранее неизвестно. Когда придёт новая часть, бот напишет вам. Тогда откройте капсулу ещё раз.",
+          NOT_ENOUGH_PERSONS:
+            "Капсула не открылась: части ключа не подошли. Попросить новые не у кого: доверенных лиц, которые могут их передать, осталось слишком мало. Открыть эту капсулу нельзя.",
+          REPORT_TOO_SOON:
+            "Капсула не открылась: части ключа не подошли. Сейчас новый запрос отправить нельзя: новые части можно просить раз в сутки. Если их уже попросили, бот напишет, когда придёт новая.",
+          SHARES_CHANGED:
+            "Пока капсула открывалась, пришла новая часть ключа. Откройте капсулу ещё раз.",
+          KEY_NOT_VERIFIED:
+            "Капсула не открылась: части ключа не подошли. Попросить новые нельзя, потому что ваш нынешний ключ не сверен с владельцем.",
+          REPORT_LIMIT:
+            "Капсула не открылась: части ключа не подошли. Новые части уже просили пять раз, больше нельзя. Если кто-то ещё ответит, бот напишет вам.",
+          REPORT_UNKNOWN:
+            "Капсула не открылась: части ключа не подошли. Мы не знаем, дошла ли просьба о новых частях: сервер не подтвердил её. Попробуйте открыть капсулу позже.",
+          REQUEST_CLOSED:
+            "Передать часть ключа сейчас нельзя: её больше не просят или ключи изменились. Обновите экран.",
+          TASK_CHANGED:
+            "Состояние передачи изменилось, ничего не отправлено. Обновите экран.",
           KEY_NOT_LOST:
             "Замена доступна только после сообщения о потере ключа.",
           KEY_MISSING:

@@ -7,6 +7,7 @@ import {
   MiniClient,
   MiniKeyStore,
   MiniError,
+  CapsuleNotOpened,
   isFinal,
   miniMessage,
   type MiniMe,
@@ -25,13 +26,20 @@ import {
   Info,
   CircleHelp,
 } from "lucide-react";
+import { MiniKeyCheck, type KeyCheck } from "./MiniKeyCheck";
 import { LegacyLetter } from "./components/LegacyLetter";
 import { DecryptedFile } from "./components/DecryptedFile";
 export function MiniConnected({
   initData,
   storage,
   invitationToken,
+  keyCheck: checkAtLaunch = false,
+  close,
 }: {
+  /** The bot asked for a key check; it runs by itself, once per opening. */
+  keyCheck?: boolean;
+  /** Missing in a client that cannot close the Mini App. */
+  close?: () => void;
   invitationToken: string;
   initData: string;
   storage: SdkStorage;
@@ -76,6 +84,21 @@ export function MiniConnected({
     if (ownerToConfirm) confirmationPanel.current?.focus();
   }, [ownerToConfirm]);
   const [lossPrompt, setLossPrompt] = useState(false);
+  const lossPanel = useRef<HTMLDivElement>(null);
+  const [showLoss, setShowLoss] = useState(false);
+  useEffect(() => {
+    if (!showLoss) return;
+    setShowLoss(false);
+    lossPanel.current?.focus();
+    lossPanel.current?.scrollIntoView({ block: "center" });
+  }, [showLoss]);
+  const checkOnLoad = useRef(checkAtLaunch);
+  const [keyCheck, setKeyCheck] = useState<KeyCheck>();
+  // What became of a capsule that did not open; shown next to its button.
+  const [capsuleNote, setCapsuleNote] = useState<{
+    id: string;
+    text: string;
+  }>();
   const [declinePrompt, setDeclinePrompt] = useState<string>();
   const [keyHelp, setKeyHelp] = useState(false);
   const [token, setToken] = useState(invitationToken);
@@ -160,9 +183,34 @@ export function MiniConnected({
         "Эта ссылка уже использована или устарела. Если вы приняли приглашение, ничего делать не нужно.",
       );
   }
+  /** Never registers, replaces or reports a key: the person does that in the key section. */
+  async function runKeyCheck(): Promise<KeyCheck> {
+    try {
+      const current = await api.me();
+      await client.reconcileKey(current);
+      if (current.keyStatus === "LOST") return { status: "lost" };
+      if (current.keyStatus === "NONE") return { status: "none" };
+      await client.checkKey();
+      return { status: "passed" };
+    } catch (error) {
+      return { status: "failed", error };
+    }
+  }
+  async function checkAndLoad() {
+    setKeyCheck({ status: "running" });
+    const result = await runKeyCheck();
+    setKeyCheck(result);
+    try {
+      await load();
+    } catch (error) {
+      // The card already names the problem, for example no connection.
+      if (result.status !== "failed") throw error;
+    }
+  }
   async function run(action: () => Promise<void>, success?: string) {
     setBusy(true);
     setMessage("");
+    setCapsuleNote(undefined);
     setStorageDiagnostic(undefined);
     try {
       await action();
@@ -182,7 +230,10 @@ export function MiniConnected({
     }
   }
   useEffect(() => {
-    void run(load);
+    // A second run of this effect (StrictMode) does not check again.
+    const check = checkOnLoad.current;
+    checkOnLoad.current = false;
+    void run(check ? checkAndLoad : load);
   }, []);
   return (
     <section className="mini-connected">
@@ -227,8 +278,23 @@ export function MiniConnected({
         <p>{tr("Откройте приложение заново через бота.")}</p>
       ) : (
         <>
+          {keyCheck && (
+            <MiniKeyCheck
+              check={keyCheck}
+              busy={busy}
+              canReport={
+                !!me && me.keyStatus !== "NONE" && me.keyStatus !== "LOST"
+              }
+              close={close}
+              onRetry={() => run(checkAndLoad)}
+              onLost={() => {
+                setLossPrompt(true);
+                setShowLoss(true);
+              }}
+            />
+          )}
           {busy && !me && <p role="status">{tr("Подключаемся…")}</p>}
-          {!busy && !me && (
+          {!busy && !me && keyCheck?.status !== "failed" && (
             <button onClick={() => run(load)}>
               {tr("Повторить подключение")}
             </button>
@@ -352,6 +418,7 @@ export function MiniConnected({
                       const epoch = visibilityEpoch.current;
                       await client.checkKey();
                       const value = await client.code();
+                      setKeyCheck(undefined);
                       if (
                         epoch === visibilityEpoch.current &&
                         document.visibilityState !== "hidden"
@@ -391,6 +458,8 @@ export function MiniConnected({
                 {lossPrompt && (
                   <div
                     className="mini-confirm"
+                    ref={lossPanel}
+                    tabIndex={-1}
                     role="group"
                     aria-label={tr("Потеря ключа")}
                   >
@@ -406,6 +475,7 @@ export function MiniConnected({
                           await client.reportLost();
                           setCode("");
                           setLossPrompt(false);
+                          setKeyCheck(undefined);
                           await load();
                         }, "Потеря ключа отмечена. Теперь можно зарегистрировать новый ключ.")
                       }
@@ -468,8 +538,33 @@ export function MiniConnected({
               {me.roles.map((role) => (
                 <section className="mini-card" key={role.ownerId}>
                   <h2>{role.ownerName}</h2>
-                  {role.roles.includes("TRUSTED_PERSON") &&
-                  role.status === "CONFIRMATION_REQUESTED" ? (
+                  {role.status === "SHARE_REQUESTED" ? (
+                    <>
+                      <p>
+                        {tr(
+                          "Получатель не смог открыть капсулу (отправитель: {{name}}): одна из частей ключа не подошла. Нужна новая копия вашей части ключа.",
+                          { name: role.ownerName },
+                        )}
+                      </p>
+                      <p>
+                        {tr(
+                          "Подтверждать событие ещё раз не нужно. Больше ничего не изменится: капсулы уже переданы, получатели и сроки остаются прежними.",
+                        )}
+                      </p>
+                      <button
+                        disabled={busy}
+                        onClick={() =>
+                          run(async () => {
+                            await client.sendNewShare(role.ownerId);
+                            await load();
+                          }, "Часть ключа передана. Бот сообщит получателю.")
+                        }
+                      >
+                        {tr("Передать часть ключа")}
+                      </button>
+                    </>
+                  ) : role.roles.includes("TRUSTED_PERSON") &&
+                    role.status === "CONFIRMATION_REQUESTED" ? (
                     <>
                       <p>
                         {tr(
@@ -482,6 +577,8 @@ export function MiniConnected({
                           actionOrigin.current = event.currentTarget;
                           void run(async () => {
                             const task = await api.task(role.ownerId);
+                            if (task.afterRelease)
+                              throw new MiniError("TASK_CHANGED");
                             setBlockedCount(
                               new Set(
                                 task.blockedRecipients.map(
@@ -672,7 +769,17 @@ export function MiniConnected({
                           actionOrigin.current = event.currentTarget;
                           const epoch = visibilityEpoch.current;
                           void run(async () => {
-                            const value = await client.open(c.id);
+                            const value = await client
+                              .open(c.id)
+                              .catch((error) => {
+                                if (!(error instanceof CapsuleNotOpened))
+                                  throw error;
+                                setCapsuleNote({
+                                  id: c.id,
+                                  text: miniMessage(error),
+                                });
+                              });
+                            if (!value) return;
                             if (
                               document.visibilityState === "hidden" ||
                               epoch !== visibilityEpoch.current
@@ -687,6 +794,19 @@ export function MiniConnected({
                         {tr("Открыть капсулу")}
                       </button>
                     )}
+                    <div
+                      className={
+                        capsuleNote?.id === c.id ? "mini-message" : "sr-only"
+                      }
+                      role="status"
+                    >
+                      {capsuleNote?.id === c.id && (
+                        <>
+                          <Info size={18} aria-hidden="true" />
+                          <p>{tr(capsuleNote.text)}</p>
+                        </>
+                      )}
+                    </div>
                   </div>
                 ))}
               </section>
