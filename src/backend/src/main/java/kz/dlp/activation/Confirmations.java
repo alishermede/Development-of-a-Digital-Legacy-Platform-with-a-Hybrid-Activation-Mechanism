@@ -156,7 +156,7 @@ public class Confirmations {
         List<ReleaseStore.Item> sealed = items.stream().map(item -> new ReleaseStore.Item(item.capsuleId(),
                 item.keyVersion(), item.recipientId(), item.sealedShare())).toList();
         if (task.afterRelease()) {
-            invalidShares.answered(ownerId, me.personId(), issuedAt, signature, sealed);
+            invalidShares.answered(ownerId, process.activationId(), me.personId(), issuedAt, signature, sealed);
             return;
         }
         boolean counted = readiness.canConfirm(ownerId, me.personId());

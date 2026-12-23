@@ -10,7 +10,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import kz.dlp.capsules.CapsuleCatalog;
+import kz.dlp.notifications.MessageQueue;
 import kz.dlp.shared.clock.BusinessClock;
 import kz.dlp.shared.clock.SecurityClock;
 import kz.dlp.shared.data.OwnerLock;
@@ -18,22 +20,33 @@ import kz.dlp.shared.error.ApiException;
 import kz.dlp.shared.security.RateLimiter;
 import kz.dlp.shares.ShareVault;
 import kz.dlp.trust.TrustNetwork;
+import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * A released capsule that no k of its shares open (FR-CRY-15; contract, "Activation"; design in
  * {@code docs/verification/dip43/invalid-shares.md}). The server cannot check a share. So a report only asks trusted
  * persons for a share, and only those who can add something; it never changes k, the release or a stored share. They
  * answer through {@link Confirmations}, with the signature of a confirmation.
+ *
+ * <p>Messages go after the commit through {@link MessageQueue}, so a slow channel holds no lock, connection or request.
+ * A trusted person and an owner get at most one in 24 hours, whatever the number of capsules. What was not sent, because
+ * of that limit, a full queue or a restart, is found in the tables by {@link #sendWaiting}.
  */
 @Service
 public class InvalidShares {
 
     static final RateLimiter.Limit REPORTS = new RateLimiter.Limit("invalid-shares", 20, Duration.ofHours(1));
-    /** Every report writes to several people, so there is one a day for a recipient's capsule, and a few in total. */
+    /** Every report asks several people, so there is one a day for a recipient's capsule, and a few a month. */
     static final Duration REPORT_INTERVAL = Duration.ofHours(24);
     static final int MAX_REPORTS = 5;
+    static final Duration REPORTS_WINDOW = Duration.ofDays(30);
+    /** A trusted person, and the owner, get at most one message this often, by the real clock. */
+    static final Duration MESSAGE_INTERVAL = Duration.ofHours(24);
+    /** A message that could not go for so long is given up; the Mini App still shows the request. */
+    static final Duration MESSAGE_LIMIT = Duration.ofDays(7);
 
     static final String SHARES_CHANGED = "SHARES_CHANGED";
     static final String KEY_NOT_VERIFIED = "KEY_NOT_VERIFIED";
@@ -48,20 +61,24 @@ public class InvalidShares {
     private final TrustNetwork trust;
     private final ShareVault shares;
     private final CapsuleCatalog capsules;
+    private final MessageQueue messages;
+    private final TransactionTemplate transaction;
     private final OwnerLock ownerLock;
     private final RateLimiter limiter;
     private final BusinessClock business;
     private final SecurityClock security;
 
     InvalidShares(ActivationStore store, ReleaseStore releases, Release release, TrustNetwork trust, ShareVault shares,
-            CapsuleCatalog capsules, OwnerLock ownerLock, RateLimiter limiter, BusinessClock business,
-            SecurityClock security) {
+            CapsuleCatalog capsules, MessageQueue messages, TransactionTemplate transaction, OwnerLock ownerLock,
+            RateLimiter limiter, BusinessClock business, SecurityClock security) {
         this.store = store;
         this.releases = releases;
         this.release = release;
         this.trust = trust;
         this.shares = shares;
         this.capsules = capsules;
+        this.messages = messages;
+        this.transaction = transaction;
         this.ownerLock = ownerLock;
         this.limiter = limiter;
         this.business = business;
@@ -98,19 +115,34 @@ public class InvalidShares {
         return Outcome.REQUESTED;
     }
 
-    /** A valid answer to the requests of this person: the shares are stored and their recipients told. */
-    void answered(UUID ownerId, UUID personId, String issuedAt, byte[] signature, List<ReleaseStore.Item> items) {
-        Instant now = business.now();
-        Set<UUID> recipients = new HashSet<>();
-        for (ReleaseStore.Item item : items) {
-            releases.answerShareRequest(personId, issuedAt, signature, item);
-            recipients.add(item.recipientId());
-        }
-        store.auditAbout(ownerId, now, "SHARE_SENT", null, null, personId, null);
+    /**
+     * A valid answer to the requests of this person: the shares are stored, and their recipients told after the commit.
+     * A recipient who is not told, because the queue is full or stops, finds the share with the next try to open.
+     */
+    void answered(UUID ownerId, UUID activationId, UUID personId, String issuedAt, byte[] signature,
+            List<ReleaseStore.Item> items) {
+        releases.answerShareRequests(ownerId, activationId, personId, issuedAt, signature, items);
+        store.auditAbout(ownerId, business.now(), "SHARE_SENT", null, null, personId, null);
+        Set<UUID> recipients = items.stream().map(ReleaseStore.Item::recipientId).collect(Collectors.toSet());
         for (TrustNetwork.Contact contact : trust.contacts(ownerId)) {
             if (recipients.contains(contact.personId())) {
-                release.tell(contact, InvalidShareTexts.of(String.valueOf(contact.language())).newShare, null, now);
+                String text = InvalidShareTexts.of(String.valueOf(contact.language())).newShare;
+                messages.sendAfterCommit(() -> release.tell(contact, text, null, business.now()));
             }
+        }
+    }
+
+    /**
+     * Queues the messages that are still to be sent; the periodic job runs it. While the queue works on earlier
+     * messages the run is skipped, so a slow channel does not fill the queue with the same ones.
+     */
+    public void sendWaiting() {
+        if (messages.pending() > 0) {
+            return;
+        }
+        for (ReleaseStore.ShareNotice notice : releases.waitingNotices(security.now(), MESSAGE_INTERVAL,
+                MESSAGE_LIMIT)) {
+            messages.sendAfterCommit(() -> send(notice));
         }
     }
 
@@ -148,7 +180,8 @@ public class InvalidShares {
     }
 
     private void requireWithinLimits(UUID capsuleId, UUID recipientId) {
-        List<Instant> reports = releases.shareReports(capsuleId, recipientId);
+        List<Instant> reports = releases.shareReports(capsuleId, recipientId,
+                security.now().minus(REPORTS_WINDOW));
         if (reports.size() >= MAX_REPORTS) {
             throw ApiException.conflict(REPORT_LIMIT, null);
         }
@@ -160,18 +193,49 @@ public class InvalidShares {
         }
     }
 
+    // Runs under the owner lock, so a message whose right was taken before this commit does not count for the request.
     private void ask(UUID ownerId, UUID capsuleId, UUID recipientId, List<TrustNetwork.Contact> askable) {
-        Instant now = business.now();
-        releases.reportShares(capsuleId, recipientId, security.now());
-        store.auditAbout(ownerId, now, "SHARES_REQUESTED", null, null, recipientId, capsuleId);
-        ActivationStore.Owner owner = store.owner(ownerId);
-        String ownerName = owner.name() == null ? "" : owner.name();
+        Instant now = security.now();
+        releases.reportShares(capsuleId, recipientId, now);
+        store.auditAbout(ownerId, business.now(), "SHARES_REQUESTED", null, null, recipientId, capsuleId);
         for (TrustNetwork.Contact person : askable) {
-            releases.requestShare(capsuleId, recipientId, person.personId());
-            String text = InvalidShareTexts.of(String.valueOf(person.language())).askTrusted.formatted(ownerName);
-            release.tell(person, text, null, now);
+            releases.requestShare(capsuleId, recipientId, person.personId(), now);
+            messages.sendAfterCommit(() -> send(new ReleaseStore.ShareNotice(ownerId, person.personId())));
         }
-        InvalidShareTexts texts = InvalidShareTexts.of(owner.language());
-        release.tellOwner(ownerId, texts.ownerSubject, texts.owner.formatted(release.cabinet()), now);
+        messages.sendAfterCommit(() -> send(new ReleaseStore.ShareNotice(ownerId, null)));
+    }
+
+    // The right to send is taken in a short transaction; the message goes after it, with no lock and no connection.
+    private void send(ReleaseStore.ShareNotice notice) {
+        if (notice.personId() == null) {
+            if (Boolean.TRUE.equals(transaction.execute(status -> claim(notice)))) {
+                InvalidShareTexts texts = InvalidShareTexts.of(store.owner(notice.ownerId()).language());
+                release.tellOwner(notice.ownerId(), texts.ownerSubject, texts.owner.formatted(release.cabinet()),
+                        business.now());
+            }
+            return;
+        }
+        TrustNetwork.Contact person = transaction.execute(status -> claimFor(notice));
+        if (person != null) {
+            String ownerName = store.owner(notice.ownerId()).name();
+            String text = InvalidShareTexts.of(String.valueOf(person.language())).askTrusted
+                    .formatted(ownerName == null ? "" : ownerName);
+            release.tell(person, text, null, business.now());
+        }
+    }
+
+    private boolean claim(ReleaseStore.ShareNotice notice) {
+        ownerLock.lockAll(List.of(notice.ownerId()));
+        Instant now = security.now();
+        return releases.claimNotice(notice, now, now.minus(MESSAGE_INTERVAL));
+    }
+
+    // Read again: the person may have answered, given up the role or lost the key since the report.
+    private TrustNetwork.@Nullable Contact claimFor(ReleaseStore.ShareNotice notice) {
+        ownerLock.lockAll(List.of(notice.ownerId()));
+        return trust.contacts(notice.ownerId()).stream()
+                .filter(contact -> contact.personId().equals(notice.personId()))
+                .filter(contact -> !release.shareRequests(contact).isEmpty())
+                .filter(contact -> claim(notice)).findFirst().orElse(null);
     }
 }

@@ -1,5 +1,6 @@
 package kz.dlp.activation;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -17,7 +18,8 @@ import org.springframework.stereotype.Repository;
 /**
  * The tables of the second half of the process: {@code confirmation}, {@code confirmation_share},
  * {@code released_capsule} and {@code rekey_baseline}. Business times. Also the requests for new shares after the
- * release, {@code share_report} (real time) and {@code share_request}.
+ * release: {@code share_report}, {@code share_request} and {@code share_notice} (real time), {@code share_answer} and
+ * {@code share_answer_item}.
  */
 @Repository
 class ReleaseStore {
@@ -47,13 +49,14 @@ class ReleaseStore {
                                           counted)
                 values (?, ?, ?, ?, ?, ?, ?)""")
                 .params(ownerId, activationId, personId, issuedAt, signature, utc(now), counted).update();
-        for (Item item : items) {
+        for (int position = 0; position < items.size(); position++) {
+            Item item = items.get(position);
             jdbc.sql("""
-                    insert into confirmation_share (owner_id, activation_id, person_id, capsule_id, key_version,
-                                                    recipient_id, sealed_share)
-                    values (?, ?, ?, ?, ?, ?, ?)""")
-                    .params(ownerId, activationId, personId, item.capsuleId(), item.keyVersion(), item.recipientId(),
-                            item.sealedShare())
+                    insert into confirmation_share (owner_id, activation_id, person_id, position, capsule_id,
+                                                    key_version, recipient_id, sealed_share)
+                    values (?, ?, ?, ?, ?, ?, ?, ?)""")
+                    .params(ownerId, activationId, personId, position, item.capsuleId(), item.keyVersion(),
+                            item.recipientId(), item.sealedShare())
                     .update();
         }
     }
@@ -82,8 +85,8 @@ class ReleaseStore {
     }
 
     /**
-     * The shares sealed to this recipient for this capsule and key version, by trusted person: a share sent after a
-     * report takes the place of the one in the person's confirmation.
+     * The shares sealed to this recipient for this capsule and key version, by trusted person: the last share sent
+     * after a report takes the place of the one in the person's confirmation.
      */
     Map<UUID, byte[]> sharesFor(UUID ownerId, UUID activationId, UUID capsuleId, int keyVersion, UUID recipientId) {
         Map<UUID, byte[]> shares = new TreeMap<>();
@@ -93,9 +96,12 @@ class ReleaseStore {
                  where owner_id = ? and activation_id = ? and capsule_id = ? and key_version = ? and recipient_id = ?""")
                 .params(ownerId, activationId, capsuleId, keyVersion, recipientId).query(put);
         jdbc.sql("""
-                select person_id, sealed_share from share_request
-                 where capsule_id = ? and recipient_id = ? and sealed_share is not null""")
-                .params(capsuleId, recipientId).query(put);
+                select a.person_id, i.sealed_share
+                  from share_answer a join share_answer_item i on i.answer_id = a.id
+                 where a.owner_id = ? and a.activation_id = ? and i.capsule_id = ? and i.key_version = ?
+                   and i.recipient_id = ?
+                 order by a.id""")
+                .params(ownerId, activationId, capsuleId, keyVersion, recipientId).query(put);
         return shares;
     }
 
@@ -105,10 +111,12 @@ class ReleaseStore {
     record ShareRequest(UUID capsuleId, UUID recipientId) {
     }
 
-    /** The reports of this recipient and capsule that asked somebody, oldest first. */
-    List<Instant> shareReports(UUID capsuleId, UUID recipientId) {
-        return jdbc.sql("select reported_at from share_report where capsule_id = ? and recipient_id = ? order by id")
-                .params(capsuleId, recipientId)
+    /** The reports of this recipient and capsule after {@code since} that asked somebody, oldest first. */
+    List<Instant> shareReports(UUID capsuleId, UUID recipientId, Instant since) {
+        return jdbc.sql("""
+                select reported_at from share_report
+                 where capsule_id = ? and recipient_id = ? and reported_at > ? order by id""")
+                .params(capsuleId, recipientId, utc(since))
                 .query((rs, row) -> rs.getObject(1, OffsetDateTime.class).toInstant()).list();
     }
 
@@ -117,12 +125,13 @@ class ReleaseStore {
                 .params(capsuleId, recipientId, utc(now)).update();
     }
 
-    /** Opens the request, again if it was answered; the answer stays until a new one replaces it. */
-    void requestShare(UUID capsuleId, UUID recipientId, UUID personId) {
+    /** Opens the request, again if it was answered; the earlier answer counts until a new one comes. */
+    void requestShare(UUID capsuleId, UUID recipientId, UUID personId, Instant now) {
         jdbc.sql("""
-                insert into share_request (capsule_id, recipient_id, person_id) values (?, ?, ?)
-                on conflict (capsule_id, recipient_id, person_id) do update set open = true""")
-                .params(capsuleId, recipientId, personId).update();
+                insert into share_request (capsule_id, recipient_id, person_id, requested_at) values (?, ?, ?, ?)
+                on conflict (capsule_id, recipient_id, person_id)
+                do update set open = true, requested_at = excluded.requested_at""")
+                .params(capsuleId, recipientId, personId, utc(now)).update();
     }
 
     /** The persons asked for this recipient's capsule who have not answered. */
@@ -138,12 +147,63 @@ class ReleaseStore {
                 .query((rs, row) -> new ShareRequest(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class))).set();
     }
 
-    void answerShareRequest(UUID personId, String issuedAt, byte[] signature, Item item) {
-        jdbc.sql("""
-                update share_request set open = false, issued_at = ?, signature = ?, sealed_share = ?
-                 where capsule_id = ? and recipient_id = ? and person_id = ?""")
-                .params(issuedAt, signature, item.sealedShare(), item.capsuleId(), item.recipientId(), personId)
-                .update();
+    /** Stores the answer as it was signed and closes the requests it covers. */
+    void answerShareRequests(UUID ownerId, UUID activationId, UUID personId, String issuedAt, byte[] signature,
+            List<Item> items) {
+        long answer = jdbc.sql("""
+                insert into share_answer (owner_id, activation_id, person_id, issued_at, signature)
+                values (?, ?, ?, ?, ?) returning id""")
+                .params(ownerId, activationId, personId, issuedAt, signature).query(Long.class).single();
+        for (int position = 0; position < items.size(); position++) {
+            Item item = items.get(position);
+            jdbc.sql("""
+                    insert into share_answer_item (answer_id, position, capsule_id, key_version, recipient_id,
+                                                   sealed_share)
+                    values (?, ?, ?, ?, ?, ?)""")
+                    .params(answer, position, item.capsuleId(), item.keyVersion(), item.recipientId(),
+                            item.sealedShare())
+                    .update();
+            jdbc.sql("""
+                    update share_request set open = false
+                     where capsule_id = ? and recipient_id = ? and person_id = ?""")
+                    .params(item.capsuleId(), item.recipientId(), personId).update();
+        }
+    }
+
+    /** Somebody to tell about reports; without a person it is the owner. */
+    record ShareNotice(UUID ownerId, @Nullable UUID personId) {
+    }
+
+    /**
+     * The trusted persons and owners who were not told since the last report that concerns them and got no message
+     * within the interval. After {@code limit} without success a report is no longer announced.
+     */
+    List<ShareNotice> waitingNotices(Instant now, Duration interval, Duration limit) {
+        return jdbc.sql("""
+                select w.owner_id, w.person_id
+                  from (select c.owner_id, r.person_id, max(r.requested_at) as asked_at
+                          from share_request r join released_capsule c on c.capsule_id = r.capsule_id
+                         where r.open group by c.owner_id, r.person_id
+                        union all
+                        select c.owner_id, null, max(p.reported_at)
+                          from share_report p join released_capsule c on c.capsule_id = p.capsule_id
+                         group by c.owner_id) w
+                 where w.asked_at > :oldest
+                   and not exists (select 1 from share_notice n
+                                    where n.owner_id = w.owner_id and n.person_id is not distinct from w.person_id
+                                      and (n.sent_at >= w.asked_at or n.sent_at > :since))
+                 order by w.asked_at, w.owner_id, w.person_id""")
+                .param("oldest", utc(now.minus(limit))).param("since", utc(now.minus(interval)))
+                .query((rs, row) -> new ShareNotice(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class))).list();
+    }
+
+    /** Takes the right to send this message, unless one was sent after {@code since}. */
+    boolean claimNotice(ShareNotice notice, Instant now, Instant since) {
+        return jdbc.sql("""
+                insert into share_notice (owner_id, person_id, sent_at) values (?, ?, ?)
+                on conflict (owner_id, person_id) do update set sent_at = excluded.sent_at
+                 where share_notice.sent_at <= ?""")
+                .params(notice.ownerId(), notice.personId(), utc(now), utc(since)).update() == 1;
     }
 
     /** Releases a capsule to the recipients who have enough of its shares to rebuild the key (review of #63). */
