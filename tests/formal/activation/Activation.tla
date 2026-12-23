@@ -1,0 +1,485 @@
+----------------------------- MODULE Activation -----------------------------
+(***************************************************************************)
+(* The activation process of one owner, as the backend implements it       *)
+(* (src/backend/src/main/java/kz/dlp/activation).  Every action names the  *)
+(* Java method it stands for.  README.md lists what is left out and why.   *)
+(*                                                                         *)
+(* Time is discrete.  One day is Day units, so the default steps of        *)
+(* FR-ACT-03 (+2 days, +1 day, one short final window) keep their order.   *)
+(* Timers are countdowns, not dates: the state space is finite without a   *)
+(* bound on the length of a behaviour, which liveness checking needs.      *)
+(***************************************************************************)
+EXTENDS Integers, FiniteSets
+
+CONSTANTS
+    Persons,      \* the trusted persons
+    Partial,      \* those who at first hold shares of only some capsules
+    K,            \* confirmations needed (Readiness.confirmationsNeeded)
+    Day,          \* units in a day; the check-in time is the start of a day
+    Interval,     \* days from an answer to the scheduled check-in
+    FinalWindow,  \* units: the answer window of the final check-in (1 hour)
+    Waiting,      \* units: the waiting period
+    Notice,       \* units: the interval of the waiting-period notices (24 h)
+    NoticeRetry,  \* units: a notice no channel accepted is tried again (1 h)
+    LateServer,   \* TRUE: the server may be down when an event becomes due
+    Variant       \* "code", "fixed" or the name of one broken rule
+
+Variants == {"code", "fixed", "quorum", "kept", "undelivered", "nopause",
+             "stale-timer", "lost-event", "baseline", "stale-id"}
+
+ASSUME /\ Partial \subseteq Persons
+       /\ K \in 1..Cardinality(Persons)
+       /\ {Day, Interval, FinalWindow, Waiting, Notice, NoticeRetry} \subseteq Nat \ {0}
+       /\ NoticeRetry <= Notice /\ Notice <= Waiting
+       /\ LateServer \in BOOLEAN
+       /\ Variant \in Variants
+
+VARIABLES
+    \* The row of activation_process and the confirmations (the database).
+    state,     \* ActivationStore.Process.state
+    stage,     \* the last check-in sent, in CHECK_IN_PENDING
+    due,       \* due_event
+    left,      \* due_at minus now; 0 = due now, -1 = overdue
+    endsIn,    \* waiting_ends_at minus now, 0 when it is past
+    paused,    \* waiting_paused
+    conf,      \* person -> "none", "counted" or "uncounted"
+    oldKeys,   \* the capsule keys of a cancelled episode are still in use
+    \* The server process.
+    up,        \* the server runs
+    picked,    \* the event DueEvents.processDue read, before the owner lock
+    \* The world.
+    hour,      \* the unit of the day, 0..Day-1; 0 is the check-in time
+    person,    \* person -> "able", "partial" or "lost"
+    stale,     \* there was a cancellation: an old signed confirmation exists
+    settled,   \* from now on nothing goes wrong and the owner is silent (S4)
+    \* The observer.  The rules above never read these.
+    open,      \* the check-in whose accepted message waits for an answer
+    sinceSent, \* time since that message was accepted
+    full,      \* accepted check-ins in a row that stayed unanswered
+    given,     \* able persons who confirmed in this episode, not withdrawn
+    waited,    \* unbroken waiting time since the owner was told; -1 = none
+    sinceTold, \* time since the last accepted waiting-period notice
+    stopped,   \* the owner answered or cancelled, no new escalation yet
+    flaws      \* what a late server took away: "short", "gap", "unheard"
+
+row      == <<state, stage, due, left, endsIn, paused, conf, oldKeys>>
+server   == <<up, picked>>
+world    == <<hour, person, stale, settled>>
+ghostCheck == <<open, sinceSent, full>>
+ghostWait  == <<waited, sinceTold>>
+observer == <<ghostCheck, given, ghostWait, stopped, flaws>>
+vars     == <<row, server, world, observer>>
+
+Max(a, b) == IF a > b THEN a ELSE b
+Min(a, b) == IF a < b THEN a ELSE b
+
+Able == {p \in Persons : person[p] = "able"}
+\* Readiness.enoughTrustedPersons
+Enough == Cardinality(Able) >= K
+\* ReleaseStore.count: a person counts at most once
+Counted(c) == Cardinality({p \in Persons : c[p] = "counted"})
+Needed == IF Variant = "quorum" THEN K - 1 ELSE K
+NoConf == [p \in Persons |-> "none"]
+
+\* The step length the requirements state (FR-ACT-03).
+Nominal(s) == CASE s = "SCHEDULED" -> 2 * Day
+                [] s = "REPEATED"  -> Day
+                [] s = "FINAL"     -> FinalWindow
+                [] OTHER           -> 0
+
+(***************************************************************************)
+(* Due times                                                               *)
+(***************************************************************************)
+\* ActivationEngine.stepAfter: that many days after today's DATE, at the
+\* check-in time.  A step sent later in the day gets a shorter window.
+StepAfter(days) ==
+    IF Variant = "fixed" /\ hour > 0 THEN (days + 1) * Day - hour
+                                     ELSE days * Day - hour
+\* ActivationEngine.retryAt: the next check-in time
+RetryAt == Day - hour
+
+Schedule(event, units) == due' = event /\ left' = units
+NoTimer == due' = "none" /\ left' = 0
+
+(***************************************************************************)
+(* The observer                                                            *)
+(***************************************************************************)
+\* The process leaves the current check-in step for step s (or for the
+\* confirmations, s = "none"); accepted: a channel took the new message.
+ObserveStep(s, accepted) ==
+    LET ended == open # "none" /\ open = stage
+        short == ended /\ sinceSent < Nominal(open)
+        first == s = "SCHEDULED"
+    IN /\ full' = IF first THEN 0 ELSE IF ended THEN full + 1 ELSE full
+       /\ flaws' = (IF first THEN {} ELSE flaws)
+                   \cup (IF short /\ ~first THEN {"short"} ELSE {})
+       /\ open' = IF accepted THEN s ELSE "none"
+       /\ sinceSent' = 0
+       /\ stopped' = IF first THEN FALSE ELSE stopped
+
+\* The owner answered or cancelled.
+ObserveStop == /\ stopped' = TRUE /\ open' = "none" /\ sinceSent' = 0
+
+\* A waiting-period notice; restarted: it announced a new full period.
+ObserveNotice(accepted, restarted, f) ==
+    IF accepted
+    THEN /\ waited' = IF waited = -1 \/ restarted THEN 0 ELSE waited
+         /\ flaws' = IF waited = -1 \/ restarted THEN f \ {"gap"} ELSE f
+         /\ sinceTold' = 0
+    ELSE /\ waited' = -1 /\ sinceTold' = 0 /\ flaws' = f
+
+(***************************************************************************)
+(* Release.notice, called by startWaiting and by the event WAITING_NOTICE  *)
+(***************************************************************************)
+Notify(ok, wasPaused, ends, overdue) ==
+    LET restart == wasPaused \/ (Variant = "fixed" /\ overdue)
+        newEnd  == IF restart THEN Waiting ELSE ends
+        goesOn  == ok \/ Variant = "nopause"
+    IN /\ IF goesOn
+          THEN /\ paused' = FALSE
+               /\ endsIn' = newEnd
+               /\ IF Notice < newEnd THEN Schedule("WAITING_NOTICE", Notice)
+                                     ELSE Schedule("WAITING_END", newEnd)
+          ELSE /\ paused' = TRUE
+               /\ endsIn' = ends
+               /\ Schedule("WAITING_NOTICE", NoticeRetry)
+       /\ ObserveNotice(ok, restart, flaws)
+
+\* Release.release
+DoRelease ==
+    /\ state' = "RELEASED" /\ stage' = "none"
+    /\ paused' = FALSE /\ endsIn' = 0
+    /\ NoTimer
+
+(***************************************************************************)
+(* The owner                                                               *)
+(***************************************************************************)
+OwnerActs == up /\ ~settled
+
+\* ActivationEngine.arm
+OwnerArms ==
+    /\ OwnerActs /\ state = "NOT_ARMED"
+    /\ Enough /\ ~oldKeys                               \* Readiness.issues
+    /\ state' = "ACTIVE"
+    /\ Schedule("SEND_SCHEDULED", StepAfter(Interval))
+    /\ UNCHANGED <<stage, endsIn, paused, conf, oldKeys, server, world, observer>>
+
+\* ActivationEngine.checkIn, answerByLink, answerByTelegram
+AnswerAllowed == state \in {"ACTIVE", "CHECK_IN_PENDING"}
+OwnerAnswers ==
+    /\ OwnerActs /\ AnswerAllowed
+    /\ state' = "ACTIVE" /\ stage' = "none"
+    /\ Schedule("SEND_SCHEDULED", StepAfter(Interval))
+    /\ ObserveStop
+    /\ UNCHANGED <<endsIn, paused, conf, oldKeys, server, world, full, given,
+                   ghostWait, flaws>>
+
+\* ActivationEngine.cancel, Confirmations.cancelled
+CancelAllowed == state \in {"AWAITING_CONFIRMATION", "WAITING_PERIOD"}
+OwnerCancels ==
+    /\ OwnerActs /\ CancelAllowed
+    /\ state' = "ACTIVE" /\ stage' = "none"
+    /\ endsIn' = 0 /\ paused' = FALSE
+    /\ conf' = IF Variant = "kept" THEN conf ELSE NoConf
+    /\ oldKeys' = TRUE
+    /\ stale' = TRUE
+    /\ Schedule("SEND_SCHEDULED", StepAfter(Interval))
+    /\ ObserveStop
+    /\ UNCHANGED <<server, hour, person, settled, full, given, ghostWait, flaws>>
+
+\* Capsules.commit of shares: refused during an activation and, after a
+\* cancellation, without a new key version (ActivationPhase.requireNoRekey).
+\* Persons in fixed had lost their key, registered a new one (PersonKeys.
+\* replace) and were verified by the owner before this commit.
+OwnerCommitsShares ==
+    /\ OwnerActs /\ state \in {"NOT_ARMED", "ACTIVE"}
+    /\ \E fixed \in SUBSET {p \in Persons : person[p] = "lost"} :
+          LET new == [p \in Persons |-> IF person[p] = "lost" /\ p \notin fixed
+                                        THEN "lost" ELSE "able"]
+          IN /\ Cardinality({p \in Persons : new[p] = "able"}) >= K
+             /\ person' = new
+    /\ oldKeys' = FALSE
+    /\ UNCHANGED <<state, stage, due, left, endsIn, paused, conf, server, hour,
+                   stale, settled, observer>>
+
+(***************************************************************************)
+(* The trusted persons                                                     *)
+(***************************************************************************)
+\* Confirmations.submit with the current activation ID, and
+\* Release.startWaiting when it completes the quorum
+PersonConfirms(p) ==
+    /\ up /\ state = "AWAITING_CONFIRMATION"
+    /\ person[p] # "lost" /\ conf[p] = "none"
+    /\ conf' = [conf EXCEPT ![p] = IF person[p] = "able" THEN "counted"
+                                                         ELSE "uncounted"]
+    /\ given' = IF person[p] = "able" THEN given \cup {p} ELSE given
+    /\ IF Counted(conf') >= Needed
+       THEN /\ state' = "WAITING_PERIOD"
+            /\ \E ok \in BOOLEAN : (settled => ok) /\ Notify(ok, FALSE, Waiting, FALSE)
+       ELSE UNCHANGED <<state, due, left, endsIn, paused, ghostWait, flaws>>
+    /\ UNCHANGED <<stage, oldKeys, server, world, ghostCheck, stopped>>
+
+\* Confirmations.submit with the activation ID of a cancelled episode:
+\* 409 STALE_ACTIVATION, nothing changes
+PersonSendsStaleConfirmation(p) ==
+    /\ up /\ stale /\ state = "AWAITING_CONFIRMATION"
+    /\ person[p] # "lost" /\ conf[p] = "none"
+    /\ IF Variant = "stale-id"
+       THEN /\ conf' = [conf EXCEPT ![p] = "counted"]
+            /\ UNCHANGED <<state, stage, due, left, endsIn, paused, oldKeys,
+                           server, world, observer>>
+       ELSE UNCHANGED vars
+
+\* Confirmations.withdraw: only before the waiting period
+PersonWithdraws(p) ==
+    /\ up /\ ~settled /\ state = "AWAITING_CONFIRMATION" /\ conf[p] # "none"
+    /\ conf' = [conf EXCEPT ![p] = "none"]
+    /\ given' = given \ {p}
+    /\ UNCHANGED <<state, stage, due, left, endsIn, paused, oldKeys, server,
+                   world, ghostCheck, ghostWait, stopped, flaws>>
+
+\* PersonKeys.reportLost, possible in every state
+PersonLosesKey(p) ==
+    /\ up /\ ~settled /\ person[p] # "lost" /\ state # "RELEASED"
+    /\ person' = [person EXCEPT ![p] = "lost"]
+    /\ UNCHANGED <<row, server, hour, stale, settled, observer>>
+
+(***************************************************************************)
+(* The server                                                              *)
+(***************************************************************************)
+\* ActivationEngine.stop
+Stop == /\ state' = "NOT_ARMED" /\ stage' = "none" /\ NoTimer
+
+\* ActivationEngine.trustChanged: a separate transaction after the commit,
+\* so it can come late or be lost; there is no fairness on it
+TrustChangedStops ==
+    /\ up /\ state = "ACTIVE" /\ ~Enough
+    /\ Stop
+    /\ UNCHANGED <<endsIn, paused, conf, oldKeys, server, world, observer>>
+
+IsDue == due # "none" /\ left <= 0
+
+\* DueEvents.processDue: ActivationStore.nextDue, read before the owner lock
+PicksDueEvent ==
+    /\ up /\ picked = "none" /\ IsDue
+    /\ picked' = due
+    /\ UNCHANGED <<row, up, world, observer>>
+
+\* ActivationEngine.send
+Send(s) ==
+    \E ok \in BOOLEAN :
+        /\ settled => ok
+        /\ IF ok \/ Variant = "undelivered"
+           THEN /\ state' = "CHECK_IN_PENDING" /\ stage' = s
+                /\ CASE s = "SCHEDULED" -> Schedule("SEND_REPEATED", StepAfter(2))
+                     [] s = "REPEATED"  -> Schedule("SEND_FINAL", StepAfter(1))
+                     [] s = "FINAL"     -> Schedule("FINAL_EXPIRED", FinalWindow)
+                /\ ObserveStep(s, ok)
+           ELSE /\ Schedule(due, RetryAt)
+                /\ UNCHANGED <<state, stage, ghostCheck, stopped, flaws>>
+        /\ UNCHANGED <<endsIn, paused, given, ghostWait>>
+
+\* ActivationEngine.process, FINAL_EXPIRED
+FinalExpired ==
+    IF oldKeys
+    THEN \* FR-CRY-18: nobody is asked before new keys; only an answer helps
+         /\ NoTimer
+         /\ UNCHANGED <<state, stage, endsIn, paused, given, ghostWait,
+                        ghostCheck, stopped, flaws>>
+    ELSE /\ ObserveStep("none", FALSE)
+         /\ given' = {}
+         /\ waited' = -1 /\ sinceTold' = 0
+         /\ IF Variant = "baseline"
+            THEN DoRelease
+            ELSE /\ state' = "AWAITING_CONFIRMATION" /\ stage' = "none"
+                 /\ NoTimer
+                 /\ UNCHANGED <<endsIn, paused>>
+
+Skip == UNCHANGED <<row, observer>>
+
+\* ActivationEngine.process: under the owner lock the row is read again, and
+\* an event that changed meanwhile is skipped
+ProcessesDueEvent ==
+    /\ up /\ picked # "none"
+    /\ picked' = "none"
+    /\ IF picked = due /\ left <= 0
+       THEN /\ UNCHANGED <<conf, oldKeys>>
+            /\ CASE picked = "SEND_SCHEDULED" ->
+                        IF Enough THEN Send("SCHEDULED")
+                        ELSE Stop /\ UNCHANGED <<endsIn, paused, observer>>
+                 [] picked = "SEND_REPEATED" -> Send("REPEATED")
+                 [] picked = "SEND_FINAL"    -> Send("FINAL")
+                 [] picked = "FINAL_EXPIRED" -> FinalExpired
+                 [] picked = "WAITING_NOTICE" ->
+                        /\ \E ok \in BOOLEAN :
+                              (settled => ok) /\ Notify(ok, paused, endsIn, left < 0)
+                        /\ UNCHANGED <<state, stage, ghostCheck, given, stopped>>
+                 [] picked = "WAITING_END" ->
+                        IF paused                             \* Release.end
+                        THEN /\ Schedule("WAITING_NOTICE", 0)
+                             /\ UNCHANGED <<state, stage, endsIn, paused, observer>>
+                        ELSE DoRelease /\ UNCHANGED observer
+       ELSE IF Variant = "stale-timer" /\ picked = "WAITING_END"
+            THEN DoRelease /\ UNCHANGED <<conf, oldKeys, observer>>
+            ELSE Skip
+    /\ UNCHANGED <<up, world>>
+
+\* The server stops at any moment; an open transaction is rolled back.  The
+\* row survives, because the due event is stored with the state (ADR 0006).
+ServerStops ==
+    /\ up /\ ~settled /\ state # "RELEASED"
+    /\ up' = FALSE /\ picked' = "none"
+    /\ IF Variant = "lost-event"
+       THEN NoTimer /\ UNCHANGED <<state, stage, endsIn, paused, conf, oldKeys>>
+       ELSE UNCHANGED row
+    /\ UNCHANGED <<world, observer>>
+
+ServerStarts == /\ ~up /\ up' = TRUE /\ UNCHANGED <<row, picked, world, observer>>
+
+(***************************************************************************)
+(* Time                                                                    *)
+(***************************************************************************)
+\* A running server handles a due event before the next unit begins (the job
+\* runs every second).  A stopped one lets it become overdue (LateServer).
+Tick ==
+    /\ picked = "none"
+    /\ IsDue => ~up /\ LateServer
+    /\ hour' = (hour + 1) % Day
+    /\ IF state = "RELEASED"
+       THEN UNCHANGED <<left, endsIn, sinceSent, waited, sinceTold, flaws>>
+       ELSE /\ left' = IF due = "none" THEN 0 ELSE Max(-1, left - 1)
+            /\ endsIn' = Max(0, endsIn - 1)
+            /\ sinceSent' = IF open = "none" THEN 0 ELSE Min(2 * Day, sinceSent + 1)
+            /\ waited' = IF waited = -1 THEN -1 ELSE Min(Waiting, waited + 1)
+            /\ sinceTold' = IF waited = -1 THEN 0 ELSE Min(Notice, sinceTold + 1)
+            /\ flaws' = flaws
+                 \cup (IF state = "WAITING_PERIOD" /\ waited \in 0..(Waiting - 1)
+                          /\ sinceTold >= Notice THEN {"gap"} ELSE {})
+                 \cup (IF stage = "FINAL" /\ ~up /\ due = "FINAL_EXPIRED" /\ left > 0
+                       THEN {"unheard"} ELSE {})
+    /\ UNCHANGED <<state, stage, due, paused, conf, oldKeys, server, person,
+                   stale, settled, open, full, given, stopped>>
+
+\* The premise of S4 becomes true: from now on the owner is silent, channels
+\* accept messages, the server does not stop again, nobody loses a key or
+\* withdraws.  It may happen at any moment, or never.
+Settles == ~settled /\ settled' = TRUE
+           /\ UNCHANGED <<row, server, hour, person, stale, observer>>
+
+(***************************************************************************)
+Init ==
+    /\ state = "NOT_ARMED" /\ stage = "none" /\ due = "none" /\ left = 0
+    /\ endsIn = 0 /\ paused = FALSE /\ conf = NoConf /\ oldKeys = FALSE
+    /\ up = TRUE /\ picked = "none"
+    /\ hour \in 0..(Day - 1)
+    /\ person = [p \in Persons |-> IF p \in Partial THEN "partial" ELSE "able"]
+    /\ stale = FALSE /\ settled = FALSE
+    /\ open = "none" /\ sinceSent = 0 /\ full = 0 /\ given = {}
+    /\ waited = -1 /\ sinceTold = 0 /\ stopped = FALSE /\ flaws = {}
+
+Next ==
+    \/ OwnerArms \/ OwnerAnswers \/ OwnerCancels \/ OwnerCommitsShares
+    \/ \E p \in Persons : \/ PersonConfirms(p) \/ PersonWithdraws(p)
+                          \/ PersonSendsStaleConfirmation(p) \/ PersonLosesKey(p)
+    \/ TrustChangedStops \/ PicksDueEvent \/ ProcessesDueEvent
+    \/ ServerStops \/ ServerStarts
+    \/ Tick \/ Settles
+
+Safety == Init /\ [][Next]_vars
+
+\* The fairness assumptions of S4: time passes, a stopped server starts, the
+\* job runs, and every person who is able confirms in the end.  Nothing is
+\* assumed about the owner, about losses of keys or about Settles.
+Fairness ==
+    /\ WF_vars(Tick) /\ WF_vars(ServerStarts)
+    /\ WF_vars(PicksDueEvent) /\ WF_vars(ProcessesDueEvent)
+    /\ \A p \in Persons : WF_vars(person[p] = "able" /\ PersonConfirms(p))
+
+Spec == Safety /\ Fairness
+
+(***************************************************************************)
+(* The properties                                                          *)
+(***************************************************************************)
+TypeOK ==
+    /\ state \in {"NOT_ARMED", "ACTIVE", "CHECK_IN_PENDING",
+                  "AWAITING_CONFIRMATION", "WAITING_PERIOD", "RELEASED"}
+    /\ stage \in {"none", "SCHEDULED", "REPEATED", "FINAL"}
+    /\ (stage # "none") <=> (state = "CHECK_IN_PENDING")
+    /\ due \in {"none", "SEND_SCHEDULED", "SEND_REPEATED", "SEND_FINAL",
+                "FINAL_EXPIRED", "WAITING_NOTICE", "WAITING_END"}
+    /\ left \in -1..Max((Interval + 1) * Day, Max(3 * Day, Waiting))
+    /\ endsIn \in 0..Waiting /\ paused \in BOOLEAN
+    /\ conf \in [Persons -> {"none", "counted", "uncounted"}]
+    /\ person \in [Persons -> {"able", "partial", "lost"}]
+    /\ {oldKeys, up, stale, settled, stopped} \subseteq BOOLEAN
+    /\ hour \in 0..(Day - 1) /\ full \in 0..3 /\ given \subseteq Persons
+    /\ waited \in -1..Waiting /\ flaws \subseteq {"short", "gap", "unheard"}
+
+Asked    == state \in {"AWAITING_CONFIRMATION", "WAITING_PERIOD", "RELEASED"}
+Released == state = "RELEASED"
+
+\* S1 Quorum: k different persons who were able to confirm did so in this
+\* episode, and did not withdraw before the waiting period began.
+S1 == state \in {"WAITING_PERIOD", "RELEASED"} => Cardinality(given) >= K
+
+\* S2 Warned waiting.
+\* (a) three accepted check-ins stayed unanswered through their windows, and
+\*     no window was shorter than FR-ACT-03 states;
+S2a == Released => full = 3 /\ "short" \notin flaws
+\* (b) the full waiting period passed without a break after an accepted
+\*     notice that announced it, and no required notice was missing.
+S2b == Released => waited >= Waiting /\ "gap" \notin flaws
+S2  == S2a /\ S2b
+\* What is left of S2 when the server may be down while an event is due: a
+\* window may be shorter and a notice may be missing, nothing else.
+S2Core == Released => full = 3 /\ waited >= Waiting
+
+\* S3 Owner's stop.
+S3 == /\ up /\ ~settled /\ AnswerAllowed => ENABLED OwnerAnswers
+      /\ up /\ ~settled /\ CancelAllowed => ENABLED OwnerCancels
+      \* a stopped episode asks nobody and never releases
+      /\ Asked => ~stopped
+      \* only confirmations of this episode count
+      /\ state \in {"AWAITING_CONFIRMATION", "WAITING_PERIOD"} =>
+            {p \in Persons : conf[p] = "counted"} \subseteq given
+      \* no request to trusted persons before new keys
+      /\ Asked => ~oldKeys
+\* What an answer and a cancellation do.
+S3Effect == [][ /\ OwnerAnswers => state' = "ACTIVE"
+                /\ OwnerCancels => state' = "ACTIVE" /\ conf' = NoConf /\ oldKeys' ]_vars
+\* RELEASED is final, so "never releases" is not undone later.
+Final == [][Released => state' = "RELEASED"]_vars
+
+\* S4 Progress.
+CanProgress == settled /\ state # "NOT_ARMED" /\ Enough
+S4 == (CanProgress /\ ~oldKeys) ~> Released
+
+(***************************************************************************)
+(* Statements that must be FALSE.  The first group shows that the states   *)
+(* the properties talk about are reachable.                                *)
+(***************************************************************************)
+NeverReleased         == ~Released
+NeverPaused           == ~paused
+NeverCancelledWaiting == [][~(state = "WAITING_PERIOD" /\ OwnerCancels)]_vars
+NeverReleasedAfterCancellation == ~(Released /\ stale)
+NeverReleasedAfterPause == [][~(paused /\ state = "WAITING_PERIOD" /\ ~paused'
+                                 /\ state' = "WAITING_PERIOD")]_vars
+NeverStoppedForTooFew == [][~(state = "ACTIVE" /\ state' = "NOT_ARMED")]_vars
+NeverUncounted        == \A p \in Persons : conf[p] # "uncounted"
+NeverSkipped == [][~(ProcessesDueEvent /\ picked # due)]_vars
+
+\* The second group describes the code when the server is late (findings).
+\* The owner has at least one unit between the last notice and the release.
+TimeToCancel     == Released => sinceTold > 0
+\* The server could take an answer during the final window.
+FinalWindowHeard == Asked => "unheard" \notin flaws
+\* Progress without the condition on new keys after a cancellation.
+S4WithoutNewKeys == CanProgress ~> Released
+
+\* What a printed counterexample shows.
+Short == [state |-> state, stage |-> stage, due |-> due, left |-> left,
+          up |-> up, picked |-> picked, conf |-> conf, person |-> person,
+          paused |-> paused, endsIn |-> endsIn, oldKeys |-> oldKeys,
+          settled |-> settled, full |-> full, given |-> given,
+          waited |-> waited, stopped |-> stopped, flaws |-> flaws]
+=============================================================================
