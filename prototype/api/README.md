@@ -220,7 +220,7 @@ Known limitation: `recovery/start` returns the real `ownerId` of an existing add
      "signature": "3vQx…" }
    ```
    The response does not show how many others have confirmed (FR-TRU-02).
-7. **Release.** After *k* signed confirmations and the waiting period, the recipient's Mini App gets the shares sealed for the recipient and the encrypted title (`GET /mini/capsules/{id}`), rebuilds and checks the key (FR-CRY-15), downloads the ciphertext (`GET /mini/capsules/{id}/content`) and decrypts it on the phone.
+7. **Release.** After *k* signed confirmations and the waiting period, the recipient's Mini App gets the shares sealed for the recipient and the encrypted title (`GET /mini/capsules/{id}`), rebuilds and checks the key (FR-CRY-15), downloads the ciphertext (`GET /mini/capsules/{id}/content`) and decrypts it on the phone. When no *k* shares rebuild the key, it reports them (`POST /mini/capsules/{id}/invalid-shares`) and the server asks the trusted persons for new ones.
 
 ## What the server sees at each step
 

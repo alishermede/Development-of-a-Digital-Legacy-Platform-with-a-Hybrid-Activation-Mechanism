@@ -24,9 +24,30 @@ Design of 23.12.2026, contract v0.10.0.
 |---|---|---|
 | Recipient | Report good shares: collect more shares of a key they can rebuild anyway, and trouble the trusted persons | Learns no names and not how many persons were asked. One request in 24 hours and 5 in total for each capsule and recipient. No share is deleted by a report |
 | Trusted person | Send a bad share again, or not answer | The same as at the confirmation; the others can still be asked. A share nobody reported cannot be replaced |
-| Someone with the recipient's Telegram account but not the key | Ask for shares sealed to a new key | Refused with 409 `KEY_NOT_VERIFIED` until the owner compares the safety code of the new key; an owner who is gone never does |
+| Someone with the recipient's Telegram account but not the key | Ask for shares sealed to a new key | Refused with 409 `KEY_NOT_VERIFIED`: a new key is not VERIFIED, and after the release the owner cannot verify one |
 | Server | Invent a report, or hide one | No new power: it can already ask for confirmations at any time, and the shares are sealed to the key shown in the task (T-03, FR-CRY-11). It learns nothing from the shares |
 
 **What never changes:** k, the release, the capsule's date, the recipients, and who counted as confirming. A report never cancels anything.
 
 **Not covered.** Two reports of all shares in a row do not say who cheated; with fewer than k good shares nobody can know. A recipient who lost the key gets nothing (section "Known limits" of [`activation.md`](activation.md)).
+
+A message that neither Telegram nor the SMS gateway accepted is not tried again; the person still sees `SHARE_REQUESTED` in the Mini App, and a new report after 24 hours sends the message again. The frontend does not report or answer yet.
+
+## Rules and their tests
+
+The code is `InvalidShares` in the `activation` module, with migration `V13__invalid_shares.sql`. The tests are in [`ConfirmationReleaseTests`](../../../src/backend/src/test/java/kz/dlp/telegram/ConfirmationReleaseTests.java).
+
+| Rule | Test |
+|---|---|
+| Every share is reported: all who can send one are asked, the owner is told, nobody is named. An answer needs a valid signature and exactly the pairs of the task. It replaces the person's earlier share or adds one, the recipient is told, and the request closes. The process stays RELEASED with the same number of confirmations | `afterAReportOfEveryShareThePersonsWhoCanSendANewOneAreAskedAndTheirSharesReachTheRecipient` |
+| The sender of a share nobody reported is not asked | `aShareNobodyReportedIsNotAskedForAgain` |
+| Only the recipient who reported gets new shares and a message | `onlyTheRecipientWhoReportedGetsNewShares` |
+| Too few persons: `NOT_ENOUGH_PERSONS`, nobody is told, the report is not counted. A lost or replaced key cannot be asked | `theRecipientLearnsWhenTooFewPersonsAreLeft`, `aPersonWhoseShareIsSealedToAnEarlierKeyIsNotAsked`, `theGoodSharesAndThePersonsToAskMustReachK` |
+| One request in 24 hours (429 with `Retry-After`), five in total (409 `REPORT_LIMIT`) | `aReportIsLimitedToOneADayAndFiveInTotal` |
+| Refused: a value that is not a share of now, an empty list, another person, a key that is not VERIFIED, a capsule before its date | `aReportNeedsTheRecipientsOwnCurrentSharesAndAVerifiedKey`, `aScheduledCapsuleCannotBeReported` |
+
+Deliberate faults, each caught by at least one of these tests:
+- a person whose share nobody reported is asked; a person with a lost key, or whose share is sealed to an earlier key, is asked;
+- with every share reported, none counts as possibly good; with some reported, all count; the comparison with k is left out;
+- no limit in total or in 24 hours; an unknown value or a key that is not VERIFIED is accepted;
+- the task after the release lists every capsule and recipient; an answer leaves the request open; a new share goes to every recipient of the capsule.

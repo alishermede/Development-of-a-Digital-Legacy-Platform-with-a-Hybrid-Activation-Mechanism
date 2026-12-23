@@ -17,6 +17,7 @@ Only channels configured for that recipient and covered by the applicable consen
 | Waiting period start and each 24-hour notice | Owner | All configured SMS, Telegram and email independently | The other configured channels | Pause the release countdown; do not enter RELEASED on an unnotified waiting-period deadline. |
 | Cancellation | Trusted persons | Telegram | SMS if Telegram fails and contact use is permitted | Cancellation takes effect immediately; queue the notice. Notification failure never undoes an owner's veto. |
 | Capsule becomes AVAILABLE | Assigned recipients | Telegram | SMS if permitted and Telegram fails | Queue the notice, show status on next Mini App visit; do not revoke access already correctly released. |
+| Released capsule does not open (FR-CRY-15) | Trusted persons who can send a new share; the recipient when one arrives; the owner | Telegram; the owner on all configured channels | SMS if Telegram fails | The Mini App shows the request; a new report after 24 hours sends the message again. |
 | Periodic key check | Trusted persons and recipients | Telegram | SMS reminder/link if Telegram fails and consent permits | Record key status as unknown, notify owner when reachable; never count silence as a confirmation. |
 
 For confirmation requests, send the initial Telegram attempt at t=0, start SMS fallback by t=60 seconds if needed, and aim to receive a positive transport confirmation within 5 minutes under the assumptions of FR-NOT-04. A provider outage is reported as a failed target, not hidden as successful delivery.

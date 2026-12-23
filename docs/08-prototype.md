@@ -216,14 +216,15 @@ The second part runs the trusted persons' and recipients' side:
 
 - **Confirmations.** Trusted persons are asked in Telegram, or by SMS when Telegram does not take the message. A confirmation counts only when it is signed with the person's key, recent, and covers exactly the capsules and recipients of the task, and when the person holds a current share of every capsule. The waiting period starts with as many counted confirmations as the largest k needs.
 - **Waiting period and release.** The owner is told every day on every channel and can still cancel; without a confirmed notice the countdown pauses. Then each capsule is released to its recipients after its own delay, and they open it in the Mini App.
+- **Invalid shares.** When no *k* of the shares open a released capsule, the recipient's Mini App can report them. The trusted persons who can still send a good share are asked, and their new shares reach the recipient (FR-CRY-15). The recipient is told when too few such persons are left.
 
-The build runs 372 tests. What they check is listed in eight reports:
+The build runs 381 tests. What they check is listed in eight reports:
 - [`docs/verification/dip36/backend-skeleton.md`](verification/dip36/backend-skeleton.md);
 - [`docs/verification/dip37/hashing.md`](verification/dip37/hashing.md): the crypto formats shared with the browser and the slow hash of the authentication key;
 - [`docs/verification/dip41/invitations.md`](verification/dip41/invitations.md): the bot, `initData` and acceptance in the Mini App;
 - [`docs/verification/dip42/person-key.md`](verification/dip42/person-key.md): key checks, a lost key, a new key and giving up a role;
 - [`docs/verification/dip42/sms-emulator.md`](verification/dip42/sms-emulator.md): the SMS emulator and the invitation SMS;
-- [`docs/verification/dip43/activation.md`](verification/dip43/activation.md): the owner's channels, check-ins, escalation, confirmations, the waiting period, the release and cancellation;
+- [`docs/verification/dip43/activation.md`](verification/dip43/activation.md): the owner's channels, check-ins, escalation, confirmations, the waiting period, the release and cancellation; [`invalid-shares.md`](verification/dip43/invalid-shares.md): new shares after the release;
 - [`docs/verification/dip39/capsules.md`](verification/dip39/capsules.md): capsules, persons, shares and settings;
 - [`docs/verification/dip38/owner-auth.md`](verification/dip38/owner-auth.md): registration, login and sessions. `docker compose up --build` in the repository root starts the backend with PostgreSQL and Mailpit, every port on `127.0.0.1` only ([backend README](../src/backend/README.md#run-with-docker)).
 
