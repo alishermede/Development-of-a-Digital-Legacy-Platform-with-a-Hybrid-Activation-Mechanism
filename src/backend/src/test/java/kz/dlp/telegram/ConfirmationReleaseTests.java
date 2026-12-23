@@ -916,6 +916,27 @@ class ConfirmationReleaseTests {
         assertThat(emails.to(email())).hasSize(1);
     }
 
+    /** The second report renews the requests, so its lost messages are found too; who cannot answer gets none. */
+    @Test
+    void theJobAlsoFindsARenewedRequestButTellsNobodyWhoCannotAnswer() {
+        releasedByTwoOfThree(false);
+        report(shares());
+        clock.tick(Duration.ofHours(24));
+        telegram.sent.clear();
+        messages.stop();
+        try {
+            assertThat(report(shares())).isEqualTo("REQUESTED");
+        } finally {
+            messages.start();
+        }
+        replaceKey(trusted.get(2));
+        telegram.sent.clear();
+        sendWaiting();
+        assertThat(telegram.to(trusted.get(0).telegramUserId())).hasSize(1);
+        assertThat(telegram.to(trusted.get(1).telegramUserId())).hasSize(1);
+        assertThat(telegram.to(trusted.get(2).telegramUserId())).isEmpty();
+    }
+
     @Test
     void aPersonWhoDidNotAnswerIsAskedAgainAndOneWhoCannotAnswerIsNot() {
         releasedByTwoOfThree(false);
@@ -944,7 +965,9 @@ class ConfirmationReleaseTests {
         JsonNode task = mini(first, "GET", "/api/v1/mini/confirmations/" + id(), null, 200, null);
         assertThat(task.path("capsules").get(0).path("recipients")).as("only one pair is asked again").hasSize(1);
         List<String> others = sharesOf(secondRecipient);
+        List<String> earlier = shares();
         confirm(first, task, clock.now().toString(), 202, null);
+        assertThat(shares()).as("the newest answer counts").hasSameSizeAs(earlier).isNotEqualTo(earlier);
         assertThat(sharesOf(secondRecipient)).isEqualTo(others);
 
         assertThat(verified("select owner_id, activation_id, person_id, issued_at, signature, id as answer from "
