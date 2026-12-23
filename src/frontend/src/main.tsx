@@ -1,3 +1,6 @@
+import { confirmationFromFragment } from "./owner-launch";
+if (confirmationFromFragment(location.hash))
+  location.replace(new URL("./connected.html" + location.hash, location.href));
 import { policyReady } from "./domain";
 import { tr } from "./i18n";
 import { useTranslation } from "react-i18next";
@@ -5,9 +8,12 @@ import { LanguagePicker } from "./components/LanguagePicker";
 import { Dialog } from "./components/Dialog";
 import { Settings } from "./components/Settings";
 import { Wizard } from "./components/Wizard";
+import { CapsuleArtwork } from "./components/CapsuleArtwork";
+import { BrandMark } from "./components/BrandMark";
 import { people } from "./people";
 import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { flushSync } from "react-dom";
 import {
   Bell,
   Check,
@@ -32,6 +38,9 @@ import {
   Activity,
   Send,
   CalendarDays,
+  ArrowUpRight,
+  ArrowRight,
+  SlidersHorizontal,
 } from "lucide-react";
 import {
   Capsule,
@@ -43,6 +52,9 @@ import {
   seedCapsules,
 } from "./domain";
 import "./styles.css";
+import "./motion.css";
+import "@fontsource-variable/golos-text";
+import "./visual.css";
 const phases = {
   notarmed: "Ожидает принятия приглашений",
   draft: "Черновик",
@@ -136,8 +148,26 @@ function App() {
     addEvent("Демонстрационная проверка активности пройдена");
     flash(tr("checkinSaved", { days: policy.interval }));
   };
+  const transitionDetail = (id: string | null) => {
+    const doc = document as Document & {
+      startViewTransition?: (update: () => void) => { finished: Promise<void> };
+    };
+    if (
+      !doc.startViewTransition ||
+      matchMedia("(prefers-reduced-motion: reduce)").matches
+    ) {
+      setDetail(id);
+      return;
+    }
+    doc
+      .startViewTransition(() => flushSync(() => setDetail(id)))
+      .finished.catch(() => {});
+  };
   return (
     <div className="shell">
+      <a className="skip-link" href="#main-content">
+        {tr("Перейти к содержимому")}
+      </a>
       <aside className={`sidebar ${mobile ? "open" : ""}`}>
         <a
           className="brand"
@@ -147,20 +177,8 @@ function App() {
             navigate("overview");
           }}
         >
-          <span className="brand-symbol">
-            <Leaf size={27} />
-          </span>
-          MURA
+          <BrandMark />
         </a>
-        <div className="workspace">
-          <span className="avatar small">{tr("АС")}</span>
-          <div>
-            {" " + tr("Личный кабинет")}
-            <small>{tr("Демо-аккаунт")}</small>
-          </div>
-          <ChevronDown size={15} />
-        </div>
-
         <nav>
           {nav.map((n) => (
             <button
@@ -219,13 +237,11 @@ function App() {
             <span className="avatar small">{tr("АС")}</span>
           </div>
         </header>
-        <main>
+        <main id="main-content" tabIndex={-1} key={page} className="page-view">
           <div className="demo-banner">
             <span>
               {" " +
-                tr(
-                  "Демо без подключения к серверу. Изменения сбрасываются при перезагрузке.",
-                ) +
+                tr("Демо. Данные не сохраняются после перезагрузки.") +
                 " "}
             </span>
           </div>
@@ -242,21 +258,6 @@ function App() {
                         ? tr("История действий")
                         : tr("Настройки")}
               </h1>
-              <p>
-                {page === "overview"
-                  ? tr("Капсулы, получатели и условия передачи")
-                  : page === "capsules"
-                    ? tr("Файлы и сообщения, которые вы хотите передать")
-                    : page === "people"
-                      ? tr(
-                          "Выберите, кто получит капсулы и кто сможет подтвердить событие.",
-                        )
-                      : page === "activity"
-                        ? tr(
-                            "Изменения капсул, ответы на проверки и приглашения",
-                          )
-                        : tr("Частота проверок, уведомления и время на отмену")}
-              </p>
             </div>
             {(page === "overview" || page === "capsules") && (
               <button
@@ -270,95 +271,49 @@ function App() {
           </div>
           {page === "overview" && (
             <>
-              <section className="hero">
+              <section className={`hero ${checked ? "checkin-complete" : ""}`}>
                 <div className="hero-copy">
+                  <div className="checkin-emblem" aria-hidden="true">
+                    {checked ? (
+                      <Check size={28} strokeWidth={2.2} />
+                    ) : (
+                      <ShieldCheck size={28} strokeWidth={1.7} />
+                    )}
+                    <svg className="confirm-ring" viewBox="0 0 64 64">
+                      <circle cx="32" cy="32" r="29" />
+                    </svg>
+                  </div>
                   <div className="hero-label">{tr("Проверка активности")}</div>
-                  <h2>{checked ? tr("Ответ записан") : tr("Вы на связи?")}</h2>
+                  <h2>
+                    {checked ? tr("Ответ записан") : tr("Всё в порядке?")}
+                  </h2>
                   <p>
                     {checked
                       ? tr(
-                          "Следующая проверка появится через выбранный интервал.",
+                          "На сегодня всё. Следующая проверка через {{days}} дней.",
+                          { days: policy.interval },
                         )
-                      : tr(
-                          "Отметьтесь, чтобы подтвердить, что передавать капсулы пока не нужно.",
-                        )}
+                      : tr("Подтвердите, что вы на связи.")}
                   </p>
-                  <span className="hero-footnote">
-                    {tr("В демо ответ сохраняется до перезагрузки страницы")}
-                  </span>
-                </div>
-                <div className="checkin-action">
-                  <button
-                    className="button primary"
-                    onClick={checkin}
-                    disabled={checked}
-                  >
-                    {checked ? tr("Вы отметились") : tr("Со мной всё хорошо")}
-                  </button>
-                  <span>
-                    {tr("Интервал проверки:") + " "}
-                    {policy.interval}
-                    {" " + tr("дней")}
-                  </span>
-                  <button
-                    className="text-button"
-                    onClick={() => navigate("settings")}
-                  >
-                    {tr("Изменить интервал")}
-                  </button>
+                  <div className="checkin-action">
+                    <button
+                      className="button primary checkin-button"
+                      onClick={checkin}
+                      disabled={checked}
+                    >
+                      {checked ? tr("Вы отметились") : tr("Со мной всё хорошо")}
+                    </button>
+                    <button
+                      className="icon-button checkin-settings"
+                      aria-label={tr("Настройки проверок")}
+                      title={tr("Настройки проверок")}
+                      onClick={() => navigate("settings")}
+                    >
+                      <SlidersHorizontal size={20} aria-hidden="true" />
+                    </button>
+                  </div>
                 </div>
               </section>
-              <div className="stats">
-                <div>
-                  <span className="stat-icon">
-                    <FolderLock />
-                  </span>
-                  <div>
-                    <small>{tr("Капсулы")}</small>
-                    <strong>
-                      {capsules.length}
-                      <span>
-                        {capsules.filter((c) => c.phase === "draft").length}
-                        {" " + tr("в черновиках") + " "}
-                      </span>
-                    </strong>
-                  </div>
-                </div>
-                <div>
-                  <span className="stat-icon">
-                    <Users />
-                  </span>
-                  <div>
-                    <small>{tr("Доверенные лица")}</small>
-                    <strong>
-                      {acceptedCount}
-                      <span>
-                        {tr("из") + " "}
-                        {policy.trustedCount}
-                        {" " + tr("приняли приглашение")}
-                      </span>
-                    </strong>
-                  </div>
-                </div>
-                <div>
-                  <span className="stat-icon">
-                    <ShieldCheck />
-                  </span>
-                  <div>
-                    <small>{tr("Условия передачи")}</small>
-                    <strong>
-                      {policy.threshold}
-                      {" " + tr("из") + " "}
-                      {policy.trustedCount}
-                      <span>
-                        {tr("Ожидание:") + " "}
-                        {policy.waiting}
-                        {" " + tr("дней")}
-                      </span>
-                    </strong>
-                  </div>
-                </div>
-              </div>
             </>
           )}
           {(page === "overview" || page === "capsules") && (
@@ -366,16 +321,9 @@ function App() {
               <div className="section-heading">
                 <div>
                   <h2>
-                    {page === "overview"
-                      ? tr("Ваши капсулы")
-                      : tr("Список капсул")}{" "}
+                    {page === "overview" ? tr("Ваши капсулы") : tr("Капсулы")}{" "}
                     <span>{capsules.length}</span>
                   </h2>
-                  <p>
-                    {tr(
-                      "Выберите капсулу, чтобы посмотреть содержимое и получателя.",
-                    )}
-                  </p>
                 </div>
                 {page === "overview" ? (
                   <button
@@ -383,6 +331,7 @@ function App() {
                     onClick={() => navigate("capsules")}
                   >
                     {" " + tr("Все капсулы") + " "}
+                    <ArrowRight size={17} aria-hidden="true" />
                   </button>
                 ) : (
                   <div className="tools">
@@ -415,17 +364,19 @@ function App() {
                     <button
                       className={`capsule-card ${c.color}`}
                       key={c.id}
-                      onClick={() => setDetail(c.id)}
+                      onClick={() => transitionDetail(c.id)}
                     >
-                      <div className="card-top">
-                        <span className="card-icon">
-                          {c.category === "Личное сообщение" ? (
-                            <Heart size={22} />
-                          ) : c.category === "Деловые доступы" ? (
-                            <FolderLock size={22} />
-                          ) : (
-                            <FileText size={22} />
-                          )}
+                      <div
+                        className="capsule-cover"
+                        style={{
+                          viewTransitionName:
+                            detail === c.id ? undefined : `capsule-${c.id}`,
+                        }}
+                        aria-hidden="true"
+                      >
+                        <CapsuleArtwork category={c.category} />
+                        <span className="cover-open">
+                          <ArrowUpRight size={22} />
                         </span>
                       </div>
                       <span
@@ -433,7 +384,7 @@ function App() {
                       >
                         <span />
                         {tr(
-                          phases[c.phase === "draft" ? "draft" : accountPhase],
+                          phases[c.phase === "draft" ? "draft" : displayPhase],
                         )}
                       </span>
                       <h3>{c.title}</h3>
@@ -442,7 +393,6 @@ function App() {
                       <div className="card-recipient">
                         <span className="avatar tiny">{c.initials}</span>
                         <div>
-                          <small>{tr("Для получателя")}</small>
                           <strong>{c.recipient}</strong>
                         </div>
                       </div>
@@ -478,6 +428,7 @@ function App() {
                     onClick={() => navigate("activity")}
                   >
                     {" " + tr("История") + " "}
+                    <ArrowRight size={17} aria-hidden="true" />
                   </button>
                 </div>
                 {events.slice(0, 3).map((e, i) => (
@@ -497,34 +448,6 @@ function App() {
                     </div>
                   </div>
                 ))}
-              </section>
-              <section className="how-panel">
-                <h2>{tr("Перед передачей")}</h2>
-                <p>
-                  {tr(
-                    "Если вы не отвечаете, система запрашивает подтверждения у доверенных лиц.",
-                  )}
-                </p>
-                <dl className="transfer-summary">
-                  <div>
-                    <dt>{tr("Нужно подтверждений")}</dt>
-                    <dd>
-                      {policy.threshold}
-                      {" " + tr("из") + " "}
-                      {policy.trustedCount}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt>{tr("Время на отмену")}</dt>
-                    <dd>
-                      {policy.waiting}
-                      {" " + tr("дней")}
-                    </dd>
-                  </div>
-                </dl>
-                <button className="text-button" onClick={() => setHelp(true)}>
-                  {tr("Подробнее о передаче")}
-                </button>
               </section>
             </div>
           )}
@@ -592,7 +515,7 @@ function App() {
           {page === "activity" && (
             <section className="activity-panel full">
               <div className="section-heading compact">
-                <h2>{tr("Журнал пространства")}</h2>
+                <h2>{tr("Последние события")}</h2>
                 <span className="muted">{tr("Демонстрационная сессия")}</span>
               </div>
               {events.map((e, i) => (
@@ -647,11 +570,18 @@ function App() {
         <Dialog
           title={selected.title}
           onClose={() => {
-            setDetail(null);
+            transitionDetail(null);
             setCancel(false);
             setCancelText("");
           }}
         >
+          <div
+            className="detail-cover"
+            style={{ viewTransitionName: `capsule-${selected.id}` }}
+            aria-hidden="true"
+          >
+            <CapsuleArtwork category={selected.category} />
+          </div>
           <span className={`status ${selected.phase}`}>
             <span />
             {tr(phases[selected.phase])}

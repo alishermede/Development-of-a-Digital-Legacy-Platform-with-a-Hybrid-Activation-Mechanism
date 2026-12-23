@@ -68,3 +68,37 @@ it("supports iOS SecureStorage", async () => {
   expect(supported(app)).toBe(true);
   await probe(app, "ios-marker");
 });
+
+it("times out a missing storage callback and attempts cleanup", async () => {
+  vi.useFakeTimers();
+  try {
+    const { app, store } = fake();
+    store.getItem = () => {};
+    const result = expect(probe(app, "marker")).rejects.toThrow(
+      "Время ожидания",
+    );
+    await vi.advanceTimersByTimeAsync(5000);
+    await result;
+    expect(store.removeItem).toHaveBeenCalledWith(
+      "mura_probe",
+      expect.any(Function),
+    );
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("reports a cleanup timeout instead of a successful probe", async () => {
+  vi.useFakeTimers();
+  try {
+    const { app, store } = fake();
+    store.removeItem = () => {};
+    const result = expect(probe(app, "marker")).rejects.toThrow(
+      "Очистка не подтверждена",
+    );
+    await vi.advanceTimersByTimeAsync(5000);
+    await result;
+  } finally {
+    vi.useRealTimers();
+  }
+});
