@@ -68,8 +68,9 @@ class EvaluationRestartTests {
             // Down over the end of the final window, due on day 10 + 1:00.
             second.tickTo(start.plus(ofDays(10)));
             await(() -> both.stream().allMatch(owner -> sent(second, owner).size() == 3));
+            Instant windowEnds = sent(second, hybrid).getLast().plus(OwnerCase.FINAL_WINDOW);
             server.stop();
-            second.tickTo(sent(second, baseline).getLast().plus(OwnerCase.FINAL_WINDOW).plus(DOWN_AFTER_DUE));
+            second.tickTo(windowEnds.plus(DOWN_AFTER_DUE));
             started = clock.now();
             EvaluationServer third = server.start();
             both.forEach(owner -> owner.on(third));
