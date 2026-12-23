@@ -133,6 +133,11 @@ public class Release {
 
     /** Tells the owner on every channel they have; false when none confirmed transport. */
     boolean tellOwner(UUID ownerId, String subject, String text, Instant now) {
+        return tellOwner(ownerId, subject, text, subject + ". " + cabinet(), now);
+    }
+
+    /** As above, with an SMS text of its own. */
+    boolean tellOwner(UUID ownerId, String subject, String text, String smsText, Instant now) {
         boolean confirmed = email.sendNow(new EmailMessage(store.owner(ownerId).email(), subject, text));
         store.auditAbout(ownerId, now, "NOTICE_SENT", "EMAIL", result(confirmed), null, null);
         Long telegramUser = channels.telegramUser(ownerId);
@@ -143,7 +148,7 @@ public class Release {
         }
         String phone = channels.phone(ownerId);
         if (phone != null) {
-            boolean accepted = sms.send(phone, subject + ". " + cabinet());
+            boolean accepted = sms.send(phone, smsText);
             store.auditAbout(ownerId, now, "NOTICE_SENT", "SMS", result(accepted), null, null);
             confirmed |= accepted;
         }

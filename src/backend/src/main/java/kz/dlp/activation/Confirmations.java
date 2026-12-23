@@ -77,6 +77,7 @@ public class Confirmations {
     private final ShareVault shares;
     private final CapsuleCatalog capsules;
     private final InvalidShares invalidShares;
+    private final ConfirmationNotices notices;
     private final OwnerLock ownerLock;
     private final RateLimiter limiter;
     private final BusinessClock business;
@@ -84,8 +85,8 @@ public class Confirmations {
 
     Confirmations(ActivationStore store, ReleaseStore releases, Release release, Readiness readiness,
             TrustNetwork trust, ShareVault shares, CapsuleCatalog capsules,
-            InvalidShares invalidShares, OwnerLock ownerLock, RateLimiter limiter, BusinessClock business,
-            SecurityClock security) {
+            InvalidShares invalidShares, ConfirmationNotices notices, OwnerLock ownerLock, RateLimiter limiter,
+            BusinessClock business, SecurityClock security) {
         this.store = store;
         this.releases = releases;
         this.release = release;
@@ -94,6 +95,7 @@ public class Confirmations {
         this.shares = shares;
         this.capsules = capsules;
         this.invalidShares = invalidShares;
+        this.notices = notices;
         this.ownerLock = ownerLock;
         this.limiter = limiter;
         this.business = business;
@@ -164,7 +166,10 @@ public class Confirmations {
         releases.confirm(ownerId, process.activationId(), me.personId(), issuedAt, signature, sealed, counted, now);
         store.auditAbout(ownerId, now, "CONFIRMED", null, null, me.personId(), null);
         if (releases.count(ownerId, process.activationId()) >= readiness.confirmationsNeeded(ownerId)) {
+            // Its notice says that enough persons confirmed, so this confirmation gets no message of its own.
             release.startWaiting(process);
+        } else {
+            notices.changed(ownerId, me.personId());
         }
     }
 
@@ -189,6 +194,7 @@ public class Confirmations {
         }
         if (releases.withdraw(ownerId, activationId, me.personId())) {
             store.auditAbout(ownerId, business.now(), "WITHDRAWN", null, null, me.personId(), null);
+            notices.changed(ownerId, me.personId());
         }
     }
 

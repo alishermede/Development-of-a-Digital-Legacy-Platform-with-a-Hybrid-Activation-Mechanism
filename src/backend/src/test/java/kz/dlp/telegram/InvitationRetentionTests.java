@@ -62,7 +62,7 @@ class InvitationRetentionTests {
      * ciphertexts. {@code sms_emulator_number.phone} is a number whose holder subscribed it in the emulator bot
      * themselves (test stands only) and can remove with /stop; it does not come from an invitation.
      */
-    private static final Set<String> OTHER = Set.of("owner.email", "owner.name", "owner.language",
+    private static final Set<String> OTHER = Set.of("confirmation_notice.told", "owner.email", "owner.name", "owner.language",
             "owner.time_zone", "owner.kdf_algorithm", "owner.kdf_salt", "owner.auth_key_hash",
             "owner.recovery_auth_key_hash",
             "owner.public_key", "owner.encrypted_account_key", "owner.encrypted_account_key_by_recovery_key",
