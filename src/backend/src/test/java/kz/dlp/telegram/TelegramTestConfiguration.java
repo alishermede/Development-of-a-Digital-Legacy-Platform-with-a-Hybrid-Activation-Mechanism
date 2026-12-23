@@ -85,6 +85,15 @@ class TelegramTestConfiguration {
             }
         }
 
+        @Override
+        public boolean sendNow(EmailMessage message) {
+            sent.add(message);
+            return accepting;
+        }
+
+        /** When false, the mail server refuses every email sent now. */
+        volatile boolean accepting = true;
+
         List<EmailMessage> to(String email) {
             return sent.stream().filter(message -> message.to().equals(email)).toList();
         }

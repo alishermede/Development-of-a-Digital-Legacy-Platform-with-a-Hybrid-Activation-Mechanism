@@ -34,8 +34,7 @@ import org.springframework.transaction.support.TransactionTemplate;
  * wrapped key and shares to a new key version in one transaction (FR-CRY-08). Content and shares are opaque to the
  * server. Times here use the real clock.
  *
- * <p>Until the activation process exists (DIP-43), every owner is in NOT_ARMED, so the codes
- * {@code ACTIVATION_IN_PROGRESS} and {@code RELEASED} of the contract do not occur yet.
+ * <p>Changes are refused while the activation process asks and after the release ({@link ActivationPhase}).
  */
 @Service
 class Capsules {
@@ -262,6 +261,7 @@ class Capsules {
             if (keyVersion != capsule.keyVersion()) {
                 throw ApiException.conflict(CapsuleCodes.STALE_VERSION, null);
             }
+            phase.requireNoRekey(ownerId);
             requireShares(ownerId, k, holders);
         }
         Map<UUID, byte[]> verified = trust.verifiedTrustedPersons(ownerId);

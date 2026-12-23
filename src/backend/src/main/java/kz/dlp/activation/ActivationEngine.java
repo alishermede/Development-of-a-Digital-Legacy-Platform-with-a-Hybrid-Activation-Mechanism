@@ -18,6 +18,7 @@ import kz.dlp.notifications.TelegramMessenger;
 import kz.dlp.shared.clock.BusinessClock;
 import kz.dlp.shared.clock.SecurityClock;
 import kz.dlp.shared.crypto.Tokens;
+import kz.dlp.shared.data.ActivationPhase;
 import kz.dlp.shared.data.OwnerLock;
 import kz.dlp.shared.error.ApiException;
 import kz.dlp.shared.error.ProblemCodes;
@@ -75,6 +76,9 @@ public class ActivationEngine {
     }
 
     private final ActivationStore store;
+    private final ActivationPhase phase;
+    private final Confirmations confirmations;
+    private final Release release;
     private final Readiness readiness;
     private final ActivationSettingsService settings;
     private final OwnerChannels channels;
@@ -87,11 +91,14 @@ public class ActivationEngine {
     private final BusinessClock business;
     private final SecurityClock security;
 
-    ActivationEngine(ActivationStore store, Readiness readiness, ActivationSettingsService settings,
-            OwnerChannels channels, TelegramMessenger telegram, SmsGateway sms, EmailSender email,
-            WebOrigins origins, OwnerLock ownerLock, OwnerKeyCheck keys, BusinessClock business,
-            SecurityClock security) {
+    ActivationEngine(ActivationStore store, ActivationPhase phase, Confirmations confirmations, Release release,
+            Readiness readiness, ActivationSettingsService settings, OwnerChannels channels,
+            TelegramMessenger telegram, SmsGateway sms, EmailSender email, WebOrigins origins, OwnerLock ownerLock,
+            OwnerKeyCheck keys, BusinessClock business, SecurityClock security) {
         this.store = store;
+        this.phase = phase;
+        this.confirmations = confirmations;
+        this.release = release;
         this.readiness = readiness;
         this.settings = settings;
         this.channels = channels;
@@ -125,12 +132,13 @@ public class ActivationEngine {
             default -> {
             }
         }
-        List<Readiness.Issue> issues = readiness.issues(ownerId, process.rekeyRequired());
+        List<Readiness.Issue> issues = readiness.issues(ownerId, rekeyRequired(process));
         if (!issues.isEmpty()) {
             throw notReady(issues);
         }
         Instant now = business.now();
-        ActivationStore.Process armed = process.answered(now).withDue("SEND_SCHEDULED", scheduledAfter(ownerId, now));
+        ActivationStore.Process armed = process.answered(now).withRekey(false)
+                .withDue("SEND_SCHEDULED", scheduledAfter(ownerId, now));
         store.save(armed, security.now());
         store.audit(ownerId, now, "STATE_CHANGED", "NOT_ARMED", "ACTIVE", null, null);
         return view(armed);
@@ -201,6 +209,7 @@ public class ActivationEngine {
             default -> throw ApiException.conflict(NOTHING_TO_CANCEL, null);
         }
         Instant now = business.now();
+        confirmations.cancelled(ownerId, process.activationId());
         ActivationStore.Process cancelled = process.cancelled(now)
                 .withDue("SEND_SCHEDULED", scheduledAfter(ownerId, now));
         store.save(cancelled, security.now());
@@ -221,6 +230,10 @@ public class ActivationEngine {
      */
     void process(ActivationStore.Due due) {
         ownerLock.lock(due.ownerId());
+        if ("CAPSULE_AVAILABLE".equals(due.event())) {
+            release.available(due.ownerId(), Objects.requireNonNull(due.capsuleId()));
+            return;
+        }
         ActivationStore.Process process = store.find(due.ownerId());
         if (!due.event().equals(process.dueEvent()) || process.dueAt() == null
                 || process.dueAt().isAfter(business.now())) {
@@ -236,7 +249,17 @@ public class ActivationEngine {
             }
             case "SEND_REPEATED" -> send(process, "REPEATED");
             case "SEND_FINAL" -> send(process, "FINAL");
-            case "FINAL_EXPIRED" -> awaitConfirmation(process);
+            case "FINAL_EXPIRED" -> {
+                if (rekeyRequired(process)) {
+                    // After a cancellation the old shares may be open: no new activation before new capsule keys
+                    // (contract, cancelActivation). Only an answer ends this wait: new keys are refused until then.
+                    store.save(process.withDue(null, null), security.now());
+                } else {
+                    awaitConfirmation(process);
+                }
+            }
+            case "WAITING_NOTICE" -> release.notice(process);
+            case "WAITING_END" -> release.end(process);
             default -> throw new IllegalStateException("Unknown due event " + due.event());
         }
     }
@@ -302,12 +325,13 @@ public class ActivationEngine {
         }
     }
 
-    // Trusted persons are asked to confirm; the requests come with the confirmations (DIP-43, part 2).
+    // The final check-in went unanswered: every trusted person is asked to confirm (FR-ACT-07, FR-NOT-04).
     private void awaitConfirmation(ActivationStore.Process process) {
         Instant now = business.now();
         store.save(process.withState("AWAITING_CONFIRMATION", null).withToken(null).withDue(null, null),
                 security.now());
         store.audit(process.ownerId(), now, "STATE_CHANGED", process.state(), "AWAITING_CONFIRMATION", null, null);
+        confirmations.ask(process.ownerId());
     }
 
     // Too few trusted persons who can confirm: the process stops, and the owner is told on every channel.
@@ -341,10 +365,18 @@ public class ActivationEngine {
     private View view(ActivationStore.Process process) {
         UUID ownerId = process.ownerId();
         boolean checkInDue = process.dueEvent() != null && process.dueEvent().startsWith("SEND_");
+        boolean asked = "AWAITING_CONFIRMATION".equals(process.state()) || "WAITING_PERIOD".equals(process.state());
+        boolean rekey = rekeyRequired(process);
         return new View(process.state(), process.stage(), process.activationId(),
-                readiness.confirmationsNeeded(ownerId), 0,
-                process.lastAnswerAt(), checkInDue ? process.dueAt() : null, null, process.deliveryFault(),
-                process.rekeyRequired(), readiness.issues(ownerId, process.rekeyRequired()));
+                readiness.confirmationsNeeded(ownerId), asked ? confirmations.count(process) : 0, process.lastAnswerAt(),
+                checkInDue ? process.dueAt() : null,
+                "WAITING_PERIOD".equals(process.state()) ? process.waitingEndsAt() : null, process.deliveryFault(),
+                rekey, readiness.issues(ownerId, rekey));
+    }
+
+    // After a cancellation, until every capsule has a newer key version than it had then (FR-CRY-18).
+    private boolean rekeyRequired(ActivationStore.Process process) {
+        return process.rekeyRequired() && phase.rekeyPending(process.ownerId());
     }
 
     // The scheduled check-in: checkInIntervalDays after the answer, at checkInTime in the owner's time zone.

@@ -42,7 +42,12 @@ class SmtpEmailSender implements EmailSender {
         }
     }
 
-    private void send(EmailMessage message) {
+    @Override
+    public boolean sendNow(EmailMessage message) {
+        return send(message);
+    }
+
+    private boolean send(EmailMessage message) {
         SimpleMailMessage email = new SimpleMailMessage();
         email.setFrom(from);
         email.setTo(message.to());
@@ -50,9 +55,11 @@ class SmtpEmailSender implements EmailSender {
         email.setText(message.text());
         try {
             mail.send(email);
+            return true;
         } catch (RuntimeException failed) {
             // Neither the address nor the text: both are personal data, and the text may hold a link with a token.
             log.warn("An email was not sent: {}", failed.getClass().getSimpleName());
+            return false;
         }
     }
 }

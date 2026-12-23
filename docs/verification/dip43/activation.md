@@ -1,4 +1,4 @@
-# DIP-43: verification of the activation engine, part 1
+# DIP-43: verification of the activation engine
 
 Checked on 17.12.2026. Environment:
 - Windows 10, JDK 25 building for Java 21, Spring Boot 4.2.0, Quartz from the Spring Boot BOM;
@@ -12,7 +12,10 @@ Part 1 covers the owner's side of the process, by contract v0.8.0 ("The owner's 
 - the history (`GET /activation/history`) and the check-in page of the SMS link (`/checkins/{token}`);
 - `409 ACTIVATION_IN_PROGRESS` for changes of capsules, persons, settings and channels during the process.
 
-Confirmations of trusted persons, the waiting period, the release and the recipients' capsules are part 2.
+Part 2 (17.12.2026) covers the trusted persons' and recipients' side:
+- the request to trusted persons, their signed confirmations and withdrawals (`Confirmations`);
+- the waiting period with its notices, the release and the recipients' capsules (`Release`);
+- migration `V8__confirmations_release.sql`.
 
 ## How it works
 
@@ -21,6 +24,11 @@ Confirmations of trusted persons, the waiting period, the release and the recipi
 3. The Telegram check-in has an "I'm OK" button that counts only for the owner's linked account. The SMS check-in has the link `<web origin>/checkin#<token>`; the page shows the check-in and answers only with its button. Each step has a new token.
 4. A step counts as sent only when a chosen channel confirmed transport. Otherwise the process keeps its state, shows `deliveryFault`, and tries the same step again at the next check-in time; the answer window starts at the confirmed send (FR-NOT-13).
 5. The confirmations needed are the owner's k, or more while a capsule still has shares made with a larger k. ACTIVE needs at least that many trusted persons who can really confirm: their key is VERIFIED, and they hold a share of every committed capsule sealed to exactly this key. When that stops, the process returns to NOT_ARMED and the owner gets an email and a Telegram message.
+
+6. When the final check-in goes unanswered, every trusted person gets a Telegram message with a button to the Mini App, or an SMS with the bot link when Telegram does not take it. A confirmation is accepted only when it is signed with the person's current key (`dl/v2/confirmation`), its `issuedAt` is within 10 minutes of the real clock, and its items are exactly the pairs of the task; a second one of the same person replaces the first. An accepted confirmation counts only when the person can really confirm at that moment (rule 5). Otherwise its shares are stored, but it is not in the number that `GET /activation` shows and does not start the waiting period. A confirmation that already counts stays when the person loses the key later. The task lists only shares sealed to the person's current key, because the phone cannot open the others; a person without such a share gets 404 like a person without shares.
+7. The waiting period starts when the number of confirmations that count (rule 6) reaches the number needed (rule 5): the largest of the owner's k and the k of every stored share set. Then every capsule has at least the k shares of its own for each recipient whose key stayed VERIFIED while the persons confirmed. The owner is told at its start and every 24 hours by email, Telegram and SMS; when no channel confirms a notice, the countdown pauses, and the next confirmed notice starts the full waiting period again (FR-NOT-14).
+8. At its end the process is RELEASED. Each capsule becomes AVAILABLE after its release delay, and its recipients get a Telegram message. A recipient sees the capsule, gets the shares the trusted persons sealed to their key, and downloads the ciphertext.
+9. A cancellation deletes the confirmations, tells the trusted persons, and blocks a new activation until every capsule has a new key version. Until then a re-split of the current key is refused with `REKEY_REQUIRED`; only a commit with a new key version is accepted.
 
 ## Rules and their tests
 
@@ -47,6 +55,17 @@ The tests are in [`OwnerChannelsTests`](../../../src/backend/src/test/java/kz/dl
 | ACTIVE returns to NOT_ARMED when too few persons can confirm: a removal after a lowered k; a lost key while another person's share is sealed to a replaced key; a removal while a new person holds shares of only some capsules. A person who is only added never stops the checks | Section 7.5, FR-CRY-17 | `aRemovalStopsTheChecksWhenTheStoredSharesNeedMorePersonsThanTheNewK`, `aPersonWithAReplacedKeyCountsOnlyWithANewShare`, `aNewPersonNeverStopsTheChecksAndCountsOnlyWithAShareOfEveryCapsule` |
 | Two processors at once send every check-in once (ADR 0005, check 3) | ADR 0006 | `twoProcessorsAtOnceSendEveryCheckInOnce` |
 | The periodic Quartz job processes a due event by itself | ADR 0006 | `theJobProcessesAnEventWhoseTimeHasCome` |
+| Every trusted person is asked with a Mini App button; the task lists the capsules with the person's share and the recipients' VERIFIED keys; k − 1 confirmations or a repeated one do not start the waiting period; a withdrawal counts down; the k-th starts it, and the owner gets the start notice by email and Telegram; no withdrawal during the waiting period | FR-ACT-08, FR-ACT-09, FR-ACT-12, FR-NOT-04, FR-TRU-05 | `trustedPersonsAreAskedAndTheKthConfirmationStartsTheWaitingPeriod` (in `ConfirmationReleaseTests`) |
+| A confirmation counts only signed with the person's key (`SIGNATURE_INVALID`), with `issuedAt` within 10 minutes (`ISSUED_AT_OUT_OF_RANGE`), with exactly the task's pairs (`ITEMS_MISMATCH`), without `null` among them (`INVALID`), for the current episode (`STALE_ACTIVATION`), and only in AWAITING_CONFIRMATION; a recipient has no task | FR-CRY-16, FR-ACT-08 | `aConfirmationCountsOnlySignedRecentAndExact` |
+| The release lists a capsule under its delay as SCHEDULED without a title and refuses its keys (`NOT_AVAILABLE`); after the delay the recipient is told, sees it AVAILABLE, gets the share sealed to them and the ciphertext; a trusted person who is no recipient gets 404 | FR-ACT-11, FR-ACT-15, FR-NOT-06, FR-TRU-08, FR-TRU-09 | `theReleaseGivesTheRecipientTheSharesAndTheContentAfterTheDelay` |
+| Without a confirmed owner notice the waiting period pauses: thirty days never release; the next confirmed notice starts the full period again | FR-NOT-14 | `withoutAConfirmedNoticeTheWaitingPeriodPausesAndStartsAgain` |
+| A capsule is released only to the recipients who have k shares of their own, where k is the one the capsule was split with: a recipient whose key was lost between two confirmations has one share, does not see the capsule and gets 404 for its keys (review of #63) | FR-ACT-11, contract v0.8.0 | `aRecipientWithoutKSharesOfTheirOwnGetsNothing`, `aCapsuleSplitWithALargerKIsNotReleasedToARecipientWithFewerShares`, `aCapsuleSplitWithASmallerKIsReleasedToARecipientWithEnoughShares` |
+| With k lowered from 3 to 2 and the old shares still stored, two confirmations do not start the waiting period; the third does, and the recipient gets three shares | FR-ACT-08, FR-CRY-04 | `aLowerKWithoutNewSharesStillNeedsTheConfirmationsThatOpenTheCapsule` |
+| A confirmation counts only from a person with a VERIFIED key and a current share of every capsule: a person added while only one of two capsules was split again, and a person with a replaced key and a new share of only one of two capsules, are accepted but not counted; withdrawing such a confirmation leaves the others. Both capsules then open with their own k shares. A share sealed to an earlier key is not in the task, and with no other share the task is 404. A counted confirmation and its shares stay when the person's key is replaced. When too few persons can still confirm, the process waits, and the owner can cancel | FR-ACT-08, FR-ACT-12, FR-CRY-17 | `aPersonWithSharesOfOnlySomeCapsulesDoesNotCount`, `aPersonWithAReplacedKeyIsAskedOnlyForSharesSealedToItAndDoesNotCount`, `aCountedConfirmationStaysWhenThePersonsKeyIsReplaced`, `theProcessWaitsForTheOwnerWhenTooFewPersonsCanStillConfirm` |
+| A withdrawal after the release is 409 `WAITING_PERIOD`, as during the waiting period, and the recipient keeps the shares | FR-ACT-12, FR-ACT-11 | `aWithdrawalAfterTheReleaseIsRefusedAndKeepsTheShares` |
+| Reading, sending or withdrawing a confirmation for an owner whose account is deleted is 404, not 401 | Contract | `anOwnerWhoNoLongerExistsIsNotFound` |
+| A recipient whose notice no channel accepted is tried again every hour, for at most 7 days, and is told once | FR-NOT-06, section 13.1 | `aRecipientsNoticeIsTriedAgainUntilAChannelTakesIt` |
+| A cancellation deletes the re-sealed shares and tells the trusted persons; with the old capsule keys the process cannot reach AWAITING_CONFIRMATION again; a re-split of the old key is refused with `REKEY_REQUIRED`, and a re-split of the new one works; new key versions clear `rekeyRequired` | FR-ACT-10, FR-CRY-18 | `aCancellationDeletesTheConfirmationsTellsTrustedPersonsAndNeedsNewKeys` |
 
 ### Do the tests catch mistakes?
 
@@ -55,6 +74,17 @@ The tests are in [`OwnerChannelsTests`](../../../src/backend/src/test/java/kz/dl
 | A step that no channel sent counts as sent | `aCheckInWithoutConfirmedTransportIsNotMissed` |
 | Any Telegram account may press the check-in button | `theOwnersButtonOrTheDashboardAnswersAndSchedulesTheNextCheckIn` |
 | An upload checks the phase only after reading its body | `anUploadDuringACheckInIsRefusedBeforeItsBodyIsRead` |
+| A confirmation with an old `issuedAt` counts | `aConfirmationCountsOnlySignedRecentAndExact` |
+| `null` allowed inside arrays (`StrictJson` of DIP-38) | `aConfirmationCountsOnlySignedRecentAndExact` (500 instead of 422) |
+| A waiting-period notice that no channel confirmed lets the countdown run | `withoutAConfirmedNoticeTheWaitingPeriodPausesAndStartsAgain` |
+| One share is enough for a release to a recipient | `aRecipientWithoutKSharesOfTheirOwnGetsNothing` |
+| Confirmations counted with the k of the settings only (the code before the fix) | `aLowerKWithoutNewSharesStillNeedsTheConfirmationsThatOpenTheCapsule` (WAITING_PERIOD after two), `aCapsuleSplitWithALargerKIsNotReleasedToARecipientWithFewerShares` |
+| Every accepted confirmation counts (the code before the fix) | `aPersonWithSharesOfOnlySomeCapsulesDoesNotCount`, `aPersonWithAReplacedKeyIsAskedOnlyForSharesSealedToItAndDoesNotCount` |
+| The task ignores the key a share was sealed to (the code before the fix) | `aPersonWithAReplacedKeyIsAskedOnlyForSharesSealedToItAndDoesNotCount`, `aCountedConfirmationStaysWhenThePersonsKeyIsReplaced`, `theProcessWaitsForTheOwnerWhenTooFewPersonsCanStillConfirm` |
+| A withdrawal is refused only in WAITING_PERIOD (the code before the fix) | `aWithdrawalAfterTheReleaseIsRefusedAndKeepsTheShares` (204, and one of two shares is left) |
+| The release compares with the k of the settings (the code before the fix) | `aCapsuleSplitWithASmallerKIsReleasedToARecipientWithEnoughShares` (the recipient gets nothing) |
+| ACTIVE counts every trusted person with a VERIFIED key (the code before the fix) | `aRemovalStopsTheChecksWhenTheStoredSharesNeedMorePersonsThanTheNewK`, `aPersonWithAReplacedKeyCountsOnlyWithANewShare`, `aNewPersonNeverStopsTheChecksAndCountsOnlyWithAShareOfEveryCapsule` (ACTIVE instead of NOT_ARMED) |
+| A recipient's notice that no channel accepted is not tried again | `aRecipientsNoticeIsTriedAgainUntilAChannelTakesIt` |
 | `GET /activation` of an owner without a process row reads without creating one | `theActivationIdStaysTheSameFromTheFirstReadThroughArming` (a second read gives another ID) |
 | The limit of codes and links back to 5 in 24 hours without the minute | `codesAndLinksAreLimitedToOneAMinuteAndTenADayBecauseEachCostsAMessage` (the second code at once is accepted) |
 | `findOrCreate` inserts the NOT_ARMED row on every read, without the owner lock (the first version of the fix) | `theFirstReadAndTheFirstArmAtOnceBothSucceedWithOneActivationId` (deadlock, arm or read gets 500), `aReadOfAStoredProcessDoesNotWaitForAnOwnerTransaction` (the read waits until the owner transaction ends) |
@@ -62,7 +92,11 @@ The tests are in [`OwnerChannelsTests`](../../../src/backend/src/test/java/kz/dl
 
 ## Found and fixed
 
-**A lowered k gave capsules that nobody could open (testing of the cabinet, 22.12).** The engine counted confirmations with the k of the settings, while the shares of a capsule keep the k they were made with until the owner's browser splits the key again. With k lowered from 3 to 2 and the shares not updated, two confirmations were enough for the process and too few for the capsule. The number needed now covers the stored shares, and ACTIVE counts only persons who hold a current share of every committed capsule. The check runs after a change of k, a role or a removal, a declined role, and a lost or replaced key. A commit of shares, a deleted capsule and a newly verified key can only add persons who can confirm or lower the number needed, so they do not run it.
+**A lowered k gave capsules that nobody could open (testing of the cabinet, 22.12).** The engine counted confirmations with the k of the settings, while the shares of a capsule keep the k they were made with until the owner's browser splits the key again. With k lowered from 3 to 2 and the shares not updated, two confirmations were enough for the process and too few for the capsule: the recipient got two shares of a key that needs three. The number needed now covers the stored shares, and ACTIVE counts only persons who hold a current share of every committed capsule. The check runs after a change of k, a role or a removal, a declined role, and a lost or replaced key. A commit of shares, a deleted capsule and a newly verified key can only add persons who can confirm or lower the number needed, so they do not run it.
+
+**A confirmation without shares of every capsule started the waiting period (review of the k fix, 22.12).** Confirmations were counted per person. A person added while only some capsules were split again, or a person with a replaced key and old shares, counted like the others, so another capsule could end with fewer shares than its k and was not released. The number now contains only persons who could confirm every capsule at that moment; `confirmation.counted` stores it.
+
+**A withdrawal after the release destroyed shares (review, 22.12).** RELEASED keeps the `activationId`, and a withdrawal was refused only in WAITING_PERIOD. A trusted person could still delete the confirmation, and with it the shares that recipients open the capsule with; a capsule with k = 2 was left with one share for good. A withdrawal now works only in AWAITING_CONFIRMATION.
 
 **The bot's Start could deadlock with a new link (final review, 22.12).** `bindTelegram` deleted the row of the link and then took the owner lock. A request for a new link, or the deletion of the account, takes the owner lock first and then writes the same row, so each waited for the other and PostgreSQL ended one of them with "deadlock detected". Now `bindTelegram` finds the owner of the link, locks the owner and only then uses the link. A link that was replaced or deleted in the meantime is refused like any invalid link.
 
@@ -72,6 +106,8 @@ The tests are in [`OwnerChannelsTests`](../../../src/backend/src/test/java/kz/dl
 
 **One typo locked the owner out of codes for a day (found by API testing on the stand, 20.12).** Codes and links were limited to 5 in a rolling 24 hours, so five quick tries at a mistyped number refused the next code for about 24 hours. Contract v0.9.0 sets, per owner and kind, at most one a minute and 10 in 24 hours; `OwnerChannels` now checks both, and `Retry-After` is the longer of the two waits.
 
+**A re-split was accepted while new keys were required (22.12).** After a cancellation `PUT /capsules/{id}/shares` stored new shares of the old key version, although the contract refuses it. It now answers 409 `REKEY_REQUIRED`.
+
 ## Decisions made in the code
 
 - **The first commit of shares saves the default k** (DIP-39). `capsules` publishes `SharesCommitted`, and `activation` saves its settings in the same transaction.
@@ -80,10 +116,19 @@ The tests are in [`OwnerChannelsTests`](../../../src/backend/src/test/java/kz/dl
 - **One token per step** serves the SMS link and the Telegram button. A step that could not be sent keeps the previous token.
 - **The owner is notified by email and Telegram** when the process stops; the email's result is not known before the commit, so the history shows the attempt without a result.
 - **Messages are sent inside the transaction of their step.** The bot and the SMS emulator give up after 5 seconds.
+- **`issuedAt` is a string in the contract.** With `format: date-time` the generated server parsed it and lost the exact string that the signature covers, so no confirmation could ever verify (found while writing part 2; contract v0.8.0).
+- **The waiting-period notice is sent by email now, not after the commit,** so its transport is known before the countdown decides.
+- **Blocked recipients** (no VERIFIED key at the confirmation) get nothing from this activation, as the contract says.
+- **A trusted person with nothing to re-seal** (no current share sealed to their current key, for a recipient with a VERIFIED key) gets 404 for the task.
 
 ## Known limits
 
-- **Part 2 is missing:** trusted persons are not asked yet when the process reaches AWAITING_CONFIRMATION, and there is no waiting period, release or recipients' capsules. The state stays AWAITING_CONFIRMATION until a cancellation.
+- **A process that already asked is not stopped.** ACTIVE is the only state that returns to NOT_ARMED. When a trusted person loses the key or gives up the role in CHECK_IN_PENDING, the next scheduled check-in after an answer stops the checks. In AWAITING_CONFIRMATION the process then waits until enough persons who can confirm every capsule do so or the owner cancels; it never releases a capsule with too few shares. Confirmations that are already stored stay valid.
+- **The process can wait although one capsule could be opened.** Example: k = 2, A and B hold shares of capsules X and Y, D was added and only X was split again. The check-ins expire, A loses the key, B and D confirm. X has two shares, but D's confirmation does not count, so the process stays in AWAITING_CONFIRMATION without end. The owner can cancel.
+- **A confirmation cannot be withdrawn in the Mini App after the key was replaced.** The Mini App takes the `activationId` for the withdrawal from the task, and with a new key the task is 404. The confirmation keeps counting; the owner can cancel.
+- **A recipient's key lost after the confirmations.** The shares are sealed to the lost key. The recipient is still told that the capsule is available, but cannot open it, and the server cannot repair this.
+- **FR-INV-08 expiry** (deleting the name and phone 14 days after an unanswered invitation) and the **180-day key check reminder** (FR-CRY-10) are not scheduled yet.
+- **FR-CRY-15** (asking more trusted persons after an invalid share) is not there; the Mini App reports invalid shares.
 - **Notification attempts** are lines of the history with the channel and the result; the full log of FR-NOT-12 (attempt numbers, provider IDs) is not there.
 - **The check-in page** is the frontend's part.
 - **Kazakh texts** need a native speaker's reading.

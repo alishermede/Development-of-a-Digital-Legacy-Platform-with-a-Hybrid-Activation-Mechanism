@@ -4,6 +4,7 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import kz.dlp.contract.api.MiniAppApi;
 import kz.dlp.contract.model.Confirmation;
@@ -21,33 +22,48 @@ import kz.dlp.contract.model.RecipientCapsuleKeys;
 import kz.dlp.contract.model.Role;
 import kz.dlp.shared.security.CurrentTelegramUser;
 import kz.dlp.shared.security.TelegramAuthentication;
+import kz.dlp.activation.Confirmations;
+import kz.dlp.activation.Release;
+import kz.dlp.capsules.CapsuleCatalog;
+import kz.dlp.contract.model.ConfirmationTaskBlockedRecipientsInner;
+import kz.dlp.contract.model.ConfirmationTaskCapsulesInner;
+import kz.dlp.contract.model.ConfirmationTaskCapsulesInnerRecipientsInner;
 import kz.dlp.trust.Invitations;
 import kz.dlp.trust.PersonKeys;
 import org.jspecify.annotations.Nullable;
+import org.springframework.core.io.InputStreamResource;
 import org.springframework.core.io.Resource;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * The Mini App operations of the contract: invitations (DIP-41), the person's key and roles (DIP-42). Confirmations
- * and capsules for recipients come with the activation (DIP-43); until then the security configuration denies their
- * paths, so those methods are never called. The list of a recipient's capsules is already open and empty, because no
- * capsule is released before the activation exists.
+ * The Mini App operations of the contract: invitations (DIP-41), the person's key and roles (DIP-42), confirmations
+ * and the recipients' capsules (DIP-43).
  */
 @RestController
 class MiniAppController implements MiniAppApi {
 
     private final Invitations invitations;
     private final PersonKeys keys;
+    private final Confirmations confirmations;
+    private final Release release;
 
-    MiniAppController(Invitations invitations, PersonKeys keys) {
+    MiniAppController(Invitations invitations, PersonKeys keys, Confirmations confirmations, Release release) {
         this.invitations = invitations;
         this.keys = keys;
+        this.confirmations = confirmations;
+        this.release = release;
     }
 
     @Override
     public ResponseEntity<MiniMe> miniGetMe() {
-        return ResponseEntity.ok(miniMe(invitations.profile(CurrentTelegramUser.get().getPrincipal())));
+        long user = CurrentTelegramUser.get().getPrincipal();
+        MiniMe me = miniMe(invitations.profile(user));
+        Map<UUID, String> statuses = release.roleStatuses(user);
+        me.getRoles().forEach(role -> role.setStatus(
+                MiniMeRolesInner.StatusEnum.fromValue(statuses.getOrDefault(role.getOwnerId(), "ACCEPTED"))));
+        return ResponseEntity.ok(me);
     }
 
     @Override
@@ -80,17 +96,35 @@ class MiniAppController implements MiniAppApi {
 
     @Override
     public ResponseEntity<Resource> miniDownloadCapsuleContent(UUID capsuleId) {
-        throw notYet();
+        CapsuleCatalog.Content content = release.content(CurrentTelegramUser.get().getPrincipal(), capsuleId);
+        // Exactly InputStreamResource, as for the owner: Spring streams it with the length from the header.
+        return ResponseEntity.ok().header("X-DL-Key-Version", Integer.toString(content.keyVersion()))
+                .contentType(MediaType.APPLICATION_OCTET_STREAM).contentLength(content.size())
+                .body(new InputStreamResource(content.content()));
     }
 
     @Override
     public ResponseEntity<RecipientCapsuleKeys> miniGetCapsuleKeys(UUID capsuleId) {
-        throw notYet();
+        Release.Keys keys = release.keys(CurrentTelegramUser.get().getPrincipal(), capsuleId);
+        return ResponseEntity.ok(new RecipientCapsuleKeys(keys.id(), keys.keyVersion(), keys.encryptedTitle(),
+                new ArrayList<>(keys.sealedShares())));
     }
 
     @Override
     public ResponseEntity<ConfirmationTask> miniGetConfirmationTask(UUID ownerId) {
-        throw notYet();
+        Confirmations.Task task = confirmations.task(ownerId, CurrentTelegramUser.get().getPrincipal());
+        return ResponseEntity.ok(new ConfirmationTask(task.ownerId(), task.activationId(), task.trustedPersonId(),
+                new ArrayList<>(task.capsules().stream().map(capsule -> new ConfirmationTaskCapsulesInner(
+                        capsule.capsuleId(), capsule.keyVersion(), capsule.sealedShare(),
+                        new ArrayList<>(capsule.recipients().stream()
+                                .map(recipient -> new ConfirmationTaskCapsulesInnerRecipientsInner(
+                                        recipient.recipientId(), recipient.publicKey()))
+                                .toList())))
+                        .toList()),
+                new ArrayList<>(task.blocked().stream()
+                        .map(blocked -> new ConfirmationTaskBlockedRecipientsInner(blocked.capsuleId(),
+                                blocked.recipientId()))
+                        .toList())));
     }
 
     @Override
@@ -102,9 +136,16 @@ class MiniAppController implements MiniAppApi {
 
     @Override
     public ResponseEntity<List<RecipientCapsule>> miniListCapsules() {
-        // No capsule is released before the activation exists (DIP-43); the Mini App loads this list for every
-        // recipient, so it answers instead of 403.
-        return ResponseEntity.ok(List.of());
+        return ResponseEntity.ok(release.recipientCapsules(CurrentTelegramUser.get().getPrincipal()).stream()
+                .map(capsule -> {
+                    RecipientCapsule json = new RecipientCapsule(capsule.id(), capsule.ownerName(),
+                            capsule.available() ? RecipientCapsule.StatusEnum.AVAILABLE
+                                    : RecipientCapsule.StatusEnum.SCHEDULED);
+                    json.setEncryptedTitle(capsule.encryptedTitle());
+                    json.setAvailableFrom(capsule.availableFrom() == null ? null
+                            : OffsetDateTime.ofInstant(capsule.availableFrom(), ZoneOffset.UTC));
+                    return json;
+                }).toList());
     }
 
     @Override
@@ -121,7 +162,12 @@ class MiniAppController implements MiniAppApi {
 
     @Override
     public ResponseEntity<Void> miniSubmitConfirmation(UUID ownerId, Confirmation confirmation) {
-        throw notYet();
+        confirmations.submit(ownerId, CurrentTelegramUser.get().getPrincipal(),
+                confirmation.getActivationId().toString(), confirmation.getIssuedAt(),
+                confirmation.getItems().stream().map(item -> new Confirmations.Item(item.getCapsuleId(),
+                        item.getKeyVersion(), item.getRecipientId(), item.getSealedShare())).toList(),
+                confirmation.getSignature());
+        return ResponseEntity.accepted().build();
     }
 
     @Override
@@ -133,7 +179,8 @@ class MiniAppController implements MiniAppApi {
 
     @Override
     public ResponseEntity<Void> miniWithdrawConfirmation(UUID ownerId, UUID activationId) {
-        throw notYet();
+        confirmations.withdraw(ownerId, CurrentTelegramUser.get().getPrincipal(), activationId);
+        return ResponseEntity.noContent().build();
     }
 
     private static MiniMe miniMe(Invitations.Profile profile) {
@@ -168,7 +215,4 @@ class MiniAppController implements MiniAppApi {
         return telegramLanguage.startsWith("kk") ? "kk" : "ru";
     }
 
-    private static UnsupportedOperationException notYet() {
-        return new UnsupportedOperationException("Comes with DIP-43");
-    }
 }

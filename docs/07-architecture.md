@@ -128,7 +128,7 @@ The server components are packages of one Spring Boot application, [`src/backend
 | `capsules` | Capsule Service | Capsules, recipients and content behind `FileStorage` (table `capsule_content`): uploads streamed through a temporary file, downloads in 1 MiB slices, the commit of content, title, wrapped key and shares in one transaction (DIP-39) |
 | `trust` | Trust Network Service | Trusted persons and recipients, invitation links to the stand's bot, key status and verification (DIP-39); binding an invitation to the Telegram user who shared their own contact, acceptance with a key and decline (DIP-41); key checks, a lost key and its replacement, giving up a role, emails to the owner about them (DIP-42) |
 | `shares` | Share Vault | Sealed shares of the current key version, with the key each was sealed to (DIP-39); release comes with DIP-43 |
-| `activation` | Activation Engine | Owner-level settings (DIP-39); the owner's channels, the state machine with check-ins by Telegram and SMS, escalation, cancellation and the return to NOT_ARMED, due events in `activation_process` processed by one periodic Quartz job, the history (DIP-43, part 1; ADR 0006) |
+| `activation` | Activation Engine | Owner-level settings (DIP-39); the owner's channels, the state machine with check-ins by Telegram and SMS, escalation, cancellation and the return to NOT_ARMED, due events in `activation_process` processed by one periodic Quartz job, the history (DIP-43, part 1; ADR 0006); confirmations of trusted persons, the waiting period with its notices, the release and the recipients' capsules (DIP-43, part 2) |
 | `telegram` | Telegram Bot Adapter | Long polling with TelegramBots 10.4.0 (ADR 0004), the invitation dialog of the bot, the check of the Mini App's `initData`, the Mini App invitation operations (DIP-41) and the operations of the person's key (DIP-42); the SMS emulator, a second bot that delivers SMS as Telegram messages (DIP-42); the webhook comes with deployment |
 | `audit` | Audit Log | Empty module |
 
@@ -176,7 +176,7 @@ There is one process per owner (FR-ACT-14). Every transition and the timer that 
 | CHECK-IN PENDING | Answer (Telegram button, or SMS link and "I'm OK") | ACTIVE | Next check-in scheduled | FR-ACT-03, FR-ACT-16 |
 | CHECK-IN PENDING | Final check-in (day +3) missed | AWAITING CONFIRMATION | Trusted persons notified | FR-ACT-07, FR-NOT-04 |
 | AWAITING CONFIRMATION | Confirmation or withdrawal by a trusted person | AWAITING CONFIRMATION | Count of distinct confirmations updated | FR-ACT-08, FR-ACT-12 |
-| AWAITING CONFIRMATION | *k*-th distinct confirmation | WAITING PERIOD | Owner notified on all channels, then every 24 h | FR-ACT-08, FR-ACT-09 |
+| AWAITING CONFIRMATION | *k*-th distinct confirmation that counts (verified key and current shares of every capsule) | WAITING PERIOD | Owner notified on all channels, then every 24 h | FR-ACT-08, FR-ACT-09 |
 | AWAITING CONFIRMATION, WAITING PERIOD | Owner cancels with the master password | CANCELLED → ACTIVE | Submitted shares deleted, trusted persons notified | FR-ACT-10 |
 | WAITING PERIOD | Waiting period ends | RELEASED | Each capsule enters LOCKED | FR-ACT-11 |
 

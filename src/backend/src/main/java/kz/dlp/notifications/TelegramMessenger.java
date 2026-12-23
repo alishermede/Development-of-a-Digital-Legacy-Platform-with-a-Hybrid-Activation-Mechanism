@@ -11,4 +11,7 @@ public interface TelegramMessenger {
 
     /** A message with one button under it; pressing it sends {@code callbackData} back to the bot. */
     boolean sendWithButton(long telegramUserId, String text, String buttonText, String callbackData);
+
+    /** A message with a button that opens the Mini App at {@code url}. */
+    boolean sendWithAppButton(long telegramUserId, String text, String buttonText, String url);
 }

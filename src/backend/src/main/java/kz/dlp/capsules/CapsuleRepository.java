@@ -40,6 +40,21 @@ class CapsuleRepository {
         return query("c.owner_id = ? and c.id = ?", now, ownerId, capsuleId).stream().findFirst();
     }
 
+    /** A capsule with its owner. */
+    record OwnedRow(UUID ownerId, CapsuleRow capsule) {
+    }
+
+    /** A capsule by ID alone, for its recipients after the release. */
+    Optional<OwnedRow> findById(UUID capsuleId) {
+        UUID ownerId = jdbc.sql("select owner_id from capsule where id = ?").param(capsuleId).query(UUID.class)
+                .optional().orElse(null);
+        if (ownerId == null) {
+            return Optional.empty();
+        }
+        return query("c.owner_id = ? and c.id = ?", Instant.EPOCH, ownerId, capsuleId).stream().findFirst()
+                .map(row -> new OwnedRow(ownerId, row));
+    }
+
     boolean exists(UUID capsuleId) {
         return jdbc.sql("select exists (select 1 from capsule where id = ?)").param(capsuleId)
                 .query(Boolean.class).single();
