@@ -178,7 +178,10 @@ info:
     - A step counts as sent only when at least one chosen channel confirmed transport: Telegram accepted the message,
       or the SMS gateway accepted the SMS. Otherwise `deliveryFault` is true and the step is sent again: on a channel
       that failed for a while in the next 15 minutes (see "Delivery"), then at the next `checkInTime`. Its full answer
-      window starts at the first confirmed send, also when that is a retry (FR-NOT-13).
+      window starts at the first confirmed send, also when that is a retry (FR-NOT-13). When no channel took a step
+      after its retries, or the next try fails too, the owner gets an email: which channels fail, and that the process
+      does not go on meanwhile. It is repeated at most every 7 days while the fault lasts. It has no token, and its
+      delivery does not count as that of a check-in. In the history it is a `NOTICE_SENT` with the channel EMAIL.
     - In AWAITING_CONFIRMATION every trusted person gets a Telegram message with a button to the Mini App, or an SMS
       with the bot link when Telegram does not accept it (FR-NOT-04).
     - A valid confirmation counts only when the person, at the moment of confirming, can confirm in the sense above: a

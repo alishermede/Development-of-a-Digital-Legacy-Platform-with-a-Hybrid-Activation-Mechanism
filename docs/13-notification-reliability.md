@@ -12,6 +12,7 @@ Only channels configured for that recipient and covered by the applicable consen
 |---|---|---|---|---|
 | Invitation | Invited person | SMS in the synthetic-data prototype (FR-INV-02) | Owner shares a prepared Telegram message (FR-INV-03); real-data use is gated by legal analysis 12.4 | Invitation stays SENT/failed-delivery; never accepted automatically; owner sees failure. |
 | Scheduled, repeated and final check-in | Owner | Configured SMS and Telegram, independently | Use the remaining configured check-in channel; email is an operational warning only | Freeze this escalation step; do not count it as missed or enter AWAITING CONFIRMATION. Retry next configured daily check-in time. |
+| No check-in channel works (FR-NOT-13) | Owner | Email only | None: Telegram and SMS are what failed | The cabinet shows the delivery fault. An email that was not accepted goes again with the next failed check-in. |
 | Event-confirmation request | Each accepted trusted person | Telegram | SMS after explicit Telegram failure or 60 seconds without confirmation | Keep the request pending; no confirmation is invented and k cannot be bypassed. |
 | A failed key check; a trusted person or recipient gives up the role or declines the invitation | Owner | Email, Telegram once linked and SMS once the number is verified, independently | The other channels | Each channel has the retries of 13.3. The cabinet shows the status of the key and of the invitation; the attempts are not in the history. |
 | A missed key check; a lost or new key | Owner | Email, and Telegram once linked, independently; no SMS | None | Each channel has the retries of 13.3. The cabinet shows the key status. |
@@ -51,6 +52,13 @@ Persist notification intents and timers transactionally with the process transit
 After a retry batch is exhausted, persist a visible delivery fault. For check-ins reattempt at the next configured daily time, with new expiry tokens; old tokens cannot count. The ordinary escalation schedule is day 0, +2 and +3 only when transport is confirmed on schedule. An outage suspends that schedule: after successful redispatch restart the full response window for the current step, then preserve the +2/+1 spacing. Never release immediately because an outage consumed the original deadlines. The repeated and final check-ins are due at the check-in time, but never earlier than 2 and 1 calendar days after the confirmed sending of the previous one, less the tolerance of one hour; otherwise they move to the next day. A calendar day has 23 hours at the change to summer time. If the check-in time is inside the hour that this change skips (for example 02:30), the step after the change moves by a day; this happens at most once a year. A final check-in that is more than one hour late is not sent at once, which could be at night, but at the next check-in time. The final check-in has a one-hour response window after confirmed dispatch/redispatch (project assumption). Thus the precise ideal escalation deadline is interval + 3 days + 1 hour. Day-granularity M1b rounds away that hour; exact timer tests must not. The cabinet's approximate total silence text remains interval + 3 days and must disclose the final reply window in detailed settings.
 
 ## 13.4 Fail-closed state guards
+
+**The warning by email.** While no check-in channel works, the owner learns of it by email (FR-NOT-13). The rules:
+
+- The first email goes when a step has failed on every chosen channel and none of them has an attempt left. If all of them refuse for good, that is at once; otherwise it is after the last retry, usually 15 minutes. If the retries were cut short, for example by a stop of the server, the email goes when the next daily try fails too.
+- While the fault lasts, a failed try sends it again at most every 7 days of business time. When the mail server did not take it, the next failed try sends it again.
+- An accepted check-in, an answer or the end of the checks ends the fault: an email still waiting is dropped, and a later fault starts afresh.
+- It names the channels and links to the cabinet. It has no token, and it never counts as a check-in or as confirmed transport.
 
 `notificationFault` is a persisted flag on the existing activation state, not a new state that silently changes the diagram's vocabulary.
 

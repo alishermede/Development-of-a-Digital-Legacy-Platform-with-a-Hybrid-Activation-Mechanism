@@ -21,6 +21,8 @@ class ProcessDeliveries implements DeliveryListener {
     static final String CHECK_IN = "CHECK_IN";
     static final String WAITING_NOTICE = "WAITING_NOTICE";
     static final String CHECKS_STOPPED = "CHECKS_STOPPED";
+    /** Only by email: no check-in channel works. */
+    static final String CHECK_INS_FAILING = "CHECK_INS_FAILING";
     static final String CONFIRMATION_CHANGED = "CONFIRMATION_CHANGED";
     static final String SHARES_REPORTED = "SHARES_REPORTED";
     static final String PHONE_CODE = "PHONE_CODE";
@@ -32,7 +34,7 @@ class ProcessDeliveries implements DeliveryListener {
     static final String CAPSULE_AVAILABLE = "CAPSULE_AVAILABLE";
     static final String SHARE_ARRIVED = "SHARE_ARRIVED";
 
-    private static final Set<String> KINDS = Set.of(CHECK_IN, WAITING_NOTICE, CHECKS_STOPPED, CONFIRMATION_CHANGED,
+    private static final Set<String> KINDS = Set.of(CHECK_IN, CHECK_INS_FAILING, WAITING_NOTICE, CHECKS_STOPPED, CONFIRMATION_CHANGED,
             SHARES_REPORTED, PHONE_CODE, CONFIRMATION_REQUEST, CANCELLED, SHARE_REQUEST, CAPSULE_AVAILABLE,
             SHARE_ARRIVED);
 
@@ -70,6 +72,8 @@ class ProcessDeliveries implements DeliveryListener {
         return switch (message.kind()) {
             case CHECK_IN -> current && ("ACTIVE".equals(state) || "CHECK_IN_PENDING".equals(state));
             case WAITING_NOTICE -> current && "WAITING_PERIOD".equals(state);
+            case CHECK_INS_FAILING -> process.deliveryFault()
+                    && ("ACTIVE".equals(state) || "CHECK_IN_PENDING".equals(state));
             case CHECKS_STOPPED -> "NOT_ARMED".equals(state);
             case CONFIRMATION_CHANGED -> confirmationNotices.wanted(message);
             case CONFIRMATION_REQUEST -> "AWAITING_CONFIRMATION".equals(state)
@@ -92,6 +96,15 @@ class ProcessDeliveries implements DeliveryListener {
         store.auditAttempt(Objects.requireNonNull(message.ownerId()), business.now(),
                 CHECK_IN.equals(message.kind()) ? "CHECK_IN_SENT" : "NOTICE_SENT", channel, attempt, accepted,
                 message.personId(), CAPSULE_AVAILABLE.equals(message.kind()) ? message.subjectId() : null);
+    }
+
+    @Override
+    public void failed(Message message) {
+        if (CHECK_IN.equals(message.kind())) {
+            engine.checkInFailed(message);
+        } else if (CHECK_INS_FAILING.equals(message.kind())) {
+            store.forgetFaultWarning(Objects.requireNonNull(message.ownerId()));
+        }
     }
 
     @Override

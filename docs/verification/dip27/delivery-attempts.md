@@ -35,6 +35,7 @@ Section 13.1 asks for an SMS to a person after an explicit Telegram failure or 6
 | Message | Receiver and channels | Retries | Recorded | Stops when |
 |---|---|---|---|---|
 | Check-in: scheduled, repeated, final | Owner: the chosen channels, each on its own | Yes; then the next check-in time | Yes, history | The owner answers, the next step is sent, the checks stop |
+| No check-in channel works | Owner: email | Yes; again at most every 7 days while it lasts, or with the next failed check-in when email did not take it | Yes, history | A check-in is accepted, the owner answers, the checks stop |
 | Waiting-period notice, at the start and every 24 hours | Owner: email, Telegram, SMS, each on its own | Yes; while no channel accepts, a new notice every hour | Yes, history | Cancellation, release, the next notice |
 | The checks stopped | Owner: email, Telegram | Yes | Yes, history | The owner starts the checks again |
 | A trusted person confirmed or withdrew | Owner: email, Telegram, SMS | Yes; then a message with the state of that moment every hour | Yes, history | The state it tells about changed, the waiting period starts, cancellation |
@@ -66,6 +67,7 @@ The tests are in [`DeliveryTests`](../../../src/backend/src/test/java/kz/dlp/tel
 | Two workers at once send each of 20 messages once | 13.3 | `twoWorkersNeverSendTheSameAttempt` |
 | Every channel failed, a retry succeeds: the full answer window starts then, also for the final check-in | NR-06, FR-NOT-13 | `aStepCountsAsSentFromTheRetryThatAChannelAccepted` |
 | Every attempt failed: no escalation, `deliveryFault`, the next check-in time | FR-NOT-13 | `whenEveryRetryFailsTheStepWaitsForTheNextCheckInTime` |
+| No channel took a check-in after its retries: one email with the channels and without a token; the process does not move; again every 7 days; nothing after the recovery; a new fault warns again | FR-NOT-13, NR-02 | `theOwnerIsWarnedByEmailWhenTheLastRetryOfEveryChannelFailed`, `theWarningIsRepeatedEverySevenDaysAndNothingFollowsTheRecovery`, `aRetryThatSucceedsSendsNoWarning`, `aSecondFailedRoundWarnsAlsoWhenTheRetriesOfTheFirstWereCutShort`, `theLastAttemptCutOffByAStopEndsTheRoundToo`, `aWarningThatEmailDidNotTakeGoesWithTheNextFailedCheckInAndStopsWithTheFault` |
 | The result of an old step arrives during the next step: the process does not change, the history shows it | NR-05 | `aLateResultOfAnOldStepChangesNothing` |
 | A final window that the last retry started ends on time, without a second final check-in; a retry on another channel moves nothing | NR-06, 13.4 | `theLastRetryOfAStepDoesNotLookLikeAnOutage`, `aLateRetryOnAnotherChannelLeavesTheFinalWindowAsItIs` |
 | After an outage the old final check-in is not repeated, and a retry of it that was under way does not start a window | NR-05, NR-09, 13.4 | `afterAnOutageTheOldFinalCheckInIsNotRepeated`, `aRetryOfAReplacedFinalCheckInDoesNotConfirmTheNewOne`, `aFinalCheckInWithoutConfirmationStartsNoWindowAfterAnOutageButAnswers` |

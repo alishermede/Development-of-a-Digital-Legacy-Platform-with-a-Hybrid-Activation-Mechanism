@@ -2,6 +2,7 @@ package kz.dlp.activation;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -158,6 +159,7 @@ class ActivationStore {
                             waiting_ends_at = excluded.waiting_ends_at, waiting_paused = excluded.waiting_paused,
                             message_id = excluded.message_id,
                             pending_token_hash = excluded.pending_token_hash,
+                            fault_warned_at = case when excluded.delivery_fault then activation_process.fault_warned_at end,
                             updated_at = excluded.updated_at""")
                 .params(process.ownerId(), process.state(), process.stage(), process.activationId(),
                         utc(process.lastAnswerAt()), process.tokenHash(), process.deliveryFault(),
@@ -165,6 +167,21 @@ class ActivationStore {
                         utc(process.waitingEndsAt()), process.waitingPaused(), process.messageId(),
                         process.pendingTokenHash(), utc(realNow))
                 .update();
+    }
+
+    /**
+     * Takes the right to warn the owner of a delivery fault: true for the first warning of the fault, and again when the
+     * last one is at least this old. The end of the fault forgets it ({@link #save}).
+     */
+    boolean takeFaultWarning(UUID ownerId, Instant now, Duration pause) {
+        return jdbc.sql("update activation_process set fault_warned_at = ? where owner_id = ? and delivery_fault"
+                        + " and (fault_warned_at is null or fault_warned_at <= ?)")
+                .params(utc(now), ownerId, utc(now.minus(pause))).update() == 1;
+    }
+
+    /** The warning reached nobody: the next failed check-in may warn again. */
+    void forgetFaultWarning(UUID ownerId) {
+        jdbc.sql("update activation_process set fault_warned_at = null where owner_id = ?").param(ownerId).update();
     }
 
     /**

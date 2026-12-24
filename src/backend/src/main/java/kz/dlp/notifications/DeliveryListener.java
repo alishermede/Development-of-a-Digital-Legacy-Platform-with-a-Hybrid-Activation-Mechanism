@@ -22,4 +22,11 @@ public interface DeliveryListener {
      */
     default void accepted(Message message) {
     }
+
+    /**
+     * A channel gave up a message that was not dropped meanwhile: it refused it for good, or no attempt is left. Under
+     * the owner lock, once for every channel; like {@link #accepted}, not for {@link Outbox#sendNow}.
+     */
+    default void failed(Message message) {
+    }
 }

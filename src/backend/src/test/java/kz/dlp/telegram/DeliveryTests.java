@@ -361,6 +361,138 @@ class DeliveryTests {
         assertThat(telegram.sent).hasSize(5);
     }
 
+    // The warning by email while no check-in channel works (FR-NOT-13)
+
+    @Test
+    void theOwnerIsWarnedByEmailWhenTheLastRetryOfEveryChannelFailed() {
+        arm("TELEGRAM", "SMS");
+        emails.sent.clear();
+        telegram.answer = TIMEOUT;
+        sms.answer = TIMEOUT;
+        Instant scheduled = nextCheckIn();
+        moveTo(scheduled);
+        workAt(scheduled.plus(MINUTE));
+        telegram.answer = DeliveryResult.permanentFailure(DeliveryResult.Category.BLOCKED);
+        workAt(scheduled.plus(Duration.ofMinutes(5)));
+        Settled.await(messages);
+        assertThat(emails.sent).as("SMS still has an attempt").isEmpty();
+        workAt(scheduled.plus(Duration.ofMinutes(15)));
+        Settled.await(messages);
+
+        assertThat(emails.sent).hasSize(1);
+        assertThat(emails.sent.getFirst().subject()).isEqualTo("MURA: проверки связи до вас не доходят");
+        assertThat(emails.sent.getFirst().text()).contains("Не сработало: Telegram, SMS.", "https://stand.example.kz/",
+                "доверенных лиц").doesNotContain("checkin", "#", "%");
+        JsonNode state = activation();
+        assertThat(state.path("state").asString()).as("the email is no check-in").isEqualTo("ACTIVE");
+        assertThat(state.path("deliveryFault").asBoolean()).as("and confirms no transport").isTrue();
+        assertThat(instant(state, "nextCheckInAt")).isEqualTo(scheduled.plus(Duration.ofDays(1)));
+        assertThat(history("NOTICE_SENT")).containsExactly("EMAIL 1 ACCEPTED");
+    }
+
+    /** NR-02 and E10: both channels refuse for 60 days. */
+    @Test
+    void theWarningIsRepeatedEverySevenDaysAndNothingFollowsTheRecovery() {
+        arm("TELEGRAM", "SMS");
+        emails.sent.clear();
+        telegram.accepting = false;
+        sms.answer = DeliveryResult.permanentFailure(DeliveryResult.Category.REJECTED);
+        Instant scheduled = nextCheckIn();
+        for (int day = 0; day < 60; day++) {
+            moveTo(scheduled.plus(Duration.ofDays(day)));
+            work();
+            assertThat(emails.sent).as("day " + day).hasSize(1 + day / 7);
+        }
+        assertThat(activation().path("state").asString()).isEqualTo("ACTIVE");
+
+        telegram.accepting = true;
+        Instant recovery = scheduled.plus(Duration.ofDays(60));
+        moveTo(recovery);
+        assertThat(activation().path("deliveryFault").asBoolean()).isFalse();
+        workAt(recovery.plus(Duration.ofDays(1)));
+        assertThat(emails.sent).as("nothing after the recovery").hasSize(9);
+
+        // The next step fails again two days later: a new fault, and its warning does not wait for the seven days.
+        telegram.accepting = false;
+        moveTo(recovery.plus(Duration.ofDays(2)));
+        work();
+        assertThat(emails.sent).hasSize(10);
+        assertThat(activation().path("stage").asString()).isEqualTo("SCHEDULED");
+    }
+
+    @Test
+    void aRetryThatSucceedsSendsNoWarning() {
+        arm("TELEGRAM");
+        emails.sent.clear();
+        telegram.answer = TIMEOUT;
+        Instant scheduled = nextCheckIn();
+        moveTo(scheduled);
+        workAt(scheduled.plus(MINUTE));
+        workAt(scheduled.plus(Duration.ofMinutes(5)));
+        telegram.answer = null;
+        workAt(scheduled.plus(Duration.ofMinutes(15)));
+        workAt(scheduled.plus(Duration.ofHours(1)));
+        assertThat(emails.sent).isEmpty();
+    }
+
+    /** The server stopped after the first attempt, so the retries of the first round never ended. */
+    @Test
+    void aSecondFailedRoundWarnsAlsoWhenTheRetriesOfTheFirstWereCutShort() {
+        arm("TELEGRAM");
+        emails.sent.clear();
+        telegram.answer = TIMEOUT;
+        Instant scheduled = nextCheckIn();
+        moveTo(scheduled);
+        assertThat(emails.sent).isEmpty();
+        moveTo(scheduled.plus(Duration.ofDays(1)));
+        assertThat(emails.sent).hasSize(1);
+    }
+
+    @Test
+    void theLastAttemptCutOffByAStopEndsTheRoundToo() {
+        arm("SMS");
+        emails.sent.clear();
+        sms.answer = TIMEOUT;
+        Instant scheduled = nextCheckIn();
+        moveTo(scheduled);
+        workAt(scheduled.plus(MINUTE));
+        workAt(scheduled.plus(Duration.ofMinutes(5)));
+        clock.tick(Duration.ofMinutes(10));
+        sms.stopping = true;
+        try {
+            outbox.sendDue(Channel.SMS);
+        } catch (Error stopped) {
+            assertThat(stopped).hasMessage("the server stopped");
+        }
+        workAt(scheduled.plus(Duration.ofMinutes(18)));
+        Settled.await(messages);
+        assertThat(attempts("CHECK_IN", Channel.SMS, scheduled)).last().isEqualTo("4 at 900: UNKNOWN null");
+        assertThat(emails.sent).hasSize(1);
+    }
+
+    @Test
+    void aWarningThatEmailDidNotTakeGoesWithTheNextFailedCheckInAndStopsWithTheFault() {
+        arm("TELEGRAM");
+        emails.sent.clear();
+        telegram.accepting = false;
+        emails.accepting = false;
+        Instant scheduled = nextCheckIn();
+        moveTo(scheduled);
+        assertThat(emails.sent).as("refused").hasSize(1);
+        emails.accepting = true;
+        emails.answer = TIMEOUT;
+        moveTo(scheduled.plus(Duration.ofDays(1)));
+        assertThat(emails.sent).as("the next day, not after seven").hasSize(2);
+        assertThat(payloads()).isEqualTo(1);
+
+        emails.answer = null;
+        owner.expect(200, "POST", "/api/v1/activation/check-in", null);
+        assertThat(payloads()).isZero();
+        workAt(scheduled.plus(Duration.ofDays(1)).plus(Duration.ofHours(1)));
+        assertThat(emails.sent).as("no retry after the answer").hasSize(2);
+        assertThat(statuses("CHECK_INS_FAILING")).containsExactlyInAnyOrder("EMAIL FAILED", "EMAIL DROPPED");
+    }
+
     /** NR-05: the result of the first step's SMS arrives when the second step was sent. */
     @Test
     void aLateResultOfAnOldStepChangesNothing() throws Exception {
@@ -684,6 +816,8 @@ class DeliveryTests {
 
         long emulator = OwnerChannels.subscribe(jdbc, phone);
         sms.answer = TIMEOUT;
+        // With one and the same time nothing says which of the two messages is the newer one.
+        clock.tick(Duration.ofSeconds(1));
         JsonNode resent = owner.expect(201, "POST", "/api/v1/persons/" + person + "/resend", null);
         assertThat(resent.path("smsSent").asBoolean()).isFalse();
         assertThat(invitationSms(person)).isEqualTo("RETRYING");
@@ -741,8 +875,16 @@ class DeliveryTests {
         workAt(scheduled.plus(MINUTE));
         workAt(scheduled.plus(Duration.ofMinutes(5)));
         workAt(scheduled.plus(Duration.ofMinutes(15)));
+        // The first attempt of the warning belongs to this minute, not to the next tick.
+        Settled.await(messages);
+
+        for (int minute : new int[] {16, 20, 30}) {
+            // The warning by email is tried as often.
+            workAt(scheduled.plus(Duration.ofMinutes(minute)));
+        }
 
         assertThat(statuses("CHECK_IN")).containsExactlyInAnyOrder("TELEGRAM FAILED", "SMS FAILED");
+        assertThat(statuses("CHECK_INS_FAILING")).containsExactly("EMAIL FAILED");
         assertThat(payloads()).as("nothing left to send").isZero();
         assertThat(storedRows()).doesNotContain(secrets);
         assertThat(log.getAll()).contains("No attempt is left: CHECK_IN by SMS").doesNotContain(secrets);

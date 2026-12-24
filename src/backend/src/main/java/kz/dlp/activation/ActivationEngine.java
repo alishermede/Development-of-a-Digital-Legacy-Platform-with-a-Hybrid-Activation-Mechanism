@@ -55,6 +55,8 @@ public class ActivationEngine {
 
     /** FR-ACT-03: the answer window of the final check-in. */
     static final Duration FINAL_WINDOW = Duration.ofHours(1);
+    /** The warning that no check-in reaches the owner is repeated at most this often while that lasts. */
+    static final Duration FAULT_REMINDER = Duration.ofDays(7);
 
     static final String NOT_READY = "NOT_READY";
     static final String NOT_ARMED = "NOT_ARMED";
@@ -292,7 +294,7 @@ public class ActivationEngine {
         ActivationStore.Process answered = process.answered(now)
                 .withDue("SEND_SCHEDULED", scheduledAfter(process.ownerId(), now));
         store.save(answered, security.now());
-        outbox.drop(process.ownerId(), ProcessDeliveries.CHECK_IN);
+        outbox.drop(process.ownerId(), ProcessDeliveries.CHECK_IN, ProcessDeliveries.CHECK_INS_FAILING);
         store.audit(process.ownerId(), now, "CHECK_IN_ANSWERED", null, null, channel, null);
         if (!"ACTIVE".equals(process.state())) {
             store.audit(process.ownerId(), now, "STATE_CHANGED", process.state(), "ACTIVE", null, null);
@@ -322,6 +324,11 @@ public class ActivationEngine {
         if (!sent.accepted()) {
             store.save(process.withMessage(message.id(), sent.retrying() ? token.hash() : null).withFault(true)
                     .withDue(process.dueEvent(), retryAt(ownerId, now)), security.now());
+            // The round is over when every channel refused for good. A second failed round does not wait for its retries:
+            // those of the first one may have been cut short by a stop of the server or by the speed of the demo.
+            if (!sent.retrying() || process.deliveryFault()) {
+                warnOfFault(ownerId, saved, now);
+            }
             return;
         }
         checkInSent(process, message.id(), stage, token.hash(), now);
@@ -340,6 +347,33 @@ public class ActivationEngine {
         }
     }
 
+    /** A channel gave up the current check-in. When no channel is left, the owner gets an email. Under the owner lock. */
+    void checkInFailed(Message message) {
+        UUID ownerId = Objects.requireNonNull(message.ownerId());
+        ActivationStore.Process process = store.find(ownerId);
+        if (message.id().equals(process.messageId()) && process.deliveryFault() && outbox.over(message.id())) {
+            warnOfFault(ownerId, settings.settings(ownerId), business.now());
+        }
+    }
+
+    // Email is no check-in channel: this message has no token, and its transport confirms nothing (FR-NOT-13).
+    private void warnOfFault(UUID ownerId, ActivationSettingsStore.Settings saved, Instant now) {
+        if (!store.takeFaultWarning(ownerId, now, FAULT_REMINDER)) {
+            return;
+        }
+        ActivationTexts texts = ActivationTexts.of(store.owner(ownerId).language());
+        List<String> failed = new ArrayList<>();
+        if (saved.telegram()) {
+            failed.add("Telegram");
+        }
+        if (saved.sms()) {
+            failed.add("SMS");
+        }
+        outbox.enqueue(Message.toOwner(ProcessDeliveries.CHECK_INS_FAILING, ownerId),
+                List.of(Content.email(texts.unreachableSubject,
+                        texts.unreachable.formatted(String.join(", ", failed), origins.primary() + "/"))));
+    }
+
     private void checkInSent(ActivationStore.Process process, UUID messageId, String stage, byte[] tokenHash,
             Instant now) {
         UUID ownerId = process.ownerId();
@@ -351,6 +385,7 @@ public class ActivationEngine {
             default -> sent.withDue("FINAL_EXPIRED", now.plus(atLeastMinimum(FINAL_WINDOW)));
         };
         store.save(sent, security.now());
+        outbox.drop(ownerId, ProcessDeliveries.CHECK_INS_FAILING);
         if (!"CHECK_IN_PENDING".equals(process.state())) {
             store.audit(ownerId, now, "STATE_CHANGED", process.state(), "CHECK_IN_PENDING", null, null);
         }
@@ -381,7 +416,7 @@ public class ActivationEngine {
         Instant now = business.now();
         store.save(process.withState("NOT_ARMED", null).withToken(null).withMessage(null, null).withFault(false)
                 .withDue(null, null), security.now());
-        outbox.drop(ownerId, ProcessDeliveries.CHECK_IN);
+        outbox.drop(ownerId, ProcessDeliveries.CHECK_IN, ProcessDeliveries.CHECK_INS_FAILING);
         store.audit(ownerId, now, "STATE_CHANGED", process.state(), "NOT_ARMED", null, null);
         ActivationStore.Owner owner = store.owner(ownerId);
         ActivationTexts texts = ActivationTexts.of(owner.language());

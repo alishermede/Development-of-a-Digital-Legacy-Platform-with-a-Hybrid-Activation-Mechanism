@@ -62,5 +62,8 @@ alter table activation_process add column message_id uuid;
 alter table activation_process add column pending_token_hash bytea check (octet_length(pending_token_hash) = 32);
 alter table activation_process add constraint activation_process_pending_token_key unique (pending_token_hash);
 
+-- When the owner was last told by email that no check-in reaches them, in business time; null outside such a fault.
+alter table activation_process add column fault_warned_at timestamptz;
+
 -- The number of the attempt of CHECK_IN_SENT and NOTICE_SENT; null in lines from before this migration.
 alter table audit_event add column attempt integer check (attempt >= 1);

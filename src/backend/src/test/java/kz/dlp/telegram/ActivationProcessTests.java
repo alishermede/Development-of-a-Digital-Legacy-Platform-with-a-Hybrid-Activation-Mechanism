@@ -347,8 +347,15 @@ class ActivationProcessTests {
         assertThat(state.path("state").asString()).isEqualTo("ACTIVE");
         assertThat(state.path("deliveryFault").asBoolean()).isTrue();
         assertThat(instant(state, "nextCheckInAt")).isEqualTo(scheduled.plus(Duration.ofDays(1)));
-        assertThat(owner.expect(200, "GET", "/api/v1/activation/history", null).get(0).path("result").asString())
-                .isEqualTo("FAILED");
+        // The email about the fault may be a newer line of the history.
+        JsonNode newestCheckIn = null;
+        for (JsonNode event : owner.expect(200, "GET", "/api/v1/activation/history", null)) {
+            if (newestCheckIn == null && "CHECK_IN_SENT".equals(event.path("type").asString())) {
+                newestCheckIn = event;
+            }
+        }
+        assertThat(newestCheckIn).isNotNull();
+        assertThat(newestCheckIn.path("result").asString()).isEqualTo("FAILED");
 
         moveTo(scheduled.plus(Duration.ofDays(10)));
         telegram.sent.clear();

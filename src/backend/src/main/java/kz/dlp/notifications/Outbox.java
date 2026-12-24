@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 import kz.dlp.shared.clock.SecurityClock;
 import kz.dlp.shared.data.OwnerLock;
@@ -221,6 +222,12 @@ public class Outbox {
         store.drop(ownerId, personId, List.of(kinds));
     }
 
+    /** Whether no channel will try this message again. */
+    public boolean over(UUID messageId) {
+        return store.ofMessage(messageId).stream()
+                .noneMatch(delivery -> delivery.status() == Delivery.Status.PENDING);
+    }
+
     /** How the last message of this kind to each person of the owner went; without those that were dropped. */
     public Map<UUID, Progress> progress(String kind, UUID ownerId) {
         return store.newest(kind, ownerId).entrySet().stream()
@@ -233,8 +240,17 @@ public class Outbox {
     }
 
     private boolean attempt(UUID deliveryId, boolean first) {
-        Claimed claimed = transaction.execute(status -> claim(deliveryId, first).orElse(null));
+        AtomicReference<Message> ended = new AtomicReference<>();
+        Claimed claimed = transaction.execute(status -> claim(deliveryId, first, ended).orElse(null));
         if (claimed == null) {
+            // In a transaction of its own: the owner lock always comes before the row of a delivery.
+            Message message = ended.get();
+            if (message != null) {
+                transaction.executeWithoutResult(status -> {
+                    lockOwner(message);
+                    listener(message).failed(message);
+                });
+            }
             return false;
         }
         DeliveryResult result = give(claimed.address(), claimed.content());
@@ -242,8 +258,9 @@ public class Outbox {
         return result.accepted();
     }
 
-    // Takes the delivery for one attempt. "first" may take a new message before the worker would.
-    private Optional<Claimed> claim(UUID deliveryId, boolean first) {
+    // Takes the delivery for one attempt. "first" may take a new message before the worker would. "ended" gets the
+    // message when the delivery fails here, without an attempt.
+    private Optional<Claimed> claim(UUID deliveryId, boolean first, AtomicReference<Message> ended) {
         store.lockMessage(deliveryId);
         Delivery delivery = store.lock(deliveryId).orElse(null);
         Instant now = clock.now();
@@ -267,6 +284,7 @@ public class Outbox {
             if (delivery.attempts() == SCHEDULE.size()) {
                 store.update(delivery.with(Delivery.Status.FAILED, null, null));
                 logExhausted(delivery);
+                ended.set(message);
                 return Optional.empty();
             }
         }
@@ -281,6 +299,7 @@ public class Outbox {
         } catch (GeneralSecurityException changed) {
             LOG.error("A stored message cannot be read: was DL_SERVER_SECRET changed?");
             store.update(delivery.with(Delivery.Status.FAILED, null, null));
+            ended.set(message);
             return Optional.empty();
         }
         Delivery running = new Delivery(deliveryId, message, delivery.channel(), Delivery.Status.PENDING,
@@ -296,9 +315,7 @@ public class Outbox {
     // Under the owner lock, read again: the message may have been dropped, or its receiver deleted, during the sending.
     private void finish(Delivery sent, DeliveryResult result) {
         Message message = sent.message();
-        if (message.ownerId() != null) {
-            ownerLock.lockAll(List.of(message.ownerId()));
-        }
+        lockOwner(message);
         Delivery delivery = store.lock(sent.id()).orElse(null);
         if (delivery == null) {
             return;
@@ -317,6 +334,14 @@ public class Outbox {
                 store.dropOtherChannels(delivery);
             }
             listener.accepted(message);
+        } else if (next.status() == Delivery.Status.FAILED) {
+            listener.failed(message);
+        }
+    }
+
+    private void lockOwner(Message message) {
+        if (message.ownerId() != null) {
+            ownerLock.lockAll(List.of(message.ownerId()));
         }
     }
 
