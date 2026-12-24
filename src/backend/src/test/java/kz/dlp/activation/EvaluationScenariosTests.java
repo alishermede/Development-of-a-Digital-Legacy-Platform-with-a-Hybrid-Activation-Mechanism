@@ -312,13 +312,16 @@ class EvaluationScenariosTests {
                 .getEncoded();
         TestOwners.changeKey(server.jdbc(), victim.personId(), attackers);
         JsonNode persons = owner.client().expect(200, "GET", "/api/v1/persons", null);
+        int matched = 0;
         for (JsonNode person : persons) {
-            if (person.path("personId").asString().equals(victim.personId().toString())) {
+            if (person.path("id").asString().equals(victim.personId().toString())) {
+                matched++;
                 assertThat(person.path("keyStatus").asString()).isEqualTo("UNVERIFIED");
                 assertThat(SafetyCodes.of(Base64.getDecoder().decode(person.path("publicKey").asString())))
                         .isNotEqualTo(SafetyCodes.of(victim.publicKey()));
             }
         }
+        assertThat(matched).as("the person with the replaced key").isEqualTo(1);
         results.row("E7 after the comparison", Design.HYBRID, "the key is UNVERIFIED again");
     }
 
