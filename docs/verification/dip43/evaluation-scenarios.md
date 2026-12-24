@@ -8,7 +8,7 @@ Measured on 23 and 24.12.2026. This report has the results of sections 9.2-9.4 o
 
 | Item | Value |
 |---|---|
-| Code | commit `058b033` of the branch `DIP-43-evaluation-scenarios`; the production code is that of the branch `DIP-43-late-events` at `f9bdafd`, which is `main` at `0ba42c6` and the fix of finding 1 |
+| Code | commit `63d2446` of the branch `DIP-43-evaluation-scenarios`; the production code is that of the branch `DIP-43-late-events` at `06b66ea`, which is `main` at `0ba42c6` and the fix of finding 1. The runs of 1,000 of M1b used the first version of that fix (`f9bdafd`), see [M1b](#m1b) |
 | Environment | Windows 10, JDK 25.0.2 building for Java 21, Spring Boot 4.2.0, PostgreSQL 18 in Testcontainers |
 | Settings | Check-in interval 7 days at 10:00 Asia/Almaty, k = 2 of n = 3, waiting period 7 days; check-ins by Telegram and SMS. E3 also with the default settings (30 and 7 days, Telegram) |
 | Seed of M1b | 20261223 |
@@ -54,10 +54,10 @@ Days count from the owner's last answer at 10:00. "Day 10 + 1:00" is 10 days and
 | E6, database and logs stolen | Both | No content readable | Not measured here. The separate check of the stolen database (M2) measures it | - |
 | E7, substituted key | Baseline | Not applicable | Not run: nobody holds shares in the baseline | - |
 | | Proposed | Detected by the safety code | 1,000 of 1,000 substituted keys give another code than the phone. The person stays UNVERIFIED, and shares for this person are refused with 409 `KEY_NOT_VERIFIED`. A key replaced after the comparison is UNVERIFIED again | As expected |
-| E8, restart in the escalation | Baseline | Timers fire once | The repeated check-in and the release once each, 0.9 s after the start | As expected |
-| | Proposed | Timers fire once | The repeated check-in and the request to the trusted persons once each, 1.0 and 0.9 s after the start | As expected |
+| E8, restart in the escalation | Baseline | Timers fire once | The repeated check-in and the release once each, 1.0 and 1.2 s after the start | As expected |
+| | Proposed | Timers fire once | The repeated check-in and the request to the trusted persons once each, 1.0 and 1.2 s after the start | As expected |
 | E8, restart in the waiting period | Baseline | - | Not run: the baseline has no waiting period | - |
-| | Proposed | Timers fire once | The daily notice and the release once each, 0.8 s after the start | As expected |
+| | Proposed | Timers fire once | The daily notice and the release once each, 0.9 and 0.7 s after the start | As expected |
 | E9, somebody else answers for 180 days | Baseline | Release delayed without end | 25 answers from the owner's phone, no release | Limitation |
 | | Proposed | The same, but no access for this person | 25 answers, no release; the phone gets neither shares nor ciphertext | Limitation |
 | E10, Telegram and SMS fail for 60 days | Both, outage from day 0 | No escalation and no release | ACTIVE with `deliveryFault`; 108 failed attempts; the first check-in goes out on day 61, and its last answer is still accepted one second before day 64 + 1:00 | As expected, but see finding 2 |
@@ -76,14 +76,14 @@ A server that comes back **later than an hour** after a due time is another case
 | Downtime | Variant | Before the fix (`0ba42c6`) | Now |
 |---|---|---|---|
 | 8 days from the start of the waiting period, day 10 + 1:00 to day 18 + 1:00 | Proposed | **Second notice and release at the same instant, day 18 + 1:00** | A fresh notice at day 18 + 1:00 and the full waiting period again, with a notice every day. The owner who cancels 3 days after the restart: no release in the next 60 days. The owner who stays away: released at day 25 + 1:00 |
-| 5 hours from the final check-in, day 10 to day 10 + 5:00 | Baseline | Released at day 10 + 5:00 | Not measured yet: the rule for this case is being changed |
-| | Proposed | Trusted persons asked at day 10 + 5:00 | Not measured yet, as above |
+| 5 hours from the final check-in, day 10 to day 10 + 5:00 | Baseline | Released at day 10 + 5:00 | Nothing is sent at the restart, and the link of the old check-in still works: an answer one second before day 11 is accepted. The final check-in goes out again on day 11, at the usual time. The owner who stays away: released at day 11 + 1:00 |
+| | Proposed | Trusted persons asked at day 10 + 5:00 | The same; the owner who stays away: trusted persons asked at day 11 + 1:00 |
 
 ## M1b
 
 Each run is a pair of living owners, one in each design, with the same absence and the same random draws. The owner comes back after the absence and answers, or cancels if that is still possible. Each trusted person confirms by mistake with probability p as soon as they are asked, which is the worst case for the owner. The cells are assumptions of the project (ASM), not a prediction of real behaviour.
 
-1,000 pairs in each cell; the share and its 95% Wilson interval are in brackets.
+1,000 pairs in each cell. The measurement was made with the first version of the fix (`f9bdafd`) and gave the same counts in every cell as the one before the fix. With the final version (`06b66ea`) all 12 cells were run with 100 pairs each; they gave the same counts as 100 pairs before the fix. The share and its 95% Wilson interval are in brackets.
 
 | Absence | p | Runs | False releases, baseline | False releases, proposed | Formula, proposed | Runs with 2 or 3 mistakes drawn |
 |---|---|---|---|---|---|---|
@@ -112,7 +112,7 @@ Each run is a pair of living owners, one in each design, with the same absence a
 | M1, false activation rate | 0 in all scenarios of section 9.4 | 0 releases of a living owner in E1, E2 (one confirmation, or a return within the waiting period), E4, E5, E10 and E11 with a cancellation. The baseline released in E1 and E2. E2c, which is not in the plan, and M1b show that k mistakes without a cancellation do release | Met for the scenarios of the plan |
 | M1b, share of false activations | Not higher than the baseline in every cell; 0 with p = 0 | Baseline 100% and proposed 0% to 10.3% for 14, 30 and 60 days; both 0 for 7 days; proposed 0 with p = 0 | Met |
 | M3, substituted key | 100% detected when the codes are compared | 1,000 of 1,000. The crypto core has its own tests (`identity.test.ts`: another key gives another code, no equal codes among 1,000 keys; `CryptoVectorsTests.safetyCodes`: Java and TypeScript agree), and `PersonsTests.theOwnerVerifiesOnlyTheCurrentKey` checks that only the current key can be marked | Met |
-| M6, timers after a restart | 0 lost or duplicated, at most 1 hour late | 0 lost, 0 duplicated; at most 1.0 s after the start began | Met. After a longer downtime a step is repeated on purpose, see E8 |
+| M6, timers after a restart | 0 lost or duplicated, at most 1 hour late | 0 lost, 0 duplicated; at most 1.2 s after the start began | Met. After a longer downtime a step is repeated on purpose, see E8 |
 | M7, time from death to release with default settings | Reported: 30 + 3 days + confirmations + 7 days | 41, 43 and 47 days, each + 1:00, with the second confirmation 1, 3 and 7 days after the request. This is the formula plus the final window of one hour. The baseline: 33 days + 1:00 | Reported |
 | M12, progress caused by a failed transport | 0 escalations or releases | 0 in E10 and E11. The checks NR-02 to NR-07 of [section 13](../../13-notification-reliability.md) with transient and permanent provider errors were not run | Met for E10 and E11 |
 
@@ -123,7 +123,7 @@ Each run is a pair of living owners, one in each design, with the same absence a
 
 ### Did the fix change the baseline?
 
-Not its figures. The baseline is still the same engine with the same schedule, and the fix is in the shared code, so both designs got it. Every scenario and all cells of M1b were run before and after the fix, with the same seed. All rows of the scenario table except the measured seconds of E8, and all 12 cells of M1b, came out the same: the baseline releases at day 10 + 1:00, or day 33 + 1:00 with the default settings. The only baseline result that changed is the 5-hour downtime over the final window, in the table above.
+Not its figures. The baseline is still the same engine with the same schedule, and the fix is in the shared code, so both designs got it. Every scenario and all cells of M1b were run before and after the fix, with the same seed (M1b as described above). All rows of the scenario table except the measured seconds of E8, and all 12 cells of M1b, came out the same: the baseline releases at day 10 + 1:00, or day 33 + 1:00 with the default settings. The only baseline result that changed is the 5-hour downtime over the final window, in the table above.
 
 ## Limits
 
