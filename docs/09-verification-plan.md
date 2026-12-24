@@ -26,7 +26,7 @@ Cryptographic code uses only established libraries (NFR-SEC-02). Its tests there
 | ID | Metric | Target | How it is measured | Requirements |
 |---|---|---|---|---|
 | M1 | False activation rate: data released while the owner is alive and the trusted persons are honest | 0 in all scenarios of section 9.4 | Protocol simulation; count of scenarios that reach RELEASED although the owner is alive; [results](verification/dip43/evaluation-scenarios.md#metrics) | FR-ACT-07, FR-ACT-08, FR-ACT-10 |
-| M1b | Share of false activations compared with the baseline in a randomized simulation | Proposed system not higher than the baseline in every cell of the table below; 0 with *p* = 0 | Simulation of 1,000 living owners per cell (fixed random seed): absence of 7, 14, 30 or 60 days; each of *n* = 3 trusted persons confirms by mistake with probability *p* = 0, 0.05 or 0.2; *k* = 2; check-in interval 7 days; waiting period 7 days; the owner returns after the absence and cancels if the waiting period is still running. Results are compared with the formula in the note after the table; [results](verification/dip43/evaluation-scenarios.md#m1b) | FR-ACT-03, 04, 07, 10 |
+| M1b | Share of false activations compared with the baseline in a randomized simulation | Proposed system not higher than the baseline in every cell of the table below; 0 with *p* = 0 | Simulation of 1,000 living owners per cell (fixed random seed): absence of 7, 14, 30 or 60 days; each of *n* = 3 trusted persons confirms by mistake with probability *p* = 0, 0.05 or 0.2; *k* = 2; check-in interval 7 days; waiting period 7 days; the owner returns after the absence and cancels if the waiting period is still running. Every cell also runs the control of section 9.3. Results are compared with the formula in the note after the table; [results](verification/dip43/evaluation-scenarios.md#m1b) | FR-ACT-03, 04, 07, 10 |
 | M2 | Access to content with fewer than *k* shares or with a full copy of the server database | 0 successful attempts | Attempts to reconstruct the key from every combination of *k*−1 shares; decryption attempts with the database dump and server logs only | FR-CRY-04, NFR-SEC-01 |
 | M3 | Detection of a substituted public key | 100% of substitutions detected when safety codes are compared | Security test: the server returns an attacker's key; the code shown to the owner differs from the code in the Mini App | FR-CRY-11 |
 | M4 | Key reconstruction from *k* shares | 100% success in 1,000 random runs for every pair (*k*, *n*) with 2 ≤ *k* ≤ *n* ≤ 5 | Unit test with random keys | FR-CRY-04, FR-CRY-07 |
@@ -49,18 +49,20 @@ M1–M3 and M5 carry the main claim of the project; the others check that the me
 
 ## 9.3 Baseline solution
 
-The baseline is a **simple dead man's switch**: data is released to the recipients after a fixed time of silence, with no trusted persons and no waiting period. This is how the timer-only services in section 4 (Cipherwill, Just In Case) and the formal dead man's switch in the literature (section 3.2.5) decide that the event happened.
+The baseline is a **simple dead man's switch**: data is released to the recipients after a fixed time of silence, with no trusted persons and no waiting period. The timer-only services in section 4 (Cipherwill, Just In Case) and the formal dead man's switch in the literature (section 3.2.5) also decide from silence alone that the event happened. The two services are not exactly this baseline: Cipherwill sends reminders during a long timeline before the release, and Just In Case has a "cooling period" (section 4, table, row 4).
 
 For a fair comparison the baseline is obtained **from the same Activation Engine** with a different configuration: no confirmation step (*k* = 0) and a waiting period of 0 days. Both variants then share the same code for check-ins, escalation, timers and notifications, so the difference in results comes only from the rules of the hybrid activation and not from different implementations. The baseline configuration exists only in the test environment. The cryptographic threshold is never zero: for baseline delivery only, the owner wraps a capsule key directly for each recipient and the server holds that encrypted envelope until the timer gate. E3 must assert that the recipient can decrypt, not merely that a state says RELEASED. These baseline envelopes never enter the proposed trustee protocol. Both variants share the same delivery-fault guard; an extra unsafe timer-only variant may be reported separately, but cannot be presented as an isolated comparison of k-of-n activation.
 
 **How it is built.** `BaselineConfirmations` in the backend tests replaces only the step that asks the trusted persons: for a baseline owner the process ends there through the real release code, with a waiting period of 0. The baseline owner has the same three trusted persons only because arming requires them; nobody asks them. A test-only holder keeps the capsule key sealed to the recipient and refuses it before RELEASED. Details: [evaluation-scenarios.md](verification/dip43/evaluation-scenarios.md#the-baseline).
 
-| Parameter | Baseline | Proposed system |
-|---|---|---|
-| Check-ins and escalation | Same (interval, +2, +1) | Same |
-| Confirmation by trusted persons | None | *k* of *n*, default 2 |
-| Waiting period with cancellation | None | 1–60 days, default 7 |
-| Who can read the data | Recipients only (same encryption) | Recipients only |
+**Control.** The baseline has neither confirmations nor a waiting period, so it cannot tell which of the two makes a difference. E1, E2, E3 and M1b therefore also run a control: the baseline with the same waiting period as the proposed system, with its daily notices and the owner's cancellation. It is built in the same test class, which starts the real waiting period where the trusted persons would be asked.
+
+| Parameter | Baseline | Control | Proposed system |
+|---|---|---|---|
+| Check-ins and escalation | Same (interval, +2, +1) | Same | Same |
+| Confirmation by trusted persons | None | None | *k* of *n*, default 2 |
+| Waiting period with cancellation | None | 1–60 days, default 7 | 1–60 days, default 7 |
+| Who can read the data | Recipients only (same encryption) | Recipients only | Recipients only |
 
 ## 9.4 Evaluation scenarios and measurement conditions
 
@@ -82,7 +84,9 @@ Each scenario is run in the protocol simulation for both configurations with a c
 | E10 | Living owner; SMS and Telegram fail for 60 days | Shared delivery guard pauses escalation; no outage-caused release | Same guard; persist delivery fault, email warning only if available | M12, M1 |
 | E11 | All owner channels fail during WAITING PERIOD, including across a restart; then recover | No waiting period; not applicable | Pause release, reject old deadline, deliver fresh notice and restart full waiting period; cancellation still succeeds | M12, M6, FR-NOT-14 |
 
-**Status (24.12.2026).** E1-E5 and E7-E11 were run on the backend with PostgreSQL, the HTTP API and an injected clock; E8 and E11 include a real restart. E8 also has a downtime longer than the final window and one longer than the waiting period: neither counts against the owner (section 13.4). The results, with exact times, are in [evaluation-scenarios.md](verification/dip43/evaluation-scenarios.md). "Day 10" in the table is day 10 plus the answer window of one hour. The report adds a case that the table does not have, E2c: *k* trusted persons confirm by mistake and the owner does not return within the waiting period, so the data is released. This is the known limit of the design. E6 is measured separately with M2.
+**Expected results of the control** (7-day interval, 7-day waiting period). E1: no release, because the owner is back on day 14 and cancels before day 17. E2: released on day 17. E3: released on day 17. M1b: no release after absences of 7 and 14 days; a release in every run of 30 and 60 days. So a difference between the control and the proposed system is the effect of the confirmations alone.
+
+**Status (24.12.2026).** E1-E5 and E7-E11 were run on the backend with PostgreSQL, the HTTP API and an injected clock; E8 and E11 include a real restart. E8 also has a downtime longer than the final window and one longer than the waiting period: neither counts against the owner (section 13.4). The results, with exact times, are in [evaluation-scenarios.md](verification/dip43/evaluation-scenarios.md). "Day 10" in the table is day 10 plus the answer window of one hour. E2 with *k* confirmations depends on the date: for a return on day 30, with the second confirmation up to day 23 the data is released falsely (the report calls this E2c), after day 23 the owner can cancel (E2b). This is the known limit of the design. E6 is measured separately with M2.
 
 E9 is a limitation shared by both designs. It is reported openly: the proposed system protects the confidentiality of the data, but anybody who controls the owner's check-in channels can delay the release.
 
