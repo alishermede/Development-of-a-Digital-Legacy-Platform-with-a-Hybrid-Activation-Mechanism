@@ -281,7 +281,8 @@ describe("M5: the canaries are nowhere outside the devices", () => {
         / ERROR .*: Unexpected error/.test(line) && line.slice(0, 19) > facts.cycleStarted.slice(0, 19));
       assert.ok(errors.length, `${moment}: the log of the backend has no error of this cycle`);
       // The backend was stopped too and requests got 502, yet the web server wrote nothing about them: with error
-      // pages configured, Caddy logs a failed request at debug level only. So 0 secrets in this log says little.
+      // pages configured, Caddy logs a failed request at debug level only. So 0 secrets in this log says little. It
+      // writes a request when an answer breaks off, which this scenario does not do; tests/docker/web-log.sh does.
       assert.deepEqual(lines("web").filter((line) => line.includes('"request":')), [], moment);
     }
   });
