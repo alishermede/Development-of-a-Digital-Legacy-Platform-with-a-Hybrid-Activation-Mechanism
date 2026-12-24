@@ -105,7 +105,7 @@ check() {
 }
 
 SAFE="TypeOK S1 S2 S3 NoLateDecision TimeToCancel"
-SAFE_EFFECTS="S3Effect Final"
+SAFE_EFFECTS="S3Effect Final FinalAtCheckInTime"
 
 echo "-- The code. The server may stop and restart, but runs when an event is due"
 for size in 2-of-3 1-of-2 2-of-2 week; do
@@ -126,7 +126,7 @@ SAVE_AS=finding-1-no-time-to-cancel  check before-TimeToCancel 2-of-3 before-fix
 SAVE_AS=finding-2-short-window       check before-S2a 2-of-3 before-fix TRUE Safety fail S2a ""
 SAVE_AS=finding-3-late-decision      check before-NoLateDecision 2-of-3 before-fix TRUE Safety fail NoLateDecision ""
 check before-S2Core 2-of-3 before-fix TRUE Safety pass S2Core ""
-check before-S3 2-of-3 before-fix TRUE Safety pass S3 "$SAFE_EFFECTS"
+check before-S3 2-of-3 before-fix TRUE Safety pass S3 "S3Effect Final"
 check before-S4 2-of-3 before-fix TRUE Spec pass "" S4
 
 echo "-- Each rule for late events is needed: without it one property fails"
@@ -134,11 +134,17 @@ check late-notice-S2 2-of-3 late-notice TRUE Safety fail S2 ""
 check late-step-S2 2-of-3 late-step TRUE Safety fail S2 ""
 check late-end-NoLateDecision 2-of-3 late-end TRUE Safety fail NoLateDecision ""
 check late-final-NoLateDecision 2-of-3 late-final TRUE Safety fail NoLateDecision ""
+check late-night-FinalAtCheckInTime 2-of-3 late-night TRUE Safety fail "" FinalAtCheckInTime
+check late-night-safety 2-of-3 late-night TRUE Safety pass "$SAFE" "S3Effect Final"
 
 echo "-- Limits of the code: a counterexample is expected"
 SAVE_AS=limit-final-window-unheard     check limit-FinalWindowHeard 2-of-3 code TRUE Safety fail FinalWindowHeard ""
 SAVE_AS=limit-last-day-unheard         check limit-LastDayHeard 2-of-3 code TRUE Safety fail LastDayHeard ""
+check limit-same-rules 1-of-2 observed TRUE Safety pass "$SAFE" "$SAFE_EFFECTS"
+SAVE_AS=limit-no-time-to-act           check limit-ChanceAtAll 1-of-2 observed TRUE Safety fail ChanceAtAll ""
+SAVE_AS=limit-week-no-time-to-cancel   check limit-ChanceToCancel week observed TRUE Safety fail ChanceToCancel ""
 SAVE_AS=limit-no-progress-without-keys check limit-S4WithoutNewKeys 2-of-3 code FALSE Spec fail "" S4WithoutNewKeys
+SAVE_AS=limit-no-recipient-key         check limit-S4WithoutRecipient 2-of-3 code FALSE Spec fail "" S4WithoutRecipient
 
 echo "-- Reachability: these false statements must be refuted"
 for statement in NeverReleased NeverPaused NeverReleasedAfterCancellation NeverUncounted; do
@@ -175,6 +181,8 @@ broken 5 stale-timer pass pass fail pass
 broken 6 lost-event  pass pass pass fail
 broken 7 baseline    fail fail pass pass
 broken 8 stale-id    fail pass fail pass
+broken 9 early       pass pass fail pass
+broken 10 no-cancel  pass pass fail pass
 
 echo
 if [ $checks = 0 ]; then

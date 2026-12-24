@@ -26,10 +26,13 @@ CONSTANTS
 
 Variants == {"code", "quorum", "kept", "undelivered", "nopause",
              "stale-timer", "lost-event", "baseline", "stale-id",
-             "before-fix", "late-notice", "late-end", "late-step", "late-final"}
+             "early", "no-cancel",
+             "before-fix", "late-notice", "late-end", "late-step", "late-final",
+             "late-night", "observed"}
 
 \* The rules for late events (LateEvents, section 13.4).  "before-fix" is the
 \* code before them; the other "late-" variants miss one rule each.
+\* "observed" has the rules of the code; only its observer notes more (Tick).
 Rule(name) == Variant \notin {"before-fix", name}
 
 ASSUME /\ Partial \subseteq Persons
@@ -56,6 +59,7 @@ VARIABLES
     hour,      \* the unit of the day, 0..Day-1; 0 is the check-in time
     person,    \* person -> "able", "partial" or "lost"
     stale,     \* there was a cancellation: an old signed confirmation exists
+    recipient, \* a recipient of the capsules has a VERIFIED key
     settled,   \* from now on nothing goes wrong and the owner is silent (S4)
     \* The observer.  The rules above never read these.
     open,      \* the check-in whose accepted message waits for an answer
@@ -69,7 +73,7 @@ VARIABLES
 
 row      == <<state, stage, due, left, endsIn, paused, conf, oldKeys>>
 server   == <<up, picked>>
-world    == <<hour, person, stale, settled>>
+world    == <<hour, person, stale, settled, recipient>>
 ghostCheck == <<open, sinceSent, full>>
 ghostWait  == <<waited, sinceTold>>
 observer == <<ghostCheck, given, ghostWait, stopped, flaws>>
@@ -170,7 +174,7 @@ OwnerActs == up /\ ~settled
 \* ActivationEngine.arm
 OwnerArms ==
     /\ OwnerActs /\ state = "NOT_ARMED"
-    /\ Enough /\ ~oldKeys                               \* Readiness.issues
+    /\ Enough /\ ~oldKeys /\ recipient                 \* Readiness.issues
     /\ state' = "ACTIVE"
     /\ Schedule("SEND_SCHEDULED", StepAfter(Interval))
     /\ UNCHANGED <<stage, endsIn, paused, conf, oldKeys, server, world, observer>>
@@ -189,6 +193,7 @@ OwnerAnswers ==
 CancelAllowed == state \in {"AWAITING_CONFIRMATION", "WAITING_PERIOD"}
 OwnerCancels ==
     /\ OwnerActs /\ CancelAllowed
+    /\ Variant = "no-cancel" => ~paused
     /\ state' = "ACTIVE" /\ stage' = "none"
     /\ endsIn' = 0 /\ paused' = FALSE
     /\ conf' = IF Variant = "kept" THEN conf ELSE NoConf
@@ -196,12 +201,13 @@ OwnerCancels ==
     /\ stale' = TRUE
     /\ Schedule("SEND_SCHEDULED", StepAfter(Interval))
     /\ ObserveStop
-    /\ UNCHANGED <<server, hour, person, settled, full, given, ghostWait, flaws>>
+    /\ UNCHANGED <<server, hour, person, settled, recipient, full, given, ghostWait, flaws>>
 
 \* Capsules.commit of shares: refused during an activation and, after a
 \* cancellation, without a new key version (ActivationPhase.requireNoRekey).
 \* Persons in fixed had lost their key, registered a new one (PersonKeys.
-\* replace) and were verified by the owner before this commit.
+\* replace) and were verified by the owner before this commit.  The same
+\* holds for a recipient.
 OwnerCommitsShares ==
     /\ OwnerActs /\ state \in {"NOT_ARMED", "ACTIVE"}
     /\ \E fixed \in SUBSET {p \in Persons : person[p] = "lost"} :
@@ -209,7 +215,7 @@ OwnerCommitsShares ==
                                         THEN "lost" ELSE "able"]
           IN /\ Cardinality({p \in Persons : new[p] = "able"}) >= K
              /\ person' = new
-    /\ oldKeys' = FALSE
+    /\ oldKeys' = FALSE /\ recipient' = TRUE
     /\ UNCHANGED <<state, stage, due, left, endsIn, paused, conf, server, hour,
                    stale, settled, observer>>
 
@@ -218,10 +224,11 @@ OwnerCommitsShares ==
 (***************************************************************************)
 \* Confirmations.submit with the current activation ID, and
 \* Release.startWaiting when it completes the quorum.  A second confirmation
-\* of the same person replaces the first one (ReleaseStore.confirm).
+\* of the same person replaces the first one (ReleaseStore.confirm).  Without
+\* a recipient who has a VERIFIED key there is no task: 404 (Confirmations.task).
 PersonConfirms(p) ==
     /\ up /\ state = "AWAITING_CONFIRMATION"
-    /\ person[p] # "lost"
+    /\ person[p] # "lost" /\ recipient
     /\ conf' = [conf EXCEPT ![p] = IF person[p] = "able" THEN "counted"
                                                          ELSE "uncounted"]
     /\ given' = IF person[p] = "able" THEN given \cup {p} ELSE given
@@ -254,7 +261,13 @@ PersonWithdraws(p) ==
 PersonLosesKey(p) ==
     /\ up /\ ~settled /\ person[p] # "lost" /\ state # "RELEASED"
     /\ person' = [person EXCEPT ![p] = "lost"]
-    /\ UNCHANGED <<row, server, hour, stale, settled, observer>>
+    /\ UNCHANGED <<row, server, hour, stale, settled, recipient, observer>>
+
+\* PersonKeys.reportLost by the last recipient who had a VERIFIED key
+RecipientLosesKey ==
+    /\ up /\ ~settled /\ recipient /\ state # "RELEASED"
+    /\ recipient' = FALSE
+    /\ UNCHANGED <<row, server, hour, person, stale, settled, observer>>
 
 (***************************************************************************)
 (* The server                                                              *)
@@ -291,16 +304,26 @@ Send(s, retry) ==
                 /\ UNCHANGED <<state, stage, ghostCheck, stopped, flaws>>
         /\ UNCHANGED <<endsIn, paused, given, ghostWait>>
 
+\* ActivationEngine.finalAtNextCheckInTime: nothing is sent now, so the last
+\* accepted check-in can still be answered until then
+Postpone == /\ Schedule("SEND_FINAL", RetryAt)
+            /\ UNCHANGED <<state, stage, endsIn, paused, given, ghostWait,
+                           ghostCheck, stopped, flaws>>
+
+\* ActivationEngine.process, SEND_FINAL
+SendFinal == IF left < 0 /\ Rule("late-night") THEN Postpone
+                                              ELSE Send("FINAL", due)
+
 \* ActivationEngine.process, FINAL_EXPIRED
 FinalExpired ==
-    IF oldKeys
+    IF oldKeys /\ Variant # "early"
     THEN \* FR-CRY-18: nobody is asked before new keys; only an answer helps
          /\ NoTimer
          /\ UNCHANGED <<state, stage, endsIn, paused, given, ghostWait,
                         ghostCheck, stopped, flaws>>
     ELSE IF left < 0 /\ Rule("late-final")
     THEN \* the owner could not answer: the final check-in goes out again
-         Send("FINAL", "SEND_FINAL")
+         IF Rule("late-night") THEN Postpone ELSE Send("FINAL", "SEND_FINAL")
     ELSE /\ ObserveStep("none", FALSE)
          /\ given' = {}
          /\ waited' = -1 /\ sinceTold' = 0
@@ -323,7 +346,7 @@ ProcessesDueEvent ==
                         IF Enough THEN Send("SCHEDULED", due)
                         ELSE Stop /\ UNCHANGED <<endsIn, paused, observer>>
                  [] picked = "SEND_REPEATED" -> Send("REPEATED", due)
-                 [] picked = "SEND_FINAL"    -> Send("FINAL", due)
+                 [] picked = "SEND_FINAL"    -> SendFinal
                  [] picked = "FINAL_EXPIRED" -> FinalExpired
                  [] picked = "WAITING_NOTICE" ->
                         /\ \E ok \in BOOLEAN :
@@ -366,6 +389,9 @@ ServerStarts == /\ ~up /\ up' = TRUE /\ UNCHANGED <<row, picked, world, observer
 \*        "late-final", "late-end"        overdue while the server was down
 \*        "unheard-final", "unheard-end"  the server was down during the whole
 \*                 final window, or from the last notice to the end
+\* Only with Variant = "observed", and not a flaw:
+\*        "chance", "chance-wait"  the server ran for a unit of time after the
+\*                 first check-in, or in the waiting period
 Tick ==
     /\ picked = "none"
     /\ IsDue => ~up /\ LateServer
@@ -386,14 +412,18 @@ Tick ==
                        THEN {"unheard-end"} ELSE {})
                  \cup (IF due = "WAITING_END" /\ ~up /\ left <= 0
                        THEN {"late-end"} ELSE {})
+                 \cup (IF Variant = "observed" /\ up /\ state \in
+                              {"CHECK_IN_PENDING", "AWAITING_CONFIRMATION", "WAITING_PERIOD"}
+                       THEN {"chance"} \cup (IF state = "WAITING_PERIOD"
+                                             THEN {"chance-wait"} ELSE {}) ELSE {})
     /\ UNCHANGED <<state, stage, due, paused, conf, oldKeys, server, person,
-                   stale, settled, open, full, given, stopped>>
+                   stale, settled, recipient, open, full, given, stopped>>
 
 \* The premise of S4 becomes true: from now on the owner is silent, channels
 \* accept messages, the server does not stop again, nobody loses a key or
 \* withdraws.  It may happen at any moment, or never.
 Settles == ~settled /\ settled' = TRUE
-           /\ UNCHANGED <<row, server, hour, person, stale, observer>>
+           /\ UNCHANGED <<row, server, hour, person, stale, recipient, observer>>
 
 (***************************************************************************)
 Init ==
@@ -402,7 +432,7 @@ Init ==
     /\ up = TRUE /\ picked = "none"
     /\ hour \in 0..(Day - 1)
     /\ person = [p \in Persons |-> IF p \in Partial THEN "partial" ELSE "able"]
-    /\ stale = FALSE /\ settled = FALSE
+    /\ stale = FALSE /\ settled = FALSE /\ recipient = TRUE
     /\ open = "none" /\ sinceSent = 0 /\ full = 0 /\ given = {}
     /\ waited = -1 /\ sinceTold = 0 /\ stopped = FALSE /\ flaws = {}
 
@@ -410,6 +440,7 @@ Next ==
     \/ OwnerArms \/ OwnerAnswers \/ OwnerCancels \/ OwnerCommitsShares
     \/ \E p \in Persons : \/ PersonConfirms(p) \/ PersonWithdraws(p)
                           \/ PersonSendsStaleConfirmation(p) \/ PersonLosesKey(p)
+    \/ RecipientLosesKey
     \/ TrustChangedStops \/ PicksDueEvent \/ ProcessesDueEvent
     \/ ServerStops \/ ServerStarts
     \/ Tick \/ Settles
@@ -440,10 +471,11 @@ TypeOK ==
     /\ endsIn \in 0..Waiting /\ paused \in BOOLEAN
     /\ conf \in [Persons -> {"none", "counted", "uncounted"}]
     /\ person \in [Persons -> {"able", "partial", "lost"}]
-    /\ {oldKeys, up, stale, settled, stopped} \subseteq BOOLEAN
+    /\ {oldKeys, up, stale, settled, recipient, stopped} \subseteq BOOLEAN
     /\ hour \in 0..(Day - 1) /\ full \in 0..3 /\ given \subseteq Persons
     /\ waited \in -1..Waiting /\ flaws \subseteq {"short", "gap",
-           "late-final", "late-end", "unheard-final", "unheard-end"}
+           "late-final", "late-end", "unheard-final", "unheard-end",
+           "chance", "chance-wait"}
 
 Asked    == state \in {"AWAITING_CONFIRMATION", "WAITING_PERIOD", "RELEASED"}
 Released == state = "RELEASED"
@@ -468,6 +500,11 @@ S2Core == Released => full = 3 /\ waited >= Waiting
 \* waiting period.
 NoLateDecision == /\ Asked => "late-final" \notin flaws
                   /\ Released => "late-end" \notin flaws
+\* The final check-in goes out only at the check-in time (FR-NOT-09), and the
+\* late end of its window sends nothing, so the old button and link still answer.
+FinalAtCheckInTime ==
+    [][ /\ (due = "SEND_FINAL" /\ due' = "FINAL_EXPIRED") => hour = 0
+        /\ (due = "FINAL_EXPIRED" /\ due' = "FINAL_EXPIRED") => left' <= left ]_vars
 \* The owner has at least one unit between the last notice and the release.
 TimeToCancel   == Released => sinceTold > 0
 
@@ -489,7 +526,7 @@ Final == [][Released => state' = "RELEASED"]_vars
 
 \* S4 Progress.
 CanProgress == settled /\ state # "NOT_ARMED" /\ Enough
-S4 == (CanProgress /\ ~oldKeys) ~> Released
+S4 == (CanProgress /\ ~oldKeys /\ recipient) ~> Released
 
 (***************************************************************************)
 (* Statements that must be FALSE.  The first group shows that the states   *)
@@ -509,13 +546,19 @@ NeverSkipped == [][~(ProcessesDueEvent /\ picked # due)]_vars
 \* the event is late is not seen.
 FinalWindowHeard == Asked => "unheard-final" \notin flaws
 LastDayHeard     == Released => "unheard-end" \notin flaws
-\* Progress without the condition on new keys after a cancellation.
-S4WithoutNewKeys == CanProgress ~> Released
+\* The owner had a unit of time with a running server at all, or to cancel in
+\* the waiting period (Variant = "observed").
+ChanceAtAll    == Released => "chance" \in flaws
+ChanceToCancel == Released => "chance-wait" \in flaws
+\* Progress without the condition on new keys after a cancellation, and
+\* without the condition on the recipients.
+S4WithoutNewKeys   == (CanProgress /\ recipient) ~> Released
+S4WithoutRecipient == (CanProgress /\ ~oldKeys) ~> Released
 
 \* What a printed counterexample shows.
 Short == [state |-> state, stage |-> stage, due |-> due, left |-> left,
           up |-> up, picked |-> picked, conf |-> conf, person |-> person,
           paused |-> paused, endsIn |-> endsIn, oldKeys |-> oldKeys,
-          settled |-> settled, full |-> full, given |-> given,
+          settled |-> settled, recipient |-> recipient, full |-> full, given |-> given,
           waited |-> waited, stopped |-> stopped, flaws |-> flaws]
 =============================================================================

@@ -2,10 +2,22 @@ name: Formal model
 
 on:
   pull_request:
-    paths: ["tests/formal/**", "src/backend/src/main/java/kz/dlp/activation/**", ".github/workflows/formal.yml"]
+    paths:
+      - "tests/formal/**"
+      - "src/backend/src/main/java/kz/dlp/activation/**"
+      - "src/backend/src/main/java/kz/dlp/shared/data/ActivationPhase.java"
+      - "src/backend/src/main/java/kz/dlp/trust/PersonKeys.java"
+      - "src/backend/src/main/java/kz/dlp/capsules/Capsules.java"
+      - ".github/workflows/formal.yml"
   push:
     branches: [main]
-    paths: ["tests/formal/**", "src/backend/src/main/java/kz/dlp/activation/**", ".github/workflows/formal.yml"]
+    paths:
+      - "tests/formal/**"
+      - "src/backend/src/main/java/kz/dlp/activation/**"
+      - "src/backend/src/main/java/kz/dlp/shared/data/ActivationPhase.java"
+      - "src/backend/src/main/java/kz/dlp/trust/PersonKeys.java"
+      - "src/backend/src/main/java/kz/dlp/capsules/Capsules.java"
+      - ".github/workflows/formal.yml"
   workflow_dispatch:
 
 permissions:

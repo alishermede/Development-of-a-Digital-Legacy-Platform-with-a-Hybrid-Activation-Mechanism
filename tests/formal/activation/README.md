@@ -5,14 +5,14 @@
 ## Run
 
 ```bash
-bash tests/formal/activation/run.sh            # every check, about 8 minutes on a laptop
+bash tests/formal/activation/run.sh            # every check, about 11 minutes on a laptop
 bash tests/formal/activation/run.sh code-2-of-3 # only the checks whose name contains the text
 bash tests/formal/activation/run.sh --save     # also rewrites counterexamples/
 ```
 
 It needs Java 11 or later and `curl`. The script downloads the TLA+ tools 1.8.0 into `.tools/` (ignored by Git) and checks their SHA-256. TLC runs with 4 workers and a 700 MB heap; `TLA_WORKERS` and `TLA_HEAP` change this. Logs and generated configurations are in `.out/`.
 
-The exit code is 0 only if every check gave the expected result: the code passes, and every reachability statement, limit and broken variant gives the result listed in the script. An unexpected result is marked with `!`. CI runs the script in `.github/workflows/formal.yml` when this folder or the activation package changes.
+The exit code is 0 only if every check gave the expected result: the code passes, and every reachability statement, limit and broken variant gives the result listed in the script. An unexpected result is marked with `!`. CI runs the script in `.github/workflows/formal.yml` when this folder or a backend class that the model follows changes.
 
 | File | Content |
 |---|---|
@@ -31,13 +31,13 @@ All classes are in `src/backend/src/main/java/kz/dlp/activation/` unless a modul
 | `OwnerAnswers` | `ActivationEngine.checkIn`, `answerByLink`, `answerByTelegram`, `answer` |
 | `OwnerCancels` | `ActivationEngine.cancel`, `Confirmations.cancelled`, `ReleaseStore.deleteConfirmations`, `saveRekeyBaseline` |
 | `OwnerCommitsShares` | `Capsules.commit` (module `capsules`), `ActivationPhase.requireChangesAllowed`, `requireNoRekey`; before it `PersonKeys.replace` and `Persons.verifyKey` (module `trust`) |
-| `PersonConfirms` | `Confirmations.submit`, `Readiness.canConfirm`, `ReleaseStore.confirm`, `count`, `Release.startWaiting` |
+| `PersonConfirms` | `Confirmations.submit`, `task` (404 without a recipient who has a VERIFIED key), `Readiness.canConfirm`, `ReleaseStore.confirm`, `count`, `Release.startWaiting` |
 | `PersonSendsStaleConfirmation` | `Confirmations.submit`, the check `STALE_ACTIVATION` |
 | `PersonWithdraws` | `Confirmations.withdraw` |
-| `PersonLosesKey` | `PersonKeys.reportLost` (module `trust`) |
+| `PersonLosesKey`, `RecipientLosesKey` | `PersonKeys.reportLost` (module `trust`) |
 | `TrustChangedStops` | `ActivationEngine.trustChanged`, `stop` |
 | `PicksDueEvent` | `DueEvents.processDue`, `ActivationStore.nextDue`: the read before the owner lock |
-| `ProcessesDueEvent` | `ActivationEngine.process` under the owner lock, with `send`, `awaitConfirmation`, `stop`, `Release.notice`, `Release.end`, `Release.release` |
+| `ProcessesDueEvent` | `ActivationEngine.process` under the owner lock, with `send`, `finalAtNextCheckInTime`, `awaitConfirmation`, `stop`, `Release.notice`, `Release.end`, `Release.release` |
 | `ServerStops`, `ServerStarts` | The process ends and starts; the rows stay (ADR 0006) |
 | `Tick` | One time unit passes |
 | `Settles` | Not code: the moment after which the premise of S4 holds |
@@ -51,8 +51,10 @@ The variables `open`, `sinceSent`, `full`, `given`, `waited`, `sinceTold`, `stop
 | Left out | Reason |
 |---|---|
 | Cryptography: signatures, `issuedAt`, sealed shares | S1-S4 are about the order of events. A forged confirmation is outside the model |
-| Several capsules and recipients, release delays | One process per owner (FR-ACT-14). What several capsules change for the quorum is kept as the `partial` person, whose confirmation is stored but does not count. Which recipient gets which share is not modelled |
-| Several owners | Rows of different owners are independent; the lock of due events only orders the work |
+| Several capsules and recipients, release delays | One process per owner (FR-ACT-14). What several capsules change for the quorum is kept as the `partial` person, whose confirmation is stored but does not count. Which recipient gets which share is not modelled, only whether at least one recipient has a VERIFIED key |
+| Several owners | Rows of different owners are independent. For S4 this is true since commit 59d29d9: before it, one event that always failed stopped the events of all owners |
+| The request to the trusted persons | S4 assumes that every able person confirms in the end. The backend asks only once: if neither Telegram nor SMS accepts the message, the person is not told. DIP-27 is to close this |
+| Deletion of the account | Ends the process in every state and deletes its row |
 | Changes of k, of the interval and of the waiting period | Refused during an activation (`requireChangesAllowed`) |
 | Removed and declined persons | For the quorum the same as a lost key |
 | Activation IDs | The code only compares them with the current one. The model keeps "current" and "of a cancelled episode" |
@@ -67,6 +69,6 @@ The variables `open`, `sinceSent`, `full`, `given`, `waited`, `sinceTold`, `stop
 
 Time is discrete and timers are countdowns, so a behaviour may be infinitely long while the state space is finite. No state constraint and no symmetry reduction is used. A running server handles a due event before the next time unit begins (the job runs every second). A day has 2 or 3 units, so one hour is rounded up to one unit. An event that is overdue by a unit is late (`LateEvents`); a shorter delay is inside the tolerance and not visible in the model.
 
-The model follows the backend at commit b419512 (branch `DIP-43-late-events`).
+The model follows the backend at commit 6e9a822 (branch `DIP-43-late-events`).
 
 When the backend rules change, change the model first in the same way, run the script, and only then trust the result: nothing compares the model with the Java code automatically.
