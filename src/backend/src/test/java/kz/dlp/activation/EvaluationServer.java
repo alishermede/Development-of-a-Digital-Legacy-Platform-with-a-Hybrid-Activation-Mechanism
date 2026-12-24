@@ -8,6 +8,7 @@ import java.time.LocalTime;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.util.Optional;
+import java.util.Set;
 import kz.dlp.auth.AuthKeyHasher;
 import kz.dlp.capsules.CapsuleCatalog;
 import kz.dlp.shared.clock.MutableSecurityClock;
@@ -44,8 +45,8 @@ record EvaluationServer(int port, JdbcClient jdbc, MutableSecurityClock clock, A
 
     /** Moves the clock to each due event in turn, processes it at its own time, and stops at {@code target}. */
     void moveTo(Instant target) {
-        for (Optional<ActivationStore.Due> next = store.nextDue(target); next.isPresent();
-                next = store.nextDue(target)) {
+        for (Optional<ActivationStore.Due> next = store.nextDue(target, Set.of()); next.isPresent();
+                next = store.nextDue(target, Set.of())) {
             tickTo(next.get().dueAt());
             assertThat(dueEvents.processDue()).as("events processed at " + clock.now()).isPositive();
         }
