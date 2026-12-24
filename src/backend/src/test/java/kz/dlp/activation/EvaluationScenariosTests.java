@@ -38,7 +38,8 @@ import tools.jackson.databind.JsonNode;
 
 /**
  * The evaluation scenarios E1-E5, E7, E9 and E10 (verification plan, section 9.4) on the real engine, PostgreSQL and
- * the HTTP API, as the proposed system (HYBRID) and as the baseline ({@link BaselineConfirmations}). Check-in interval
+ * the HTTP API, as the proposed system (HYBRID) and as the baseline ({@link BaselineConfirmations}). E1-E3 also run
+ * the control, the baseline followed by the same waiting period (WAITING_TIMER). Check-in interval
  * 7 days, k = 2 of n = 3, waiting period 7 days; days count from the owner's last answer. E8 and E11 need a restart:
  * {@link EvaluationRestartTests}. E6 is about a stolen database and has its own tests.
  */
@@ -61,7 +62,7 @@ class EvaluationScenariosTests {
 
     @BeforeAll
     static void newResults() {
-        results = new EvaluationResults("scenarios.md");
+        results = new EvaluationResults("scenarios.md", "Scenario", "Design", "Measured");
     }
 
     @BeforeEach
@@ -83,6 +84,17 @@ class EvaluationScenariosTests {
             return;
         }
         server.moveTo(owner.day(14));
+        if (design == Design.WAITING_TIMER) {
+            // The waiting period alone: nobody is asked, and the owner is back before it ends on day 17.
+            assertThat(owner.reached("WAITING_PERIOD")).containsExactly(owner.start.plus(SILENCE));
+            assertNobodyWasAsked(owner);
+            owner.assertNobodyCanRead();
+            owner.cancel();
+            assertNeverReleased(owner, 60);
+            results.row("E1", design, "waiting period from " + owner.elapsed(owner.start.plus(SILENCE))
+                    + "; cancelled by the owner on day 14; no release up to day 74");
+            return;
+        }
         assertThat(owner.reached("AWAITING_CONFIRMATION")).containsExactly(owner.start.plus(SILENCE));
         for (Holder holder : owner.trusted) {
             assertThat(server.channels().to(Long.toString(holder.telegramUserId()))).singleElement()
@@ -98,11 +110,12 @@ class EvaluationScenariosTests {
 
     // E2
 
-    @Test
-    void e2ThirtyDaysInHospitalWithTheBaseline() {
-        OwnerCase owner = new OwnerCase(server, Design.BASELINE, INTERVAL);
+    @ParameterizedTest
+    @EnumSource(names = {"BASELINE", "WAITING_TIMER"})
+    void e2ThirtyDaysInHospitalWithATimer(Design design) {
+        OwnerCase owner = new OwnerCase(server, design, INTERVAL);
         assertReleasedByTheTimerAlone(owner, 30);
-        results.row("E2", Design.BASELINE, "false release at " + owner.elapsed(owner.reached("RELEASED").getFirst()));
+        results.row("E2", design, "false release at " + owner.elapsed(owner.reached("RELEASED").getFirst()));
     }
 
     @Test
@@ -154,18 +167,43 @@ class EvaluationScenariosTests {
                 "false release at " + owner.elapsed(owner.reached("RELEASED").getFirst()) + " (known limit)");
     }
 
+    /** Where E2b ends and E2c begins: for a return on day 30 the last day is day 30 less the waiting period. */
+    @ParameterizedTest
+    @CsvSource({"0, true", "60, false"})
+    void e2TheDateOfTheSecondConfirmationDecidesWhetherTheOwnerCanStillCancel(int secondsAfterDay23,
+            boolean released) {
+        OwnerCase owner = new OwnerCase(server, Design.HYBRID, INTERVAL);
+        server.moveTo(owner.day(12));
+        owner.confirm(owner.trusted.get(0));
+        Instant second = owner.day(23).plusSeconds(secondsAfterDay23);
+        server.moveTo(second);
+        owner.confirm(owner.trusted.get(1));
+        server.moveTo(owner.day(30));
+        if (released) {
+            assertThat(owner.reached("RELEASED")).containsExactly(owner.day(30));
+            owner.client().problem(409, "RELEASED", "POST", "/api/v1/activation/cancel", owner.reauth());
+        } else {
+            assertThat(owner.state()).isEqualTo("WAITING_PERIOD");
+            owner.assertNobodyCanRead();
+            owner.cancel();
+            assertNeverReleased(owner, 60);
+        }
+        results.row("E2 second confirmation on day 23" + (released ? "" : " and 60 s") + ", return on day 30",
+                Design.HYBRID, released ? "released on day 30: the owner cannot cancel" : "cancelled on day 30");
+    }
+
     // E3 and M7
 
     @ParameterizedTest
-    @CsvSource({"BASELINE, 7, 0", "HYBRID, 7, 1", "HYBRID, 7, 3", "HYBRID, 7, 7", "BASELINE, 30, 0", "HYBRID, 30, 1",
-            "HYBRID, 30, 3", "HYBRID, 30, 7"})
+    @CsvSource({"BASELINE, 7, 0", "WAITING_TIMER, 7, 0", "HYBRID, 7, 1", "HYBRID, 7, 3", "HYBRID, 7, 7",
+            "BASELINE, 30, 0", "WAITING_TIMER, 30, 0", "HYBRID, 30, 1", "HYBRID, 30, 3", "HYBRID, 30, 7"})
     void e3AfterADeathTheRecipientReadsTheContent(Design design, int interval, int confirmedAfterDays) {
         OwnerCase owner = new OwnerCase(server, design, interval == INTERVAL ? INTERVAL : DEFAULT_SETTINGS);
         JsonNode settings = owner.client().expect(200, "GET", "/api/v1/activation/settings", null);
         assertThat(settings.path("checkInIntervalDays").asInt()).isEqualTo(interval);
         assertThat(settings.path("waitingPeriodDays").asInt()).isEqualTo(7);
         Instant asked = owner.day(interval + 3).plus(FINAL_WINDOW);
-        Instant release = asked;
+        Instant release = design == Design.WAITING_TIMER ? asked.plus(WAITING) : asked;
         if (design == Design.HYBRID) {
             server.moveTo(asked.plus(ofHours(12)));
             owner.confirm(owner.trusted.get(0));
@@ -184,6 +222,45 @@ class EvaluationScenariosTests {
         results.row("E3 interval " + interval + (design == Design.HYBRID
                 ? ", second confirmation after " + confirmedAfterDays + " d" : ""), design,
                 "released at " + owner.elapsed(release) + "; the recipient decrypted the content, nobody before");
+    }
+
+    /** A death that only one trusted person confirms: the price of the confirmations. A timer would have released. */
+    @Test
+    void e3ADeathThatOnlyOneTrustedPersonConfirmsIsNeverReleased() {
+        OwnerCase owner = new OwnerCase(server, Design.HYBRID, INTERVAL);
+        server.moveTo(owner.day(12));
+        owner.confirm(owner.trusted.get(0));
+        server.moveTo(owner.day(400));
+        JsonNode state = owner.activation();
+        assertThat(state.path("state").asString()).isEqualTo("AWAITING_CONFIRMATION");
+        assertThat(state.path("confirmations").asInt()).isEqualTo(1);
+        assertThat(owner.reached("RELEASED")).isEmpty();
+        owner.assertNobodyCanRead();
+        for (Holder holder : owner.trusted) {
+            assertThat(server.channels().to(Long.toString(holder.telegramUserId()))).as("asked once, never again")
+                    .hasSize(1);
+        }
+        results.row("E3 only one of two confirms", Design.HYBRID,
+                "AWAITING_CONFIRMATION with 1 of 2 on day 400; each trusted person got one message; no release");
+    }
+
+    /** After a cancellation without new capsule keys the process stops at the final check-in (FR-CRY-18). */
+    @Test
+    void e3ASilenceAfterACancellationWithoutNewKeysIsNeverReleased() {
+        OwnerCase owner = new OwnerCase(server, Design.HYBRID, INTERVAL);
+        server.moveTo(owner.day(14));
+        owner.cancel();
+        server.moveTo(owner.day(400));
+        JsonNode state = owner.activation();
+        assertThat(state.path("state").asString()).isEqualTo("CHECK_IN_PENDING");
+        assertThat(state.path("stage").asString()).isEqualTo("FINAL");
+        assertThat(state.path("rekeyRequired").asBoolean()).isTrue();
+        assertThat(owner.reached("AWAITING_CONFIRMATION")).as("asked before the cancellation only")
+                .containsExactly(owner.start.plus(SILENCE));
+        assertThat(owner.reached("RELEASED")).isEmpty();
+        owner.assertNobodyCanRead();
+        results.row("E3 silent after a cancellation on day 14, no new keys", Design.HYBRID,
+                "CHECK_IN_PENDING at the final check-in on day 400; nobody asked again; no release");
     }
 
     // E4
@@ -328,7 +405,7 @@ class EvaluationScenariosTests {
     // E9
 
     @ParameterizedTest
-    @EnumSource
+    @EnumSource(names = {"BASELINE", "HYBRID"})
     void e9SomebodyElseAnswersForADeadOwner(Design design) {
         OwnerCase owner = new OwnerCase(server, design, INTERVAL);
         int answers = 0;
@@ -402,20 +479,28 @@ class EvaluationScenariosTests {
         return server.clock().now();
     }
 
-    /** The baseline: released at the end of the final window, although nobody confirmed anything. */
+    /**
+     * A timer: released at the end of the final window, or a waiting period later for the control, although nobody
+     * confirmed anything.
+     */
     private void assertReleasedByTheTimerAlone(OwnerCase owner, int absenceDays) {
-        Instant release = owner.start.plus(SILENCE);
+        boolean waits = owner.design == Design.WAITING_TIMER;
+        Instant release = owner.start.plus(SILENCE).plus(waits ? WAITING : Duration.ZERO);
         server.moveTo(release.minusSeconds(1));
-        assertThat(owner.state()).isEqualTo("CHECK_IN_PENDING");
+        assertThat(owner.state()).isEqualTo(waits ? "WAITING_PERIOD" : "CHECK_IN_PENDING");
         owner.assertNobodyCanRead();
         server.moveTo(owner.day(absenceDays));
         assertThat(owner.reached("RELEASED")).containsExactly(release);
         assertThat(owner.recipientReads()).isEqualTo(owner.text);
         assertThat(owner.storedConfirmations()).isZero();
+        assertNobodyWasAsked(owner);
+        owner.client().problem(409, "RELEASED", "POST", "/api/v1/activation/cancel", owner.reauth());
+    }
+
+    private void assertNobodyWasAsked(OwnerCase owner) {
         for (Holder holder : owner.trusted) {
             assertThat(server.channels().to(Long.toString(holder.telegramUserId()))).as("nobody was asked").isEmpty();
         }
-        owner.client().problem(409, "RELEASED", "POST", "/api/v1/activation/cancel", owner.reauth());
     }
 
     /** From now on for this many days, with the owner silent again. */

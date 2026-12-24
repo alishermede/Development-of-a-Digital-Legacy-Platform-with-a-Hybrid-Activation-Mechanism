@@ -35,11 +35,11 @@ import org.springframework.security.crypto.argon2.Argon2PasswordEncoder;
 
 /**
  * M1b (verification plan, section 9.2): false activations of living owners on the real engine, the proposed system
- * against the baseline, for absences of 7, 14, 30 and 60 days and trusted persons who confirm by mistake with
+ * against the baseline and against the control (the baseline followed by the same waiting period), for absences of 7, 14, 30 and 60 days and trusted persons who confirm by mistake with
  * probability p when they are asked. Interval 7 days, k = 2 of n = 3, waiting period 7 days.
  *
- * <p>Each run is a pair of owners, one in each design, with the same absence and the same three random draws. All runs
- * of a cell live on one timeline. The owners are written with SQL and the content and shares are random bytes: M1b
+ * <p>Each run has one owner in each design with the same absence. Only the proposed system uses the three random draws:
+ * a timer asks nobody. All runs of a cell live on one timeline. The owners are written with SQL and the content and shares are random bytes: M1b
  * is about the decision, and E3 decrypts. Arming, due events, confirmations with real signatures, answers and
  * cancellations are the real ones. By default a cell has 20 runs; the measurement for the report has
  * {@code -Ddl.evaluation.runs=1000}, one absence at a time ({@code -Ddl.evaluation.absences=30}).
@@ -69,7 +69,7 @@ class FalseActivationSimulationTests {
     private record Simulated(UUID id, UUID capsule, List<UUID> persons, List<UUID> contacts, long firstTelegram) {
     }
 
-    private record Cell(int absence, double p, int baseline, int hybrid, int enoughMistakes) {
+    private record Cell(int baseline, int waitingTimer, int hybrid, int enoughMistakes) {
     }
 
     @Autowired
@@ -85,12 +85,14 @@ class FalseActivationSimulationTests {
     private long nextTelegram = 1L << 60;
 
     @Test
-    void theHybridReleasesOnlyAfterEnoughMistakesAndNeverWhereTheTimerDoesNot() {
+    void theHybridReleasesOnlyAfterEnoughMistakesAndNeverWhereATimerDoesNot() {
         server = EvaluationServer.of(context);
         server.channels().outage.clear();
         server.channels().recording = false;
         var results = new EvaluationResults(
-                ABSENCES.equals(ALL_ABSENCES) ? "m1b.md" : "m1b-" + ABSENCES + ".md");
+                ABSENCES.equals(ALL_ABSENCES) ? "m1b.md" : "m1b-" + ABSENCES + ".md", "Absence, days", "p", "Runs",
+                "False releases, baseline", "False releases, control", "False releases, proposed", "Formula, proposed",
+                "Runs with 2 or 3 mistakes drawn");
         long started = System.nanoTime();
         int hybrid = 0;
         try {
@@ -98,7 +100,8 @@ class FalseActivationSimulationTests {
                 for (double p : MISTAKES) {
                     Cell cell = simulate(absence, p);
                     hybrid += cell.hybrid();
-                    results.row(absence, p, RUNS, share(cell.baseline()), share(cell.hybrid()),
+                    results.row(absence, p, RUNS, share(cell.baseline()), share(cell.waitingTimer()),
+                            share(cell.hybrid()),
                             absence < 17 ? "0" : percent(3 * p * p * (1 - p) + p * p * p), cell.enoughMistakes());
                 }
             }
@@ -124,9 +127,11 @@ class FalseActivationSimulationTests {
             mistakes.add(draws);
         }
         List<Simulated> baseline = owners(Design.BASELINE);
+        List<Simulated> waitingTimer = owners(Design.WAITING_TIMER);
         List<Simulated> hybrid = owners(Design.HYBRID);
         jdbc.execute("analyze");
         baseline.forEach(owner -> server.engine().arm(owner.id()));
+        waitingTimer.forEach(owner -> server.engine().arm(owner.id()));
         hybrid.forEach(owner -> server.engine().arm(owner.id()));
 
         Instant returns = start.plus(ofDays(absence));
@@ -145,16 +150,21 @@ class FalseActivationSimulationTests {
         server.moveTo(returns);
 
         int baselineReleased = 0;
+        int waitingTimerReleased = 0;
         int hybridReleased = 0;
         int enoughMistakes = 0;
         for (int run = 0; run < RUNS; run++) {
             boolean enough = count(mistakes.get(run)) >= K;
             boolean byTimer = releasedBeforeTheReturn(baseline.get(run), start.plus(ASKED));
+            boolean byWaitingTimer = releasedBeforeTheReturn(waitingTimer.get(run), start.plus(ASKED).plus(WAITING));
             boolean byHybrid = releasedBeforeTheReturn(hybrid.get(run), start.plus(ASKED).plus(WAITING));
             assertThat(byTimer).as("baseline, absence %d", absence).isEqualTo(absence > 10);
+            assertThat(byWaitingTimer).as("control, absence %d", absence).isEqualTo(absence > 17);
             assertThat(byHybrid).as("hybrid, absence %d, run %d", absence, run).isEqualTo(absence > 17 && enough);
-            assertThat(!byHybrid || byTimer).as("a false release of the hybrid is one of the baseline too").isTrue();
+            assertThat(!byHybrid || byTimer && byWaitingTimer).as("a false release of the hybrid is one of a timer too")
+                    .isTrue();
             baselineReleased += byTimer ? 1 : 0;
+            waitingTimerReleased += byWaitingTimer ? 1 : 0;
             hybridReleased += byHybrid ? 1 : 0;
             enoughMistakes += enough ? 1 : 0;
         }
@@ -164,10 +174,10 @@ class FalseActivationSimulationTests {
         // The owners who came back in time stay out of the release.
         server.moveTo(returns.plus(ofDays(1)));
         assertThat(jdbc.queryForObject("select count(*) from activation_process where state = 'RELEASED'"
-                + " and owner_id = any(?)", Integer.class, (Object) ids(baseline, hybrid)))
-                .isEqualTo(baselineReleased + hybridReleased);
-        delete(baseline, hybrid);
-        return new Cell(absence, p, baselineReleased, hybridReleased, enoughMistakes);
+                + " and owner_id = any(?)", Integer.class, (Object) ids(baseline, waitingTimer, hybrid)))
+                .isEqualTo(baselineReleased + waitingTimerReleased + hybridReleased);
+        delete(baseline, waitingTimer, hybrid);
+        return new Cell(baselineReleased, waitingTimerReleased, hybridReleased, enoughMistakes);
     }
 
     /** The owner is back: a release that already happened was false; otherwise the owner answers or cancels. */
@@ -218,6 +228,9 @@ class FalseActivationSimulationTests {
         }
         if (design == Design.BASELINE) {
             owners.forEach(owner -> BaselineConfirmations.OWNERS.add(owner.id()));
+        }
+        if (design == Design.WAITING_TIMER) {
+            owners.forEach(owner -> BaselineConfirmations.WAITING_OWNERS.add(owner.id()));
         }
         OffsetDateTime now = OffsetDateTime.ofInstant(server.clock().now(), ZoneOffset.UTC);
         // One Argon2id hash with the smallest parameters for everybody: the stored string carries its parameters, and
@@ -288,18 +301,19 @@ class FalseActivationSimulationTests {
     }
 
     // The next cell starts with empty tables, so its events are as fast as those of the first one.
-    private void delete(List<Simulated> baseline, List<Simulated> hybrid) {
-        jdbc.update("delete from owner where id = any(?)", (Object) ids(baseline, hybrid));
-        for (List<Simulated> owners : List.of(baseline, hybrid)) {
+    private void delete(List<Simulated> baseline, List<Simulated> waitingTimer, List<Simulated> hybrid) {
+        jdbc.update("delete from owner where id = any(?)", (Object) ids(baseline, waitingTimer, hybrid));
+        for (List<Simulated> owners : List.of(baseline, waitingTimer, hybrid)) {
             jdbc.update("delete from contact where id = any(?)", (Object) owners.stream()
                     .flatMap(owner -> owner.contacts().stream()).toArray(UUID[]::new));
             owners.forEach(owner -> BaselineConfirmations.OWNERS.remove(owner.id()));
+            owners.forEach(owner -> BaselineConfirmations.WAITING_OWNERS.remove(owner.id()));
         }
     }
 
-    private static UUID[] ids(List<Simulated> baseline, List<Simulated> hybrid) {
-        return Stream.concat(baseline.stream(), hybrid.stream()).map(Simulated::id)
-                .toArray(UUID[]::new);
+    @SafeVarargs
+    private static UUID[] ids(List<Simulated>... designs) {
+        return Stream.of(designs).flatMap(List::stream).map(Simulated::id).toArray(UUID[]::new);
     }
 
     // The report

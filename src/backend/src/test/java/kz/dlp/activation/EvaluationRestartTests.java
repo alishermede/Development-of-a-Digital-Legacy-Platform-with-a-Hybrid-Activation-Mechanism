@@ -36,7 +36,7 @@ class EvaluationRestartTests {
 
     @BeforeAll
     static void newResults() {
-        results = new EvaluationResults("restarts.md");
+        results = new EvaluationResults("restarts.md", "Step", "Design", "Measured");
     }
 
     // E8 and M6
@@ -190,7 +190,7 @@ class EvaluationRestartTests {
      * because the check-ins and their timers are the same code.
      */
     @ParameterizedTest
-    @EnumSource
+    @EnumSource(names = {"BASELINE", "HYBRID"})
     void e8ADowntimeOverTheWholeFinalWindowRepeatsTheFinalCheckIn(Design design) {
         MutableSecurityClock clock = new MutableSecurityClock(START);
         try (RestartableServer server = new RestartableServer(clock, false)) {

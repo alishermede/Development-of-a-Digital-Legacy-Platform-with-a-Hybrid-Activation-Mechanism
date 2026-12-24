@@ -12,12 +12,13 @@ final class EvaluationResults {
 
     private final Path file;
 
-    /** A new empty file with this name. */
-    EvaluationResults(String name) {
+    /** A new file with this name that has only the header of the table. */
+    EvaluationResults(String name, String... columns) {
         file = Path.of("target", "evaluation", name);
         try {
             Files.createDirectories(file.getParent());
-            Files.deleteIfExists(file);
+            Files.writeString(file, "| " + String.join(" | ", columns) + " |\n" + "|---".repeat(columns.length)
+                    + "|\n");
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }

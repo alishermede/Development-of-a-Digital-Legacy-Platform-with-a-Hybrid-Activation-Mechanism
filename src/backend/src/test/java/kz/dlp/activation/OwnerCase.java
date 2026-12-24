@@ -21,14 +21,18 @@ import org.jspecify.annotations.Nullable;
 import tools.jackson.databind.JsonNode;
 
 /**
- * One owner of an evaluation scenario (verification plan, 9.4), in one of the two designs: three trusted persons and a
+ * One owner of an evaluation scenario (verification plan, 9.4), in one of the three designs: three trusted persons and a
  * recipient with real keys, Telegram, SMS and email channels, and one capsule that is really encrypted, split 2 of 3
  * and sealed. The owner, the trusted persons and the recipient act through the HTTP API.
  */
 final class OwnerCase {
 
+    /**
+     * The baseline (a timer alone), the control (the same timer, followed by the waiting period) and the proposed
+     * system.
+     */
     enum Design {
-        BASELINE, HYBRID
+        BASELINE, WAITING_TIMER, HYBRID
     }
 
     /** The default settings of the system: nothing is saved before the first commit of shares. */
@@ -80,6 +84,9 @@ final class OwnerCase {
         envelope = new BaselineEnvelope(id, capsule, CapsuleCrypto.seal(recipient.publicKey(), capsuleKey));
         if (design == Design.BASELINE) {
             BaselineConfirmations.OWNERS.add(id);
+        }
+        if (design == Design.WAITING_TIMER) {
+            BaselineConfirmations.WAITING_OWNERS.add(id);
         }
         owner.expect(200, "POST", "/api/v1/activation/arm", null);
         start = now();
@@ -167,7 +174,7 @@ final class OwnerCase {
     String recipientReads() {
         byte[] key;
         byte[] content;
-        if (design == Design.BASELINE) {
+        if (design != Design.HYBRID) {
             BaselineEnvelope.Delivery delivery = envelope.deliver(server.store(), server.capsules());
             key = CapsuleCrypto.open(recipient.key(), delivery.sealedKey());
             content = delivery.encryptedContent();
