@@ -55,6 +55,13 @@ class Traffic {
   pending = new Map();
   /** The requests to the API, to send some of them again and to know the tokens in them. */
   requests = [];
+  /** The length of a body that the test changed on its way. Chrome announces no length for such a request. */
+  changed = new Map();
+
+  change(request, body) {
+    this.parts.push(body);
+    this.changed.set(request, body.length);
+  }
 
   watch(who, context) {
     context.on("request", (request) => {
@@ -75,10 +82,10 @@ class Traffic {
     }
     if (new URL(request.url()).pathname.startsWith("/api/"))
       this.requests.push({ method: request.method(), url: request.url(), headers, body });
-    const announced = Number(headers["content-length"] ?? 0);
+    const response = await request.response();
+    const announced = this.changed.get(request) ?? Number(headers["content-length"] ?? 0);
     if (announced !== (body?.length ?? 0))
       this.missing.push(`${what}: ${body?.length ?? 0} of ${announced} bytes of the request`);
-    const response = await request.response();
     if (!response) throw new Error("no answer");
     this.parts.push(Buffer.from(`\n${response.status()} ${JSON.stringify(await response.allHeaders())}\n`));
     // The pages and scripts are the same for everybody; the answers of the API are what matters.
@@ -140,16 +147,16 @@ await withRun("stolen-database", async (run) => {
     const asked = await owner.telegram.waitMessage(/./, { after: beforeQuestion });
     const sms = await owner.telegram.waitMessage(/#/, { bot: "sms", after: beforeQuestion });
     const checkIn = await owner.context.newPage();
-    const [answer] = await Promise.all([
+    await Promise.all([
       checkIn.waitForResponse(/\/api\/v1\/checkins\//),
       checkIn.goto(/https:\/\/\S+\/checkin#[\w-]+/.exec(sms.text)[0]),
     ]);
-    // Closed earlier, the page would take the body of the answer with it, and the record would miss it.
-    await answer.finished();
+    // Closed earlier, the page would take the body of the answer with it, and the record would miss it. The
+    // records so far are also what the outages send again.
+    await traffic.all();
     await checkIn.close();
     return asked;
   });
-  await step("the records of the requests made so far", 60, () => traffic.all());
   const outageCounts = await step("outages of the database and the backend", 300,
     () => outages(run, owner, oneOfEach(traffic.requests)));
   await step("the check-in is answered", 60,
@@ -157,7 +164,8 @@ await withRun("stolen-database", async (run) => {
   await step("the first theft: checks are running", 180, () => steal("armed"));
 
   await step("silence and two confirmations", 180, () =>
-    silenceAndConfirm(run, owner, trusted.slice(0, 2), () => invalidConfirmation(run, trusted[0], owner.name)));
+    silenceAndConfirm(run, owner, trusted.slice(0, 2), () =>
+      invalidConfirmation(run, trusted[0], owner.name, (request, body) => traffic.change(request, body))));
   await step("the second theft: the waiting period runs", 180, () => steal("waiting"));
 
   await step("the release", 180, () => releaseAndOpen(run, all));

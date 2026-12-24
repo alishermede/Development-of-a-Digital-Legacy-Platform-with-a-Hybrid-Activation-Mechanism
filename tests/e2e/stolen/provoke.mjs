@@ -43,14 +43,19 @@ export async function refusals(run, owner, wrongPassword) {
   run.log("refused: a wrong password and an upload for a wrong key version");
 }
 
-/** A confirmation whose signature was changed on the way: the real shares in it are refused. */
-export async function invalidConfirmation(run, person, ownerName) {
+/**
+ * A confirmation whose signature was changed on the way: the real shares in it are refused. `changed` is told
+ * what was sent instead of what the page sent.
+ */
+export async function invalidConfirmation(run, person, ownerName, changed) {
   const mini = await person.openFromChat();
   await mini.page.route("**/api/v1/mini/confirmations/*", (intercepted) => {
     if (intercepted.request().method() !== "POST") return intercepted.continue();
     const body = intercepted.request().postDataJSON();
     body.signature = (body.signature.startsWith("A") ? "B" : "A") + body.signature.slice(1);
-    return intercepted.continue({ postData: JSON.stringify(body) });
+    const sent = JSON.stringify(body);
+    changed(intercepted.request(), Buffer.from(sent));
+    return intercepted.continue({ postData: sent });
   });
   const heading = mini.page.getByRole("heading", { name: ownerName, exact: true });
   const card = mini.page.locator("section.mini-card").filter({ has: heading });
