@@ -362,6 +362,45 @@ class ActivationProcessTests {
                 .isEqualTo(retry.plus(Duration.ofDays(2)));
     }
 
+    // An event that fails
+
+    @Test
+    void anEventThatAlwaysFailsStopsOnlyItsOwnOwner() {
+        ready(1, "TELEGRAM");
+        owner.expect(200, "POST", "/api/v1/activation/arm", null);
+        Instant scheduled = atTen(clock.now(), 1);
+        UUID failing = TestOwners.failing(jdbc, clock.now(), scheduled.minusSeconds(60));
+        // A second event of the same owner, due after the failing one and before the other owner's.
+        UUID capsule = UUID.randomUUID();
+        jdbc.sql("""
+                insert into capsule (id, owner_id, encrypted_title, owner_wrapped_key, key_version, release_delay_days,
+                                     created_at, updated_at)
+                values (?, ?, ?, ?, 1, 0, now(), now())""")
+                .params(capsule, failing, TestOwners.bytes(45), TestOwners.bytes(61)).update();
+        jdbc.sql("""
+                insert into released_capsule (capsule_id, owner_id, activation_id, available_at)
+                values (?, ?, ?, ?)""")
+                .params(capsule, failing, UUID.randomUUID(),
+                        OffsetDateTime.ofInstant(scheduled.minusSeconds(30), ZoneOffset.UTC)).update();
+        try {
+            moveTo(scheduled);
+            assertThat(processState()).as("the other owner's check-in went out").isEqualTo("CHECK_IN_PENDING");
+            assertThat(notified(capsule)).as("no later event of the failing owner").isFalse();
+
+            jdbc.sql("update activation_settings set time_zone = 'Asia/Almaty' where owner_id = ?").param(failing)
+                    .update();
+            moveTo(scheduled.plusSeconds(1));
+            assertThat(notified(capsule)).as("the next run tries the owner again").isTrue();
+        } finally {
+            jdbc.sql("delete from owner where id = ?").param(failing).update();
+        }
+    }
+
+    private boolean notified(UUID capsule) {
+        return jdbc.sql("select notified from released_capsule where capsule_id = ?").param(capsule)
+                .query(Boolean.class).single();
+    }
+
     // The server was down (section 13.4)
 
     @Test

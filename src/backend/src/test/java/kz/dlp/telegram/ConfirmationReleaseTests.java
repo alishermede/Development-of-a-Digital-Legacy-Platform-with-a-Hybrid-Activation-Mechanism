@@ -827,6 +827,7 @@ class ConfirmationReleaseTests {
 
     /** Time passes while the server runs: every event on the way is processed at its own time. */
     private void runTo(Instant time) {
+        dueEvents.processDue();
         for (Instant next = dueEvents.nextDueAt().orElse(Instant.MAX); !next.isAfter(time);
                 next = dueEvents.nextDueAt().orElse(Instant.MAX)) {
             moveTo(next);

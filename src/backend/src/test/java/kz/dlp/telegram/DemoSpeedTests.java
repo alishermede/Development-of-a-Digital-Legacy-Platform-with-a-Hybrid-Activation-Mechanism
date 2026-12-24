@@ -111,9 +111,22 @@ class DemoSpeedTests {
         dev.advanceDemoClock(new DemoClockAdvance("P8D"));
         assertThat(state()).isEqualTo("RELEASED");
         assertThat(telegram.sent).as("the notices of days 1 to 6").hasSize(6);
-        Instant released = jdbc.sql("select at from audit_event where owner_id = ? and to_state = 'RELEASED'")
-                .param(owner).query(OffsetDateTime.class).single().toInstant();
-        assertThat(released).isBetween(end, end.plus(Duration.ofDays(1)));
+        assertThat(released()).isBetween(end, end.plus(Duration.ofDays(1)));
+    }
+
+    @Test
+    void anAdvanceProcessesTheEventsOfOtherOwnersAtTheirTimesWhenOneAlwaysFails() {
+        business.setSpeed(BigDecimal.ONE);
+        Instant end = waiting();
+        UUID failing = TestOwners.failing(jdbc, real.now(), business.now().plus(Duration.ofHours(30)));
+        try {
+            dev.advanceDemoClock(new DemoClockAdvance("P8D"));
+            assertThat(state()).isEqualTo("RELEASED");
+            assertThat(telegram.sent).as("the notices of days 1 to 6").hasSize(6);
+            assertThat(released()).isBetween(end, end.plus(Duration.ofMinutes(1)));
+        } finally {
+            jdbc.sql("delete from owner where id = ?").param(failing).update();
+        }
     }
 
     @Test
@@ -145,6 +158,11 @@ class DemoSpeedTests {
                 values (?, 'CHECK_IN_PENDING', ?, ?, ?, ?, ?, now())""")
                 .params(owner, stage, UUID.randomUUID(), TestOwners.bytes(32), event, utc(due)).update();
         return due;
+    }
+
+    private Instant released() {
+        return jdbc.sql("select at from audit_event where owner_id = ? and to_state = 'RELEASED'")
+                .param(owner).query(OffsetDateTime.class).single().toInstant();
     }
 
     private String state() {
