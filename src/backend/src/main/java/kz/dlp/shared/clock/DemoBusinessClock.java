@@ -118,10 +118,13 @@ public final class DemoBusinessClock implements BusinessClock {
 
     /** Moves business time forward to this time; nothing happens when it has already passed. */
     public void advanceTo(Instant time) {
-        Duration rest = Duration.between(now(), time);
-        if (rest.isPositive()) {
-            advance(rest);
+        if (time.isAfter(LATEST)) {
+            throw new IllegalArgumentException(TOO_FAR);
         }
+        state.updateAndGet(current -> {
+            Instant realNow = real.now();
+            return businessTime(current, realNow).isBefore(time) ? new State(realNow, time, current.speed()) : current;
+        });
     }
 
     private static Instant businessTime(State state, Instant realNow) {

@@ -6,8 +6,10 @@ import kz.dlp.shared.clock.BusinessClock;
 import org.jspecify.annotations.Nullable;
 
 /**
- * When a due event counts as late (section 13.4): the server was down at its time, so the owner could not be warned,
- * answer or cancel. Such time never counts against the owner. A shorter delay changes nothing (NFR-REL-01).
+ * When a due event counts as late (section 13.4): it is processed more than the tolerance after its due time. While
+ * the server was down, the owner could not be warned, answer or cancel, so a late event does not count against the
+ * owner. A shorter delay changes nothing (NFR-REL-01), and an outage that ends within it is not seen: section 13.4
+ * lists what this allows.
  */
 final class LateEvents {
 
