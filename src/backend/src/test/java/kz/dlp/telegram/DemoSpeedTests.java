@@ -81,7 +81,8 @@ class DemoSpeedTests {
         business.setSpeed(BigDecimal.valueOf(speed));
         Duration step = TICK.multipliedBy(speed);
         Instant end = waiting();
-        // Each event falls between two ticks, so it is processed up to one tick late.
+        // A day is a whole number of ticks: without this shift every event would fall exactly on a tick.
+        real.tick(Duration.ofMillis(900));
         while (business.now().isBefore(end)) {
             assertThat(state()).isEqualTo("WAITING_PERIOD");
             real.tick(TICK);
@@ -97,6 +98,7 @@ class DemoSpeedTests {
         // already covers a full day, so the final check-in must not move by one more day.
         Instant due = checkIn("SCHEDULED", "SEND_REPEATED");
         Instant latest = due.plus(business.minimumWindow().multipliedBy(2)).plus(TICK.multipliedBy(3 * 8640));
+        real.tick(Duration.ofMillis(900));
         while (!state().equals("AWAITING_CONFIRMATION")) {
             assertThat(business.now()).isBeforeOrEqualTo(latest);
             real.tick(TICK);

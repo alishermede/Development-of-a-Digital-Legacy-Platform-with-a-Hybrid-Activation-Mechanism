@@ -14,6 +14,7 @@ import java.time.Instant;
 import java.time.LocalTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
@@ -469,7 +470,9 @@ class ConfirmationReleaseTests {
         emails.sent.clear();
         moveTo(end.plus(Duration.ofDays(1)));
         expectWaitingUntil(clock.now().plus(Duration.ofDays(7)));
-        assertThat(emails.to("owner-" + id() + "@example.kz")).as("one fresh notice").hasSize(1);
+        assertThat(emails.to("owner-" + id() + "@example.kz")).as("one fresh notice with the new end")
+                .singleElement().satisfies(notice -> assertThat(notice.text()).contains(clock.now()
+                        .plus(Duration.ofDays(7)).atZone(ALMATY).format(DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm"))));
 
         Instant secondEnd = clock.now().plus(Duration.ofDays(7));
         runTo(secondEnd.minusSeconds(1));

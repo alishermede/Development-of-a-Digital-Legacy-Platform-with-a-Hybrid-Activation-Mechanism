@@ -404,28 +404,76 @@ class ActivationProcessTests {
     // The server was down (section 13.4)
 
     @Test
-    void anOutageInTheFinalWindowSendsTheFinalCheckInAgain() {
+    void anOutageInTheFinalWindowSendsTheFinalCheckInAgainAtTheNextCheckInTime() {
         Instant sent = finalCheckIn();
         SendMessage old = onlyTelegram();
 
-        moveTo(sent.plus(Duration.ofHours(2)).plusSeconds(1));
+        // Back at 03:00: nobody is woken up, nobody is asked.
+        moveTo(sent.plus(Duration.ofHours(17)));
         JsonNode state = owner.expect(200, "GET", "/api/v1/activation", null);
         assertThat(state.path("state").asString()).as("nobody is asked").isEqualTo("CHECK_IN_PENDING");
         assertThat(state.path("stage").asString()).isEqualTo("FINAL");
+        assertThat(state.path("deliveryFault").asBoolean()).isFalse();
+        assertThat(instant(state, "nextCheckInAt")).isEqualTo(sent.plus(Duration.ofDays(1)));
+        assertThat(telegram.sent).as("no message at night").isEmpty();
+
+        moveTo(sent.plus(Duration.ofDays(1)));
         SendMessage again = onlyTelegram();
         assertThat(again.getText()).startsWith("MURA: последняя проверка");
         assertThat(press(old)).as("the old token").isEqualTo("Эта проверка уже не действует.");
 
-        Instant expires = clock.now().plus(Duration.ofHours(1));
-        moveTo(expires.minusSeconds(1));
+        moveTo(clock.now().plus(Duration.ofHours(1)).minusSeconds(1));
         assertThat(processState()).isEqualTo("CHECK_IN_PENDING");
         assertThat(press(again)).isEqualTo("Спасибо, ответ записан.");
         assertThat(processState()).isEqualTo("ACTIVE");
     }
 
     @Test
+    void theOldButtonAnswersUntilTheFinalCheckInGoesOutAgain() {
+        Instant sent = finalCheckIn();
+        SendMessage old = onlyTelegram();
+        // Telegram kept the press for the bot while the server was down; the job runs before the bot reads it.
+        moveTo(sent.plus(Duration.ofHours(3)));
+        assertThat(press(old)).isEqualTo("Спасибо, ответ записан.");
+        JsonNode state = owner.expect(200, "GET", "/api/v1/activation", null);
+        assertThat(state.path("state").asString()).isEqualTo("ACTIVE");
+        assertThat(instant(state, "nextCheckInAt")).isEqualTo(atTen(clock.now(), 1));
+    }
+
+    @Test
+    void theOldLinkAnswersUntilTheFinalCheckInGoesOutAgain() {
+        ready(1, "SMS");
+        Instant sent = finalCheckInOfTheReadyOwner();
+        String text = onlySms().getText();
+        String token = text.substring(text.indexOf("#") + 1);
+        moveTo(sent.plus(Duration.ofHours(3)));
+        assertThat(instant(anonymous("GET", "/api/v1/checkins/" + token, 200), "expiresAt"))
+                .isEqualTo(sent.plus(Duration.ofDays(1)));
+        anonymous("POST", "/api/v1/checkins/" + token + "/answer", 200);
+        assertThat(processState()).isEqualTo("ACTIVE");
+    }
+
+    @Test
+    void aFinalCheckInDueWhileTheServerWasDownWaitsForTheNextCheckInTime() {
+        ready(1, "TELEGRAM");
+        owner.expect(200, "POST", "/api/v1/activation/arm", null);
+        Instant scheduled = atTen(clock.now(), 1);
+        moveTo(scheduled);
+        moveTo(scheduled.plus(Duration.ofDays(2)));
+        telegram.sent.clear();
+
+        Instant due = scheduled.plus(Duration.ofDays(3));
+        moveTo(due.plus(Duration.ofHours(17)));
+        assertThat(telegram.sent).as("no message at night").isEmpty();
+        assertThat(nextCheckIn()).isEqualTo(due.plus(Duration.ofDays(1)));
+        moveTo(due.plus(Duration.ofDays(1)).plus(Duration.ofHours(1)));
+        assertThat(onlyTelegram().getText()).as("an hour late is on time").startsWith("MURA: последняя проверка");
+    }
+
+    @Test
     void theRepeatedFinalWindowEndsInTheRequestToTrustedPersons() {
         Instant sent = finalCheckIn();
+        moveTo(sent.plus(Duration.ofHours(5)));
         moveTo(sent.plus(Duration.ofDays(1)));
         assertThat(processState()).isEqualTo("CHECK_IN_PENDING");
         moveTo(clock.now().plus(Duration.ofHours(1)));
@@ -444,13 +492,12 @@ class ActivationProcessTests {
         Instant sent = finalCheckIn();
         telegram.accepting = false;
         moveTo(sent.plus(Duration.ofHours(5)));
+        moveTo(sent.plus(Duration.ofDays(1)));
         JsonNode state = owner.expect(200, "GET", "/api/v1/activation", null);
         assertThat(state.path("state").asString()).isEqualTo("CHECK_IN_PENDING");
         assertThat(state.path("deliveryFault").asBoolean()).isTrue();
-        assertThat(instant(state, "nextCheckInAt")).isEqualTo(sent.plus(Duration.ofDays(1)));
+        assertThat(instant(state, "nextCheckInAt")).isEqualTo(sent.plus(Duration.ofDays(2)));
 
-        moveTo(sent.plus(Duration.ofDays(1)));
-        assertThat(processState()).as("the second failure").isEqualTo("CHECK_IN_PENDING");
         telegram.accepting = true;
         moveTo(sent.plus(Duration.ofDays(2)));
         telegram.sent.clear();
@@ -498,18 +545,23 @@ class ActivationProcessTests {
         jdbc.sql("update activation_process set state = 'CHECK_IN_PENDING', stage = 'SCHEDULED', "
                 + "due_event = 'SEND_REPEATED', due_at = ? where owner_id = ?")
                 .params(OffsetDateTime.ofInstant(sent, ZoneOffset.UTC), id()).update();
-        moveTo(sent);
+        moveTo(sent.plusSeconds(1));
         assertThat(nextCheckIn()).isEqualTo(sent.plus(Duration.ofHours(23)));
     }
 
     /** The final check-in was just sent, on time; the time of the sending. */
     private Instant finalCheckIn() {
         ready(1, "TELEGRAM");
+        return finalCheckInOfTheReadyOwner();
+    }
+
+    private Instant finalCheckInOfTheReadyOwner() {
         owner.expect(200, "POST", "/api/v1/activation/arm", null);
         Instant scheduled = atTen(clock.now(), 1);
         moveTo(scheduled);
         moveTo(scheduled.plus(Duration.ofDays(2)));
         telegram.sent.clear();
+        sms.sent.clear();
         moveTo(scheduled.plus(Duration.ofDays(3)));
         return clock.now();
     }
