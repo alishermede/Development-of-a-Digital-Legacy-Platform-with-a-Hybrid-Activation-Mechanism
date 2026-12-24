@@ -163,8 +163,9 @@ info:
       `timeZone`. Sending it moves ACTIVE to CHECK_IN_PENDING with stage SCHEDULED. Without an answer, the repeated
       one follows 2 days later (REPEATED) and the final one 1 day after that (FINAL), at the same time of day. One
       hour after the final one the process moves to AWAITING_CONFIRMATION (FR-ACT-03). In the demo every answer
-      window lasts at least 15 seconds of real time. When the server was down, a check-in sent late in the day moves
-      the next one by a day, and a final window that ended more than an hour ago starts again with a new check-in.
+      window lasts at least 15 seconds of real time. A check-in sent more than an hour after `checkInTime`
+      moves the next one by a day. When the final one, or the end of its window, is more than an hour late, the final
+      one is sent at the next `checkInTime`; until then the previous check-in can still be answered.
     - An answer in ACTIVE or CHECK_IN_PENDING returns the process to ACTIVE and schedules the next check-in from the
       time of the answer: the Telegram button, the SMS link with its "I'm OK" button, or `POST /activation/check-in`.
       In AWAITING_CONFIRMATION and WAITING_PERIOD only a cancellation stops the process.
@@ -172,6 +173,8 @@ info:
       account presses it. The SMS check-in has the link `<web origin>/checkin#<token>`: the page reads the token from
       the fragment, shows `GET /checkins/{token}` and calls `POST /checkins/{token}/answer` only when the button is
       pressed (FR-ACT-16). Every step has new tokens; a token stops working at the next step or after an answer.
+      A check-in whose transport was not confirmed may have arrived, so its token answers too, until the step is sent
+      with a new one.
     - A step counts as sent only when at least one chosen channel confirmed transport: Telegram accepted the message,
       or the SMS gateway accepted the SMS. Otherwise `deliveryFault` is true and the step is sent again: on a channel
       that failed for a while in the next 15 minutes (see "Delivery"), then at the next `checkInTime`. Its full answer
@@ -186,7 +189,7 @@ info:
       least the k shares it was split with for each recipient whose key stayed VERIFIED while the persons confirmed.
       The owner is notified on every channel (SMS, Telegram, email) at its start and every 24 hours (FR-ACT-09). When none of the owner's channels confirms a notice, the countdown pauses, and the next confirmed
       notice starts the full waiting period again (FR-NOT-14). A notice or an end that the server processes more
-      than an hour late, because it was down, starts the full period again too.
+      than an hour late starts the full period again too.
     - In AWAITING_CONFIRMATION the owner is notified on every channel when a trusted person confirms or withdraws
       (FR-NOT-05): how many confirmations count and how many are needed, that `cancel` stops the process, and whether
       the confirmation does not count. Only the email names the person, as the history does; the Telegram message says

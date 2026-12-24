@@ -4,9 +4,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 
 import java.math.BigDecimal;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 
 class DemoBusinessClockTests {
@@ -76,6 +79,36 @@ class DemoBusinessClockTests {
 
         business.advance(Duration.between(START, DemoBusinessClock.LATEST));
         assertThat(business.now()).isEqualTo(DemoBusinessClock.LATEST);
+    }
+
+    @Test
+    void advanceToStopsAtItsTimeWhenAnotherCallMovesTheClockMeanwhile() {
+        Instant target = START.plus(Duration.ofDays(1));
+        AtomicReference<Runnable> meanwhile = new AtomicReference<>();
+        DemoBusinessClock shared = new DemoBusinessClock(new SecurityClock() {
+            @Override
+            public Instant now() {
+                Runnable other = meanwhile.getAndSet(null);
+                if (other != null) {
+                    other.run();
+                }
+                return START;
+            }
+
+            @Override
+            public Clock clock() {
+                return Clock.fixed(START, ZoneOffset.UTC);
+            }
+        }, BigDecimal.ONE);
+        meanwhile.set(() -> shared.advanceTo(target));
+
+        shared.advanceTo(target);
+        assertThat(shared.now()).isEqualTo(target);
+
+        shared.advanceTo(START);
+        assertThat(shared.now()).as("never back").isEqualTo(target);
+        assertThatIllegalArgumentException().isThrownBy(
+                () -> shared.advanceTo(DemoBusinessClock.LATEST.plusSeconds(1)));
     }
 
     @Test

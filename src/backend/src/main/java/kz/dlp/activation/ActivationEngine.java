@@ -6,6 +6,7 @@ import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -163,7 +164,9 @@ public class ActivationEngine {
     Page checkInPage(String token) {
         ActivationStore.Process process = byToken(token).orElseThrow(ApiException::gone);
         ActivationStore.Owner owner = store.owner(process.ownerId());
-        return new Page(owner.name() == null ? "" : owner.name(), String.valueOf(process.stage()),
+        String stage = unconfirmed(process, Tokens.hash(token))
+                ? Objects.requireNonNull(process.dueEvent()).substring("SEND_".length()) : String.valueOf(process.stage());
+        return new Page(owner.name() == null ? "" : owner.name(), stage,
                 Objects.requireNonNull(process.dueAt()));
     }
 
@@ -248,16 +251,21 @@ public class ActivationEngine {
                 }
             }
             case "SEND_REPEATED" -> send(process, "REPEATED");
-            case "SEND_FINAL" -> send(process, "FINAL");
+            case "SEND_FINAL" -> {
+                if (LateEvents.late(process.dueAt(), business)) {
+                    finalAtNextCheckInTime(process);
+                } else {
+                    send(process, "FINAL");
+                }
+            }
             case "FINAL_EXPIRED" -> {
                 if (rekeyRequired(process)) {
                     // After a cancellation the old shares may be open: no new activation before new capsule keys
                     // (contract, cancelActivation). Only an answer ends this wait: new keys are refused until then.
                     store.save(process.withDue(null, null), security.now());
                 } else if (LateEvents.late(process.dueAt(), business)) {
-                    // The server was down in the final window, so the owner could not answer: the final check-in goes
-                    // out again. As SEND_FINAL, so that a failed sending is tried again and never counts as missed.
-                    send(process.withDue("SEND_FINAL", process.dueAt()), "FINAL");
+                    // The server was down in the final window, so the owner could not answer.
+                    finalAtNextCheckInTime(process);
                 } else {
                     awaitConfirmation(process);
                 }
@@ -348,6 +356,15 @@ public class ActivationEngine {
         }
     }
 
+    // The final check-in goes out at the next check-in time, not at once, which could be at night (FR-NOT-09). The
+    // tokens stay, so until then the button and the link that the owner already has still answer. The old message gets
+    // no more retries, and the result of one that is under way starts no window (section 13.4).
+    private void finalAtNextCheckInTime(ActivationStore.Process process) {
+        store.save(process.withMessage(null, process.pendingTokenHash())
+                .withDue("SEND_FINAL", retryAt(process.ownerId(), business.now())), security.now());
+        outbox.drop(process.ownerId(), ProcessDeliveries.CHECK_IN);
+    }
+
     // The final check-in went unanswered: every trusted person is asked to confirm (FR-ACT-07, FR-NOT-04).
     private void awaitConfirmation(ActivationStore.Process process) {
         Instant now = business.now();
@@ -378,12 +395,18 @@ public class ActivationEngine {
                 .about(process.activationId(), null, null), contents);
     }
 
+    // The token of a step that no channel confirmed: the message may have arrived all the same (section 13.4).
+    private static boolean unconfirmed(ActivationStore.Process process, byte @Nullable [] tokenHash) {
+        return process.pendingTokenHash() != null && Arrays.equals(process.pendingTokenHash(), tokenHash);
+    }
+
     private Optional<ActivationStore.Process> byToken(String token) {
         byte[] hash = Tokens.hash(token);
         if (hash == null) {
             return Optional.empty();
         }
-        return store.findByToken(hash).filter(process -> "CHECK_IN_PENDING".equals(process.state()));
+        return store.findByToken(hash).filter(process -> "CHECK_IN_PENDING".equals(process.state())
+                || ("ACTIVE".equals(process.state()) && unconfirmed(process, hash)));
     }
 
     private View view(ActivationStore.Process process) {
@@ -408,13 +431,14 @@ public class ActivationEngine {
         return stepAfter(ownerId, answeredAt, settings.settings(ownerId).checkInIntervalDays());
     }
 
-    // The repeated or final check-in: that many days after the date of the last one, but never less than that many
-    // times 24 hours after its sending. A check-in sent late in the day, after the server was down, would otherwise
-    // get a shorter answer window; the next step then moves to the next day. The tolerance covers a change to summer
-    // time and the ticks of the job.
+    // The repeated or final check-in: that many days after the date of the last one, but not earlier than that many
+    // calendar days after its sending, less the tolerance. A check-in sent late in the day would otherwise get a
+    // shorter answer window; the next step then moves to the next day. Calendar days, because the day of a change to
+    // summer time has 23 hours. Only a check-in time inside the skipped hour still moves a day then (section 13.3).
     private Instant nextStep(UUID ownerId, Instant sentAt, int days) {
         Instant due = stepAfter(ownerId, sentAt, days);
-        Instant earliest = sentAt.plus(Duration.ofDays(days)).minus(LateEvents.tolerance(business));
+        ZoneId zone = ZoneId.of(settings.settings(ownerId).timeZone());
+        Instant earliest = sentAt.atZone(zone).plusDays(days).toInstant().minus(LateEvents.tolerance(business));
         return due.isBefore(earliest) ? stepAfter(ownerId, sentAt, days + 1) : due;
     }
 

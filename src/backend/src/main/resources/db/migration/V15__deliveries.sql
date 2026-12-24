@@ -57,8 +57,10 @@ create table delivery_attempt (
 
 -- The current check-in or waiting-period notice of the process: a result of another message changes nothing.
 alter table activation_process add column message_id uuid;
--- The token of a check-in step that no channel took yet: it becomes the token of the process when a retry succeeds.
+-- The token of a check-in step that no channel took yet: it becomes the token of the process when a retry succeeds. The
+-- message may have arrived without a confirmation, so this token answers too.
 alter table activation_process add column pending_token_hash bytea check (octet_length(pending_token_hash) = 32);
+alter table activation_process add constraint activation_process_pending_token_key unique (pending_token_hash);
 
 -- The number of the attempt of CHECK_IN_SENT and NOTICE_SENT; null in lines from before this migration.
 alter table audit_event add column attempt integer check (attempt >= 1);

@@ -2,6 +2,7 @@ package kz.dlp.telegram;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.atlassian.oai.validator.model.Request;
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -462,29 +463,34 @@ class DeliveryTests {
         assertThat(activation().path("state").asString()).isEqualTo("AWAITING_CONFIRMATION");
     }
 
-    /** The worker may run before the late event: the old link must not go out, the new check-in replaces it. */
+    /** The worker may run before the late event. The old message is not repeated, and what arrived still answers. */
     @Test
     void afterAnOutageTheOldFinalCheckInIsNotRepeated() {
         arm("TELEGRAM", "SMS");
         Instant last = upToTheFinalCheckIn();
         sms.answer = TIMEOUT;
         moveTo(last);
+        SendMessage old = sms.sent.getFirst();
         sms.answer = null;
         workAt(last.plus(Duration.ofHours(3)));
-        assertThat(sms.sent).as("only the attempt before the outage").hasSize(1);
         assertThat(statuses("CHECK_IN")).contains("SMS DROPPED");
-
         moveTo(clock.now());
+        workAt(last.plus(Duration.ofHours(4)));
+        assertThat(sms.sent).as("nothing before the next check-in time").hasSize(1);
+        assertThat(telegram.sent).hasSize(1);
+        assertThat(link(old, "GET", "")).as("the link that arrived after the timeout").isEqualTo(200);
+
+        moveTo(last.plus(Duration.ofDays(1)));
         assertThat(sms.sent).as("the fresh final check-in").hasSize(2);
-        assertThat(sms.sent.getLast().getText()).isNotEqualTo(sms.sent.getFirst().getText());
+        assertThat(link(old, "GET", "")).as("replaced").isEqualTo(410);
         assertThat(freshSmsToken()).isEqualTo(200);
         assertThat(activation().path("stage").asString()).isEqualTo("FINAL");
         assertThat(dueAt()).isEqualTo(clock.now().plus(Duration.ofHours(1)));
     }
 
     /**
-     * The retry of the old final check-in is under way when the late event replaces it, and no channel takes the new
-     * one. The late "accepted" must not start the window: only a retry of the new check-in does.
+     * A retry of the old final check-in is under way when its window turns out to be late. Its "accepted" starts no
+     * window, neither now nor when the new final check-in reaches no channel: only a retry of the new one does.
      */
     @Test
     void aRetryOfAReplacedFinalCheckInDoesNotConfirmTheNewOne() throws Exception {
@@ -493,26 +499,65 @@ class DeliveryTests {
         sms.answer = TIMEOUT;
         moveTo(last);
         clock.tick(MINUTE);
-        whileARetryIsUnderWay(() -> {
-            sms.answer = TIMEOUT;
-            telegram.answer = TIMEOUT;
-            moveTo(last.plus(Duration.ofHours(3)));
-            assertThat(activation().path("deliveryFault").asBoolean()).as("no channel took the new one").isTrue();
-        });
-        Instant replaced = last.plus(Duration.ofHours(3));
+        Instant next = last.plus(Duration.ofDays(1));
+        whileARetryIsUnderWay(() -> moveTo(last.plus(Duration.ofHours(3))));
         assertThat(history("CHECK_IN_SENT")).contains("SMS 2 ACCEPTED");
+        assertThat(dueAt()).as("the old message starts no window").isEqualTo(next);
+
+        telegram.answer = TIMEOUT;
+        sms.answer = TIMEOUT;
+        moveTo(next);
         JsonNode state = activation();
         assertThat(state.path("state").asString()).isEqualTo("CHECK_IN_PENDING");
-        assertThat(state.path("deliveryFault").asBoolean()).as("the old message confirms nothing").isTrue();
-        assertThat(instant(state, "nextCheckInAt")).isEqualTo(last.plus(Duration.ofDays(1)));
-
+        assertThat(state.path("deliveryFault").asBoolean()).as("no channel took the new one").isTrue();
         telegram.answer = null;
-        workAt(replaced.plus(MINUTE));
+        workAt(next.plus(MINUTE));
         assertThat(activation().path("deliveryFault").asBoolean()).isFalse();
         assertThat(dueAt()).as("the full window from the retry of the new one")
-                .isEqualTo(replaced.plus(MINUTE).plus(Duration.ofHours(1)));
-        moveTo(replaced.plus(MINUTE).plus(Duration.ofHours(1)));
+                .isEqualTo(next.plus(MINUTE).plus(Duration.ofHours(1)));
+        moveTo(next.plus(MINUTE).plus(Duration.ofHours(1)));
         assertThat(activation().path("state").asString()).isEqualTo("AWAITING_CONFIRMATION");
+    }
+
+    /**
+     * No channel confirmed the final check-in, a retry of it is under way, and the next try is late as well. The retry
+     * starts no window, but what it brings to the phone answers.
+     */
+    @Test
+    void aFinalCheckInWithoutConfirmationStartsNoWindowAfterAnOutageButAnswers() throws Exception {
+        arm("SMS");
+        Instant last = upToTheFinalCheckIn();
+        sms.answer = TIMEOUT;
+        moveTo(last);
+        clock.tick(MINUTE);
+        whileARetryIsUnderWay(() -> moveTo(last.plus(Duration.ofHours(27))));
+        assertThat(activation().path("deliveryFault").asBoolean()).isTrue();
+        assertThat(dueAt()).as("waits for the next check-in time").isEqualTo(last.plus(Duration.ofDays(2)));
+
+        SendMessage arrived = sms.sent.getLast();
+        assertThat(link(arrived, "GET", "")).isEqualTo(200);
+        assertThat(link(arrived, "POST", "/answer")).isEqualTo(200);
+        assertThat(activation().path("state").asString()).isEqualTo("ACTIVE");
+        assertThat(link(arrived, "GET", "")).as("answered").isEqualTo(410);
+    }
+
+    /** A timeout says nothing about the message: when it arrived, its link must work, also before any retry. */
+    @Test
+    void aCheckInThatArrivedWithoutConfirmationAnswersUntilItIsReplaced() {
+        arm("SMS");
+        sms.answer = TIMEOUT;
+        Instant scheduled = nextCheckIn();
+        moveTo(scheduled);
+        SendMessage first = sms.sent.getFirst();
+        assertThat(activation().path("state").asString()).isEqualTo("ACTIVE");
+        assertThat(link(first, "GET", "")).isEqualTo(200);
+        moveTo(scheduled.plus(Duration.ofDays(1)));
+        assertThat(link(first, "GET", "")).as("a new one was sent").isEqualTo(410);
+
+        assertThat(link(sms.sent.getLast(), "POST", "/answer")).isEqualTo(200);
+        workAt(clock.now().plus(Duration.ofHours(1)));
+        assertThat(sms.sent).as("no retry after the answer").hasSize(2);
+        assertThat(activation().path("deliveryFault").asBoolean()).isFalse();
     }
 
     /** The same for the waiting period: an old notice does not start the countdown that the outage stopped. */
@@ -809,9 +854,16 @@ class DeliveryTests {
 
     /** Opens the page of the last check-in link; its status. */
     private int freshSmsToken() {
-        String text = sms.sent.getLast().getText();
-        return TestHttp.send("GET", "http://127.0.0.1:" + port + "/api/v1/checkins/"
-                + text.substring(text.indexOf('#') + 1), null, "Origin", "https://stand.example.kz").statusCode();
+        return link(sms.sent.getLast(), "GET", "");
+    }
+
+    /** The page of this SMS link, or its button with {@code /answer}; the status. */
+    private int link(SendMessage message, String method, String action) {
+        String path = "/api/v1/checkins/" + message.getText().substring(message.getText().indexOf('#') + 1) + action;
+        HttpResponse<String> response = TestHttp.send(method, "http://127.0.0.1:" + port + path, null, "Origin",
+                "https://stand.example.kz");
+        TestHttp.assertMatchesContract(Request.Method.valueOf(method), path, response);
+        return response.statusCode();
     }
 
     /** A process in its waiting period whose next notice is due now and whose end comes after this time. */

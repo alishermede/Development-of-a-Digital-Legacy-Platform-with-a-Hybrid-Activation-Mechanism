@@ -9,9 +9,12 @@ import java.util.Optional;
  */
 public interface DueEventProcessor {
 
-    /** The due time of the first event in the order of the contract, due or not; empty when nothing is scheduled. */
+    /** The first due time after now; events that are due already are left to {@link #processDue}. */
     Optional<Instant> nextDueAt();
 
-    /** Processes every due event in the order of the contract; the number processed. */
+    /**
+     * Processes every due event in the order of the contract; the number processed. After a failed event the other
+     * events of its owner wait for the next run; those of other owners do not.
+     */
     int processDue();
 }
