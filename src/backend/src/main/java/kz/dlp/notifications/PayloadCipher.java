@@ -11,6 +11,7 @@ import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
+import tools.jackson.core.JacksonException;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
@@ -45,17 +46,24 @@ class PayloadCipher {
     }
 
     byte[] encrypt(UUID deliveryId, Content content) {
+        return encrypt(deliveryId, JSON.writeValueAsBytes(content));
+    }
+
+    byte[] encrypt(UUID deliveryId, byte[] text) {
         byte[] iv = new byte[IV_BYTES];
         RANDOM.nextBytes(iv);
         try {
-            byte[] encrypted = cipher(Cipher.ENCRYPT_MODE, deliveryId, iv).doFinal(JSON.writeValueAsBytes(content));
+            byte[] encrypted = cipher(Cipher.ENCRYPT_MODE, deliveryId, iv).doFinal(text);
             return ByteBuffer.allocate(1 + IV_BYTES + encrypted.length).put(VERSION).put(iv).put(encrypted).array();
         } catch (GeneralSecurityException failed) {
             throw new IllegalStateException("A message could not be encrypted", failed);
         }
     }
 
-    /** Throws when the value was changed, belongs to another delivery, or the server secret is another one now. */
+    /**
+     * Throws when the value was changed, belongs to another delivery, was written by another version of the server, or
+     * the server secret is another one now. The exception never holds the text.
+     */
     Content decrypt(UUID deliveryId, byte[] payload) throws GeneralSecurityException {
         if (payload.length <= 1 + IV_BYTES || payload[0] != VERSION) {
             throw new GeneralSecurityException("An unknown payload format");
@@ -65,7 +73,16 @@ class PayloadCipher {
         value.get(iv);
         byte[] encrypted = new byte[value.remaining()];
         value.get(encrypted);
-        return JSON.readValue(cipher(Cipher.DECRYPT_MODE, deliveryId, iv).doFinal(encrypted), Content.class);
+        byte[] text = cipher(Cipher.DECRYPT_MODE, deliveryId, iv).doFinal(encrypted);
+        try {
+            Content content = JSON.readValue(text, Content.class);
+            if (content != null && content.channel() != null && content.text() != null) {
+                return content;
+            }
+        } catch (JacksonException unreadable) {
+            // Its message quotes the text, so it is not passed on.
+        }
+        throw new GeneralSecurityException("Not a stored message");
     }
 
     private Cipher cipher(int mode, UUID deliveryId, byte[] iv) throws GeneralSecurityException {

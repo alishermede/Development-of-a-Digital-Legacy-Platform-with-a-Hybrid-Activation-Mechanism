@@ -1,6 +1,7 @@
 package kz.dlp.telegram;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.catchThrowable;
 
 import com.atlassian.oai.validator.model.Request;
 import java.io.IOException;
@@ -38,8 +39,12 @@ import kz.dlp.notifications.DeliveryResult;
 import kz.dlp.notifications.Message;
 import kz.dlp.notifications.MessageQueue;
 import kz.dlp.notifications.Outbox;
+import kz.dlp.notifications.StoredTexts;
 import kz.dlp.shared.clock.DueEventProcessor;
 import kz.dlp.shared.clock.MutableSecurityClock;
+import kz.dlp.shared.data.OwnerLock;
+import kz.dlp.shared.error.ApiException;
+import kz.dlp.trust.PersonKeys;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -53,6 +58,7 @@ import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.context.ApplicationContext;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.telegram.telegrambots.meta.api.methods.send.SendMessage;
 import tools.jackson.databind.JsonNode;
 
@@ -105,6 +111,15 @@ class DeliveryTests {
     @Autowired
     TelegramTestConfiguration.RecordingEmailSender emails;
 
+    @Autowired
+    PersonKeys personKeys;
+
+    @Autowired
+    OwnerLock ownerLock;
+
+    @Autowired
+    TransactionTemplate transaction;
+
     OwnerClient owner;
     byte[] authKey;
     UUID trusted;
@@ -113,6 +128,7 @@ class DeliveryTests {
     @BeforeEach
     void anOwner() {
         jdbc.sql("update activation_process set due_event = null, due_at = null").update();
+        jdbc.sql("delete from confirmation_request").update();
         jdbc.sql("delete from delivery").update();
         owner = new OwnerClient(port, TestOwners.create(jdbc, clock.now(), "Алексей"));
         authKey = TestOwners.bytes(32);
@@ -848,7 +864,247 @@ class DeliveryTests {
         assertThat(statuses("INVITATION")).containsExactly("SMS DROPPED");
     }
 
+    /** After a cancellation without new capsule keys the last window ends without a next event. */
+    @Test
+    void theLinkOfAnEndedWindowIsGoneWhileTheProcessWaitsForAnAnswer() {
+        arm("SMS");
+        Instant last = upToTheFinalCheckIn();
+        jdbc.sql("insert into rekey_baseline (owner_id, capsule_id, key_version)"
+                + " select owner_id, id, key_version from capsule where owner_id = ?").param(id()).update();
+        jdbc.sql("update activation_process set rekey_required = true where owner_id = ?").param(id()).update();
+        moveTo(last);
+        SendMessage arrived = sms.sent.getLast();
+        assertThat(link(arrived, "GET", "")).isEqualTo(200);
+        moveTo(last.plus(Duration.ofHours(1)));
+        assertThat(activation().path("state").asString()).as("nobody is asked").isEqualTo("CHECK_IN_PENDING");
+
+        assertThat(link(arrived, "GET", "")).as("no window is open, so there is no time to show").isEqualTo(410);
+        assertThat(link(arrived, "POST", "/answer")).as("an answer still ends the wait").isEqualTo(200);
+        assertThat(activation().path("state").asString()).isEqualTo("ACTIVE");
+    }
+
+    // The request to the trusted persons is repeated
+
+    /** Both channels fail for 16 minutes and work afterwards: the person is asked within a day, and once. */
+    @Test
+    void aRequestThatNoChannelTookGoesAgainAfterADay() {
+        Instant asked = askedWhileEveryChannelTimesOut();
+        String requestText = telegram.sent.getFirst().getText();
+        for (int minute : new int[] {1, 5, 15, 16}) {
+            workAt(asked.plus(Duration.ofMinutes(minute)));
+        }
+        assertThat(statuses("CONFIRMATION_REQUEST")).containsExactlyInAnyOrder("TELEGRAM FAILED", "SMS FAILED");
+        telegram.answer = null;
+        sms.answer = null;
+        telegram.sent.clear();
+
+        moveTo(asked.plus(Duration.ofDays(1)).minusSeconds(1));
+        assertThat(telegram.sent).isEmpty();
+        moveTo(asked.plus(Duration.ofDays(1)));
+        assertThat(telegram.sent).extracting(SendMessage::getText).containsExactly(requestText);
+        JsonNode state = activation();
+        assertThat(state.path("state").asString()).isEqualTo("AWAITING_CONFIRMATION");
+        assertThat(state.path("confirmations").asInt()).isZero();
+        assertThat(jdbc.sql("select count(*) from activation_process where owner_id = ? and due_at is null").param(id())
+                .query(Integer.class).single()).as("no transition was scheduled").isEqualTo(1);
+
+        for (int day = 2; day <= 5; day++) {
+            moveTo(asked.plus(Duration.ofDays(day)));
+            work();
+        }
+        assertThat(telegram.sent).as("a person who was reached is not asked again").hasSize(1);
+    }
+
+    /** Blocked for good and without a phone that takes an SMS: nothing is left to retry, so only the repeat helps. */
+    @Test
+    void theRequestIsRepeatedEveryDayUntilAChannelTakesIt() {
+        arm("TELEGRAM");
+        escalate(() -> telegram.accepting = false);
+        Instant asked = clock.now();
+        assertThat(statuses("CONFIRMATION_REQUEST")).containsExactlyInAnyOrder("TELEGRAM FAILED", "SMS FAILED");
+        for (int day = 1; day <= 3; day++) {
+            moveTo(asked.plus(Duration.ofDays(day)));
+            work();
+            assertThat(telegram.sent).as("day " + day).hasSize(1 + day);
+        }
+        telegram.accepting = true;
+        for (int day = 4; day <= 8; day++) {
+            moveTo(asked.plus(Duration.ofDays(day)));
+            work();
+        }
+        assertThat(telegram.sent).as("three refused repeats and the one that arrived").hasSize(5);
+        assertThat(activation().path("state").asString()).isEqualTo("AWAITING_CONFIRMATION");
+    }
+
+    /** The first retry of the provider may come later than the repeat: two copies would then be on the way. */
+    @Test
+    void aRequestWhoseRetryIsStillOpenIsNotRepeated() {
+        Instant asked = askedWhileEveryChannelTimesOut();
+        telegram.sent.clear();
+        moveTo(asked.plus(Duration.ofDays(1)));
+        assertThat(telegram.sent).as("the worker did not run yet, so its retry is still open").isEmpty();
+        assertThat(statuses("CONFIRMATION_REQUEST")).containsExactlyInAnyOrder("TELEGRAM PENDING", "SMS PENDING");
+        telegram.answer = null;
+        work();
+        assertThat(telegram.sent).hasSize(1);
+        moveTo(asked.plus(Duration.ofDays(2)));
+        work();
+        assertThat(telegram.sent).as("the retry was accepted").hasSize(1);
+    }
+
+    @Test
+    void aCancellationStopsTheRepeatedRequest() {
+        Instant asked = failedRequest();
+        owner.expect(200, "POST", "/api/v1/activation/cancel", reauth());
+        Settled.await(messages);
+        telegram.sent.clear();
+        jdbc.sql("update activation_process set due_event = null, due_at = null where owner_id = ?").param(id()).update();
+        moveTo(asked.plus(Duration.ofDays(1)));
+        moveTo(asked.plus(Duration.ofDays(2)));
+        assertThat(telegram.sent).isEmpty();
+        assertThat(statuses("CONFIRMATION_REQUEST")).hasSize(2);
+    }
+
+    @Test
+    void aRequestOfAnOlderActivationIsNotRepeatedInTheNextOne() {
+        Instant asked = failedRequest();
+        jdbc.sql("update activation_process set activation_id = ? where owner_id = ?").params(UUID.randomUUID(), id())
+                .update();
+        moveTo(asked.plus(Duration.ofDays(1)));
+        moveTo(asked.plus(Duration.ofDays(2)));
+        assertThat(telegram.sent).isEmpty();
+    }
+
+    @Test
+    void aPersonWhoConfirmedIsNotAskedAgain() {
+        Instant asked = failedRequest();
+        confirmed();
+        moveTo(asked.plus(Duration.ofDays(1)));
+        moveTo(asked.plus(Duration.ofDays(2)));
+        assertThat(telegram.sent).isEmpty();
+        assertThat(activation().path("state").asString()).isEqualTo("AWAITING_CONFIRMATION");
+    }
+
+    /** The person opened the Mini App without the message: its retries stop as well. */
+    @Test
+    void aRetryOfTheRequestStopsWhenThePersonConfirmed() {
+        askedWhileEveryChannelTimesOut();
+        confirmed();
+        telegram.answer = null;
+        sms.answer = null;
+        telegram.sent.clear();
+        sms.sent.clear();
+        clock.tick(MINUTE);
+        work();
+        assertThat(telegram.sent).isEmpty();
+        assertThat(sms.sent).isEmpty();
+        assertThat(statuses("CONFIRMATION_REQUEST")).containsExactlyInAnyOrder("TELEGRAM DROPPED", "SMS DROPPED");
+    }
+
+    // Locks
+
+    /** A slow Telegram attempt is under way: the SMS to the same person waits for its result. */
+    @Test
+    void theChannelsOfOnePersonAreNotTriedAtTheSameTime() throws Exception {
+        askedWhileEveryChannelTimesOut();
+        telegram.answer = null;
+        sms.answer = null;
+        telegram.sent.clear();
+        sms.sent.clear();
+        clock.tick(MINUTE);
+        CountDownLatch slow = new CountDownLatch(1);
+        telegram.gate = slow;
+        try (ExecutorService pool = Executors.newSingleThreadExecutor()) {
+            Future<?> worker = pool.submit(() -> outbox.sendDue(Channel.TELEGRAM));
+            for (int i = 0; i < 1_000 && telegram.sent.isEmpty(); i++) {
+                Thread.sleep(10);
+            }
+            assertThat(telegram.sent).as("the Telegram attempt is under way").hasSize(1);
+            outbox.sendDue(Channel.SMS);
+            assertThat(sms.sent).as("during the Telegram attempt").isEmpty();
+            slow.countDown();
+            worker.get(20, TimeUnit.SECONDS);
+            outbox.sendDue(Channel.SMS);
+            assertThat(sms.sent).as("Telegram took the message").isEmpty();
+        } finally {
+            slow.countDown();
+            telegram.gate = null;
+        }
+    }
+
+    /**
+     * A result is written under the owner lock, which comes before the row of the delivery. In the other order the
+     * worker and an answer that drops the message would wait for each other.
+     */
+    @Test
+    void aResultWaitsForTheOwnerLockBeforeItTouchesTheDelivery() throws Exception {
+        arm("SMS");
+        sms.answer = TIMEOUT;
+        moveTo(nextCheckIn());
+        sms.answer = null;
+        int before = sms.sent.size();
+        clock.tick(MINUTE);
+        try (ExecutorService pool = Executors.newSingleThreadExecutor()) {
+            Future<?> worker = transaction.execute(status -> {
+                ownerLock.lock(id());
+                Future<?> retry = pool.submit(() -> outbox.sendDue(Channel.SMS));
+                awaitABlockedTransaction();
+                outbox.drop(id(), "CHECK_IN");
+                return retry;
+            });
+            worker.get(20, TimeUnit.SECONDS);
+        }
+        assertThat(sms.sent).hasSize(before + 1);
+        assertThat(statuses("CHECK_IN")).containsExactly("SMS DROPPED");
+        assertThat(attempts("CHECK_IN", Channel.SMS, clock.now())).last().asString().endsWith("ACCEPTED null");
+    }
+
+    /** A loss report, a new key and an acceptance lock the owner, then the contact; a failed check does the same. */
+    @Test
+    void aFailedKeyCheckAndAChangeOfTheKeyDoNotBlockEachOther() throws Exception {
+        arm("TELEGRAM");
+        UUID contact = jdbc.sql("select contact_id from person where id = ?").param(trusted).query(UUID.class).single();
+        long user = jdbc.sql("select telegram_user_id from contact where id = ?").param(contact).query(Long.class)
+                .single();
+        byte[] challenge = personKeys.challenge(user).value();
+        emails.sent.clear();
+        try (ExecutorService pool = Executors.newSingleThreadExecutor()) {
+            Future<Throwable> check = transaction.execute(status -> {
+                ownerLock.lockAll(List.of(id()));
+                Future<Throwable> failing = pool.submit(
+                        () -> catchThrowable(() -> personKeys.check(user, challenge, new byte[64])));
+                awaitABlockedTransaction();
+                jdbc.sql("select id from contact where id = ? for update").param(contact).query(UUID.class).single();
+                return failing;
+            });
+            assertThat(check.get(20, TimeUnit.SECONDS)).as("422, not a deadlock").isInstanceOf(ApiException.class);
+        }
+        Settled.await(messages);
+        assertThat(jdbc.sql("select key_check_failed_at is not null from contact where id = ?").param(contact)
+                .query(Boolean.class).single()).as("the failure stays although the answer is 422").isTrue();
+        assertThat(emails.sent).as("the owner is told").hasSize(1);
+    }
+
     // What is stored and logged
+
+    /** Written by another version of the server: decrypted, but not a message. */
+    @Test
+    void aTextThatIsNotAMessageEndsTheDelivery(CapturedOutput log) throws Exception {
+        activation();
+        outbox.store(Message.toOwner("CHECKS_STOPPED", id()), List.of(Content.email("Тема", "Текст")));
+        UUID delivery = jdbc.sql("select id from delivery where owner_id = ?").param(id()).query(UUID.class).single();
+        jdbc.sql("update delivery set payload = ? where id = ?")
+                .params(StoredTexts.encrypted(context, delivery, "[\"Айгерим\"]"), delivery).update();
+        clock.tick(MINUTE);
+        work();
+
+        assertThat(emails.sent).isEmpty();
+        assertThat(statuses("CHECKS_STOPPED")).containsExactly("EMAIL FAILED");
+        assertThat(attempts("CHECKS_STOPPED", Channel.EMAIL, clock.now())).containsExactly(
+                "1 at 0: PERMANENT UNREADABLE");
+        assertThat(log.getAll()).contains("A stored message cannot be read").doesNotContain("Айгерим")
+                .doesNotContain("A delivery failed");
+    }
 
     @Test
     void theRecordsAndTheLogHoldNoPersonalData(CapturedOutput log) {
@@ -1128,6 +1384,58 @@ class DeliveryTests {
         } catch (IOException | InterruptedException e) {
             throw new IllegalStateException(e);
         }
+    }
+
+    /** The trusted person was asked now, and both channels time out. */
+    private Instant askedWhileEveryChannelTimesOut() {
+        arm("TELEGRAM");
+        OwnerChannels.subscribe(jdbc, phoneOf(trusted));
+        escalate(() -> {
+            telegram.answer = TIMEOUT;
+            sms.answer = TIMEOUT;
+        });
+        return clock.now();
+    }
+
+    /** The same, with every retry failed; afterwards the channels work. Returns the time of the request. */
+    private Instant failedRequest() {
+        Instant asked = askedWhileEveryChannelTimesOut();
+        for (int minute : new int[] {1, 5, 15}) {
+            workAt(asked.plus(Duration.ofMinutes(minute)));
+        }
+        assertThat(statuses("CONFIRMATION_REQUEST")).containsExactlyInAnyOrder("TELEGRAM FAILED", "SMS FAILED");
+        telegram.answer = null;
+        sms.answer = null;
+        telegram.sent.clear();
+        return asked;
+    }
+
+    /** A confirmation of the trusted person that does not start the waiting period. */
+    private void confirmed() {
+        jdbc.sql("""
+                insert into confirmation (owner_id, activation_id, person_id, issued_at, signature, received_at, counted)
+                select owner_id, activation_id, ?, 'test', ?, ?, false from activation_process where owner_id = ?""")
+                .params(trusted, new byte[64], utc(clock.now()), id()).update();
+        // The owner's own message about it is not the subject of these tests.
+        jdbc.sql("""
+                insert into confirmation_notice (owner_id, person_id, activation_id, told, sent_at, accepted, messages)
+                select owner_id, ?, activation_id, 'NOT_COUNTED', ?, true, 1 from activation_process where owner_id = ?""")
+                .params(trusted, utc(clock.now()), id()).update();
+    }
+
+    /** Until another transaction of this database waits for a lock. */
+    private void awaitABlockedTransaction() {
+        for (int i = 0; i < 1_000; i++) {
+            if (jdbc.sql("select exists (select 1 from pg_locks where not granted)").query(Boolean.class).single()) {
+                return;
+            }
+            try {
+                Thread.sleep(10);
+            } catch (InterruptedException interrupted) {
+                throw new IllegalStateException(interrupted);
+            }
+        }
+        throw new AssertionError("no transaction waits for a lock");
     }
 
     private String reauth() {

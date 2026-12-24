@@ -19,7 +19,8 @@ class OwnerClockStore {
      * columns that never move in {@code OwnerClockTests}; that test fails until it is.
      */
     static final List<String> MOVED = List.of("activation_process.last_answer_at", "activation_process.due_at",
-            "activation_process.waiting_ends_at", "activation_process.fault_warned_at", "audit_event.at", "confirmation.received_at",
+            "activation_process.waiting_ends_at", "activation_process.fault_warned_at",
+            "audit_event.at", "confirmation.received_at", "confirmation_request.again_at",
             "released_capsule.available_at", "released_capsule.next_notice_at", "released_recipient.notified_at");
 
     private final JdbcClient jdbc;
@@ -41,6 +42,8 @@ class OwnerClockStore {
                 .params(micros, micros, micros, micros, ownerId).update();
         jdbc.sql("update audit_event set at = at" + back + " where owner_id = ?").params(micros, ownerId).update();
         jdbc.sql("update confirmation set received_at = received_at" + back + " where owner_id = ?")
+                .params(micros, ownerId).update();
+        jdbc.sql("update confirmation_request set again_at = again_at" + back + " where owner_id = ?")
                 .params(micros, ownerId).update();
         jdbc.sql("update released_capsule set available_at = available_at" + back + ", next_notice_at = next_notice_at"
                 + back + " where owner_id = ?").params(micros, micros, ownerId).update();

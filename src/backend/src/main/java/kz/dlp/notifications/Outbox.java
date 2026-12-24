@@ -297,8 +297,11 @@ public class Outbox {
         try {
             content = cipher.decrypt(deliveryId, delivery.payload());
         } catch (GeneralSecurityException changed) {
-            LOG.error("A stored message cannot be read: was DL_SERVER_SECRET changed?");
+            LOG.error("A stored message cannot be read: was DL_SERVER_SECRET changed, or the server updated?");
             store.update(delivery.with(Delivery.Status.FAILED, null, null));
+            // The records say why no attempt is left; the history has no line, because nothing was sent.
+            DeliveryResult unreadable = DeliveryResult.permanentFailure(DeliveryResult.Category.UNREADABLE);
+            store.attempt(deliveryId, delivery.attempts() + 1, now, now, unreadable.outcome().name(), unreadable);
             ended.set(message);
             return Optional.empty();
         }

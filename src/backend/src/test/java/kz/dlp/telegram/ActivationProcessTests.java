@@ -118,6 +118,7 @@ class ActivationProcessTests {
     void anOwner() {
         // Processes of earlier tests stay where they are: the clock moves on, and their check-ins would arrive here.
         jdbc.sql("update activation_process set due_event = null, due_at = null").update();
+        jdbc.sql("delete from confirmation_request").update();
         owner = new OwnerClient(port, TestOwners.create(jdbc, clock.now(), "Алексей"));
         ownerTelegram = ThreadLocalRandom.current().nextLong(1, Long.MAX_VALUE);
         authKey = TestOwners.bytes(32);

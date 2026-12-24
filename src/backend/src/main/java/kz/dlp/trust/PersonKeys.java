@@ -63,7 +63,7 @@ public class PersonKeys {
 
     /**
      * {@code POST /mini/key-check}. A failure and its notices are one transaction, which stays although the answer is
-     * 422.
+     * 422. It locks the owners before the contact, like every change here: a stored notice locks the row of its owner.
      */
     public void check(long telegramUserId, byte[] challenge, byte[] signature) {
         PersonRepository.ContactRow contact = currentKey(telegramUserId);
@@ -76,9 +76,10 @@ public class PersonKeys {
             return;
         }
         transaction.executeWithoutResult(status -> {
+            List<PersonRepository.Link> links = lockOwners(contact.id());
             persons.keyCheckFailed(contact.id(), now);
             if (persons.claimCheckNotice(contact.id(), now, now.minus(CHECK_NOTICE_INTERVAL))) {
-                persons.links(contact.id()).forEach(notices::keyCheckFailed);
+                links.forEach(notices::keyCheckFailed);
             }
         });
         throw new ApiException(HttpStatus.UNPROCESSABLE_CONTENT, TrustCodes.KEY_CHECK_FAILED, null);

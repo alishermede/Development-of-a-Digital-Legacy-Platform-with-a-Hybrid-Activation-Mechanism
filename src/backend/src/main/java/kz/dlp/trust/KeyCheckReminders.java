@@ -8,6 +8,7 @@ import kz.dlp.notifications.Content;
 import kz.dlp.notifications.Message;
 import kz.dlp.notifications.Outbox;
 import kz.dlp.shared.clock.SecurityClock;
+import kz.dlp.shared.data.OwnerLock;
 import kz.dlp.shared.security.WebOrigins;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -44,15 +45,17 @@ public class KeyCheckReminders {
     private final InvitationLinks links;
     private final Outbox outbox;
     private final WebOrigins origins;
+    private final OwnerLock ownerLock;
     private final TransactionTemplate transaction;
     private final SecurityClock clock;
 
     KeyCheckReminders(PersonRepository persons, PersonNotices notices, InvitationLinks links,
-            Outbox outbox, WebOrigins origins, TransactionTemplate transaction, SecurityClock clock) {
+            Outbox outbox, WebOrigins origins, OwnerLock ownerLock, TransactionTemplate transaction, SecurityClock clock) {
         this.persons = persons;
         this.notices = notices;
         this.links = links;
         this.outbox = outbox;
+        this.ownerLock = ownerLock;
         this.transaction = transaction;
         this.origins = origins;
         this.clock = clock;
@@ -85,6 +88,11 @@ public class KeyCheckReminders {
 
     // Claims the step and stores its message; null when nothing is left to send here.
     private @Nullable UUID take(PersonRepository.KeyCheckStep step, PersonRepository.KeyHolder holder) {
+        if (step == PersonRepository.KeyCheckStep.TELL_OWNERS) {
+            // Before the contact, as in PersonKeys: a stored notice locks the row of its owner. The other steps write
+            // to the person only.
+            ownerLock.lockAll(persons.links(holder.contactId()).stream().map(PersonRepository.Link::ownerId).toList());
+        }
         if (!persons.claimKeyCheckStep(step, holder.contactId(), clock.now())) {
             return null;
         }

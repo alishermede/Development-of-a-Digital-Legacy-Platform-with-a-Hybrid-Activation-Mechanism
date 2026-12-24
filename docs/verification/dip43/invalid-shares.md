@@ -46,7 +46,7 @@ Nothing is sent inside the transaction of a report or an answer. The rows are co
 
 **Not covered.** Two reports of all shares in a row do not say who cheated; with fewer than k good shares nobody can know. A recipient who lost the key gets nothing (section "Known limits" of [`activation.md`](activation.md)).
 
-**More than 204 messages due at once** (4 being sent and 200 places in the queue), for example after a long stop: the rest is refused and comes with a later run of the job. While the queue is full, the Telegram copies of other notices to owners (`PersonNotices`) are dropped; their emails still go. This is not expected at the size of this project.
+**More than 204 messages due at once** (4 being sent and 200 places in the queue), for example after a long stop: the rest is refused and comes with a later run of the job. While the queue is full, the notices about persons (`PersonNotices`) wait in the outbox, and a worker sends them after a minute. This is not expected at the size of this project.
 
 The frontend does not report or answer yet.
 

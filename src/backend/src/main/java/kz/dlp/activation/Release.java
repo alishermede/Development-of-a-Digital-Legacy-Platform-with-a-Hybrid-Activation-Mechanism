@@ -103,6 +103,7 @@ public class Release {
                 .waiting(now.plus(waitingPeriod(process.ownerId())), false);
         store.audit(process.ownerId(), now, "STATE_CHANGED", process.state(), "WAITING_PERIOD", null, null);
         outbox.drop(process.ownerId(), ProcessDeliveries.CONFIRMATION_REQUEST, ProcessDeliveries.CONFIRMATION_CHANGED);
+        releases.requestsDone(process.ownerId());
         notice(waiting);
     }
 

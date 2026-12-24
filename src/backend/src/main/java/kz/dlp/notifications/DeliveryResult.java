@@ -42,6 +42,8 @@ public record DeliveryResult(Outcome outcome, @Nullable String providerMessageId
         NOT_CONFIGURED,
         /** The SMS emulator dropped the message on purpose. */
         DROPPED,
+        /** The stored text cannot be read any more, so nothing was sent. */
+        UNREADABLE,
         /** An error of this server. */
         INTERNAL
     }

@@ -113,6 +113,7 @@ class ProcessDeliveries implements DeliveryListener {
             case CHECK_IN -> engine.checkInTaken(message);
             case WAITING_NOTICE -> release.noticeTaken(message);
             case CONFIRMATION_CHANGED -> confirmationNotices.taken(message);
+            case CONFIRMATION_REQUEST -> releases.requestDone(message.personId());
             case SHARE_REQUEST, SHARES_REPORTED -> invalidShares.taken(message.ownerId(), message.personId());
             case CAPSULE_AVAILABLE -> releases.told(message.subjectId(), message.personId(), business.now());
             default -> {

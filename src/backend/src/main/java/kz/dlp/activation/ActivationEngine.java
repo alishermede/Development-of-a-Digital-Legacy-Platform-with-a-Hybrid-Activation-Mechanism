@@ -164,7 +164,9 @@ public class ActivationEngine {
     /** {@code GET /checkins/{token}}: opening the page changes nothing (FR-ACT-16). */
     @Transactional(readOnly = true)
     Page checkInPage(String token) {
-        ActivationStore.Process process = byToken(token).orElseThrow(ApiException::gone);
+        // Without a next event the last window is over, and the process waits for an answer before new capsule keys.
+        ActivationStore.Process process = byToken(token).filter(found -> found.dueAt() != null)
+                .orElseThrow(ApiException::gone);
         ActivationStore.Owner owner = store.owner(process.ownerId());
         String stage = unconfirmed(process, Tokens.hash(token))
                 ? Objects.requireNonNull(process.dueEvent()).substring("SEND_".length()) : String.valueOf(process.stage());
@@ -236,7 +238,11 @@ public class ActivationEngine {
     void process(ActivationStore.Due due) {
         ownerLock.lock(due.ownerId());
         if ("CAPSULE_AVAILABLE".equals(due.event())) {
-            release.available(due.ownerId(), Objects.requireNonNull(due.capsuleId()));
+            release.available(due.ownerId(), Objects.requireNonNull(due.subjectId()));
+            return;
+        }
+        if (ActivationStore.ASK_AGAIN.equals(due.event())) {
+            confirmations.askAgain(due.ownerId(), Objects.requireNonNull(due.subjectId()));
             return;
         }
         ActivationStore.Process process = store.find(due.ownerId());

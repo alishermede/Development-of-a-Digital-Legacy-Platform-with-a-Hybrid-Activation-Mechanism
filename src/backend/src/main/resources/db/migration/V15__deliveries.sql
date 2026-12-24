@@ -62,6 +62,20 @@ alter table activation_process add column message_id uuid;
 alter table activation_process add column pending_token_hash bytea check (octet_length(pending_token_hash) = 32);
 alter table activation_process add constraint activation_process_pending_token_key unique (pending_token_hash);
 
+-- A trusted person whom no channel has reached with the request to confirm: they are asked again at this business time.
+-- The row goes when a channel takes the request, the person confirms or the episode stops waiting for confirmations.
+create table confirmation_request (
+    person_id      uuid        primary key references person (id) on delete cascade,
+    owner_id       uuid        not null references owner (id) on delete cascade,
+    activation_id  uuid        not null,
+    -- The last request; it is not repeated while a retry of it is still open.
+    message_id     uuid        not null,
+    again_at       timestamptz not null
+);
+
+create index confirmation_request_due_idx on confirmation_request (again_at);
+create index confirmation_request_owner_idx on confirmation_request (owner_id);
+
 -- When the owner was last told by email that no check-in reaches them, in business time; null outside such a fault.
 alter table activation_process add column fault_warned_at timestamptz;
 

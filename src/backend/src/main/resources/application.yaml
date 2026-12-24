@@ -40,7 +40,8 @@ dl:
     origins: ${DL_WEB_ORIGINS:http://127.0.0.1:8088}
   auth:
     # From DL_SERVER_SECRET in .env, at least 32 characters: the key of the answers for unknown addresses
-    # (prelogin, recovery). Changing it changes those answers. Never put a value in this file.
+    # (prelogin, recovery) and of the texts of messages that wait for a retry. Changing it changes those answers and
+    # makes those texts unreadable, so the messages are not sent. Never put a value in this file.
     server-secret: ${DL_SERVER_SECRET:}
   mail:
     # The sender; with a real SMTP server compose.yaml sets it to that account, which Gmail requires.

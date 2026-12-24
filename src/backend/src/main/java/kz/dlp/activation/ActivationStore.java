@@ -85,8 +85,14 @@ class ActivationStore {
         }
     }
 
-    /** An event whose business time has come; {@code capsuleId} only for CAPSULE_AVAILABLE. */
-    record Due(UUID ownerId, String event, Instant dueAt, @Nullable UUID capsuleId) {
+    /** A trusted person whom no channel reached is asked again ({@link Confirmations#askAgain}). */
+    static final String ASK_AGAIN = "ASK_AGAIN";
+
+    /**
+     * An event whose business time has come. {@code subjectId}: the capsule of CAPSULE_AVAILABLE, the trusted person of
+     * {@link #ASK_AGAIN}, otherwise null.
+     */
+    record Due(UUID ownerId, String event, Instant dueAt, @Nullable UUID subjectId) {
     }
 
     /** One line of the history. */
@@ -190,19 +196,22 @@ class ActivationStore {
      */
     Optional<Due> nextDue(Instant businessNow, Set<UUID> without) {
         return jdbc.sql("""
-                select owner_id, event, due_at, capsule_id from (
-                    select owner_id, due_event as event, due_at, cast(null as uuid) as capsule_id
+                select owner_id, event, due_at, subject_id from (
+                    select owner_id, due_event as event, due_at, cast(null as uuid) as subject_id
                       from activation_process where due_at <= ?
                     union all
                     select owner_id, 'CAPSULE_AVAILABLE', coalesce(next_notice_at, available_at), capsule_id
-                      from released_capsule where not notified and coalesce(next_notice_at, available_at) <= ?) due
+                      from released_capsule where not notified and coalesce(next_notice_at, available_at) <= ?
+                    union all
+                    select owner_id, 'ASK_AGAIN', again_at, person_id
+                      from confirmation_request where again_at <= ?) due
                  where owner_id <> all(cast(? as uuid[]))
-                 order by due_at, owner_id, event, capsule_id limit 1""")
-                .params(utc(businessNow), utc(businessNow),
+                 order by due_at, owner_id, event, subject_id limit 1""")
+                .params(utc(businessNow), utc(businessNow), utc(businessNow),
                         without.stream().map(UUID::toString).collect(Collectors.joining(",", "{", "}")))
                 .query((rs, row) -> new Due(rs.getObject("owner_id", UUID.class), rs.getString("event"),
                         rs.getObject("due_at", OffsetDateTime.class).toInstant(),
-                        rs.getObject("capsule_id", UUID.class)))
+                        rs.getObject("subject_id", UUID.class)))
                 .optional();
     }
 
@@ -213,25 +222,30 @@ class ActivationStore {
                     select due_at from activation_process where due_at > ?
                     union all
                     select coalesce(next_notice_at, available_at)
-                      from released_capsule where not notified and coalesce(next_notice_at, available_at) > ?) due
+                      from released_capsule where not notified and coalesce(next_notice_at, available_at) > ?
+                    union all
+                    select again_at from confirmation_request where again_at > ?) due
                  order by due_at limit 1""")
-                .params(utc(time), utc(time)).query(OffsetDateTime.class).optional().map(OffsetDateTime::toInstant);
+                .params(utc(time), utc(time), utc(time)).query(OffsetDateTime.class).optional().map(OffsetDateTime::toInstant);
     }
 
-    /** The next event of one owner, due or not, in the same order as {@link #nextDue} (the owner's clock). */
+    /**
+     * The next event of one owner, due or not, in the same order as {@link #nextDue} (the owner's clock). Without
+     * {@link #ASK_AGAIN}: it repeats a message and is not a step of the process.
+     */
     Optional<Due> nextDueOf(UUID ownerId) {
         return jdbc.sql("""
-                select owner_id, event, due_at, capsule_id from (
-                    select owner_id, due_event as event, due_at, cast(null as uuid) as capsule_id
+                select owner_id, event, due_at, subject_id from (
+                    select owner_id, due_event as event, due_at, cast(null as uuid) as subject_id
                       from activation_process where owner_id = ? and due_at is not null
                     union all
                     select owner_id, 'CAPSULE_AVAILABLE', coalesce(next_notice_at, available_at), capsule_id
                       from released_capsule where owner_id = ? and not notified) due
-                 order by due_at, event, capsule_id limit 1""")
+                 order by due_at, event, subject_id limit 1""")
                 .params(ownerId, ownerId)
                 .query((rs, row) -> new Due(rs.getObject("owner_id", UUID.class), rs.getString("event"),
                         rs.getObject("due_at", OffsetDateTime.class).toInstant(),
-                        rs.getObject("capsule_id", UUID.class)))
+                        rs.getObject("subject_id", UUID.class)))
                 .optional();
     }
 

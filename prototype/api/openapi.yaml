@@ -237,7 +237,9 @@ info:
     - The SMS of an invitation is repeated in the same way while the invitation is open. `Person.invitationSms` shows
       the result. The code for a phone number and the emails of registration are tried once: the person waits at the
       screen and can ask for a new one.
-    - The history of the activation (`GET /activation/history`) has one line per attempt with its number (`attempt`).
+    - The history of the activation (`GET /activation/history`) has one line per finished attempt with its number
+      (`attempt`). An attempt that a stop of the server cut off has no line, and neither have invitations, key checks
+      and notices about persons.
 
     **Two clocks.** The server uses two `java.time.Clock` instances.
     - The *business clock* drives only the activation process: check-in schedule and stages, answer windows,

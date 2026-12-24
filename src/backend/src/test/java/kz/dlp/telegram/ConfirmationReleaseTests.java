@@ -139,6 +139,7 @@ class ConfirmationReleaseTests {
     @BeforeEach
     void anOwner() {
         jdbc.sql("update activation_process set due_event = null, due_at = null").update();
+        jdbc.sql("delete from confirmation_request").update();
         jdbc.sql("update released_capsule set notified = true").update();
         jdbc.sql("delete from share_request").update();
         jdbc.sql("delete from share_report").update();

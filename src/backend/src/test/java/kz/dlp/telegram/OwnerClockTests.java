@@ -61,6 +61,7 @@ class OwnerClockTests {
     @BeforeEach
     void quiet() {
         jdbc.sql("update activation_process set due_event = null, due_at = null").update();
+        jdbc.sql("delete from confirmation_request").update();
         telegram.sent.clear();
         telegram.accepting = true;
     }
