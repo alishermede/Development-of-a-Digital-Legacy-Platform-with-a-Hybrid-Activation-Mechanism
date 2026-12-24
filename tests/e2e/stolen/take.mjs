@@ -140,10 +140,12 @@ await withRun("stolen-database", async (run) => {
     const asked = await owner.telegram.waitMessage(/./, { after: beforeQuestion });
     const sms = await owner.telegram.waitMessage(/#/, { bot: "sms", after: beforeQuestion });
     const checkIn = await owner.context.newPage();
-    await Promise.all([
+    const [answer] = await Promise.all([
       checkIn.waitForResponse(/\/api\/v1\/checkins\//),
       checkIn.goto(/https:\/\/\S+\/checkin#[\w-]+/.exec(sms.text)[0]),
     ]);
+    // Closed earlier, the page would take the body of the answer with it, and the record would miss it.
+    await answer.finished();
     await checkIn.close();
     return asked;
   });

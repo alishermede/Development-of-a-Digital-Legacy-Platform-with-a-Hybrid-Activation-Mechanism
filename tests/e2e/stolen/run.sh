@@ -10,4 +10,5 @@ bash "$E2E/up.sh"
 node "$E2E/stolen/take.mjs"
 trap - EXIT
 bash "$E2E/down.sh"
-node --test --test-reporter=spec "$E2E/stolen/stolen-database.test.mjs"
+# A test that hangs ends with an error; the longest one takes a few minutes.
+node --test --test-timeout=1800000 --test-reporter=spec "$E2E/stolen/stolen-database.test.mjs"
