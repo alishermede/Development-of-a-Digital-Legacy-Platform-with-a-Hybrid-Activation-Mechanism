@@ -10,23 +10,29 @@ import path from "node:path";
 import { prepare, releaseAndOpen, silenceAndConfirm } from "../lib/flows.mjs";
 import { E2E, withRun } from "../lib/run.mjs";
 import { allMail, PROJECT, tg } from "../lib/stand.mjs";
+import { limited, programLimit } from "./limits.mjs";
 import { invalidConfirmation, oneOfEach, outages, refusals } from "./provoke.mjs";
 
+/** For one docker command. The limit of a step cannot end it: the program waits in it. */
+const DOCKER_LIMIT = 120_000;
 const SERVICES = ["backend", "web", "postgres", "gateway", "telegram", "mailpit"];
 const SERVER_SECRETS = ["DL_SERVER_SECRET", "DL_DEMO_TOKEN", "SPRING_DATASOURCE_PASSWORD", "DL_TELEGRAM_BOT_TOKEN",
   "DL_SMS_EMULATOR_BOT_TOKEN"];
 const target = path.join(E2E, "state", "stolen");
+/** The whole program takes a few minutes; far longer is a hang, and the stand and the lock must not wait for it. */
+const step = programLimit(15 * 60);
 
 function dockerTo(file, ...args) {
   const output = openSync(file, "w");
   try {
-    execFileSync("docker", args, { stdio: ["ignore", output, args[0] === "logs" ? output : "inherit"] });
+    const stdio = ["ignore", output, args[0] === "logs" ? output : "inherit"];
+    execFileSync("docker", args, { stdio, timeout: DOCKER_LIMIT });
   } finally {
     closeSync(output);
   }
 }
 const container = (service) => `${PROJECT}-${service}-1`;
-const output = (...args) => execFileSync("docker", args, { encoding: "utf8" }).trim();
+const output = (...args) => execFileSync("docker", args, { encoding: "utf8", timeout: DOCKER_LIMIT }).trim();
 
 /** The SQL dump, the data files with the WAL, the logs of all containers, the temporary files of the backend. */
 function steal(moment) {
@@ -45,7 +51,8 @@ class Traffic {
   parts = [];
   missing = [];
   bodies = 0;
-  pending = new Set();
+  /** Each record that is not finished, with the request that it records. */
+  pending = new Map();
   /** The requests to the API, to send some of them again and to know the tokens in them. */
   requests = [];
 
@@ -53,7 +60,7 @@ class Traffic {
     context.on("request", (request) => {
       const what = `${who} ${request.method()} ${new URL(request.url()).pathname}`;
       const work = this.record(what, request).catch((error) => this.missing.push(`${what}: ${error.message}`));
-      this.pending.add(work);
+      this.pending.set(work, what);
       void work.finally(() => this.pending.delete(work));
     });
   }
@@ -80,7 +87,7 @@ class Traffic {
   }
 
   async all() {
-    await Promise.all([...this.pending]);
+    await Promise.all([...this.pending].map(([work, what]) => limited(`the record of ${what}`, 30, () => work)));
     return Buffer.concat(this.parts);
   }
 }
@@ -110,7 +117,7 @@ await withRun("stolen-database", async (run) => {
   run.onContext = (who, context) => traffic.watch(who, context);
   const fileBytes = randomBytes(64);
   const password = "Canary pass " + mark();
-  const all = await prepare(run, {
+  const all = await step("a full cycle up to running checks", 240, () => prepare(run, {
     owner: { name: "Canary Owner " + nameMark(), password },
     names: ["Trusted A " + nameMark(), "Trusted B " + nameMark(), "Trusted C " + nameMark(), "Recipient " + nameMark()],
     capsule: {
@@ -122,42 +129,47 @@ await withRun("stolen-database", async (run) => {
         buffer: Buffer.concat([randomBytes(5), fileBytes, randomBytes(7)]),
       }],
     },
-  });
+  }));
   const { owner, trusted, recipient, capsule } = all;
   // A wrong password, a right one again, so that the password is used after the registration too, and a refused upload.
-  await refusals(run, owner, "Wrong password " + mark());
+  await step("refusals", 120, () => refusals(run, owner, "Wrong password " + mark()));
   // Then errors, while a check-in is asked: the link in the SMS holds its token.
-  const beforeQuestion = await owner.telegram.lastMessageId();
-  await owner.nextEvent();
-  const question = await owner.telegram.waitMessage(/./, { after: beforeQuestion });
-  const sms = await owner.telegram.waitMessage(/#/, { bot: "sms", after: beforeQuestion });
-  const checkIn = await owner.context.newPage();
-  await Promise.all([
-    checkIn.waitForResponse(/\/api\/v1\/checkins\//),
-    checkIn.goto(/https:\/\/\S+\/checkin#[\w-]+/.exec(sms.text)[0]),
-  ]);
-  await checkIn.close();
-  await traffic.all();
-  const outageCounts = await outages(run, owner, oneOfEach(traffic.requests));
-  assert.equal(await owner.telegram.press(question), "Спасибо, ответ записан.");
-  steal("armed");
-  run.log("taken: checks are running");
+  const question = await step("a check-in is asked", 90, async () => {
+    const beforeQuestion = await owner.telegram.lastMessageId();
+    await owner.nextEvent();
+    const asked = await owner.telegram.waitMessage(/./, { after: beforeQuestion });
+    const sms = await owner.telegram.waitMessage(/#/, { bot: "sms", after: beforeQuestion });
+    const checkIn = await owner.context.newPage();
+    await Promise.all([
+      checkIn.waitForResponse(/\/api\/v1\/checkins\//),
+      checkIn.goto(/https:\/\/\S+\/checkin#[\w-]+/.exec(sms.text)[0]),
+    ]);
+    await checkIn.close();
+    return asked;
+  });
+  await step("the records of the requests made so far", 60, () => traffic.all());
+  const outageCounts = await step("outages of the database and the backend", 300,
+    () => outages(run, owner, oneOfEach(traffic.requests)));
+  await step("the check-in is answered", 60,
+    async () => assert.equal(await owner.telegram.press(question), "Спасибо, ответ записан."));
+  await step("the first theft: checks are running", 180, () => steal("armed"));
 
-  await silenceAndConfirm(run, owner, trusted.slice(0, 2), () => invalidConfirmation(run, trusted[0], owner.name));
-  steal("waiting");
-  run.log("taken: the waiting period runs");
+  await step("silence and two confirmations", 180, () =>
+    silenceAndConfirm(run, owner, trusted.slice(0, 2), () => invalidConfirmation(run, trusted[0], owner.name)));
+  await step("the second theft: the waiting period runs", 180, () => steal("waiting"));
 
-  await releaseAndOpen(run, all);
-  steal("released");
-  run.log("taken: the capsule is released");
+  await step("the release", 180, () => releaseAndOpen(run, all));
+  await step("the third theft: the capsule is released", 180, () => steal("released"));
 
-  const recorded = await traffic.all();
+  const recorded = await step("the records of all requests", 60, () => traffic.all());
   writeFileSync(path.join(target, "traffic-browser.bin"), recorded);
   // The same traffic at the other end of TLS, byte by byte; it also has what Chrome does not show, see facts.json.
   const gatewayFile = path.join(target, "traffic-gateway.tar");
   dockerTo(gatewayFile, "exec", container("gateway"), "tar", "-C", "/tmp", "-cf", "-", "traffic");
-  writeFileSync(path.join(target, "emails.bin"), Buffer.concat(await allMail()));
-  writeFileSync(path.join(target, "messages.json"), JSON.stringify(await tg("GET", "/messages")));
+  const emails = await step("the emails", 60, () => allMail());
+  writeFileSync(path.join(target, "emails.bin"), Buffer.concat(emails));
+  const messages = await step("the messages of the bots", 60, () => tg("GET", "/messages"));
+  writeFileSync(path.join(target, "messages.json"), JSON.stringify(messages));
 
   const git = (...args) => execFileSync("git", args, { cwd: E2E, encoding: "utf8" }).trim();
   writeFileSync(path.join(target, "facts.json"), JSON.stringify({

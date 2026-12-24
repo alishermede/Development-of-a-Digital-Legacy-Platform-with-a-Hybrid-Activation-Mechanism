@@ -8,7 +8,8 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { button, PROJECT, until, WEB } from "../lib/stand.mjs";
 
-const docker = (action, service) => execFileSync("docker", [action, `${PROJECT}-${service}-1`], { stdio: "ignore" });
+const docker = (action, service) =>
+  execFileSync("docker", [action, `${PROJECT}-${service}-1`], { stdio: "ignore", timeout: 60_000 });
 const route = (url) => new URL(url).pathname.replace(/[\w-]{20,}/g, "*");
 
 /** One request of each method and route that a page made to the API, as it was sent. */
@@ -34,6 +35,8 @@ export async function refusals(run, owner, wrongPassword) {
       headers: { "X-DL-CSRF": csrf, "X-DL-Key-Version": "99", "Content-Type": "application/octet-stream" },
       body: await (await fetch(content)).arrayBuffer(),
     });
+    // Read the answer: Chrome does not finish loading one that the page leaves unread, and its record would wait.
+    await response.text();
     return response.status;
   });
   assert.ok(status === 409 || status === 422, `the refused upload got ${status}`);
