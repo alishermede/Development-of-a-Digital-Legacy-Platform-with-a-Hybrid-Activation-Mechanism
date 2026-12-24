@@ -185,8 +185,9 @@ class EvaluationRestartTests {
     }
 
     /**
-     * The server is down for the whole hour in which the owner may answer the final check-in: it goes out again with a
-     * full window, in both designs, because the check-ins and their timers are the same code.
+     * The server is down for the whole hour in which the owner may answer the final check-in: it goes out again at the
+     * next check-in time with a full window, and the button of the old one works until then. The same in both designs,
+     * because the check-ins and their timers are the same code.
      */
     @ParameterizedTest
     @EnumSource
@@ -200,22 +201,27 @@ class EvaluationRestartTests {
             running.moveTo(answers.day(10));
             Instant back = answers.day(10).plus(ofHours(5));
             EvaluationServer restarted = restartAt(server, running, back, answers, staysAway);
+            Instant again = answers.day(11);
+            restarted.moveTo(again.minusSeconds(1));
             for (OwnerCase owner : List.of(answers, staysAway)) {
-                assertThat(sent(restarted, owner)).containsExactly(owner.day(7), owner.day(9), owner.day(10), back);
+                assertThat(sent(restarted, owner)).containsExactly(owner.day(7), owner.day(9), owner.day(10));
                 assertThat(owner.state()).isEqualTo("CHECK_IN_PENDING");
                 owner.assertNobodyCanRead();
             }
-            Instant windowEnds = back.plus(OwnerCase.FINAL_WINDOW);
-            restarted.moveTo(windowEnds.minusSeconds(1));
             answers.answerBySms();
-            assertThat(answers.state()).isEqualTo("ACTIVE");
+            assertThat(answers.state()).as("the button from before the downtime").isEqualTo("ACTIVE");
+            Instant windowEnds = again.plus(OwnerCase.FINAL_WINDOW);
+            restarted.moveTo(windowEnds.minusSeconds(1));
+            assertThat(sent(restarted, staysAway)).hasSize(4).last().isEqualTo(again);
+            assertThat(staysAway.state()).isEqualTo("CHECK_IN_PENDING");
+            staysAway.assertNobodyCanRead();
             restarted.moveTo(windowEnds);
             String next = design == Design.BASELINE ? "RELEASED" : "AWAITING_CONFIRMATION";
             assertThat(staysAway.reached(next)).containsExactly(windowEnds);
             assertThat(answers.reached(next)).isEmpty();
-            results.row("E8 down from the final check-in for 5 hours", design, "the final check-in again at "
-                    + staysAway.elapsed(back) + ", answerable until " + staysAway.elapsed(windowEnds)
-                    + "; the owner who stayed away: " + next + " at "
+            results.row("E8 down from the final check-in for 5 hours", design, "the old button still accepted at "
+                    + answers.elapsed(again.minusSeconds(1)) + "; the final check-in again at "
+                    + staysAway.elapsed(again) + "; the owner who stayed away: " + next + " at "
                     + staysAway.elapsed(staysAway.reached(next).getFirst()));
         }
     }
