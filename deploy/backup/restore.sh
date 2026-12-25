@@ -3,6 +3,8 @@
 #   restore mura-20270101T000000Z.dump.age < private-key.txt
 # Everything is one transaction: a wrong key or a damaged file leaves the database empty.
 set -eu
+# The sh of this image (BusyBox) has pipefail; older versions of ShellCheck do not know that.
+# shellcheck disable=SC3040
 set -o pipefail
 
 [ $# -eq 1 ] || { echo "Usage: restore <file in the backup directory>" >&2; exit 2; }

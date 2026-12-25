@@ -6,6 +6,8 @@
 # The private key is never on the server: whoever copies the backups or this container cannot read them. The dump goes
 # through a pipe, so no unencrypted file is ever written.
 set -eu
+# The sh of this image (BusyBox) has pipefail; older versions of ShellCheck do not know that.
+# shellcheck disable=SC3040
 set -o pipefail
 
 dir=${DL_BACKUP_TARGET:-/backups}
