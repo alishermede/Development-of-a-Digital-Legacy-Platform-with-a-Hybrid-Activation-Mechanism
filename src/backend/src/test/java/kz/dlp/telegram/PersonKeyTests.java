@@ -296,6 +296,7 @@ class PersonKeyTests {
                 assertThat(answer.get()).isEqualTo(204);
             }
         }
+        Settled.await(messages);
         assertThat(emails.sent).hasSize(2);
         assertThat(jdbc.sql("select count(*) from key_change kc join contact c on c.id = kc.contact_id "
                 + "where c.telegram_user_id = ?").param(person).query(Integer.class).single()).isEqualTo(1);
@@ -360,9 +361,9 @@ class PersonKeyTests {
 
     private org.telegram.telegrambots.meta.api.objects.Update update(String content) {
         return JSON.readValue("""
-                {"update_id":1,"message":{"message_id":1,"date":%d,"chat":{"id":%d,"type":"private"},
+                {"update_id":1,"message":{"message_id":1,"date":1,"chat":{"id":%d,"type":"private"},
                  "from":{"id":%d,"is_bot":false,"first_name":"A","language_code":"ru"},%s}}"""
-                .formatted(clock.now().getEpochSecond(), person, person, content),
+                .formatted(person, person, content),
                 org.telegram.telegrambots.meta.api.objects.Update.class);
     }
 

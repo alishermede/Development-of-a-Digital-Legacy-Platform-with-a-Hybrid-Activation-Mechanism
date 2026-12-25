@@ -426,9 +426,9 @@ class InvitationRetentionTests {
 
     private Update update(String content) {
         return JSON.readValue("""
-                {"update_id":1,"message":{"message_id":1,"date":%d,"chat":{"id":%d,"type":"private"},
+                {"update_id":1,"message":{"message_id":1,"date":1,"chat":{"id":%d,"type":"private"},
                  "from":{"id":%d,"is_bot":false,"first_name":"A","language_code":"ru"},%s}}"""
-                .formatted(clock.now().getEpochSecond(), person, person, content), Update.class);
+                .formatted(person, person, content), Update.class);
     }
 
     private String url(String path) {
