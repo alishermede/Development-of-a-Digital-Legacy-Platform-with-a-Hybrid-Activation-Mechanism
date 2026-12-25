@@ -413,6 +413,10 @@ class KeyCheckReminderTests {
                     Thread.sleep(10);
                 }
                 assertThat(telegram.sent).as("both are being sent").hasSize(2);
+                // Other messages take a connection for milliseconds; one held by the slow sending stays until the gate opens.
+                for (int i = 0; i < 100 && pool.getHikariPoolMXBean().getActiveConnections() > 0; i++) {
+                    Thread.sleep(10);
+                }
                 assertThat(pool.getHikariPoolMXBean().getActiveConnections()).isZero();
             } finally {
                 gate.countDown();
