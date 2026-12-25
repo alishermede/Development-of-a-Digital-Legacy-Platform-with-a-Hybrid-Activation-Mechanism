@@ -12,6 +12,7 @@ Unit and integration tests live next to the code they test; this folder holds th
 | [`docker/`](docker/) | Docker Compose publishes ports only on `127.0.0.1`; the development stand (backend and web server) starts with the demo profile; through the web server an owner registers, logs in, invites a person, creates a capsule and uploads 5 MB; the pages work in Chrome under their Content-Security-Policy | DIP-36, DIP-40 |
 | [`notifications/`](notifications/) | Analyser of notification delivery measurements | DIP-27 |
 | [`simulation/`](simulation/) | Pre-defense design model; Monte Carlo sensitivity model and proposed H1 (`dip32/`) | DIP-32 |
+| [`load/`](load/) | The whole server with 1,000 concurrent owners, with killed processes, and restored from an encrypted backup; run by hand, see the [results](../docs/verification/load-and-recovery.md) | — |
 | `e2e/` (planned) | Playwright scenarios S1–S8 | — |
 
 ## Pre-defense design model
