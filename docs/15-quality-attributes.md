@@ -46,7 +46,7 @@ The six scenarios cover six quality attributes: availability, reliability, secur
 | **Environment** | Waiting period of 7 days is running; the server returns within one hour after the due time (variant: later than one hour) |
 | **Response** | The periodic job finds the overdue events in the database and processes each one in a single transaction. If an event is more than one hour late, the owner gets a new notice and the waiting period starts again |
 | **Response measure** | 0 lost and 0 repeated events; each event at most 60 min after its due time and at most 5 s after the start of the application.<br>Variant: 0 releases at the restart; the full 7 days run again |
-| **Evidence** | **Tested on a branch.** Restart 40 min after the due time: the notice and the release came once each, 0.7 s after the start. After 8 days of downtime: a new notice and 7 more days. The application was stopped in order; a killed process was not tested. |
+| **Evidence** | **Tested on a branch.** Restart 40 min after the due time: the notice and the release came once each, 0.7 s after the start. After 8 days of downtime: a new notice and 7 more days. The application was stopped in order. In a second test the application and the database were killed three times while 900 events were due: 0 lost, 0 processed twice, the server answered again after 9 to 12 s; 2 of 300 owners got the same email twice. |
 
 ![Sequence for QA-01: restart during the waiting period](../diagrams/export/15-quality-restart.png)
 
@@ -142,12 +142,12 @@ The first letter is the importance for the business, the second the difficulty f
 | Quality attribute | Refinement | Scenario | Priority | Reason for the rating |
 |---|---|---|---|---|
 | Availability | Recovery after a restart | QA-01: 0 lost or repeated timers, ≤ 60 min late | (H, H) | A lost timer means no release or a false one; state, time and messages must agree |
-| Availability | Uptime | L-07: ≥ 99.5% per month | (M, H) | A short outage is tolerable, because deadlines are in days; failover needs a second host |
+| Availability | Uptime | L-07: ≥ 99.5% per month | (M, H) | A short outage is tolerable, because deadlines are in days; a crash costs about 10 s, but failover needs a second host. Uptime is not measured |
 | Reliability | Failure of the channels | QA-02: 0 escalations during a 60-day outage | (H, H) | Can start a false activation; external providers are not under our control |
 | Security | Confidentiality at rest | QA-03: 0 ciphertexts opened from stolen files | (H, H) | Main promise of the product; decides where every key is kept |
 | Security | Password guessing | L-08: 11th attempt gets 429 | (H, L) | Important, but a known and local solution; limits are implemented and tested |
 | Performance | Key derivation on a phone | QA-04: median ≤ 2.0 s | (H, M) | Every login depends on it; needs measurements on real phones |
-| Performance | Server load | L-09: p95 ≤ 1 s, 1,000 users | (M, M) | Few requests per owner; not measured yet |
+| Performance | Server load | L-09: p95 ≤ 1 s, 1,000 users | (M, M) | Few requests per owner; measured on one laptop: p95 0.55 s after a start, 0.27 s warm |
 | Modifiability | New SMS provider | QA-05: ≤ 2 person-days, 1 module | (M, L) | Needed before a pilot; the interface already exists |
 | Usability | First setup | QA-06: ≥ 4 of 5 owners within 15 min | (H, M) | Without a finished setup there is no protection; needs tests with people |
 
@@ -174,11 +174,11 @@ The three (H, H) scenarios and QA-04 (H, M) were analysed against the architectu
 
 **Risks**
 
-- **AR-1. One host, one database, no automatic backups.** A disk failure loses all capsules and timers; QA-01 covers only a restart of the application.
+- **AR-1. One host, one database, backups off by default.** Encrypted backups and the restore are built and tested, but nobody has switched them on yet. Until then a disk failure loses all capsules and timers.
 - **AR-2. The SMS emulator works through Telegram.** The two check-in channels fail together, so the redundancy in QA-02 does not exist until a real SMS provider is connected.
 - **AR-3. The server delivers the web application and controls the time.** An attacker who controls the server can change the JavaScript or skip the waiting period after k confirmations.
 - **AR-4. An outage shorter than one hour is not noticed.** If it covers the final answer window, the owner loses the last chance to answer before the trusted persons are asked.
-- **AR-5. Server load has never been measured.** The 99.5% and p95 targets have no evidence, and encrypted files are stored in the same database.
+- **AR-5. Server load was measured only on one laptop.** Five of six runs with 1,000 users met the target; the run right after a restore did not (p95 2.95 s). The load generator ran on the same machine, uptime (99.5%) has no evidence, and encrypted files share the database.
 
 **Non-risks**
 
@@ -192,29 +192,29 @@ Probability and impact are the team's estimates from 1 (low) to 5 (high). The re
 
 | ID | Risk | Probability (1–5) | Impact (1–5) | P × I | Mitigation and owner |
 |---|---|---|---|---|---|
-| QR-01 | One host and one database without automatic backups: a hardware failure loses capsules and timers (AR-1) | 3 | 5 | 15 | Daily encrypted backup to a second location in Kazakhstan and a monthly restore test; later a standby database.<br>Owner: A. Medebaev, before the pilot |
+| QR-01 | One host and one database, backups built but switched off: a hardware failure loses capsules and timers (AR-1) | 3 | 5 | 15 | Switch on the encrypted backup every 6 hours to a second location in Kazakhstan and repeat the restore test monthly; later a standby database.<br>Owner: A. Medebaev, before the pilot |
 | QR-02 | Telegram and the emulated SMS fail together, so check-ins do not reach the owner (AR-2) | 3 | 4 | 12 | Connect a real SMS provider behind SmsGateway; keep email as the warning channel.<br>Owner: A. Samat, before the pilot |
 | QR-03 | Fewer than k trusted persons can act: lost phones, new Telegram accounts, no reaction | 3 | 4 | 12 | Recommend n > k; key check every 180 days; tell the owner to create new shares when a key is lost.<br>Owner: A. Medebaev |
 | QR-04 | A server controlled by an attacker delivers changed JavaScript or releases early after k confirmations (AR-3) | 2 | 5 | 10 | Strict Content Security Policy, a separate static server, published hashes of each build; study of time-lock encryption.<br>Owner: A. Medebaev |
 | QR-05 | A weak master password is guessed offline from a stolen database | 2 | 5 | 10 | At least 12 characters, a strength hint in the form, Argon2id with 64 MiB; review the parameters every year.<br>Owner: A. Medebaev, A. Samat (form) |
 | QR-06 | The setup is too difficult for owners without a technical background; not tested with people yet | 3 | 3 | 9 | Sessions with 5 owners and 3 helpers; correct every critical and major problem.<br>Owner: A. Samat |
 | QR-07 | A short outage over the final answer window is not noticed (AR-4) | 2 | 4 | 8 | Store a heartbeat of the job and repeat the final check-in after any gap; do not allow a waiting period of 1 day.<br>Owner: A. Medebaev |
-| QR-08 | The server becomes slow under load; large files share the database with the process state (AR-5) | 2 | 3 | 6 | Load test with 1,000 virtual users before the pilot; move files behind the FileStorage interface if p95 exceeds 1 s.<br>Owner: A. Medebaev |
+| QR-08 | The server becomes slow under load; large files share the database with the process state (AR-5) | 1 | 3 | 3 | Repeat the load test with 1,000 users on the server of the pilot; move files behind the FileStorage interface if p95 exceeds 1 s.<br>Owner: A. Medebaev |
 
 Scale: 5 = target met and confirmed in operation; 4 = target met in tests, known limits remain; 3 = only partly verified; 2 = an important part is missing; 1 = no solution. Security and availability have the largest weights, because they carry the business drivers from section 15.1.
 
 | Dimension | Evidence | Target | Weight (%) | Score (1–5) | Weighted |
 |---|---|---|---|---|---|
-| Performance | Key derivation 648 ms on the slowest phone; server load not measured | ≤ 2.0 s; p95 ≤ 1 s | 15 | 3 | 0.45 |
-| Availability | Timers survive a restart; one host, no failover, no backups, uptime not measured | ≥ 99.5%; 0 lost timers | 25 | 2 | 0.50 |
+| Performance | Key derivation 648 ms on the slowest phone; 1,000 concurrent users: p95 0.27 s, 0 errors (0.55 s right after a start) | ≤ 2.0 s; p95 ≤ 1 s | 15 | 4 | 0.60 |
+| Availability | Timers survive a crash, recovery in about 10 s; restore from an encrypted backup in 26 s, but backups are off by default; one host, no failover, uptime not measured | ≥ 99.5%; 0 lost timers | 25 | 3 | 0.75 |
 | Security | 0 ciphertexts opened, 0 canaries found, rate limits tested; external scan (OWASP ZAP) not run, residual risks AR-3 and QR-05 | 0 opened; 0 High/Critical | 30 | 4 | 1.20 |
 | Usability | Main cycle completed on three phones; no sessions with participants | ≥ 80% in 15 min; SUS ≥ 70 | 15 | 3 | 0.45 |
 | Maintainability | Module boundaries tested, API generated from a contract, 352 backend tests in CI; code coverage not measured | 0 violations; new SMS provider ≤ 2 days | 15 | 4 | 0.60 |
-| **Total** |  |  | **100** |  | **3.20 of 5.00** |
+| **Total** |  |  | **100** |  | **3.60 of 5.00** |
 
-The total is 3.20 of 5.00. The architecture is strong where the product makes its main promise (security) and in its internal structure. The lowest score is availability: the logic survives a restart, but the deployment has no second host and no backup. This gap has to be closed before real users are invited.
+The total is 3.60 of 5.00. The architecture is strong where the product makes its main promise (security) and in its internal structure. The lowest scores are availability and usability, 3 of 5. Availability matters more because of its weight: the logic survives a crash and a backup can be restored, but the backups are not switched on, there is no second host, and uptime has not been measured. Usability has not been tested with participants. Both gaps have to be closed before real users are invited.
 
-To raise availability, a second host with a standby PostgreSQL database, automatic failover and daily backups outside the host are needed. The new risk is a difference between the two databases: a cancellation lost during a failover could release data against the owner's will. Replication must therefore be synchronous for state changes, which makes every write slower.
+To raise availability further, the backups have to be switched on and stored in another location, and a second host with a standby PostgreSQL database and automatic failover is needed. The new risk is a difference between the two databases: a cancellation lost during a failover could release data against the owner's will. Replication must therefore be synchronous for state changes, which makes every write slower.
 
 ## 15.7 Evidence and its status
 
@@ -231,4 +231,5 @@ State of the repository on 25.12.2026.
 | Restart, channel outage, comparison with a timer (QA-01, QA-02, trade-off 2) | Branch `DIP-43-evaluation-scenarios` | Not published yet |
 | Retries, delivery records, email warning (QA-02) | Branch `DIP-27-delivery-attempts` | Not published yet |
 | Stolen database (QA-03) | Branch `DIP-34-stolen-database`, run of 23.12.2026 | Not published yet; the test is being extended after review |
-| Usability sessions, load test, OWASP ZAP scan, uptime, code coverage | – | Not done |
+| Load with 1,000 users, killed processes, encrypted backup and restore | Branch `ops-backup-and-load`, `docs/verification/load-and-recovery.md` | Not published yet; measured on one laptop on 25.12.2026 |
+| Usability sessions, OWASP ZAP scan, uptime, code coverage | – | Not done |
