@@ -1,6 +1,6 @@
 # DIP-30: TLA+ model of the activation process, properties S1-S4 (M14)
 
-Checked on 24.12.2026 with TLC of the TLA+ tools 1.8.0, JDK 25, Windows 10, 4 workers, 700 MB heap. The model follows the backend at commit 6e9a822 (branch `DIP-43-late-events`, the rules for late events of section 13.4). Model, script and the table "action - Java method": [`tests/formal/activation/`](../../../tests/formal/activation/README.md).
+Checked on 24.12.2026 with TLC of the TLA+ tools 1.8.0, JDK 25, Windows 10, 4 workers, 700 MB heap. The model follows the backend at commit 6e9a822 (pull request #87, the rules for late events of section 13.4). Model, script and the table "action - Java method": [`tests/formal/activation/`](../../../tests/formal/activation/README.md).
 
 **Result.** All 85 checks gave the expected result.
 - The model of the code satisfies S1, S2, S3 and S4, also when the server may stop at any moment and be down for any time. **S2 is about messages that a channel accepted, not about whether the server was up to take an answer.** An outage that ends at most one hour after the next event is not noticed: the owner can lose the final hour, the last day and, in the extreme, every window (see "What is still not guaranteed").
@@ -60,7 +60,7 @@ Three more statements describe the rules for late events. `FinalAtCheckInTime`: 
 | Any outage | k = 2 of 3 | 1,692,719 | 446,900 | 62 | hold, 5 s | holds, 27 s |
 | Any outage | k = 1 of 2 | 353,321 | 101,816 | 56 | hold, 2 s | holds, 6 s |
 | Any outage | k = 2 of 2 | 610,527 | 183,848 | 82 | hold, 2 s | holds, 10 s |
-| Any outage | `week` | 4,062,751 | 1,091,544 | 106 | hold, 10 s | holds, 65 s |
+| Any outage | `week` | 4,062,751 | 1,091,544 | 106 | hold, 10 s | holds, 1 min 5 s |
 
 With several workers the reported depth can differ by one between runs.
 
@@ -85,7 +85,7 @@ On the real backend (a temporary test with PostgreSQL): one notice at the start,
 
 ### What was changed for findings 1 to 3
 
-The change is in the branch `DIP-43-late-events` (section 13.4). An event is late when it is processed more than one hour of business time after its due time.
+The change is in pull request #87 (section 13.4). An event is late when it is processed more than one hour of business time after its due time.
 
 | Rule in the code | In the model | Without it TLC refutes |
 |---|---|---|

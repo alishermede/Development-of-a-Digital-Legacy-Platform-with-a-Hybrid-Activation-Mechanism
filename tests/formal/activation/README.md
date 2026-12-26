@@ -69,6 +69,6 @@ The variables `open`, `sinceSent`, `full`, `given`, `waited`, `sinceTold`, `stop
 
 Time is discrete and timers are countdowns, so a behaviour may be infinitely long while the state space is finite. No state constraint and no symmetry reduction is used. A running server handles a due event before the next time unit begins (the job runs every second). A day has 2 or 3 units, so one hour is rounded up to one unit. An event that is overdue by a unit is late (`LateEvents`); a shorter delay is inside the tolerance and not visible in the model.
 
-The model follows the backend at commit 6e9a822 (branch `DIP-43-late-events`).
+The model follows the backend at commit 6e9a822 (pull request #87).
 
 When the backend rules change, change the model first in the same way, run the script, and only then trust the result: nothing compares the model with the Java code automatically.
