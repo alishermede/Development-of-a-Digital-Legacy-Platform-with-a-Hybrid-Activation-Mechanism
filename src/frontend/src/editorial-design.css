@@ -1277,6 +1277,27 @@ body {
   border-radius: 4px;
   color: #284c3e;
 }
+.connected-shell .capsule-actions {
+  display: flex;
+  flex: none;
+  gap: 8px;
+}
+@media (max-width: 540px) {
+  /* The title keeps the whole width; both actions stand under it. */
+  .connected-shell .capsule-card {
+    flex-wrap: wrap;
+  }
+  .connected-shell .workspace-card-open {
+    flex: 1 0 100%;
+  }
+}
+.connected-shell .capsule-loading progress {
+  display: block;
+  width: 100%;
+  height: 8px;
+  margin: 12px 0 20px;
+  accent-color: #214d40;
+}
 .connected-shell .dialog-actions {
   margin-top: 24px;
   padding-top: 20px;
@@ -1356,7 +1377,7 @@ body {
   .connected-shell .button,
   .connected-shell .workspace-story .button,
   .connected-shell .text-button,
-  .connected-shell .capsule-card > .text-button,
+  .connected-shell .capsule-actions .text-button,
   .connected-shell .person-actions .text-button,
   .connected-shell .workspace-name-prompt,
   .connected-shell .workspace-story__copy > p,
