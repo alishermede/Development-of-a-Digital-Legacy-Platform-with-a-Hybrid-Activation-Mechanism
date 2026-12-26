@@ -50,6 +50,7 @@ Full responsibility matrix: `docs/10-project-management.md`.
 
 | Deliverable | Location | Status |
 |---|---|---|
+| Abstract (Kazakh, Russian, English) and keywords | [docs/00-abstract.md](docs/00-abstract.md) | Working version, 19.12.2026 (DIP-52); final version after the results |
 | Project proposal and scope | [docs/01-proposal.md](docs/01-proposal.md) | Done for pre-defense 1 |
 | Evidence of relevance (interviews) | [docs/02-relevance-evidence/](docs/02-relevance-evidence/) | Done for pre-defense 1: 3 interviews; expert interview planned (M7) |
 | Literature review | [docs/03-literature-review.md](docs/03-literature-review.md) | Done for pre-defense 1 |
@@ -59,7 +60,8 @@ Full responsibility matrix: `docs/10-project-management.md`.
 | Architecture and diagrams | [docs/07-architecture.md](docs/07-architecture.md), [diagrams/](diagrams/) | Done for pre-defense 1: context, use case, component (draft) and state machine diagrams |
 | UX prototype and API examples | [docs/08-prototype.md](docs/08-prototype.md), [prototype/](prototype/) | Done for pre-defense 1: Figma mockups (8 scenarios), OpenAPI draft |
 | Verification and evaluation plan | [docs/09-verification-plan.md](docs/09-verification-plan.md) | Done for pre-defense 1 |
-| Project management and risks | [docs/10-project-management.md](docs/10-project-management.md) | Done for pre-defense 1 |
+| Project management and risks | [docs/10-project-management.md](docs/10-project-management.md) | Done for pre-defense 1; milestones aligned with the pre-defense stages of the guidelines (19.12.2026) |
+| Weekly assignments: thesis documentation and schedule (week 1) | [docs/weekly/](docs/weekly/) | Week 1 done, 19.12.2026 (DIP-52) |
 | Supervisor feedback | [docs/11-supervisor-feedback.md](docs/11-supervisor-feedback.md) | Done for pre-defense 1: round 1 (24.10.2026) processed; legal analysis ([docs/12](docs/12-legal-analysis.md)) and notification specification ([docs/13](docs/13-notification-reliability.md)) prepared; expert interview and live tests pending |
 | Threat model | [docs/14-threat-model.md](docs/14-threat-model.md), [diagrams/](diagrams/) | DIP-28: STRIDE threat model with OWASP risk rating, data flow diagram, 32 threats, 10 new or amended requirements, 7 residual risks |
 | Source code and tests | [src/](src/), [tests/](tests/) | Client-side crypto core implemented and tested ([src/crypto-core](src/crypto-core/), DIP-29, 90 tests; the same test vectors are checked in Java, DIP-37); backend with modules, two clocks, security and error format (DIP-36) and owner registration, login and sessions (DIP-38), capsules, persons and shares (DIP-39), invitations through the bot and the Mini App (DIP-41), the person's key and the SMS emulator (DIP-42), the activation engine from check-ins to the release (DIP-43) ([src/backend](src/backend/), 240 tests; runs in Docker Compose); development stand with one HTTPS address for phones and Telegram ([scripts](scripts/), DIP-40); endpoints and application integration pending; standalone model and recorded results available |
@@ -92,6 +94,7 @@ Full responsibility matrix: `docs/10-project-management.md`.
 ```
 docs/            proposal, evidence, literature review, comparisons, requirements, architecture, plans
   submissions/   pre-defense submission summaries
+  weekly/        weekly graduation project assignments (Markdown and submitted PDF)
   usability/     usability test materials
 diagrams/
   src/           editable diagram sources (PlantUML)

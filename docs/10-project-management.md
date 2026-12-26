@@ -91,8 +91,10 @@ The first block is fixed by the task plan. The second block lists the later mile
 | M8 | Working core | December 2026 | Client-side encryption, key splitting and the activation state machine running in `src/` with tests in `tests/` | Implementation |
 | M9 | Working system and test results | January 2027 | End-to-end flow with Telegram Mini App and notifications; results of the protocol and security tests; baseline comparison against a simple dead man's switch | Implementation, DIP-21 |
 | M10 | Usability test | February 2027 | Eight participants, SUS and task results, list of problems with severity | DIP-22 |
-| M11 | Pre-defense 2 | March 2027 | Updated report, demonstration of the working system | All |
-| M12 | Final defense | May 2027 | Final report, repository tag, presentation | All |
+| M11 | Readiness-assessment pre-defense | January 2027 (date set by the School) | Main system structure according to the architecture; documented FR and NFR; design diagrams (including deployment, sequence, ER and domain); core user scenarios through the API and the interface; demonstration of the intermediate version | All |
+| M12 | Final pre-defense and defense | By the academic calendar | Implemented requirements, test results, complete explanatory note in LaTeX, references, appendices, presentation, final repository tag | All |
+
+M11 and M12 were aligned on 19.12.2026 (DIP-52) with the three pre-defense stages of the methodological guidelines of the School of Software Engineering (Protocol No. 5 of 10.11.2026, table 4.1): approbation period (September–October, M5), readiness assessment (December–January, M11) and final pre-defense (by the academic calendar, M12). Previously M11 was "Pre-defense 2, March 2027" and M12 "Final defense, May 2027". The stage-by-stage schedule with tasks, deadlines and deliverables is in [weekly/week-01.md](weekly/week-01.md), section 4.
 
 ## 10.3 Risk register
 
