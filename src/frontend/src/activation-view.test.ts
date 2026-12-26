@@ -64,6 +64,31 @@ describe("history in simple words", () => {
       "Личный кабинет",
     );
   });
+  it("tells about new shares after the release", () => {
+    const asked = line({
+      type: "SHARES_REQUESTED",
+      capsuleId: "c1",
+      personId: "p1",
+    });
+    expect(asked.title).toBe("Получатель не смог открыть капсулу. Кто: Берик");
+    expect(asked.note).toBe(
+      "Капсула «Письмо» · доверенных лиц попросили передать части ключа",
+    );
+    expect(line({ type: "SHARE_SENT", personId: "p1" }).title).toBe(
+      "Передана новая часть ключа. Кто: Берик",
+    );
+    expect(line({ type: "SHARE_SENT" }).title).toContain("Доверенное лицо");
+  });
+  it("tells a deleted name from a person who is not in the list", () => {
+    const title = (id: string) =>
+      historyText(
+        { at, type: "CONFIRMED", personId: id },
+        [{ id: "p3" }],
+        capsules,
+      ).title;
+    expect(title("p3")).toContain("человек, имя которого удалено");
+    expect(title("p4")).toContain("человек, которого уже нет в списке");
+  });
   it("never shows a raw code", () => {
     for (const event of [
       { type: "NEW_TYPE", channel: "PIGEON" },

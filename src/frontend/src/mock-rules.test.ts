@@ -237,3 +237,46 @@ describe("limits", () => {
     expect(more.code).toBe("LIMIT_REACHED");
   });
 });
+
+describe("a change of the recipients or the delay", () => {
+  it("follows the rules of PATCH /capsules", async () => {
+    const id = await create();
+    const [first] = mock.persons;
+    const invited = await client.invite({
+      name: "Марат",
+      phone: "+77010000401",
+      roles: ["RECIPIENT"],
+    });
+    const patch = (change: object) =>
+      api.request<any>(`/capsules/${id}`, "PATCH", change, true);
+    const before = await api.request<any>(`/capsules/${id}`);
+    const both = [first.id, invited.personId];
+    const after = await patch({ recipientIds: both, releaseDelayDays: 5 });
+    expect(after).toMatchObject({
+      recipientIds: both,
+      releaseDelayDays: 5,
+      keyVersion: 1,
+      sharesReady: true,
+      ownerWrappedKey: before.ownerWrappedKey,
+    });
+    expect(after.updatedAt).not.toBe(before.updatedAt);
+    // Who declined stays until the owner removes them, and cannot come back.
+    mock.decline(invited.personId);
+    await patch({ recipientIds: both });
+    await patch({ recipientIds: [first.id] });
+    const encryptedTitle = before.encryptedTitle;
+    for (const [change, answer] of [
+      [{ recipientIds: both }, "422 INVALID"],
+      [{ recipientIds: [] }, "422 INVALID"],
+      [{ recipientIds: [mock.persons[1].id] }, "422 INVALID"],
+      [{ releaseDelayDays: 366 }, "422 INVALID"],
+      [{ encryptedTitle }, "422 INVALID"],
+      [{ encryptedTitle, keyVersion: 2 }, "409 STALE_VERSION"],
+    ] as const)
+      expect(await refused(patch(change))).toBe(answer);
+    mock.moveTo("CHECK_IN_PENDING");
+    expect(await refused(patch({ releaseDelayDays: 1 }))).toBe(
+      "409 ACTIVATION_IN_PROGRESS",
+    );
+  });
+});

@@ -21,6 +21,31 @@ const cookieValue = (cookies, name) =>
     .find((x) => x.startsWith(name + "="))
     ?.slice(name.length + 1);
 
+const MINI_OWNER = "a3073587-5d12-4b96-94c8-1bfc7ea77879";
+/** The bytes of dl/v2/confirmation, written from the crypto-core README, not imported from it. */
+const confirmationBytes = (ownerId, personId, c) => {
+  const u32 = (n) => {
+    const b = Buffer.alloc(4);
+    b.writeUInt32BE(n);
+    return b;
+  };
+  const field = (b) => Buffer.concat([u32(b.length), b]);
+  const text = (t) => field(Buffer.from(t));
+  return Buffer.concat([
+    Buffer.from("dl/v2/confirmation\0"),
+    ...[ownerId, personId, c.activationId, c.issuedAt].map(text),
+    u32(c.items.length),
+    ...c.items.flatMap((i) => [
+      text(i.capsuleId),
+      u32(i.keyVersion),
+      text(i.recipientId),
+      field(Buffer.from(i.sealedShare, "base64")),
+    ]),
+  ]);
+};
+const sameBytes = (a, b) =>
+  Buffer.from(a, "base64").equals(Buffer.from(b, "base64"));
+
 export class MockServer {
   miniPublicKey = "";
   miniKeyLost = false;
@@ -28,6 +53,10 @@ export class MockServer {
   checkinAnswered = false;
   miniInvitationUsed = false;
   miniChallenge = "";
+  miniKeyVerified = false;
+  /** Released to the Mini App user, or the shares they hold for others; see miniSetup(). */
+  miniCapsule;
+  miniTrusted;
   calls = [];
   owners = new Map();
   sessions = new Map();
@@ -114,6 +143,159 @@ export class MockServer {
   expire() {
     this.sessions.clear();
   }
+  /**
+   * What an activation left for the Mini App user, sealed by the caller to the key of `/mini/me`.
+   * capsule: { id, keyVersion, encryptedTitle, content, k, persons: [{ id, sealedShare?, canSend }] }, where
+   *   canSend is a VERIFIED key and a current share sealed to it.
+   * trusted: { personId, state, activationId, capsules }, where capsules are those of the task and state is
+   *   AWAITING_CONFIRMATION, WAITING_PERIOD or RELEASED (then the shares are requested).
+   */
+  miniSetup({ capsule, trusted, verified = true }) {
+    this.miniKeyVerified = verified;
+    this.miniAccepted = true;
+    this.miniInvitationUsed = true;
+    this.miniCapsule = capsule && {
+      ...capsule,
+      asked: new Set(),
+      reports: [],
+      calls: [],
+    };
+    this.miniTrusted = trusted && {
+      ...trusted,
+      open: trusted.state === "RELEASED",
+      sealedToKey: this.miniPublicKey,
+    };
+  }
+  /** Another trusted person answers the request with this share. */
+  miniNewShare(personId, sealedShare) {
+    const { persons, asked } = this.miniCapsule;
+    if (!asked.delete(personId)) throw new Error("This person was not asked");
+    persons.find((p) => p.id === personId).sealedShare = sealedShare;
+    this.audit({ type: "SHARE_SENT", personId });
+  }
+  /** As InvalidShares.report of the server, in the same order. */
+  miniReport(capsule, reported) {
+    const now = this.now();
+    const limited = (ms) => {
+      const response = problem(429, "RATE_LIMITED");
+      response.headers.set("Retry-After", String(Math.ceil(ms / 1000)));
+      return response;
+    };
+    capsule.calls = capsule.calls.filter((at) => at > now - 3600000);
+    if (capsule.calls.length >= 20)
+      return limited(capsule.calls[0] + 3600000 - now);
+    capsule.calls.push(now);
+    if (!this.miniKeyVerified) return problem(409, "KEY_NOT_VERIFIED");
+    const sent = capsule.persons.filter((p) => p.sealedShare);
+    const bad = new Set();
+    for (const value of reported) {
+      const senders = sent.filter((p) => sameBytes(p.sealedShare, value));
+      if (!senders.length) return problem(409, "SHARES_CHANGED");
+      senders.forEach((p) => bad.add(p));
+    }
+    const askable = capsule.persons.filter(
+      (p) =>
+        p.canSend && (!p.sealedShare || bad.has(p) || capsule.asked.has(p.id)),
+    );
+    const usable = sent.filter(
+      (p) => !askable.includes(p) && (bad.size === sent.length || !bad.has(p)),
+    );
+    if (!askable.length || askable.length + usable.length < capsule.k)
+      return json({ outcome: "NOT_ENOUGH_PERSONS" });
+    capsule.reports = capsule.reports.filter((at) => at > now - 30 * 86400000);
+    if (capsule.reports.length >= 5) return problem(409, "REPORT_LIMIT");
+    const left = (capsule.reports.at(-1) ?? -Infinity) + 86400000 - now;
+    if (left > 0) return limited(left);
+    capsule.reports.push(now);
+    askable.forEach((p) => capsule.asked.add(p.id));
+    this.audit({ type: "SHARES_REQUESTED", capsuleId: capsule.id });
+    return json({ outcome: "REQUESTED" });
+  }
+  /** The task of the Mini App user as a trusted person, or the refusal. */
+  miniTask() {
+    const t = this.miniTrusted;
+    if (!t) return problem(404, "NOT_FOUND");
+    if (t.state !== "AWAITING_CONFIRMATION" && !t.open)
+      return problem(409, "NOT_AWAITING_CONFIRMATION");
+    if (this.miniKeyLost) return problem(409, "KEY_LOST");
+    if (t.sealedToKey !== this.miniPublicKey) return problem(404, "NOT_FOUND");
+    return {
+      ownerId: MINI_OWNER,
+      activationId: t.activationId,
+      trustedPersonId: t.personId,
+      capsules: t.capsules,
+      blockedRecipients: [],
+      ...(t.state === "RELEASED" ? { afterRelease: true } : {}),
+    };
+  }
+  miniWithdraw(activationId) {
+    const t = this.miniTrusted;
+    if (!t) return problem(404, "NOT_FOUND");
+    if (activationId !== t.activationId)
+      return problem(409, "STALE_ACTIVATION");
+    if (t.state !== "AWAITING_CONFIRMATION")
+      return problem(409, "WAITING_PERIOD");
+    if (t.confirmed) this.audit({ type: "WITHDRAWN", personId: t.personId });
+    t.confirmed = false;
+    return new Response(null, { status: 204 });
+  }
+  miniSubmit(body) {
+    const task = this.miniTask();
+    if (task instanceof Response) return task;
+    if (body?.activationId !== task.activationId)
+      return problem(409, "STALE_ACTIVATION");
+    const pair = (c, r, version) => [c, r, version].join("/");
+    const expected = task.capsules.flatMap((c) =>
+      c.recipients.map((r) => pair(c.capsuleId, r.recipientId, c.keyVersion)),
+    );
+    const items = body.items.map((i) =>
+      pair(i.capsuleId, i.recipientId, i.keyVersion),
+    );
+    if (expected.sort().join() !== items.sort().join())
+      return problem(422, "ITEMS_MISMATCH");
+    if (!(Math.abs(Date.parse(body.issuedAt) - this.now()) <= 600000))
+      return problem(422, "ISSUED_AT_OUT_OF_RANGE");
+    let valid = false;
+    try {
+      valid = sodium.crypto_sign_verify_detached(
+        Buffer.from(body.signature, "base64"),
+        confirmationBytes(MINI_OWNER, task.trustedPersonId, body),
+        Buffer.from(this.miniPublicKey, "base64"),
+      );
+    } catch {}
+    if (!valid) return problem(422, "SIGNATURE_INVALID");
+    this.miniTrusted.open = false;
+    this.miniTrusted.confirmed ||= !task.afterRelease;
+    this.audit({
+      type: task.afterRelease ? "SHARE_SENT" : "CONFIRMED",
+      personId: task.trustedPersonId,
+    });
+    return new Response(null, { status: 202 });
+  }
+  /** As Release.status of the server. */
+  miniRole() {
+    const t = this.miniTrusted;
+    const task = t && this.miniTask();
+    const status =
+      t?.confirmed && t.state !== "RELEASED"
+        ? "CONFIRMED"
+        : t?.state === "AWAITING_CONFIRMATION"
+          ? "CONFIRMATION_REQUESTED"
+          : task && !(task instanceof Response)
+            ? "SHARE_REQUESTED"
+            : this.miniCapsule
+              ? "CAPSULES_AVAILABLE"
+              : "ACCEPTED";
+    return {
+      ownerId: MINI_OWNER,
+      ownerName: "Тестовый владелец",
+      roles: [
+        ...(t && !this.miniCapsule ? [] : ["RECIPIENT"]),
+        ...(t ? ["TRUSTED_PERSON"] : []),
+      ],
+      status,
+    };
+  }
   /** Every invited person accepts with a new key. */
   acceptAll() {
     for (const p of this.persons.filter((p) => p.invitation === "SENT")) {
@@ -149,8 +331,15 @@ export class MockServer {
   }
   /** The person declines; the name and the phone are deleted (FR-INV-08). */
   decline(personId) {
+    this.forget(personId, "DECLINED");
+  }
+  /** Nobody answered within 14 days: the same data is deleted. */
+  expireInvitation(personId) {
+    this.forget(personId, "EXPIRED");
+  }
+  forget(personId, invitation) {
     const p = this.persons.find((p) => p.id === personId);
-    p.invitation = "DECLINED";
+    p.invitation = invitation;
     p.keyStatus = "NONE";
     delete p.name;
     delete p.phoneMasked;
@@ -369,6 +558,12 @@ export class MockServer {
       if (body?.writeDelay !== undefined) this.writeDelay = body.writeDelay;
       return new Response(null, { status: 204 });
     }
+    if (url.pathname === "/__mock__/mini" && method === "POST") {
+      if (body.newShare)
+        this.miniNewShare(body.newShare.personId, body.newShare.sealedShare);
+      else this.miniSetup(body);
+      return new Response(null, { status: 204 });
+    }
     if (path === "/health")
       return json({ status: "UP", version: "local-contract-fixture" });
     if (path === "/auth/register" && method === "POST") {
@@ -453,21 +648,14 @@ export class MockServer {
         keyStatus: this.miniKeyLost
           ? "LOST"
           : this.miniPublicKey
-            ? "UNVERIFIED"
+            ? this.miniKeyVerified
+              ? "VERIFIED"
+              : "UNVERIFIED"
             : "NONE",
         publicKey: this.miniKeyLost
           ? undefined
           : this.miniPublicKey || undefined,
-        roles: this.miniAccepted
-          ? [
-              {
-                ownerId: "a3073587-5d12-4b96-94c8-1bfc7ea77879",
-                ownerName: "Тестовый владелец",
-                roles: ["RECIPIENT"],
-                status: "ACCEPTED",
-              },
-            ]
-          : [],
+        roles: this.miniAccepted ? [this.miniRole()] : [],
       });
       if (path === "/mini/me") return json(me());
       if (path === "/mini/invitations/token" && method === "GET")
@@ -499,6 +687,7 @@ export class MockServer {
       if (path === "/mini/key/lost" && method === "POST") {
         if (!this.miniPublicKey) return problem(409, "NO_KEY");
         this.miniKeyLost = true;
+        this.miniKeyVerified = false;
         this.miniChallenge = "";
         return new Response(null, { status: 204 });
       }
@@ -521,7 +710,59 @@ export class MockServer {
         this.miniAccepted = false;
         return new Response(null, { status: 204 });
       }
-      if (path === "/mini/capsules") return json([]);
+      if (path === "/mini/confirmations/" + MINI_OWNER) {
+        if (method === "POST") return this.miniSubmit(body);
+        if (method === "DELETE")
+          return this.miniWithdraw(url.searchParams.get("activationId"));
+        const task = this.miniTask();
+        return task instanceof Response ? task : json(task);
+      }
+      const capsule = this.miniCapsule;
+      if (path === "/mini/capsules")
+        return json(
+          capsule
+            ? [
+                {
+                  id: capsule.id,
+                  ownerName: "Тестовый владелец",
+                  status: "AVAILABLE",
+                  encryptedTitle: capsule.encryptedTitle,
+                },
+              ]
+            : [],
+        );
+      if (path.startsWith("/mini/capsules/")) {
+        const [, , , id, part] = path.split("/");
+        if (id !== capsule?.id) return problem(404, "NOT_FOUND");
+        if (!part && method === "GET")
+          return json({
+            id,
+            keyVersion: capsule.keyVersion,
+            encryptedTitle: capsule.encryptedTitle,
+            sealedShares: capsule.persons
+              .filter((p) => p.sealedShare)
+              .map((p) => p.sealedShare),
+          });
+        if (part === "content" && method === "GET")
+          return new Response(Buffer.from(capsule.content, "base64"), {
+            headers: {
+              "Content-Type": "application/octet-stream",
+              "X-DL-Key-Version": String(capsule.keyVersion),
+            },
+          });
+        if (part === "invalid-shares" && method === "POST") {
+          const list = body?.sealedShares;
+          if (
+            !Array.isArray(list) ||
+            !list.length ||
+            list.length > 5 ||
+            new Set(list).size !== list.length ||
+            list.some((s) => typeof s !== "string")
+          )
+            return problem(422, "INVALID");
+          return this.miniReport(capsule, list);
+        }
+      }
       if (path === "/mini/key-check" && method === "GET") {
         if (!this.miniPublicKey || this.miniKeyLost)
           return problem(409, "NO_KEY");
@@ -533,7 +774,7 @@ export class MockServer {
       }
       if (path === "/mini/key-check" && method === "POST") {
         if (!this.miniChallenge || body?.challenge !== this.miniChallenge)
-          return problem(410, "CHALLENGE_USED");
+          return problem(410, "GONE");
         const challenge = this.miniChallenge;
         this.miniChallenge = "";
         const message = Buffer.concat([
@@ -551,7 +792,7 @@ export class MockServer {
           )
             return new Response(null, { status: 204 });
         } catch {}
-        return problem(422, "SIGNATURE");
+        return problem(422, "KEY_CHECK_FAILED");
       }
       return problem(404, "MOCK_ROUTE_MISSING");
     }
@@ -882,6 +1123,43 @@ export class MockServer {
       if (!capsule || capsule.ownerId !== session.owner.ownerId)
         return problem(404, "NOT_FOUND");
       if (!m[2] && method === "GET") return json(this.capsuleView(capsule));
+      if (!m[2] && method === "PATCH") {
+        const { meta } = capsule;
+        const { encryptedTitle, keyVersion, recipientIds, releaseDelayDays } =
+          body;
+        if (
+          (encryptedTitle !== undefined && keyVersion === undefined) ||
+          (releaseDelayDays !== undefined &&
+            (!Number.isInteger(releaseDelayDays) ||
+              releaseDelayDays < 0 ||
+              releaseDelayDays > 365)) ||
+          // Who declined may stay, but is not added again.
+          (recipientIds !== undefined &&
+            (!recipientIds.length ||
+              new Set(recipientIds).size !== recipientIds.length ||
+              recipientIds.some((id) => {
+                const p = this.persons.find((p) => p.id === id);
+                return (
+                  !p?.roles.includes("RECIPIENT") ||
+                  (this.gone(p) && !meta.recipientIds.includes(id))
+                );
+              })))
+        )
+          return problem(422, "INVALID");
+        if (encryptedTitle !== undefined) {
+          if (keyVersion !== meta.keyVersion)
+            return problem(409, "STALE_VERSION");
+          if (this.pendingOf(capsule)) return problem(409, "UPLOAD_PENDING");
+        }
+        capsule.meta = {
+          ...meta,
+          encryptedTitle: encryptedTitle ?? meta.encryptedTitle,
+          releaseDelayDays: releaseDelayDays ?? meta.releaseDelayDays,
+          recipientIds: recipientIds ?? meta.recipientIds,
+          updatedAt: this.stamp(),
+        };
+        return json(this.capsuleView(capsule));
+      }
       if (!m[2] && method === "DELETE") {
         this.capsules.delete(m[1]);
         this.trustChanged(session.owner);

@@ -12,6 +12,29 @@ export class MockServer {
   identities: Map<string, { publicKey: Uint8Array; privateKey: Uint8Array }>;
   settings: any;
   settingsSaved: boolean;
+  miniPublicKey: string;
+  miniKeyLost: boolean;
+  miniInvitationUsed: boolean;
+  miniCapsule: any;
+  miniTrusted: any;
+  miniSetup(setup: {
+    capsule?: {
+      id: string;
+      keyVersion: number;
+      encryptedTitle: string;
+      content: string;
+      k: number;
+      persons: { id: string; sealedShare?: string; canSend: boolean }[];
+    };
+    trusted?: {
+      personId: string;
+      state: "AWAITING_CONFIRMATION" | "WAITING_PERIOD" | "RELEASED";
+      activationId: string;
+      capsules: unknown[];
+    };
+    verified?: boolean;
+  }): void;
+  miniNewShare(personId: string, sealedShare: string): void;
   confirmed: Map<string, string[]>;
   released: Set<string>;
   now: () => number;
@@ -30,6 +53,7 @@ export class MockServer {
   k(): number;
   confirm(personId: string): void;
   decline(personId: string): void;
+  expireInvitation(personId: string): void;
   release(): void;
   fetch: typeof fetch;
 }

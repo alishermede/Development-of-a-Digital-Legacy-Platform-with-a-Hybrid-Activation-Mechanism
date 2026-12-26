@@ -8,6 +8,7 @@ import {
   wipe,
   safetyCode,
   signKeyCheck,
+  verifyKeyCheck,
   openSealed,
   sealTo,
   signConfirmation,
@@ -16,6 +17,10 @@ import {
   decryptField,
   decryptContent,
   CryptoCoreError,
+  DecryptionError,
+  ReconstructionError,
+  SharingError,
+  UnsupportedVersionError,
   type Identity,
   type CapsuleBundle,
 } from "../../crypto-core/src/index";
@@ -33,6 +38,8 @@ export class MiniError extends Error {
     super(code);
   }
 }
+/** No k shares open the capsule (FR-CRY-15); the code says what became of the request for new ones. */
+export class CapsuleNotOpened extends MiniError {}
 /** SecureStorage only. Missing, corrupt and unavailable are different states. */
 export class MiniKeyStore {
   private creating = false;
@@ -85,6 +92,7 @@ export class MiniKeyStore {
         throw Error();
       stage = "ENCODING";
       secret = fromBase64(record.secretKey);
+      if (secret.length !== 64) throw Error();
       stage = "IDENTITY";
       const identity = await identityFromSecretKey(secret);
       stage = "MATCH";
@@ -93,8 +101,9 @@ export class MiniKeyStore {
       return identity;
     } catch {
       if (secret) wipe(secret);
+      // The record has the right form, so it is the library that did not start.
       throw new MiniError(
-        "KEY_CORRUPT",
+        stage === "IDENTITY" ? "CRYPTO_UNAVAILABLE" : "KEY_CORRUPT",
         `${this.recordKey.endsWith("_pending") ? "PENDING" : "KEY"}_${stage}`,
       );
     }
@@ -233,6 +242,14 @@ export class MiniApi {
   capsules() {
     return this.request<ReceivedCapsule[]>("/capsules");
   }
+  /** Asks trusted persons for new shares; `sealedShares` exactly as received. */
+  reportInvalidShares(id: string, sealedShares: string[]) {
+    return this.request<S["InvalidSharesResult"]>(
+      "/capsules/" + encodeURIComponent(id) + "/invalid-shares",
+      "POST",
+      { sealedShares } satisfies S["InvalidShares"],
+    );
+  }
   /**
    * Owners whose confirmation of this person is final: the waiting period has begun. The role
    * stays CONFIRMED then, but the server has no confirmation task any more.
@@ -250,14 +267,19 @@ export class MiniApi {
     return final;
   }
 }
-/** What a sealed box adds to its content; something shorter is damaged for every key. */
-const SEALED_BOX_BYTES = 48;
 export class MiniClient {
   private busy = false;
+  private checking?: Promise<void>;
+  /** Losses and replacements so far: a check that began before the last one is out of date. */
+  private keyChanges = 0;
   constructor(
     public api: MiniApi,
     private keys: MiniKeyStore,
   ) {}
+  private dropCheck() {
+    this.checking = undefined;
+    this.keyChanges++;
+  }
   private async serial<T>(run: () => Promise<T>) {
     if (this.busy) throw new MiniError("BUSY");
     this.busy = true;
@@ -312,12 +334,18 @@ export class MiniClient {
   }
   /** Reconcile a committed PUT whose response was lost, without generating or submitting another key. */
   async reconcileKey(me: MiniMe) {
+    // The server has no key, so there is nothing to finish; the person makes a new one.
+    if (me.keyStatus === "LOST") return false;
     const pending = this.keys.pending();
-    const candidate = await pending.read();
+    const candidate = await pending.read().catch(async (error) => {
+      // An unreadable remainder does no harm while the registered key is here. It stays.
+      if (error instanceof MiniError && (await this.hasRegisteredKey(me)))
+        return undefined;
+      throw error;
+    });
     try {
       if (
         !candidate ||
-        me.keyStatus === "LOST" ||
         !me.publicKey ||
         !constantTimeEqual(candidate.publicKey, fromBase64(me.publicKey))
       )
@@ -329,16 +357,37 @@ export class MiniClient {
       if (candidate) wipe(candidate.secretKey);
     }
   }
+  private async hasRegisteredKey(me: MiniMe) {
+    if (!me.publicKey) return false;
+    try {
+      wipe((await this.identity(me)).secretKey);
+      return true;
+    } catch {
+      return false;
+    }
+  }
   async reportLost() {
     return this.serial(async () => {
+      this.dropCheck();
       await this.api.request<void>("/key/lost", "POST");
     });
   }
   async replaceLostKey() {
     return this.serial(async () => {
+      this.dropCheck();
       const me = await this.api.me();
       const pending = this.keys.pending();
-      let candidate = await pending.read();
+      let candidate = await pending.read().catch(async (error) => {
+        // Nobody can use this remainder: it is unreadable and the server has no key.
+        if (
+          me.keyStatus !== "LOST" ||
+          !(error instanceof MiniError) ||
+          error.message !== "KEY_CORRUPT"
+        )
+          throw error;
+        await pending.clear();
+        return undefined;
+      });
       try {
         if (me.keyStatus !== "LOST") {
           if (
@@ -387,33 +436,74 @@ export class MiniClient {
     }
   }
   async checkKey() {
-    return this.serial(async () => {
-      const key = await this.identity(await this.api.me());
-      try {
-        const challenge =
-          await this.api.request<S["KeyCheckChallenge"]>("/key-check");
-        const bytes = fromBase64(challenge.challenge);
-        if (
-          bytes.length !== 32 ||
-          !Number.isFinite(Date.parse(challenge.expiresAt))
-        )
-          throw new MiniError("CHALLENGE_EXPIRED");
-        await this.api.request<void>("/key-check", "POST", {
-          challenge: challenge.challenge,
-          signature: toBase64(await signKeyCheck(key, bytes)),
-        } satisfies S["KeyCheckResponse"]);
-      } finally {
-        wipe(key.secretKey);
-      }
-    });
+    return this.serial(() => this.proveKey());
   }
-  /** Re-fetches the task on explicit confirmation; writes are never automatically retried. */
-  async confirm(ownerId: string) {
+  /**
+   * The check without the lock of the actions, so that a check in the background refuses none of
+   * them. A second caller joins the running check: a new challenge makes the former one invalid.
+   */
+  proveKey(me?: MiniMe): Promise<void> {
+    if (this.checking) return this.checking;
+    const running: Promise<void> = this.answerChallenge(me).finally(() => {
+      if (this.checking === running) this.checking = undefined;
+    });
+    return (this.checking = running);
+  }
+  private async answerChallenge(me?: MiniMe) {
+    const changes = this.keyChanges;
+    const key = await this.identity(me ?? (await this.api.me()));
+    try {
+      const challenge =
+        await this.api.request<S["KeyCheckChallenge"]>("/key-check");
+      const bytes = fromBase64(challenge.challenge);
+      if (
+        bytes.length !== 32 ||
+        !Number.isFinite(Date.parse(challenge.expiresAt))
+      )
+        throw new MiniError("CHALLENGE_EXPIRED");
+      const signature = await signKeyCheck(key, bytes);
+      // The server tells the owners about a wrong signature, so it never gets one from here.
+      if (!(await verifyKeyCheck(key.publicKey, bytes, signature)))
+        throw (await canSign(bytes))
+          ? new MiniError("KEY_CORRUPT", "KEY_SIGNATURE")
+          : new MiniError("CRYPTO_UNAVAILABLE");
+      // A late challenge may belong to the new key, and the owners would hear of a failed check.
+      if (changes !== this.keyChanges) throw new MiniError("CHALLENGE_EXPIRED");
+      await this.api.request<void>("/key-check", "POST", {
+        challenge: challenge.challenge,
+        signature: toBase64(signature),
+      } satisfies S["KeyCheckResponse"]);
+    } finally {
+      wipe(key.secretKey);
+    }
+  }
+  /** Answers a request for new shares after the release (FR-CRY-15); it confirms no event. */
+  async sendNewShare(ownerId: string) {
+    try {
+      await this.confirm(ownerId, true);
+    } catch (error) {
+      if (
+        (error instanceof MiniError && error.message === "NO_SHARES") ||
+        (error instanceof ApiError &&
+          error.code === "NOT_AWAITING_CONFIRMATION")
+      )
+        throw new MiniError("REQUEST_CLOSED");
+      throw error;
+    }
+  }
+  /**
+   * Re-fetches the task on explicit confirmation; writes are never automatically retried.
+   * Both kinds of task have the same signature format, so a task of the other kind than the
+   * person was asked about is refused.
+   */
+  async confirm(ownerId: string, afterRelease = false) {
     return this.serial(async () => {
       const key = await this.identity(await this.api.me());
       try {
         const task = await this.api.task(ownerId);
         if (task.ownerId !== ownerId) throw new MiniError("INVALID_TASK");
+        if (!!task.afterRelease !== afterRelease)
+          throw new MiniError("TASK_CHANGED");
         if (!task.capsules.length) throw new MiniError("EMPTY_TASK");
         const items: S["Confirmation"]["items"] = [];
         const seen = new Set<string>();
@@ -461,13 +551,46 @@ export class MiniClient {
       }
     });
   }
+  /**
+   * Asks for new shares and returns the error that tells the person what came of it. A
+   * failure of the report is not a failure of the connection only: the capsule did not open.
+   */
+  private async reportShares(
+    id: string,
+    sealedShares: string[],
+    noneOpens: boolean,
+  ): Promise<Error> {
+    try {
+      const { outcome } = await this.api.reportInvalidShares(id, [
+        ...new Set(sealedShares),
+      ]);
+      if (outcome === "REQUESTED")
+        return new CapsuleNotOpened("SHARES_REQUESTED");
+      if (outcome === "NOT_ENOUGH_PERSONS")
+        return new CapsuleNotOpened("NOT_ENOUGH_PERSONS");
+    } catch (error) {
+      if (error instanceof MiniError) return error;
+      if (error instanceof ApiError) {
+        if ([401, 403, 404].includes(error.status)) return error;
+        if (error.status === 429)
+          return new CapsuleNotOpened("REPORT_TOO_SOON");
+        // Usual reason: the capsule was handed over for the key before a replacement.
+        if (error.code === "KEY_NOT_VERIFIED")
+          return new CapsuleNotOpened(
+            noneOpens ? "SHARES_FOR_OTHER_KEY" : "KEY_NOT_VERIFIED",
+          );
+        if (["SHARES_CHANGED", "REPORT_LIMIT"].includes(error.code))
+          return new CapsuleNotOpened(error.code);
+      }
+    }
+    return new CapsuleNotOpened("REPORT_UNKNOWN");
+  }
   async open(
     id: string,
   ): Promise<{ title: string; bundle: CapsuleBundle; invalidShares: number }> {
     const identity = await this.identity(await this.api.me());
     const shares: Uint8Array[] = [];
-    let unopened = 0;
-    let wrongKey = 0;
+    const unopened: string[] = [];
     let rebuilt: Uint8Array | undefined;
     try {
       const meta = await this.api.request<S["RecipientCapsuleKeys"]>(
@@ -483,30 +606,23 @@ export class MiniClient {
       for (const sealed of meta.sealedShares) {
         let share: Uint8Array | undefined;
         try {
-          const box = fromBase64(sealed);
-          try {
-            share = await openSealed(identity, box);
-          } catch (error) {
-            if (box.length > SEALED_BOX_BYTES) wrongKey++;
-            throw error;
-          }
+          share = await openSealed(identity, fromBase64(sealed));
           decodeShare(share);
           shares.push(share);
         } catch {
           if (share) wipe(share);
-          unopened++;
+          unopened.push(sealed);
         }
       }
-      // One damaged share leaves others that open; a replaced key opens none of them.
-      if (wrongKey === meta.sealedShares.length)
-        throw new MiniError("SHARES_FOR_OTHER_KEY");
-      const content = await this.api.raw(
-        "/capsules/" + encodeURIComponent(id) + "/content",
-      );
-      if (content.headers.get("X-DL-Key-Version") !== String(meta.keyVersion))
-        throw new MiniError("VERSION_CHANGED");
-      const bytes = new Uint8Array(await content.arrayBuffer());
-      const result = await reconstructKey(shares, async (candidate) => {
+      // Shares of one split have the same header. A false share with another header must not
+      // keep the good ones from being tried.
+      const splits = new Map<string, Uint8Array[]>();
+      for (const share of shares) {
+        const { scheme, k, n } = decodeShare(share);
+        const split = [scheme, k, n].join();
+        splits.set(split, [...(splits.get(split) ?? []), share]);
+      }
+      const opensTitle = async (candidate: Uint8Array) => {
         try {
           await decryptField(
             candidate,
@@ -515,11 +631,42 @@ export class MiniClient {
             fromBase64(meta.encryptedTitle),
           );
           return true;
-        } catch {
-          return false;
+        } catch (error) {
+          // For example a newer format: then the shares may be good.
+          if (error instanceof DecryptionError) return false;
+          throw error;
         }
-      });
-      rebuilt = result.key;
+      };
+      let good = 0;
+      for (const split of splits.values())
+        try {
+          const result = await reconstructKey(split, opensTitle);
+          rebuilt = result.key;
+          good = split.length - result.invalid.length;
+          break;
+        } catch (error) {
+          if (
+            !(error instanceof ReconstructionError) &&
+            !(error instanceof SharingError)
+          )
+            throw error;
+        }
+      if (!rebuilt) {
+        // Too few shares open: the others are the bad ones. Otherwise nobody can tell.
+        const tooFew =
+          splits.size === 1 && shares.length < decodeShare(shares[0]).k;
+        throw await this.reportShares(
+          id,
+          tooFew && unopened.length ? unopened : meta.sealedShares,
+          !shares.length,
+        );
+      }
+      const content = await this.api.raw(
+        "/capsules/" + encodeURIComponent(id) + "/content",
+      );
+      if (content.headers.get("X-DL-Key-Version") !== String(meta.keyVersion))
+        throw new MiniError("VERSION_CHANGED");
+      const bytes = new Uint8Array(await content.arrayBuffer());
       const title = new TextDecoder("utf-8", { fatal: true }).decode(
         await decryptField(
           rebuilt,
@@ -535,7 +682,11 @@ export class MiniClient {
         bundle.files.forEach((f) => wipe(f.data));
         throw error;
       }
-      return { title, bundle, invalidShares: unopened + result.invalid.length };
+      return {
+        title,
+        bundle,
+        invalidShares: meta.sealedShares.length - good,
+      };
     } finally {
       wipe(identity.secretKey);
       shares.forEach(wipe);
@@ -543,12 +694,25 @@ export class MiniClient {
     }
   }
 }
+/** Whether this phone makes a good signature with a fresh key: then a bad one is due to the stored key. */
+async function canSign(challenge: Uint8Array) {
+  const probe = await generateIdentity();
+  try {
+    return await verifyKeyCheck(
+      probe.publicKey,
+      challenge,
+      await signKeyCheck(probe, challenge),
+    );
+  } finally {
+    wipe(probe.secretKey);
+  }
+}
 export function miniMessage(error: unknown): string {
   if (error instanceof Error) {
     if (error.message === "STORAGE_UNAVAILABLE")
       return "Хранилище ключей недоступно. Закройте Mini App и откройте его снова через бота. Новый ключ не создавайте.";
     if (error.message === "STORAGE_TIMEOUT")
-      return "Хранилище ключей не ответило вовремя. Приглашение могло остаться непринятым. Откройте приложение заново и обновите состояние.";
+      return "Хранилище ключей не ответило вовремя. Действие могло не выполниться. Откройте приложение заново и обновите состояние.";
     if (error.name === "TimeoutError" || error.name === "AbortError")
       return "Ответ сервера не получен вовремя. Обновите экран, чтобы узнать результат. Запрос записи не повторяется автоматически.";
   }
@@ -570,7 +734,11 @@ export function miniMessage(error: unknown): string {
       NOT_AWAITING_CONFIRMATION:
         "Сейчас подтверждать или отзывать нечего: состояние передачи изменилось.",
       ISSUED_AT_OUT_OF_RANGE:
-        "Проверьте дату и время телефона, затем повторите подтверждение.",
+        "Проверьте дату и время телефона, затем повторите.",
+      KEY_CHECK_FAILED:
+        "Ключ на этом телефоне не прошёл проверку: он не подходит к зарегистрированному.",
+      ITEMS_MISMATCH:
+        "Данные изменились. Обновите экран перед повторной попыткой.",
     };
     if (specific[error.code]) return specific[error.code];
     if (error.status === 403) return "Действие недоступно для вашего аккаунта.";
@@ -599,13 +767,33 @@ export function miniMessage(error: unknown): string {
             "Отозвать подтверждение здесь не получится. Возможные причины: ни у одного получателя нет сверенного ключа, у вас нет долей для нынешнего ключа или вы больше не доверенное лицо этого владельца. Ваш ключ может быть в порядке: если он на этом устройстве, не сообщайте о его потере. Если владелец на связи, попросите его отменить передачу в кабинете.",
           SHARES_FOR_OTHER_KEY:
             "Эту капсулу нельзя открыть вашим нынешним ключом. Так бывает, если её передали для прежнего ключа, а потом ключ заменили. Новый ключ к ней не подходит.",
+          SHARES_REQUESTED:
+            "Капсула не открылась: части ключа не подошли. Мы попросили доверенных лиц передать новые. Ответят ли они, заранее неизвестно. Когда придёт новая часть, бот напишет вам. Тогда откройте капсулу ещё раз.",
+          NOT_ENOUGH_PERSONS:
+            "Капсула не открылась: части ключа не подошли. Попросить новые не у кого: доверенных лиц, которые могут их передать, осталось слишком мало. Открыть эту капсулу нельзя.",
+          REPORT_TOO_SOON:
+            "Капсула не открылась: части ключа не подошли. Сейчас новый запрос отправить нельзя: новые части можно просить раз в сутки. Если их уже попросили, бот напишет, когда придёт новая.",
+          SHARES_CHANGED:
+            "Пока капсула открывалась, пришла новая часть ключа. Откройте капсулу ещё раз.",
+          KEY_NOT_VERIFIED:
+            "Капсула не открылась: части ключа не подошли. Попросить новые нельзя, потому что ваш нынешний ключ не сверен с владельцем.",
+          REPORT_LIMIT:
+            "Капсула не открылась: части ключа не подошли. Новые части уже просили пять раз за последние 30 дней. Попробуйте позже. Если кто-то ещё ответит, бот напишет вам.",
+          REPORT_UNKNOWN:
+            "Капсула не открылась: части ключа не подошли. Мы не знаем, дошла ли просьба о новых частях: сервер не подтвердил её. Попробуйте открыть капсулу позже.",
+          REQUEST_CLOSED:
+            "Передать часть ключа сейчас нельзя: её больше не просят или ключи изменились. Обновите экран.",
+          TASK_CHANGED:
+            "Состояние передачи изменилось, ничего не отправлено. Обновите экран.",
           KEY_NOT_LOST:
             "Замена доступна только после сообщения о потере ключа.",
           KEY_MISSING:
             "На устройстве нет ключа. Не создавайте новый без восстановления доступа.",
           KEY_CORRUPT: "Сохранённый ключ повреждён. Действие остановлено.",
           KEY_RESTORE_REQUIRED:
-            "Telegram сообщает, что ключ можно восстановить. Создание нового ключа остановлено.",
+            "Telegram сообщает, что ключ можно восстановить. Не сообщайте о потере и не создавайте новый ключ. Само приложение восстановить его пока не может. Если прежний телефон у вас, откройте MURA на нём.",
+          CRYPTO_UNAVAILABLE:
+            "Телефон не смог выполнить шифрование. Это не значит, что ключ потерян. Обновите Telegram и откройте приложение снова.",
           KEY_MISMATCH:
             "Ключ устройства отличается от зарегистрированного. Действие остановлено.",
           KEY_LOST:
@@ -622,6 +810,8 @@ export function miniMessage(error: unknown): string {
         } as Record<string, string>
       )[error.message] ?? "Не удалось выполнить действие."
     );
+  if (error instanceof UnsupportedVersionError)
+    return "Эти данные записаны в более новом формате. Закройте приложение и откройте его снова через бота.";
   if (error instanceof CryptoCoreError)
     return "Не удалось расшифровать данные: они повреждены или частей ключа не хватает. Обновите экран и попробуйте ещё раз.";
   return "Не удалось выполнить действие. Проверьте соединение и обновите экран. Запрос записи не повторяется автоматически.";
