@@ -57,6 +57,23 @@ public final class TestOwners {
         return login(jdbc, id, now);
     }
 
+    /**
+     * An owner whose due event always fails: no channel takes the repeated check-in, and the time of the next try
+     * cannot be computed, because the time zone does not exist. The caller deletes the owner.
+     */
+    public static UUID failing(JdbcClient jdbc, Instant now, Instant dueAt) {
+        UUID id = create(jdbc, now).id();
+        jdbc.sql("""
+                insert into activation_settings (owner_id, check_in_interval_days, check_in_time, time_zone, sms,
+                                                 telegram, k, waiting_period_days, updated_at)
+                values (?, 1, '10:00', 'Nowhere/Nowhere', false, true, 1, 7, now())""").param(id).update();
+        jdbc.sql("""
+                insert into activation_process (owner_id, state, stage, activation_id, due_event, due_at, updated_at)
+                values (?, 'CHECK_IN_PENDING', 'SCHEDULED', ?, 'SEND_REPEATED', ?, now())""")
+                .params(id, UUID.randomUUID(), utc(dueAt)).update();
+        return id;
+    }
+
     /** A new session of an existing owner, for example after a test moved the clock past the last one. */
     public static Owner login(JdbcClient jdbc, UUID ownerId, Instant now) {
         Tokens.Issued session = Tokens.issue();

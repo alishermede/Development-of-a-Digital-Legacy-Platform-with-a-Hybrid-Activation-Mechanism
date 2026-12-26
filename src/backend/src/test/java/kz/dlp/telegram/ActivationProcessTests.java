@@ -12,6 +12,8 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneOffset;
+import java.time.zone.ZoneOffsetTransition;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.OffsetDateTime;
@@ -358,6 +360,214 @@ class ActivationProcessTests {
         assertThat(state.path("deliveryFault").asBoolean()).isFalse();
         assertThat(instant(state, "nextCheckInAt")).as("the window starts at the confirmed send")
                 .isEqualTo(retry.plus(Duration.ofDays(2)));
+    }
+
+    // An event that fails
+
+    @Test
+    void anEventThatAlwaysFailsStopsOnlyItsOwnOwner() {
+        ready(1, "TELEGRAM");
+        owner.expect(200, "POST", "/api/v1/activation/arm", null);
+        Instant scheduled = atTen(clock.now(), 1);
+        UUID failing = TestOwners.failing(jdbc, clock.now(), scheduled.minusSeconds(60));
+        // A second event of the same owner, due after the failing one and before the other owner's.
+        UUID capsule = UUID.randomUUID();
+        jdbc.sql("""
+                insert into capsule (id, owner_id, encrypted_title, owner_wrapped_key, key_version, release_delay_days,
+                                     created_at, updated_at)
+                values (?, ?, ?, ?, 1, 0, now(), now())""")
+                .params(capsule, failing, TestOwners.bytes(45), TestOwners.bytes(61)).update();
+        jdbc.sql("""
+                insert into released_capsule (capsule_id, owner_id, activation_id, available_at)
+                values (?, ?, ?, ?)""")
+                .params(capsule, failing, UUID.randomUUID(),
+                        OffsetDateTime.ofInstant(scheduled.minusSeconds(30), ZoneOffset.UTC)).update();
+        try {
+            moveTo(scheduled);
+            assertThat(processState()).as("the other owner's check-in went out").isEqualTo("CHECK_IN_PENDING");
+            assertThat(notified(capsule)).as("no later event of the failing owner").isFalse();
+
+            jdbc.sql("update activation_settings set time_zone = 'Asia/Almaty' where owner_id = ?").param(failing)
+                    .update();
+            moveTo(scheduled.plusSeconds(1));
+            assertThat(notified(capsule)).as("the next run tries the owner again").isTrue();
+        } finally {
+            jdbc.sql("delete from owner where id = ?").param(failing).update();
+        }
+    }
+
+    private boolean notified(UUID capsule) {
+        return jdbc.sql("select notified from released_capsule where capsule_id = ?").param(capsule)
+                .query(Boolean.class).single();
+    }
+
+    // The server was down (section 13.4)
+
+    @Test
+    void anOutageInTheFinalWindowSendsTheFinalCheckInAgainAtTheNextCheckInTime() {
+        Instant sent = finalCheckIn();
+        SendMessage old = onlyTelegram();
+
+        // Back at 03:00: nobody is woken up, nobody is asked.
+        moveTo(sent.plus(Duration.ofHours(17)));
+        JsonNode state = owner.expect(200, "GET", "/api/v1/activation", null);
+        assertThat(state.path("state").asString()).as("nobody is asked").isEqualTo("CHECK_IN_PENDING");
+        assertThat(state.path("stage").asString()).isEqualTo("FINAL");
+        assertThat(state.path("deliveryFault").asBoolean()).isFalse();
+        assertThat(instant(state, "nextCheckInAt")).isEqualTo(sent.plus(Duration.ofDays(1)));
+        assertThat(telegram.sent).as("no message at night").isEmpty();
+
+        moveTo(sent.plus(Duration.ofDays(1)));
+        SendMessage again = onlyTelegram();
+        assertThat(again.getText()).startsWith("MURA: последняя проверка");
+        assertThat(press(old)).as("the old token").isEqualTo("Эта проверка уже не действует.");
+
+        moveTo(clock.now().plus(Duration.ofHours(1)).minusSeconds(1));
+        assertThat(processState()).isEqualTo("CHECK_IN_PENDING");
+        assertThat(press(again)).isEqualTo("Спасибо, ответ записан.");
+        assertThat(processState()).isEqualTo("ACTIVE");
+    }
+
+    @Test
+    void theOldButtonAnswersUntilTheFinalCheckInGoesOutAgain() {
+        Instant sent = finalCheckIn();
+        SendMessage old = onlyTelegram();
+        // Telegram kept the press for the bot while the server was down; the job runs before the bot reads it.
+        moveTo(sent.plus(Duration.ofHours(3)));
+        assertThat(press(old)).isEqualTo("Спасибо, ответ записан.");
+        JsonNode state = owner.expect(200, "GET", "/api/v1/activation", null);
+        assertThat(state.path("state").asString()).isEqualTo("ACTIVE");
+        assertThat(instant(state, "nextCheckInAt")).isEqualTo(atTen(clock.now(), 1));
+    }
+
+    @Test
+    void theOldLinkAnswersUntilTheFinalCheckInGoesOutAgain() {
+        ready(1, "SMS");
+        Instant sent = finalCheckInOfTheReadyOwner();
+        String text = onlySms().getText();
+        String token = text.substring(text.indexOf("#") + 1);
+        moveTo(sent.plus(Duration.ofHours(3)));
+        assertThat(instant(anonymous("GET", "/api/v1/checkins/" + token, 200), "expiresAt"))
+                .isEqualTo(sent.plus(Duration.ofDays(1)));
+        anonymous("POST", "/api/v1/checkins/" + token + "/answer", 200);
+        assertThat(processState()).isEqualTo("ACTIVE");
+    }
+
+    @Test
+    void aFinalCheckInDueWhileTheServerWasDownWaitsForTheNextCheckInTime() {
+        ready(1, "TELEGRAM");
+        owner.expect(200, "POST", "/api/v1/activation/arm", null);
+        Instant scheduled = atTen(clock.now(), 1);
+        moveTo(scheduled);
+        moveTo(scheduled.plus(Duration.ofDays(2)));
+        telegram.sent.clear();
+
+        Instant due = scheduled.plus(Duration.ofDays(3));
+        moveTo(due.plus(Duration.ofHours(17)));
+        assertThat(telegram.sent).as("no message at night").isEmpty();
+        assertThat(nextCheckIn()).isEqualTo(due.plus(Duration.ofDays(1)));
+        moveTo(due.plus(Duration.ofDays(1)).plus(Duration.ofHours(1)));
+        assertThat(onlyTelegram().getText()).as("an hour late is on time").startsWith("MURA: последняя проверка");
+    }
+
+    @Test
+    void theRepeatedFinalWindowEndsInTheRequestToTrustedPersons() {
+        Instant sent = finalCheckIn();
+        moveTo(sent.plus(Duration.ofHours(5)));
+        moveTo(sent.plus(Duration.ofDays(1)));
+        assertThat(processState()).isEqualTo("CHECK_IN_PENDING");
+        moveTo(clock.now().plus(Duration.ofHours(1)));
+        assertThat(processState()).isEqualTo("AWAITING_CONFIRMATION");
+    }
+
+    @Test
+    void anOutageOfAnHourAfterTheFinalWindowChangesNothing() {
+        Instant sent = finalCheckIn();
+        moveTo(sent.plus(Duration.ofHours(2)));
+        assertThat(processState()).isEqualTo("AWAITING_CONFIRMATION");
+    }
+
+    @Test
+    void aFinalCheckInThatCannotBeSentAgainIsNotMissed() {
+        Instant sent = finalCheckIn();
+        telegram.accepting = false;
+        moveTo(sent.plus(Duration.ofHours(5)));
+        moveTo(sent.plus(Duration.ofDays(1)));
+        JsonNode state = owner.expect(200, "GET", "/api/v1/activation", null);
+        assertThat(state.path("state").asString()).isEqualTo("CHECK_IN_PENDING");
+        assertThat(state.path("deliveryFault").asBoolean()).isTrue();
+        assertThat(instant(state, "nextCheckInAt")).isEqualTo(sent.plus(Duration.ofDays(2)));
+
+        telegram.accepting = true;
+        moveTo(sent.plus(Duration.ofDays(2)));
+        telegram.sent.clear();
+        assertThat(processState()).as("sent now, the window is open").isEqualTo("CHECK_IN_PENDING");
+        moveTo(sent.plus(Duration.ofDays(2)).plus(Duration.ofHours(1)));
+        assertThat(processState()).isEqualTo("AWAITING_CONFIRMATION");
+    }
+
+    @Test
+    void aCheckInSentLateInTheDayKeepsItsFullWindow() {
+        ready(1, "TELEGRAM");
+        owner.expect(200, "POST", "/api/v1/activation/arm", null);
+        Instant scheduled = atTen(clock.now(), 1);
+        moveTo(scheduled.plus(Duration.ofMinutes(13 * 60 + 30)));
+        assertThat(nextCheckIn()).as("scheduled at 23:30, the repeated one not after 34.5 hours")
+                .isEqualTo(scheduled.plus(Duration.ofDays(3)));
+        moveTo(scheduled.plus(Duration.ofDays(3)).plus(Duration.ofMinutes(13 * 60 + 30)));
+        assertThat(owner.expect(200, "GET", "/api/v1/activation", null).path("stage").asString()).isEqualTo("REPEATED");
+        assertThat(nextCheckIn()).as("repeated at 23:30, the final one not after 10.5 hours")
+                .isEqualTo(scheduled.plus(Duration.ofDays(5)));
+    }
+
+    @Test
+    void aCheckInSentAnHourLateKeepsTheSchedule() {
+        ready(1, "TELEGRAM");
+        owner.expect(200, "POST", "/api/v1/activation/arm", null);
+        Instant scheduled = atTen(clock.now(), 1);
+        moveTo(scheduled.plus(Duration.ofHours(1)));
+        assertThat(nextCheckIn()).isEqualTo(scheduled.plus(Duration.ofDays(2)));
+    }
+
+    @Test
+    void aChangeToSummerTimeKeepsTheSchedule() {
+        ready(1, "TELEGRAM");
+        ZoneId berlin = ZoneId.of("Europe/Berlin");
+        jdbc.sql("update activation_settings set time_zone = 'Europe/Berlin' where owner_id = ?").param(id()).update();
+        owner.expect(200, "POST", "/api/v1/activation/arm", null);
+        ZoneOffsetTransition change = berlin.getRules().nextTransition(clock.now().plus(Duration.ofDays(3)));
+        if (change.isOverlap()) {
+            change = berlin.getRules().nextTransition(change.getInstant());
+        }
+        Instant sent = change.getInstant().atZone(berlin).toLocalDate().minusDays(1).atTime(LocalTime.of(10, 0)).atZone(berlin)
+                .toInstant();
+        // The repeated check-in goes out on the day before the change; the next 10:00 is 23 hours later.
+        jdbc.sql("update activation_process set state = 'CHECK_IN_PENDING', stage = 'SCHEDULED', "
+                + "due_event = 'SEND_REPEATED', due_at = ? where owner_id = ?")
+                .params(OffsetDateTime.ofInstant(sent, ZoneOffset.UTC), id()).update();
+        moveTo(sent.plusSeconds(1));
+        assertThat(nextCheckIn()).isEqualTo(sent.plus(Duration.ofHours(23)));
+    }
+
+    /** The final check-in was just sent, on time; the time of the sending. */
+    private Instant finalCheckIn() {
+        ready(1, "TELEGRAM");
+        return finalCheckInOfTheReadyOwner();
+    }
+
+    private Instant finalCheckInOfTheReadyOwner() {
+        owner.expect(200, "POST", "/api/v1/activation/arm", null);
+        Instant scheduled = atTen(clock.now(), 1);
+        moveTo(scheduled);
+        moveTo(scheduled.plus(Duration.ofDays(2)));
+        telegram.sent.clear();
+        sms.sent.clear();
+        moveTo(scheduled.plus(Duration.ofDays(3)));
+        return clock.now();
+    }
+
+    private Instant nextCheckIn() {
+        return instant(owner.expect(200, "GET", "/api/v1/activation", null), "nextCheckInAt");
     }
 
     // Cancellation (FR-ACT-10)
