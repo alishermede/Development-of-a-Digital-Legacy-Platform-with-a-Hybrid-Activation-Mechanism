@@ -1,0 +1,63 @@
+@startuml 07-sequence-capsule-creation
+' DIP-53 — UC-02: creation of a capsule and distribution of the key shares (contract v0.9.0)
+' Code: src/frontend/src/cabinet-api.ts (create), kz.dlp.capsules.Capsules (create, upload, commit)
+skinparam shadowing false
+skinparam sequenceMessageAlign left
+hide footbox
+title Capsule creation and distribution of key shares
+
+actor Owner as owner
+box "Owner's browser (trusted)" #EAF5EA
+  participant "Owner Web App" as web
+  participant "Crypto Core" as crypto
+end box
+box "Server (sees only ciphertext)" #F3F3F3
+  participant "Backend" as api
+  database "PostgreSQL" as db
+end box
+
+note over owner, db
+  Before: the cabinet is unlocked; at least k trusted persons and the recipients
+  have accepted; the owner has compared the safety codes of the trusted persons.
+end note
+
+owner -> web : title, message, files,\nrecipients, release delay
+web -> api : GET /persons, GET /activation/settings
+api --> web : verified public keys, k
+web -> crypto : encrypt the capsule
+activate crypto
+crypto -> crypto : new random capsule key
+crypto -> crypto : AES-256-GCM: title, content
+crypto -> crypto : wrap the capsule key\nwith the account key
+crypto -> crypto : Shamir k of n (k = 1: copies)
+crypto -> crypto : seal share i to the\npublic key of person i
+crypto --> web : ciphertext, wrapped key,\nn sealed shares
+deactivate crypto
+
+web -> api : POST /capsules (encrypted title, recipients, delay)
+api -> db : insert capsule, key_version = 0
+api --> web : 201
+
+web -> api : PUT /capsules/{id}/content (ciphertext, up to 50 MB)
+api -> db : insert pending content,\nexpires in 24 h
+api --> web : 201 uploadId
+
+web -> api : PUT /capsules/{id}/shares\n(uploadId, keyVersion = 1, k, n, sealed shares)
+group one transaction, owner row locked
+  api -> db : check version, upload and holders
+  alt everything matches
+    api -> db : commit content, title, wrapped key and\nshares together; key_version = 1
+    api --> web : 204
+    web --> owner : capsule saved
+  else upload replaced or expired, or version changed
+    api --> web : 409 STALE_UPLOAD / STALE_VERSION
+    web --> owner : not saved, the draft stays
+  end
+end
+
+note over web, api
+  Lost answer: the client does not repeat a write by itself. When the owner retries, it first
+  reads the capsule: a committed one is kept, an unfinished one is deleted and created again.
+end note
+web -> crypto : wipe the capsule key
+@enduml

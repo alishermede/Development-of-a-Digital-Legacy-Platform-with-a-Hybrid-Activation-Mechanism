@@ -1,0 +1,68 @@
+@startuml 09-sequence-cancellation
+' DIP-53 — UC-10: cancellation in the waiting period and the forced change of capsule keys
+' Code: kz.dlp.activation.Release (notice), ActivationEngine (cancel), Confirmations (cancelled),
+' src/frontend/src/key-update.ts (PR #80)
+skinparam shadowing false
+skinparam sequenceMessageAlign left
+hide footbox
+title Cancellation by the owner in the waiting period
+
+actor Owner as owner
+box "Owner's browser (trusted)" #EAF5EA
+  participant "Owner Web App +\nCrypto Core" as web
+end box
+participant "Email / Telegram /\nSMS" as channel
+box "Server (sees only ciphertext)" #F3F3F3
+  participant "Backend" as api
+  database "PostgreSQL" as db
+end box
+actor "Trusted persons" as persons
+
+== Waiting period (1-60 days, 7 by default) ==
+loop at the start and every 24 hours
+  api -> channel : notice on every channel of the owner
+  alt at least one channel accepted it
+    channel -> owner : the data will be released on <date>;\nyou can cancel
+  else no channel accepted it
+    api -> db : waiting_paused, next attempt in 1 hour
+    note right of api
+      The countdown stands still. The next accepted
+      notice starts the full waiting period again.
+    end note
+  end
+end
+
+== Cancellation ==
+owner -> web : "Cancel" + master password
+web -> web : Argon2id + HKDF: authentication key
+web -> api : POST /activation/cancel (authentication key)
+alt wrong password
+  api --> web : 401, the process goes on
+else already released
+  api --> web : 409 RELEASED, too late
+else correct
+  group one transaction, owner row locked
+    api -> db : delete the confirmations and their shares
+    api -> db : remember the key versions (rekey_baseline)
+    api -> channel : cancelled
+    channel -> persons : the owner has cancelled
+    api -> db : history: CANCELLED; state ACTIVE,\nnew activation_id, rekey_required
+  end
+  api --> web : 200, rekeyRequired = true
+end
+
+== New capsule keys (FR-CRY-18) ==
+note over web, db
+  Trusted persons could have opened their shares, so the old keys count as exposed.
+  Until every capsule has a new key, no new confirmation request is sent.
+end note
+loop every capsule, in the unlocked cabinet
+  web -> api : GET /capsules/{id}/content
+  api --> web : ciphertext
+  web -> web : decrypt, encrypt with a new key,\nsplit and seal new shares
+  web -> api : PUT content, then PUT shares (keyVersion + 1)
+  api -> db : commit in one transaction;\nthe old version stays valid until then
+  api --> web : 204
+end
+web --> owner : keys updated
+@enduml

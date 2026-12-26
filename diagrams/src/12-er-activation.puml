@@ -1,0 +1,177 @@
+@startuml 12-er-activation
+' DIP-53 — ER diagram, part 2: migrations V3 (settings), V7-V10 (channels, activation, release, owner's clock)
+' owner, person and capsule are shown in full in part 1.
+hide circle
+hide methods
+skinparam shadowing false
+skinparam linetype ortho
+skinparam nodesep 45
+skinparam ranksep 55
+title ER diagram, part 2: channels, activation and release
+
+entity owner #EEEEEE {
+  * id : uuid <<PK>>
+  .. see part 1 ..
+}
+entity person #EEEEEE {
+  * id : uuid <<PK>>
+  .. see part 1 ..
+}
+entity capsule #EEEEEE {
+  * id : uuid <<PK>>
+  .. see part 1 ..
+}
+
+package "Owner's channels" #F7F7F7 {
+  entity owner_telegram {
+    * owner_id : uuid <<PK, FK>>
+    --
+    * telegram_user_id : bigint <<UQ>>
+    * linked_at : timestamptz
+  }
+  entity owner_telegram_link {
+    * owner_id : uuid <<PK, FK>>
+    --
+    * token_hash : bytea <<UQ>>
+    * expires_at : timestamptz
+  }
+  entity owner_phone {
+    * owner_id : uuid <<PK, FK>>
+    --
+    * phone : text
+    * verified_at : timestamptz
+  }
+  entity owner_phone_code {
+    * owner_id : uuid <<PK, FK>>
+    --
+    * phone : text
+    * code_hash : bytea
+    * expires_at : timestamptz
+    * attempts : integer
+  }
+  entity owner_channel_request {
+    * owner_id : uuid <<FK>>
+    * kind : text
+    * requested_at : timestamptz
+  }
+}
+
+package "Process" #F7F7F7 {
+  entity activation_settings {
+    * owner_id : uuid <<PK, FK>>
+    --
+    * check_in_interval_days : integer
+    * check_in_time : text
+    * time_zone : text
+    * sms : boolean
+    * telegram : boolean
+    * k : integer
+    * waiting_period_days : integer
+    * updated_at : timestamptz
+  }
+  entity activation_process {
+    * owner_id : uuid <<PK, FK>>
+    --
+    * state : text
+    stage : text
+    * activation_id : uuid
+    last_answer_at : timestamptz
+    check_in_token_hash : bytea <<UQ>>
+    * delivery_fault : boolean
+    * rekey_required : boolean
+    due_event : text
+    due_at : timestamptz
+    waiting_ends_at : timestamptz
+    * waiting_paused : boolean
+    * updated_at : timestamptz
+  }
+  entity audit_event {
+    * id : bigint <<PK>>
+    --
+    * owner_id : uuid <<FK>>
+    * at : timestamptz
+    * type : text
+    from_state : text
+    to_state : text
+    channel : text
+    result : text
+    person_id : uuid
+    capsule_id : uuid
+  }
+  entity owner_clock {
+    * owner_id : uuid <<PK, FK>>
+    --
+    * moved_micros : bigint
+  }
+}
+
+package "Confirmations and release" #F7F7F7 {
+  entity confirmation {
+    * owner_id : uuid <<PK, FK>>
+    * activation_id : uuid <<PK>>
+    * person_id : uuid <<PK, FK>>
+    --
+    * issued_at : text
+    * signature : bytea
+    * received_at : timestamptz
+    * counted : boolean
+  }
+  entity confirmation_share {
+    * owner_id : uuid <<PK, FK>>
+    * activation_id : uuid <<PK, FK>>
+    * person_id : uuid <<PK, FK>>
+    * capsule_id : uuid <<PK, FK>>
+    * recipient_id : uuid <<PK, FK>>
+    --
+    * key_version : integer
+    * sealed_share : bytea
+  }
+  entity released_capsule {
+    * capsule_id : uuid <<PK, FK>>
+    --
+    * owner_id : uuid <<FK>>
+    * activation_id : uuid
+    * available_at : timestamptz
+    * notified : boolean
+    next_notice_at : timestamptz
+  }
+  entity released_recipient {
+    * capsule_id : uuid <<PK, FK>>
+    * person_id : uuid <<PK, FK>>
+    --
+    notified_at : timestamptz
+  }
+  entity rekey_baseline {
+    * owner_id : uuid <<PK, FK>>
+    * capsule_id : uuid <<PK, FK>>
+    --
+    * key_version : integer
+  }
+}
+
+owner_telegram |o--|| owner
+owner_telegram_link |o--|| owner
+owner_phone |o--|| owner
+owner_phone_code |o--|| owner
+owner_channel_request }o--|| owner
+owner ||--o| activation_settings
+owner ||--o| activation_process
+owner ||--o| owner_clock
+owner ||--o{ audit_event
+owner ||--o{ confirmation
+owner ||--o{ released_capsule
+owner ||--o{ rekey_baseline
+person ||--o{ confirmation
+person ||--o{ confirmation_share
+person ||--o{ released_recipient
+capsule ||--o{ confirmation_share
+capsule ||--o| released_capsule
+capsule ||--o{ rekey_baseline
+confirmation ||--o{ confirmation_share
+released_capsule ||--o{ released_recipient
+activation_settings -[hidden]down- confirmation
+activation_process -[hidden]down- released_capsule
+audit_event -[hidden]down- rekey_baseline
+owner_clock -[hidden]down- person
+owner_clock -[hidden]down- capsule
+@enduml
