@@ -26,6 +26,12 @@
 }
 
 :8088 {
+	# HSTS (NFR-SEC-04): the tunnel ends TLS and says so in X-Forwarded-Proto. Over plain HTTP, as on
+	# http://localhost, the header is not sent (RFC 6797, section 7.2). For this host name only, because the other
+	# names of a shared domain are not ours.
+	@https header X-Forwarded-Proto https
+	header @https Strict-Transport-Security "max-age=31536000"
+
 	# The demo clock is never reachable through the tunnel. Path matchers see the cleaned, URL-decoded path in
 	# any case, so /api/v1/DEV/clock, /api/v1//dev/clock and /api/v1/%64ev/clock get the same 404.
 	# The owner's clock (contract v0.9.0): exactly these three paths, with the owner session; the backend has them
@@ -80,6 +86,7 @@
 	# never come here; nor do the 404s that "respond" writes above. The headers of the web application are set
 	# again, because an error starts a new route.
 	handle_errors 404 {
+		header @https Strict-Transport-Security "max-age=31536000"
 		root * /srv
 		header Content-Security-Policy "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 		header X-Content-Type-Options nosniff

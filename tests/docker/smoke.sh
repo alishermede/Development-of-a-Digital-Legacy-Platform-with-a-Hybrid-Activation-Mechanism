@@ -28,7 +28,7 @@ trap '"${compose[@]}" down --volumes > /dev/null 2>&1' EXIT
 "${compose[@]}" up --detach --build --wait --wait-timeout 300
 
 status() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
-header() { curl -s -o /dev/null -D - "$2" | tr -d '\r' | sed -n "s/^$1: //Ip"; }
+header() { local name=$1; shift; curl -s -o /dev/null -D - "$@" | tr -d '\r' | sed -n "s/^$name: //Ip"; }
 fail() { echo "FAIL: $*" >&2; "${compose[@]}" logs backend web | tail -50 >&2; exit 1; }
 
 # Backend
@@ -99,6 +99,13 @@ done
 [[ $(header Content-Security-Policy $web/) == *"frame-ancestors 'none'"* ]] || fail "the cabinet may be framed"
 [[ $(header Content-Security-Policy $web/mini) == *"frame-ancestors https://web.telegram.org"* ]] \
   || fail "the Mini App may not be framed by Telegram Web"
+
+# HSTS (NFR-SEC-04) on every kind of answer behind the tunnel, which ends TLS, and never over plain HTTP.
+for path in / /mini /no/such/page /api/v1/health /api/v1/not-in-contract /api/v1/dev/clock; do
+  [[ $(header Strict-Transport-Security -H "X-Forwarded-Proto: https" "$web$path") == "max-age=31536000" ]] \
+    || fail "$path has no HSTS behind the tunnel"
+  [[ -z $(header Strict-Transport-Security "$web$path") ]] || fail "$path has HSTS over plain HTTP"
+done
 
 # Owner login through the web server (DIP-38): the confirmation link of a registration arrives in Mailpit, the link
 # creates the account, and login sets the session cookies. Requests without a session need the web origin.
