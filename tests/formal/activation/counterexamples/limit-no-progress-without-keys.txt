@@ -1,0 +1,44 @@
+limit-S4WithoutNewKeys: size 2-of-3, variant code, late server FALSE; violated: S4WithoutNewKeys
+
+  1  Initial                    state = "NOT_ARMED", stage = "none", due = "none", left = 0, up = TRUE, picked = "none", conf = (p1 :> "none" @@ p2 :> "none" @@ p3 :> "none"), person = (p1 :> "able" @@ p2 :> "able" @@ p3 :> "partial"), paused = FALSE, endsIn = 0, oldKeys = FALSE, settled = FALSE, recipient = TRUE, full = 0, given = {}, waited = -1, stopped = FALSE, flaws = {}
+  2  PersonLosesKey             person = (p1 :> "able" @@ p2 :> "able" @@ p3 :> "lost")
+  3  OwnerArms                  state = "ACTIVE", due = "SEND_SCHEDULED", left = 1
+  4  Tick                       left = 0
+  5  PicksDueEvent              picked = "SEND_SCHEDULED"
+  6  ProcessesDueEvent          state = "CHECK_IN_PENDING", stage = "SCHEDULED", due = "SEND_REPEATED", left = 4, picked = "none"
+  7  Tick                       left = 3
+  8  Tick                       left = 2
+  9  Tick                       left = 1
+ 10  Tick                       left = 0
+ 11  PicksDueEvent              picked = "SEND_REPEATED"
+ 12  ProcessesDueEvent          stage = "REPEATED", due = "SEND_FINAL", left = 2, picked = "none", full = 1
+ 13  Tick                       left = 1
+ 14  Tick                       left = 0
+ 15  PicksDueEvent              picked = "SEND_FINAL"
+ 16  ProcessesDueEvent          stage = "FINAL", due = "FINAL_EXPIRED", left = 1, picked = "none", full = 2
+ 17  Tick                       left = 0
+ 18  PicksDueEvent              picked = "FINAL_EXPIRED"
+ 19  ProcessesDueEvent          state = "AWAITING_CONFIRMATION", stage = "none", due = "none", picked = "none", full = 3
+ 20  OwnerCancels               state = "ACTIVE", due = "SEND_SCHEDULED", left = 1, oldKeys = TRUE, stopped = TRUE
+ 21  Settles                    settled = TRUE
+ 22  Tick                       left = 0
+ 23  PicksDueEvent              picked = "SEND_SCHEDULED"
+ 24  ProcessesDueEvent          state = "CHECK_IN_PENDING", stage = "SCHEDULED", due = "SEND_REPEATED", left = 4, picked = "none", full = 0, stopped = FALSE
+ 25  Tick                       left = 3
+ 26  Tick                       left = 2
+ 27  Tick                       left = 1
+ 28  Tick                       left = 0
+ 29  PicksDueEvent              picked = "SEND_REPEATED"
+ 30  ProcessesDueEvent          stage = "REPEATED", due = "SEND_FINAL", left = 2, picked = "none", full = 1
+ 31  Tick                       left = 1
+ 32  Tick                       left = 0
+ 33  PicksDueEvent              picked = "SEND_FINAL"
+ 34  ProcessesDueEvent          stage = "FINAL", due = "FINAL_EXPIRED", left = 1, picked = "none", full = 2
+ 35  Tick                       left = 0
+ 36  PicksDueEvent              picked = "FINAL_EXPIRED"
+ 37  ProcessesDueEvent          due = "none", picked = "none"
+ 38  Tick                       
+ 39  Tick                       
+ 40  Tick                       
+ 41  Tick                       
+    then from step 40 again, for ever

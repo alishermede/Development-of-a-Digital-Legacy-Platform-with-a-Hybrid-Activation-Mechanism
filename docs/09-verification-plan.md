@@ -198,13 +198,24 @@ H1, pending supervisor approval: at n=3/k=2, default interval 30 days and waitin
 | ID | Definition | Status |
 |---|---|---|
 | M13 | Deceased-owner non-receipt by declared horizon; upper 95% Wilson bound <=10% in proposed H1 | Proposed; exploratory results in verification/dip32/h1-summary.md |
-| M14 | State-machine properties S1-S4 and deliberately broken variants in TLA+/TLC | Planned, DIP-30; results owned by Alisher |
+| M14 | State-machine properties S1-S4 and deliberately broken variants in TLA+/TLC | Checked 24.12.2026 (DIP-30): S1-S4 hold for the model of the code with the rules for late events (DIP-43); the model found that S2 did not hold before them; 10 of 10 broken variants detected. [Report](verification/dip30/tla-activation.md) |
 | M15 | Usability SUS and task outcomes for eight consenting participants (section 9.5) | Planned; actual sessions not run |
 
 M10 remains 10 MB encryption/sharing performance. M11 remains Argon2id performance with recorded device parameters, including iPhone. A model is not a substitute for these measurements.
 
 Release-delay sensitivity is reported separately in [delays.md](verification/dip32/delays.md): 432 configurations with conditional median/p90/p95 and explicit non-receipt counts. These are computational results under declared assumptions, not observed provider or backend timings. The proposed per-capsule delay anchor must be agreed with the backend before conformance testing.
 
-## 9.8 Formal activation properties (DIP-30; specification pending)
+## 9.8 Formal activation properties (DIP-30)
 
-S1-S4 are reserved for the four formal safety/progress properties to be defined by Alisher in the TLA+ specification. The intended quorum-and-wait guard belongs to this work, not to a Monte Carlo p-value. No TLC result or completed formal proof is claimed. P1-P3 denote interview respondent profiles elsewhere; they are not formal property identifiers. The legacy mapping and exact S1-S4 definitions must be recorded in DIP-30 before model checking.
+The activation process is modelled in TLA+ ([`tests/formal/activation/`](../tests/formal/activation/README.md)) and checked with TLC. Exact definitions, state counts, counterexamples and limits are in the [report](verification/dip30/tla-activation.md).
+
+| Property | Meaning | Result |
+|---|---|---|
+| S1 Quorum | Release only after confirmations of at least *k* different trusted persons who were able to confirm, in the same episode and not withdrawn | Holds |
+| S2 Warned waiting | Release only after three accepted check-ins stayed unanswered through their full windows and after a full waiting period with every required notice to the owner | Holds, also when the server is down for any time. Did not hold before the rules for late events of [section 13.4](13-notification-reliability.md). S2 is about messages that a channel accepted, not about whether the server was up to take an answer: an outage that ends at most one hour after the next event is not noticed, and the owner can lose the final hour, the last day and, in the extreme, every window |
+| S3 Owner's stop | An answer or a cancellation works in every state where the contract allows it; the stopped episode never releases, its confirmations never count, and nobody is asked again before new keys | Holds |
+| S4 Progress | If the owner stays silent, channels and the server work, *k* able persons confirm, a recipient has a VERIFIED key and no new keys are owed after a cancellation, the process reaches RELEASED | Holds |
+
+The model found the violation of S2: after an outage the backend could release without the required notices. It was reproduced on the backend and fixed. The review of the model found a second fault, also fixed: one event that always failed stopped the events of all owners. Each of the ten variants with one broken rule, the timer baseline of section 9.3 among them, fails on exactly the expected properties.
+
+The model shows properties of the rules for small numbers of persons and short periods. It is not a proof about the Java code and does not replace E1-E11. P1-P3 are the respondent profiles of the interview guide; as names of formal properties they never had a definition (mapping in the report).
