@@ -139,13 +139,14 @@ public class InvalidShares {
      * messages the run is skipped, so a slow channel does not fill the queue with the same ones.
      */
     public void sendWaiting() {
-        if (messages.pending() > 0) {
-            return;
-        }
-        for (ReleaseStore.ShareNotice notice : releases.waitingNotices(security.now(), MESSAGE_INTERVAL,
-                MESSAGE_RETRY, MESSAGE_LIMIT)) {
-            messages.sendAfterCommit(() -> send(notice));
-        }
+        waiting().run();
+    }
+
+    /** Reads what is still to be sent; the result queues it. */
+    Runnable waiting() {
+        List<ReleaseStore.ShareNotice> found = messages.pending() > 0 ? List.of()
+                : releases.waitingNotices(security.now(), MESSAGE_INTERVAL, MESSAGE_RETRY, MESSAGE_LIMIT);
+        return () -> found.forEach(notice -> messages.sendAfterCommit(() -> send(notice)));
     }
 
     // The persons whose shares these are; a value that is not a share of now was replaced meanwhile.
@@ -212,9 +213,9 @@ public class InvalidShares {
         if (notice.personId() == null) {
             if (Boolean.TRUE.equals(transaction.execute(status -> claim(notice)))) {
                 InvalidShareTexts texts = InvalidShareTexts.of(store.owner(notice.ownerId()).language());
-                if (!release.tellOwner(notice.ownerId(), texts.ownerSubject, texts.owner.formatted(release.cabinet()),
+                if (release.tellOwner(notice.ownerId(), texts.ownerSubject, texts.owner.formatted(release.cabinet()),
                         business.now())) {
-                    releases.noticeRefused(notice);
+                    releases.noticeAccepted(notice);
                 }
             }
             return;
@@ -224,8 +225,8 @@ public class InvalidShares {
             String ownerName = store.owner(notice.ownerId()).name();
             String text = InvalidShareTexts.of(String.valueOf(person.language())).askTrusted
                     .formatted(ownerName == null ? "" : ownerName);
-            if (!release.tell(person, text, null, business.now())) {
-                releases.noticeRefused(notice);
+            if (release.tell(person, text, null, business.now())) {
+                releases.noticeAccepted(notice);
             }
         }
     }

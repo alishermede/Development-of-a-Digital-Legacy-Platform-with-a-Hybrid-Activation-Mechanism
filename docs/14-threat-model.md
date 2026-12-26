@@ -161,6 +161,7 @@ The existing constraint CON-02 (at most 10 SecureStorage items per user and bot,
 | RR-5 | A person holding the owner's phone can delay activation indefinitely, but cannot read the data | Inherent to check-in based activation | T-20, E9 |
 | RR-6 | *k* colluding trusted persons (one when *k* = 1) can rebuild capsule keys and, with access to the ciphertext, decrypt capsules regardless of the waiting period and cancellation. With an honest server this requires the owner to miss all check-ins and a colluding recipient after release; with a compromised server it is possible at any time | Inherent to *k*-of-*n* threshold trust: by choosing *k* and *n* the owner decides which group is trusted with the key. Preventing it would require trusted hardware or several independent servers, beyond the project's resources. The setup wizard tells the owner this | T-12, A1.1, E5 |
 | RR-7 | The server, Telegram and the SMS gateway see metadata | Needed to deliver messages | T-26, section 12 |
+| RR-8 | A person holding the owner's unlocked phone can read in the owner's email which trusted person confirmed or withdrew, and can put pressure on them | The owner needs the name to judge the confirmation and to call the person. The Telegram message and the SMS leave the name out, because their previews show on a locked screen; an email preview on the same phone can still show it | FR-NOT-05, FR-NOT-07 |
 
 ## 14.8 Coverage of NFR-SEC-03
 

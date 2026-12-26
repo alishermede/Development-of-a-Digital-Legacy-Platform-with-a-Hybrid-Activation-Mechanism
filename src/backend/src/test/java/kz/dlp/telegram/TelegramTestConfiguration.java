@@ -58,14 +58,19 @@ class TelegramTestConfiguration {
         return new RecordingSmsTransport();
     }
 
-    /** The SMS emulator bot's messages, in order; Telegram accepts every one. */
+    /** The SMS emulator bot's messages, in order; Telegram accepts every one, unless told to fail. */
     static class RecordingSmsTransport implements SmsEmulatorTransport {
 
         final List<SendMessage> sent = new CopyOnWriteArrayList<>();
+        /** Every call fails with an exception. */
+        volatile boolean failing;
 
         @Override
         public boolean send(SendMessage message) {
             sent.add(message);
+            if (failing) {
+                throw new IllegalStateException("a failure of the emulator bot");
+            }
             return true;
         }
     }

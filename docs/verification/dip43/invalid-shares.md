@@ -24,7 +24,7 @@ Nothing is sent inside the transaction of a report or an answer. The rows are co
 |---|---|
 | The queue is full, or the server restarts before the right was taken | Not lost. The job `ShareRequestsJob` (every minute, `dl.activation.share-requests-tick`) finds the open requests and reports nobody was told of, for 7 days |
 | A report within 24 hours of the last message | The job sends one message when the 24 hours are over: to a trusted person only if a request is still open, to the owner in any case, because the notice is about the report. Without a new report there are no reminders |
-| The server stops between taking the right and the sending | Lost. The person still sees `SHARE_REQUESTED` in the Mini App, and a report after 24 hours sends a message again |
+| The server stops between taking the right and the end of the sending | Not lost. The message counts as told only after a channel took it, so the job sends it again an hour after the restart. If a channel had already taken it, it comes a second time |
 | No channel accepts it | Not lost. The job tries again after an hour, until one message is accepted or 7 days after the last report are over: at most 168 attempts for a report, however many capsules it concerns. A refused attempt does not use up the 24 hours. The history shows every attempt |
 | The message to the recipient about a new share finds the queue full, or a restart cuts it off | Lost. The recipient finds the share with the next try to open the capsule |
 
@@ -63,6 +63,7 @@ The code is `InvalidShares` in the `activation` module, with migration `V13__inv
 | With a Telegram that does not answer, a report and an answer return at once, no connection is in use, the persons already see the request and the recipient the new share | `messagesGoAfterTheCommitAndASlowTelegramHoldsNothing` |
 | One message to a person and one notice to the owner in 24 hours for several capsules; a later request is told after that time, once, and only while it is open | `aPersonGetsOneMessageADayForAnOwnerWhateverTheNumberOfCapsules` |
 | A message that no channel accepted is tried every hour until one is accepted, then the 24 hours count; after 7 days it is given up | `aMessageNoChannelAcceptedIsTriedAgainEveryHourUntilOneIsAccepted`, `aMessageIsGivenUpSevenDaysAfterTheReport` |
+| A message interrupted by a stop of the server goes an hour later, once | `aRequestForANewShareInterruptedByAStopGoesAfterTheRestart` |
 | The 24 hours and the 7 days of the messages are real time | `theDayBetweenMessagesIsRealTimeAlsoWhenTheDemoRunsFaster`, `theSevenDaysOfAWaitingMessageAreRealTimeAlsoWhenTheDemoRunsFaster` |
 | The job runs by itself, and waits while earlier messages are in the queue | [`ShareRequestsJobTests`](../../../src/backend/src/test/java/kz/dlp/activation/ShareRequestsJobTests.java), `theJobWaitsWhileEarlierMessagesAreInTheQueue` |
 | At a stop the queue closes after the jobs and the web server | `theQueueStopsAfterTheJobsAndTheWebServer` |
@@ -77,5 +78,5 @@ Deliberate faults, each caught by at least one of these tests:
 - with every share reported, none counts as possibly good; with some reported, all count; the comparison with k is left out;
 - no limit in 30 days, in 24 hours or in an hour; the 24 hours run on the business clock; the report takes no owner lock; an unknown value or a key that is not VERIFIED is accepted;
 - the task after the release lists every capsule and recipient; an answer leaves the request open; a new share goes to every recipient of the capsule;
-- a message is sent inside the transaction; the limit of one message a day is left out; the job forgets who was told or does not see that a request was renewed; the job is not scheduled, or runs while messages are waiting; there is no limit of 7 days; the times of the messages run on the business clock; a refused message counts as sent, or is tried again at once; the queue stops before the web server; a person who cannot answer is told;
+- a message counts as told when its right is taken, before the sending; a message is sent inside the transaction; the limit of one message a day is left out; the job forgets who was told or does not see that a request was renewed; the job is not scheduled, or runs while messages are waiting; there is no limit of 7 days; the times of the messages run on the business clock; a refused message counts as sent, or is tried again at once; the queue stops before the web server; a person who cannot answer is told;
 - the order of the signed shares is not kept; an older answer wins over a newer one; equal shares count as different values.

@@ -55,11 +55,13 @@ public class Invitations {
     }
 
     private final PersonRepository persons;
+    private final PersonNotices notices;
     private final OwnerLock ownerLock;
     private final SecurityClock clock;
 
-    Invitations(PersonRepository persons, OwnerLock ownerLock, SecurityClock clock) {
+    Invitations(PersonRepository persons, PersonNotices notices, OwnerLock ownerLock, SecurityClock clock) {
         this.persons = persons;
+        this.notices = notices;
         this.ownerLock = ownerLock;
         this.clock = clock;
     }
@@ -131,7 +133,10 @@ public class Invitations {
     @Transactional
     public void decline(String token, long telegramUserId) {
         PersonRepository.InvitationRow row = lockedUsable(token, telegramUserId).orElseThrow(ApiException::gone);
+        // Read before the name goes (FR-INV-08).
+        PersonRepository.Link link = persons.linkOf(row.personId());
         persons.decline(row.personId());
+        notices.invitationDeclined(link);
     }
 
     /** {@code GET /mini/me}. */

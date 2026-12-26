@@ -355,19 +355,21 @@ class PersonRepository {
     }
 
     /**
-     * One accepted link of a Telegram user to an owner, with what a notice to the owner needs: the name the owner
-     * typed, and the owner's address, language and linked Telegram account. The last is read from
-     * {@code owner_telegram} directly: the activation module depends on trust, so trust cannot call it.
+     * One link of a person to an owner, with what a notice to the owner needs: the name the owner typed, and the
+     * owner's address, language, linked Telegram account and verified phone. The last two are read from
+     * {@code owner_telegram} and {@code owner_phone} directly: the activation module depends on trust, so trust
+     * cannot call it.
      */
     record Link(UUID personId, UUID ownerId, @Nullable String name, String ownerEmail, String ownerLanguage,
-            @Nullable Long ownerTelegram) {
+            @Nullable Long ownerTelegram, @Nullable String ownerPhone) {
     }
 
-    private static final String LINKS = """
-            select p.id, p.owner_id, p.name, o.email, o.language, t.telegram_user_id
+    private static final String NOTICE_LINKS = """
+            select p.id, p.owner_id, p.name, o.email, o.language, t.telegram_user_id, f.phone
               from person p join owner o on o.id = p.owner_id left join owner_telegram t on t.owner_id = o.id
-             where p.contact_id = ? and p.invitation = 'ACCEPTED'
+                   left join owner_phone f on f.owner_id = o.id
             """;
+    private static final String LINKS = NOTICE_LINKS + " where p.contact_id = ? and p.invitation = 'ACCEPTED'";
 
     List<Link> links(UUID contactId) {
         return jdbc.sql(LINKS + " order by p.owner_id").param(contactId).query(PersonRepository::link).list();
@@ -378,6 +380,11 @@ class PersonRepository {
         return jdbc.sql(LINKS + " and coalesce(p.accepted_at, p.created_at) <= "
                 + "(select key_check_asked_at from contact where id = p.contact_id) order by p.owner_id")
                 .param(contactId).query(PersonRepository::link).list();
+    }
+
+    /** The link of a person who may not have accepted, for the notice of a declined invitation. */
+    Link linkOf(UUID personId) {
+        return jdbc.sql(NOTICE_LINKS + " where p.id = ?").param(personId).query(PersonRepository::link).single();
     }
 
     Optional<Link> link(UUID contactId, UUID ownerId) {
@@ -503,7 +510,8 @@ class PersonRepository {
 
     private static Link link(ResultSet rs, int row) throws SQLException {
         return new Link(rs.getObject("id", UUID.class), rs.getObject("owner_id", UUID.class), rs.getString("name"),
-                rs.getString("email"), rs.getString("language"), rs.getObject("telegram_user_id", Long.class));
+                rs.getString("email"), rs.getString("language"), rs.getObject("telegram_user_id", Long.class),
+                rs.getString("phone"));
     }
 
     private static PersonRow row(ResultSet rs, int row) throws SQLException {

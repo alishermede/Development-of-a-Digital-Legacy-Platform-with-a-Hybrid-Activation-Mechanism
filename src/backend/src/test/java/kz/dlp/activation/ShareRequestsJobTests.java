@@ -59,4 +59,30 @@ class ShareRequestsJobTests {
         }
         assertThat(sent).isTrue();
     }
+
+    @Test
+    void theJobTellsTheOwnerOfAConfirmationNobodyWasToldOf() throws InterruptedException {
+        UUID owner = TestOwners.create(jdbc, clock.now()).id();
+        UUID person = UUID.randomUUID();
+        UUID activation = UUID.randomUUID();
+        OffsetDateTime now = clock.now().atOffset(ZoneOffset.UTC);
+        jdbc.sql("""
+                insert into person (id, owner_id, trusted_person, recipient, invitation, invitation_expires_at,
+                                    created_at)
+                values (?, ?, true, false, 'DECLINED', ?, ?)""").params(person, owner, now, now).update();
+        jdbc.sql("""
+                insert into activation_process (owner_id, state, activation_id, updated_at)
+                values (?, 'AWAITING_CONFIRMATION', ?, ?)""").params(owner, activation, now).update();
+        jdbc.sql("""
+                insert into confirmation (owner_id, activation_id, person_id, issued_at, signature, received_at, counted)
+                values (?, ?, ?, '', ?, ?, true)""")
+                .params(owner, activation, person, TestOwners.bytes(64), now).update();
+        boolean sent = false;
+        for (int attempt = 0; attempt < 100 && !sent; attempt++) {
+            Thread.sleep(100);
+            sent = jdbc.sql("select exists (select 1 from audit_event where owner_id = ? and type = 'NOTICE_SENT')")
+                    .param(owner).query(Boolean.class).single();
+        }
+        assertThat(sent).isTrue();
+    }
 }

@@ -6,13 +6,19 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.quartz.QuartzJobBean;
 
 /**
- * Sends the messages about reported shares that are still waiting ({@link InvalidShares#sendWaiting}). Public for
- * Quartz only.
+ * Sends the messages that are still waiting: to the owner about confirmations ({@link ConfirmationNotices#sendWaiting}),
+ * and about reported shares ({@link InvalidShares#sendWaiting}). Public for Quartz only.
  */
 @DisallowConcurrentExecution
 public class ShareRequestsJob extends QuartzJobBean {
 
+    private ConfirmationNotices confirmationNotices;
     private InvalidShares invalidShares;
+
+    @Autowired
+    public void setConfirmationNotices(ConfirmationNotices confirmationNotices) {
+        this.confirmationNotices = confirmationNotices;
+    }
 
     @Autowired
     public void setInvalidShares(InvalidShares invalidShares) {
@@ -21,6 +27,11 @@ public class ShareRequestsJob extends QuartzJobBean {
 
     @Override
     protected void executeInternal(JobExecutionContext context) {
-        invalidShares.sendWaiting();
+        // Both are read before anything is queued: a queue with messages of one kind would skip the other.
+        Runnable confirmations = confirmationNotices.waiting();
+        Runnable shares = invalidShares.waiting();
+        // First: it is about stopping the process in time.
+        confirmations.run();
+        shares.run();
     }
 }
