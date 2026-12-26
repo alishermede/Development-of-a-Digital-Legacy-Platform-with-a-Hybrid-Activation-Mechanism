@@ -101,4 +101,8 @@
 			status 404
 		}
 	}
+	# The backend does not answer: 502 without a body. An error starts a new route, so HSTS is set again.
+	handle_errors {
+		header @https Strict-Transport-Security "max-age=31536000"
+	}
 }

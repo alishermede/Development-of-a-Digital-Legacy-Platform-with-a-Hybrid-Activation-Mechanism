@@ -133,6 +133,6 @@ const capsule = `/api/v1/capsules/${capsuleId}`;
 apiPlan("api-without-login", [header("Origin", web)], false, [["GET", capsule, 401], ["GET", "/api/v1/mini/me", 401]]);
 apiPlan("api-with-session", [header("Origin", web), header("Cookie", session.Cookie),
   header("X-DL-CSRF", session["X-DL-CSRF"]), header("X-Telegram-Init-Data", initData)], true,
-[["GET", capsule, 200], ["GET", "/api/v1/mini/me", 200], ["PATCH", "/api/v1/account", 200, { name: "Проверка" }]]);
+[["GET", capsule, 200], ["GET", "/api/v1/mini/me", 200], ["PATCH", "/api/v1/account", 200, { name: "Zap" }]]);
 writeFileSync(new URL("session.json", out), JSON.stringify(session));
 console.log(`OK: an owner with a session, plans for a${mode === "active" ? "n active" : " passive"} scan`);

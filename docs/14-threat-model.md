@@ -27,7 +27,7 @@ Task: DIP-28. Responsible: Alisher Medebaev. Reviewer: Aibyn Samat. Requirement:
 
 **Trust decisions.**
 
-- **Confidentiality:** the server is treated as malicious. It must not be able to read A1–A4 or substitute keys unnoticed.
+- **Confidentiality:** the server is treated as malicious. It must not be able to read A1–A4 or substitute keys unnoticed. One gap is known: the recipients' keys that the Mini App of a trusted person gets for a confirmation (RR-9).
 - **Confidentiality boundary for trusted persons:** the cryptography protects capsules against the server and against fewer than *k* trusted persons. *k* trusted persons (one when *k* = 1) together hold the capsule key by design: once they have opened their sealed shares, they can rebuild the key outside the application, and with the capsule ciphertext they can decrypt it. The waiting period and the owner's cancellation do not prevent this; they only stop the server from releasing data. Against *k* colluding trusted persons the platform relies on server-mediated controls only: an honest server returns a trusted person's sealed share only in AWAITING CONFIRMATION (after all check-ins are missed) and, after the release, while a recipient's request for a new share is open (FR-CRY-15), and the ciphertext only to recipients after release (FR-ACT-11). These controls do not hold when a trusted person is also a recipient after release, when the server is compromised, or when *k* trusted persons get a stolen copy of the database (residual risk RR-6).
 - **Timing:** the server is trusted. A compromised server can ignore the waiting period and the capsule delay after *k* trusted persons have confirmed. This is accepted as residual risk RR-1, because enforcing time cryptographically requires several independent servers or time-lock encryption, which is outside the scope of the project.
 
@@ -122,13 +122,13 @@ L = likelihood, I = impact. "New" marks a requirement added in section 14.6. Tes
   - A2.2. Modified JavaScript → partly mitigated, residual RR-2 (T-09).
   - A2.3. Guess the password from a database dump → Argon2id with enforced minimum parameters (T-02, T-05).
 - A3. Compromised server:
-  - A3.1. Substitute keys → safety codes (T-03, T-04).
+  - A3.1. Substitute keys → safety codes (T-03, T-04); a recipient's key in a trusted person's Mini App → open, RR-9.
   - A3.2. Release early → possible only after *k* confirmations, residual RR-1 (T-08).
 
 **Goal B: prevent recipients from getting the data after the owner's death.**
 
 - B1. Answer check-ins with the owner's phone → residual RR-5 (T-20).
-- B2. Make more than *n* − *k* trusted persons unavailable, keyless or withholding → key checks, re-split, *n* > *k* (T-23).
+- B2. Make more than *n* − *k* trusted persons unavailable, keyless or withholding → key checks, re-split, *n* > *k* (T-23); with stolen Telegram accounts or the bot token → residual RR-10.
 - B3. Submit a corrupted share → subset search identifies it (T-18).
 - B4. The service shuts down → residual RR-3 (T-32).
 
@@ -163,6 +163,10 @@ The existing constraint CON-02 (at most 10 SecureStorage items per user and bot,
 | RR-6 | *k* colluding trusted persons (one when *k* = 1) can rebuild capsule keys and, with access to the ciphertext, decrypt capsules regardless of the waiting period and cancellation. With an honest server and no stolen copy of its database this requires the owner to miss all check-ins and a colluding recipient after release; with a compromised server it is possible at any time. A stolen copy of the database is enough too: *k* colluding trusted persons who have it can read a living owner's capsule at any time, and a later key rotation does not take the copy back ([test](verification/dip34/stolen-database.md)) | Inherent to *k*-of-*n* threshold trust: by choosing *k* and *n* the owner decides which group is trusted with the key. Preventing it would require trusted hardware or several independent servers, beyond the project's resources. The setup wizard tells the owner this | T-12, A1.1, E5 |
 | RR-7 | The server, Telegram and the SMS gateway see metadata. So does a thief of the database: names, phone numbers, the email address and Telegram IDs, who trusts whom, the history of the process, the size of the content and the length of each title | Needed to deliver messages and to run the process; what a stolen database shows is listed in the [test report](verification/dip34/stolen-database.md) | T-01, T-26, section 12 |
 | RR-8 | A person holding the owner's unlocked phone can read in the owner's email which trusted person confirmed or withdrew, and can put pressure on them | The owner needs the name to judge the confirmation and to call the person. The Telegram message and the SMS leave the name out, because their previews show on a locked screen; an email preview on the same phone can still show it | FR-NOT-05, FR-NOT-07 |
+| RR-9 | A compromised server can give its own key as a recipient's key to the Mini Apps of the trusted persons. If *k* of them then confirm, it opens their shares and reads the capsules, without a recipient who helps it. The trusted persons' own keys are checked by the owner (T-03, T-04), the recipients' keys are not checked at this step | **Open, not accepted for real use.** Found by reading the code for DIP-34. Possible fix: the owner's browser puts the verified recipient keys, or their hashes, next to each share before it seals it, and the Mini App seals only to these; see the [test report](verification/dip34/attack-tests.md#open-points) | T-04, FR-CRY-11, FR-CRY-17 |
+| RR-10 | A thief of trusted persons' Telegram accounts, or of the bot token, cannot confirm, but can report keys lost or give up the role. When the owner is dead and fewer than *k* usable keys remain, the capsules are never released | Confidentiality is chosen over availability. A living owner is told and can repair it with new shares. *n* > *k* makes it harder for a thief of single accounts, but not for a thief of the token; see the [test report](verification/dip34/attack-tests.md#open-points) | T-13, T-16, T-23, B2 |
+| RR-11 | A stranger who knows the owner's email address can keep the owner from logging in with ten wrong logins a minute, also in the waiting period | The limit protects against guessing. An open session still works and can cancel; see the [test report](verification/dip34/attack-tests.md#open-points) | T-24, NFR-SEC-05 |
+| RR-12 | A withdrawal, a cancellation and the deletion of a person or an account delete the signature of a confirmation, so the person can deny it afterwards. The history still says who confirmed | The signature belongs to the confirmation that is deleted with its shares; see the [test report](verification/dip34/attack-tests.md#open-points) | T-19 |
 
 ## 14.8 Coverage of NFR-SEC-03
 

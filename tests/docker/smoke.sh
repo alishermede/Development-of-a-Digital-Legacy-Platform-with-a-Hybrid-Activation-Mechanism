@@ -184,4 +184,10 @@ upload=$(openssl rand 5000000 | owner_curl -X PUT -H 'Content-Type: application/
 MSYS_NO_PATHCONV=1 node tests/docker/csp-check.mjs "$web" / /mini /clock \
   || fail "the pages do not work under their Content-Security-Policy"
 
+# Last, because it stops the backend: the 502 of the web server has HSTS too.
+"${compose[@]}" stop backend > /dev/null 2>&1
+[[ $(status $web/api/v1/health) == 502 ]] || fail "without the backend /api/v1 is not 502"
+[[ $(header Strict-Transport-Security -H "X-Forwarded-Proto: https" $web/api/v1/health) == "max-age=31536000" ]] \
+  || fail "the 502 has no HSTS behind the tunnel"
+
 echo "OK: backend $version, owner login, persons, capsules, the closed Mini App and the web server in Docker"

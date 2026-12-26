@@ -22,7 +22,8 @@ if (alive.status !== 200) error(`the session did not survive the scan (${alive.s
 for (const report of reports) {
   // The answers that prepare.mjs expects from the pages, and from the API with or without the session.
   const log = readFileSync(new URL(`${report}.log`, out), "utf8");
-  const wrong = log.split("\n").filter((line) => /Difference in response code values|Error sending message/.test(line));
+  const wrong = [...new Set(log.split("\n").map((line) => line.trim())
+    .filter((line) => /Difference in response code values|Error sending message/.test(line)))];
   const expected = log.split("\n").filter((line) => line.startsWith("Job requestor requesting URL")).length;
   if (wrong.length || !expected) error(`${report}: ${wrong.join("; ") || "no request with an expected answer"}`);
   if (active && report !== "pages" && !/^Job activeScan finished/m.test(log)) error(`${report}: no active scan`);
