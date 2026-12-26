@@ -28,9 +28,13 @@
 :8088 {
 	# HSTS (NFR-SEC-04): the tunnel ends TLS and says so in X-Forwarded-Proto. Over plain HTTP, as on
 	# http://localhost, the header is not sent (RFC 6797, section 7.2). For this host name only, because the other
-	# names of a shared domain are not ours.
+	# names of a shared domain are not ours. The backend sends its own value with /api/v1; "defer" replaces it, so
+	# that an answer never has two.
 	@https header X-Forwarded-Proto https
-	header @https Strict-Transport-Security "max-age=31536000"
+	header @https {
+		Strict-Transport-Security "max-age=31536000"
+		defer
+	}
 
 	# The demo clock is never reachable through the tunnel. Path matchers see the cleaned, URL-decoded path in
 	# any case, so /api/v1/DEV/clock, /api/v1//dev/clock and /api/v1/%64ev/clock get the same 404.

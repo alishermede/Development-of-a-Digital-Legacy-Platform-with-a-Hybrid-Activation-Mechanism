@@ -86,6 +86,9 @@ function contract(withSession) {
 
 const header = (name, value) => ({ description: name, url: `${web}/api/.*`, matchType: "req_header", matchString: name,
   matchRegex: false, replacementString: value });
+// The gateway of the stand passes bytes on. A real tunnel ends TLS and says so to the web server, which then sends HSTS.
+const tunnel = { description: "tunnel", url: `${web}/.*`, matchType: "req_header", matchString: "X-Forwarded-Proto",
+  matchRegex: false, replacementString: "https" };
 const wait = { type: "passiveScan-wait", parameters: { maxDuration: 5 } };
 
 function plan(name, headers, jobs) {
@@ -97,11 +100,11 @@ function plan(name, headers, jobs) {
       parameters: { failOnError: true, failOnWarning: false, progressToStdout: true } },
     jobs: [
       { type: "passiveScan-config", parameters: { maxAlertsPerRule: 0, scanOnlyInScope: true } },
-      { type: "replacer", parameters: { deleteAllRules: true }, rules: headers },
+      { type: "replacer", parameters: { deleteAllRules: true }, rules: [tunnel, ...headers] },
       ...jobs, wait, ...reports,
     ],
   };
-  writeFileSync(new URL(`${name}.plan.yaml`, out), stringify(plan));
+  writeFileSync(new URL(`${name}.plan.yaml`, out), stringify(plan, { aliasDuplicateObjects: false }));
 }
 
 function apiPlan(name, headers, withSession) {
