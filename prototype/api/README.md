@@ -1,8 +1,8 @@
-# API contract (v0.9.0)
+# API contract (v0.10.0)
 
-Specification: [`openapi.yaml`](openapi.yaml) (OpenAPI 3.0.3, 49 paths, 63 operations, each with an `operationId`; validated with `openapi-spec-validator` and Redocly CLI; TypeScript types generated with `openapi-typescript` without errors). Open it in [Swagger Editor](https://editor.swagger.io) to browse the endpoints, schemas and examples.
+Specification: [`openapi.yaml`](openapi.yaml) (OpenAPI 3.0.3, 50 paths, 64 operations, each with an `operationId`; validated with `openapi-spec-validator` and Redocly CLI; TypeScript types generated with `openapi-typescript` without errors). Open it in [Swagger Editor](https://editor.swagger.io) to browse the endpoints, schemas and examples.
 
-Version 0.9.0 (the owner's clock on a test stand, 18.12.2026, on top of v0.8.0 for activation rules and the owner's channels, v0.7.0 for the person's key, v0.6.0 for invitations, v0.5.0 for capsules and persons, v0.4.0 for owner authentication and v0.3.1 after Aibyn's review of 10.12.2026) replaces the pre-defense draft (DIP-20) and is the **working contract** between the backend (DIP-31) and both clients (owner web application, Telegram Mini App). Any change to the API starts with a pull request that edits `openapi.yaml`; the backend and the generated TypeScript client follow it.
+Version 0.10.0 (retention, key checks and invalid shares, 23.12.2026, on top of v0.9.0 for the owner's clock on a test stand, v0.8.0 for activation rules and the owner's channels, v0.7.0 for the person's key, v0.6.0 for invitations, v0.5.0 for capsules and persons, v0.4.0 for owner authentication and v0.3.1 after Aibyn's review of 10.12.2026) replaces the pre-defense draft (DIP-20) and is the **working contract** between the backend (DIP-31) and both clients (owner web application, Telegram Mini App). Any change to the API starts with a pull request that edits `openapi.yaml`; the backend and the generated TypeScript client follow it.
 
 The server receives only ciphertext, sealed shares, public keys, signatures and the authentication key (NFR-SEC-01). Byte formats (ciphertext, share packages, safety codes, signatures) are defined in [`src/crypto-core/README.md`](../../src/crypto-core/README.md).
 
@@ -47,6 +47,14 @@ The server receives only ciphertext, sealed shares, public keys, signatures and 
 | Telegram | `POST /telegram/webhook` | FR-INV-04, FR-INV-05 |
 | System | `GET /health` | — |
 | Dev (demo profile only) | `GET/PUT /dev/clock`, `POST /dev/clock/advance` (localhost); `GET /dev/owner-clock`, `POST /dev/owner-clock/advance`, `POST /dev/owner-clock/next-event` (owner session) | — |
+
+## Changes in v0.10.0 (retention, key checks and invalid shares, 23.12.2026)
+
+| # | Problem | Decision |
+|---|---|---|
+| 1 | The contract mentioned expired invitations "with the name and phone already deleted" but not when that happens or what stays | Within 24 hours after the 14 days of the last link (FR-INV-08); the entry stays with its roles and `EXPIRED`, without `name` and `phoneMasked`, is not counted in the limit of 20 persons, and a resend answers `INVITATION_CLOSED`. No new operations |
+| 2 | Nothing said when the bot asks for the key check of FR-CRY-10, or what the button opens | 180 days after the last proof of the key, one message per Telegram user; one reminder after 7 days; the owners are told once after 7 more days. The button opens `/mini?key-check=1`, and the Mini App runs the check at once. No new operations |
+| 3 | The Mini App could find invalid shares, but nothing asked the remaining trusted persons (FR-CRY-15) | `POST /mini/capsules/{capsuleId}/invalid-shares` when no k shares open the capsule. The trusted persons who can add a share get the existing confirmation task after the release (`afterRelease: true`, role status `SHARE_REQUESTED`) and answer with the same signed `Confirmation`. Honest answer `NOT_ENOUGH_PERSONS` when k cannot be reached. One request in 24 hours and 5 in 30 days for a capsule and recipient; one message in 24 hours to a trusted person for an owner. Design: [`invalid-shares.md`](../../docs/verification/dip43/invalid-shares.md) |
 
 ## Changes in v0.9.0 (the owner's clock, 18.12.2026)
 
@@ -212,7 +220,7 @@ Known limitation: `recovery/start` returns the real `ownerId` of an existing add
      "signature": "3vQx…" }
    ```
    The response does not show how many others have confirmed (FR-TRU-02).
-7. **Release.** After *k* signed confirmations and the waiting period, the recipient's Mini App gets the shares sealed for the recipient and the encrypted title (`GET /mini/capsules/{id}`), rebuilds and checks the key (FR-CRY-15), downloads the ciphertext (`GET /mini/capsules/{id}/content`) and decrypts it on the phone.
+7. **Release.** After *k* signed confirmations and the waiting period, the recipient's Mini App gets the shares sealed for the recipient and the encrypted title (`GET /mini/capsules/{id}`), rebuilds and checks the key (FR-CRY-15), downloads the ciphertext (`GET /mini/capsules/{id}/content`) and decrypts it on the phone. When no *k* shares rebuild the key, it reports them (`POST /mini/capsules/{id}/invalid-shares`) and the server asks the trusted persons for new ones.
 
 ## What the server sees at each step
 

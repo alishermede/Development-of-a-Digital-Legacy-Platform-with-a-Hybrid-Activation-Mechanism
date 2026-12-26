@@ -94,7 +94,7 @@ class InvitationsTests {
         assertThat(welcome.getChatId()).isEqualTo(Long.toString(person));
         assertThat(welcome.getText()).startsWith("Здравствуйте! Алексей приглашает вас в MURA")
                 .contains("доверенное лицо", "получатель", "добровольное", "Если вы откажетесь, они будут удалены.",
-                        "14 дней", "пока владелец не удалит приглашение").doesNotContain(phone);
+                        "14 дней", "имя и номер будут удалены в течение следующих 24 часов").doesNotContain(phone);
         KeyboardButton share = ((ReplyKeyboardMarkup) welcome.getReplyMarkup()).getKeyboard().getFirst().getFirst();
         assertThat(share.getRequestContact()).isTrue();
         assertThat(share.getWebApp()).as("never a Mini App from a reply keyboard").isNull();
@@ -103,7 +103,8 @@ class InvitationsTests {
     @Test
     void aKazakhTelegramGetsKazakhTexts() {
         bot.handle(update(person, "kk", "\"text\":\"/start inv_" + invite("RECIPIENT") + "\""));
-        assertThat(only().getText()).startsWith("Сәлеметсіз бе! Алексей сізді").contains("алушы");
+        assertThat(only().getText()).startsWith("Сәлеметсіз бе! Алексей сізді").contains("алушы", "14 күн",
+                "келесі 24 сағат ішінде жойылады");
     }
 
     @Test

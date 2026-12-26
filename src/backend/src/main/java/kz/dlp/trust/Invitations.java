@@ -121,8 +121,9 @@ public class Invitations {
                 || (contact.publicKey() != null && !MessageDigest.isEqual(contact.publicKey(), publicKey))) {
             throw ApiException.conflict(TrustCodes.KEY_MISMATCH, null);
         }
-        persons.registerKey(contact.id(), publicKey, language);
-        persons.accept(row.personId());
+        Instant now = clock.now();
+        persons.registerKey(contact.id(), publicKey, language, now);
+        persons.accept(row.personId(), now);
         return profile(telegramUserId);
     }
 
