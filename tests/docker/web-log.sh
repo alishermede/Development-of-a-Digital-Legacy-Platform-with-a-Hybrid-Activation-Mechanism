@@ -26,7 +26,7 @@ docker run --detach --name "$name-web" --network "$name" --publish 127.0.0.1::80
   --volume "$root/deploy/web/Caddyfile:/etc/caddy/Caddyfile:ro" "$image" > /dev/null
 address=$(docker port "$name-web" 8088/tcp)
 for _ in $(seq 30); do
-  if docker logs "$name-backend" 2>&1 | grep -q ready && curl -s -o /dev/null "http://$address/"; then break; fi
+  if grep -q ready <<< "$(docker logs "$name-backend" 2>&1)" && curl -s -o /dev/null "http://$address/"; then break; fi
   sleep 1
 done
 request() {
@@ -42,7 +42,7 @@ log=$(docker logs "$name-web" 2>&1)
 grep -q 'aborting with incomplete response' <<< "$log" || { echo "FAIL: no line about the answer that broke off"; exit 1; }
 grep -q 'http.log.error' <<< "$log" || { echo "FAIL: no line about the backend that does not answer"; exit 1; }
 if found=$(grep -oE 'probe-[a-z]+(-[a-z]+)?' <<< "$log" | sort -u) && [[ $found ]]; then
-  echo "FAIL: the log of the web server holds:" $found
+  echo "FAIL: the log of the web server holds: ${found//$'\n'/ }"
   exit 1
 fi
 echo "OK: the web server logs a failed request without its headers, cookies and tokens"
