@@ -1,0 +1,120 @@
+.connected-shell .main-shell > main {
+  padding-top: 36px;
+}
+.connected-shell .workspace-email {
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
+.connected-shell .workspace-actions {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.connected-shell .workspace-activation {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  padding: 24px;
+  margin-bottom: 28px;
+  background: #e0e8d2;
+  border-radius: 16px;
+}
+.workspace-activation > div {
+  flex: 1;
+}
+.workspace-activation p {
+  margin: 6px 0 0;
+  font-size: 13px;
+}
+.workspace-card-open {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  text-align: left;
+  color: inherit;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  flex: 1;
+}
+.workspace-card-open:hover:not(:disabled) {
+  transform: none;
+}
+.workspace-card-open .capsule-cover {
+  width: calc(100% + 40px);
+}
+.workspace-card-open h3 {
+  margin: 12px 0;
+}
+.workspace-card-open > p {
+  margin-top: auto;
+  font-size: 12px;
+}
+.workspace-message,
+.test-server-banner {
+  padding: 14px 18px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  margin-bottom: 20px;
+}
+.test-server-banner {
+  background: #f5eee2;
+  font-size: 13px;
+}
+.workspace-form fieldset {
+  margin: 20px 0;
+}
+.opened-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.safety-code {
+  font-size: 28px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 2px;
+}
+.mock-tools {
+  margin-top: 36px;
+  padding: 16px;
+  border: 1px dashed #7b857e;
+}
+.mock-tools button {
+  margin: 12px;
+  padding: 8px;
+}
+@media (max-width: 940px) {
+  .connected-shell .sidebar {
+    position: static;
+    width: 100%;
+    padding: 20px;
+    visibility: visible;
+    transform: none;
+  }
+  .connected-shell {
+    display: block;
+  }
+  .connected-shell .sidebar nav {
+    display: flex;
+    flex-wrap: wrap;
+    margin-top: 12px;
+  }
+  .connected-shell .sidebar-bottom {
+    display: flex;
+    align-items: center;
+    gap: 20px;
+    margin-top: 16px;
+  }
+  .connected-shell .sidebar-bottom .workspace-email {
+    margin: 0;
+  }
+  .connected-shell .main-shell {
+    margin-left: 0;
+    width: 100%;
+  }
+  .connected-shell .workspace-activation {
+    flex-wrap: wrap;
+  }
+  .connected-shell .workspace-activation .button {
+    width: 100%;
+  }
+}

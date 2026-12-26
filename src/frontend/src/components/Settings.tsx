@@ -37,9 +37,6 @@ export function Settings({
       }}
     >
       <h2>{tr("Условия передачи")}</h2>
-      <p className="muted">
-        {tr("Изменения действуют только в этой демо-сессии.")}
-      </p>
       <PolicyFields value={value} onChange={setValue} />
       {errors.length > 0 && (
         <div role="alert" className="form-errors">

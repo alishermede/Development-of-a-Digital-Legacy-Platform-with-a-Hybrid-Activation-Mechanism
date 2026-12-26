@@ -7,6 +7,15 @@
 	admin off
 	persist_config off
 	auto_https off
+	# Caddy logs a request that failed with its headers and address. They hold the initData of the Mini App, the CSRF
+	# token and the tokens of links, so only the method, the host and the error stay (NFR-SEC-07).
+	log {
+		format filter {
+			request>headers delete
+			request>uri delete
+			resp_headers delete
+		}
+	}
 	# Every request reaches Caddy from a private address: the Docker port mapping or the tunnel container. Caddy
 	# keeps their X-Forwarded-For and adds its peer, and the backend takes the right-most address that is not
 	# private as the client (rate limits per client, NFR-SEC-05). A value the client wrote itself stays on the left

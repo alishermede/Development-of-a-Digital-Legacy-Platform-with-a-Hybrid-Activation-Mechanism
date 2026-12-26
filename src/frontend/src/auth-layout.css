@@ -1,0 +1,210 @@
+.account-gate {
+  display: grid;
+  grid-template-columns: minmax(360px, 46%) minmax(0, 1fr);
+  min-height: 100svh;
+  font-family: "Golos Text Variable", Arial, sans-serif;
+}
+.account-gate .auth-story {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: clamp(32px, 4vw, 64px);
+  background: #153c32;
+  color: #f6f7f3;
+  overflow: hidden;
+}
+.auth-story .mura-wordmark {
+  font-size: 29px;
+}
+.account-gate .auth-story h2 {
+  margin: 64px 0 20px;
+  font-size: clamp(36px, 3.7vw, 58px);
+  font-weight: 450;
+  line-height: 1.12;
+  letter-spacing: -1.8px;
+}
+.account-gate .auth-story p {
+  color: #c5d3c5;
+  max-width: 330px;
+  font-size: 15px;
+}
+.account-gate .auth-story__note {
+  margin: 0;
+  font-size: 12px;
+}
+.legacy-letter {
+  display: block;
+  width: min(100%, 480px);
+  margin: 12px auto 0;
+}
+.legacy-letter__paper {
+  transition: transform 0.45s ease;
+}
+.auth-story:hover .legacy-letter__paper {
+  transform: translateY(-9px);
+}
+.account-gate > main {
+  width: 100%;
+  max-width: 580px;
+  padding: 48px clamp(24px, 5vw, 70px);
+  margin: auto;
+}
+.account-gate header {
+  padding: 0;
+  border: 0;
+  margin-bottom: 36px;
+}
+.account-gate header a {
+  display: none;
+}
+.account-gate header > span {
+  font-size: 13px;
+  color: var(--mura-muted);
+}
+.account-gate section {
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  background: transparent;
+  margin: 28px 0;
+}
+.account-gate h1 {
+  font-size: clamp(30px, 3vw, 38px);
+  letter-spacing: -1.2px;
+  line-height: 1.2;
+  margin: 32px 0 12px;
+}
+.account-gate .auth-intro {
+  font-size: 14px;
+  margin: 0 0 30px;
+}
+.account-gate .auth-switch {
+  display: flex;
+  width: 100%;
+  background: #e9eee5;
+  padding: 4px;
+  border-radius: 10px;
+}
+.account-gate .auth-switch button {
+  width: 50%;
+  min-height: 42px;
+  color: #52665a;
+  background: transparent;
+  padding: 10px;
+  font-size: 13px;
+}
+.account-gate .auth-switch button[aria-pressed="true"] {
+  background: white;
+  color: #214d40;
+  box-shadow: 0 1px 4px #153c3214;
+}
+.account-gate label {
+  font-size: 13px;
+  font-weight: 500;
+  margin: 0 0 22px;
+}
+.account-gate input {
+  min-height: 50px;
+  background: white;
+  border-color: #c6d0c0;
+  border-radius: 8px;
+  font-size: 16px;
+}
+.account-gate textarea {
+  display: block;
+  width: 100%;
+  margin-top: 8px;
+  padding: 12px;
+  border: 1px solid #c6d0c0;
+  border-radius: 8px;
+  background: white;
+  color: inherit;
+  font:
+    16px/1.5 ui-monospace,
+    Consolas,
+    monospace;
+  resize: vertical;
+}
+.account-gate form > button {
+  width: 100%;
+  min-height: 50px;
+  border-radius: 8px;
+  font-weight: 500;
+}
+.account-gate button:focus-visible,
+.account-gate a:focus-visible {
+  outline: 3px solid #91af67;
+  outline-offset: 3px;
+}
+.account-gate input:focus-visible,
+.account-gate textarea:focus-visible {
+  outline: 2px solid #214d40;
+  outline-offset: 2px;
+}
+.account-gate .secondary {
+  padding: 10px 0;
+  text-align: left;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.account-gate .auth-panel > .secondary {
+  display: block;
+}
+.account-gate footer {
+  margin-top: 30px;
+  border-top: 1px solid #dce2d9;
+  padding-top: 22px;
+  font-size: 12px;
+}
+.account-gate code {
+  font-size: 14px;
+}
+.account-gate .auth-password-hint {
+  margin: -10px 0 22px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--mura-muted);
+}
+@media (max-width: 760px) {
+  .account-gate {
+    display: block;
+  }
+  .account-gate .auth-story {
+    display: none;
+  }
+  .account-gate > main {
+    padding: 28px 24px 36px;
+    max-width: 480px;
+  }
+  .account-gate header a {
+    display: inline-flex;
+  }
+  .account-gate header {
+    margin-bottom: 42px;
+  }
+  .account-gate header > span {
+    font-size: 11px;
+  }
+  .account-gate h1 {
+    margin-top: 28px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .legacy-letter__paper {
+    transition: none;
+  }
+  .auth-story:hover .legacy-letter__paper {
+    transform: none;
+  }
+}
+
+.account-gate {
+  background: #fff;
+}
+.session-gate {
+  grid-template-columns: minmax(0, 1fr);
+}
+.session-gate > main {
+  width: min(100%, 620px);
+  margin: auto;
+}
