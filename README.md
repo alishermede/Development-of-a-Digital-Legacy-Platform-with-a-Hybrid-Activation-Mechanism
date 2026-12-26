@@ -50,6 +50,7 @@ Full responsibility matrix: `docs/10-project-management.md`.
 
 | Deliverable | Location | Status |
 |---|---|---|
+| Explanatory note (all chapters and appendices in one document) | [docs/thesis/out/thesis.pdf](docs/thesis/out/thesis.pdf), [Word](docs/thesis/out/thesis.docx); separate files in [docs/thesis/](docs/thesis/) | Working version, 26.12.2026 (DIP-55); the statement on the use of AI tools, the approved template and the final abstract are open |
 | Abstract (Kazakh, Russian, English) and keywords | [docs/00-abstract.md](docs/00-abstract.md) | Working version, 19.12.2026 (DIP-52); final version after the results |
 | Project proposal and scope | [docs/01-proposal.md](docs/01-proposal.md) | Done for pre-defense 1 |
 | Evidence of relevance (interviews) | [docs/02-relevance-evidence/](docs/02-relevance-evidence/) | Done for pre-defense 1: 3 interviews; expert interview planned (M7) |

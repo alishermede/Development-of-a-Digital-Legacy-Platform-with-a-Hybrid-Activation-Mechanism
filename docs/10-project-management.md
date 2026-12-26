@@ -72,6 +72,7 @@ Every task has one responsible member and one reviewer, the other member (workin
 | DIP-33 | Mini App and SecureStorage device checks | Aibyn | Alisher | 10.02.2027 | Entry point and diagnostic prepared; device/auth integration pending | #34 |
 | DIP-34 | Threat-driven attack tests and OWASP ZAP | Alisher | Aibyn | 15.02.2027 | Planned; completion not verified | Pending |
 | DIP-54 | Start of the waiting period by the trusted persons' confirmation (FR-ACT-17) | Alisher | Aibyn | 26.12.2026 | In review | this change |
+| DIP-55 | Explanatory note in one document from separate files | Alisher | Aibyn | 26.12.2026 | In review | this change |
 
 The register distinguishes prepared design artefacts from implementation and live evidence. GitHub branches are evidence of work in progress, not proof of task completion. YouTrack DIP-28 through DIP-34 were created for this implementation stage on 2 December 2026; descriptions retain due dates, owners, acceptance criteria and evidence status.
 

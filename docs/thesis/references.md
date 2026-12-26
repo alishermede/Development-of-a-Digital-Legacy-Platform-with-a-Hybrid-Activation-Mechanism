@@ -1,0 +1,38 @@
+- which: Which?, "Most people have no plan for 'digital death', Which? finds," Sep. 2024. [Online]. Available: https://www.which.co.uk/news/article/most-people-have-no-plan-for-digital-death-which-finds-aCp2c3o0NHXT (accessed 26.12.2026).
+- datareportal: S. Kemp, "Digital 2027: Kazakhstan," DataReportal, 5 Nov. 2026. [Online]. Available: https://datareportal.com/reports/digital-2027-kazakhstan (accessed 26.12.2026).
+- google: Google, "About Inactive Account Manager." [Online]. Available: https://support.google.com/accounts/answer/3036546?hl=en (accessed 26.12.2026).
+- apple: Apple, "How to add a Legacy Contact for your Apple Account." [Online]. Available: https://support.apple.com/102631 (accessed 26.12.2026).
+- bitwarden: Bitwarden, "About Emergency Access." [Online]. Available: https://bitwarden.com/help/emergency-access/ (accessed 26.12.2026).
+- cipherwill: Cipherwill, home page with plans and security overview. [Online]. Available: https://www.cipherwill.com/ (accessed 26.12.2026).
+- justincase: App Store, "Just In Case: Digital Legacy." [Online]. Available: https://apps.apple.com/app/id6759258331 (accessed 26.12.2026).
+- digitalheir: The Digital Heir, «Цифровой Наследник» [in Russian]. [Online]. Available: https://thedigitalheir.com/ru (accessed 26.12.2026).
+- vault12: Vault12, "How it works: Vault12 Digital Inheritance," 23 Oct. 2020. [Online]. Available: https://vault12.substack.com/p/how-it-works-vault12-digital-inheritance (accessed 26.12.2026).
+- inheriti: Inheriti, "Inheriti 2.0." [Online]. Available: https://inheriti.com/?p=215 (accessed 26.12.2026).
+- shamir: A. Shamir, "How to share a secret," *Commun. ACM*, vol. 22, no. 11, pp. 612–613, Nov. 1979, doi: 10.1145/359168.359176.
+- beimel: A. Beimel, "Secret-sharing schemes: A survey," in *Coding and Cryptology (IWCC 2011)*, Lecture Notes in Computer Science, vol. 6639. Berlin, Germany: Springer, 2011, pp. 11–46.
+- herzberg: A. Herzberg, S. Jarecki, H. Krawczyk, and M. Yung, "Proactive secret sharing or: How to cope with perpetual leakage," in *Advances in Cryptology – CRYPTO '95*, Lecture Notes in Computer Science, vol. 963. Berlin, Germany: Springer, 1995, pp. 339–352.
+- argon2: A. Biryukov, D. Dinu, and D. Khovratovich, "Argon2: New generation of memory-hard functions for password hashing and other applications," in *Proc. IEEE Eur. Symp. Security and Privacy (EuroS&P)*, 2016, pp. 292–302, doi: 10.1109/EuroSP.2016.31.
+- rfc9106: A. Biryukov, D. Dinu, D. Khovratovich, and S. Josefsson, "Argon2 memory-hard function for password hashing and proof-of-work applications," IETF, RFC 9106, Sep. 2021, doi: 10.17487/RFC9106.
+- gcm: M. Dworkin, "Recommendation for block cipher modes of operation: Galois/Counter Mode (GCM) and GMAC," NIST, Gaithersburg, MD, USA, Spec. Publ. 800-38D, Nov. 2007, doi: 10.6028/NIST.SP.800-38D.
+- scarlata: M. Scarlata, G. Torrisi, M. Backendal, and K. G. Paterson, "Zero knowledge (about) encryption: A comparative security analysis of three cloud-based password managers," in *Proc. 35th USENIX Security Symp.*, 2026. [Online]. Available: https://www.usenix.org/conference/usenixsecurity26/presentation/scarlata (accessed 26.12.2026).
+- sok: P. Chatzigiannis, K. Chalkias, A. Kate, E. V. Mangipudi, M. Minaei, and M. Mondal, "SoK: Web3 recovery mechanisms," IACR Cryptol. ePrint Arch., Paper 2023/1575, 2023. [Online]. Available: https://eprint.iacr.org/2023/1575 (accessed 26.12.2026).
+- composability: P. Chatzigiannis, K. C. Wang, S. S. Arora, and M. Minaei, "A composability analysis framework for Web3 wallet recovery mechanisms," in *Proc. IEEE Symp. Security and Privacy (SP)*, San Francisco, CA, USA, May 2025, pp. 1531–1546, doi: 10.1109/SP61157.2025.00158.
+- dms: S. Banerjee, A. Bozhko, R. Heitjohann, and A. Rupp, "Dead man's switch cryptography," IACR Cryptol. ePrint Arch., Paper 2026/1352, 2026. [Online]. Available: https://eprint.iacr.org/2026/1352 (accessed 26.12.2026).
+- brubaker: J. R. Brubaker, L. S. Dombrowski, A. M. Gilbert, N. Kusumakaulika, and G. R. Hayes, "Stewarding a legacy: Responsibilities and relationships in the management of post-mortem data," in *Proc. SIGCHI Conf. Human Factors in Computing Systems (CHI '14)*, 2014, pp. 4157–4166, doi: 10.1145/2556288.2557059.
+- holt: J. Holt, J. Nicholson, and J. D. Smeddinck, "From personal data to digital legacy: Exploring conflicts in the sharing, security and privacy of post-mortem data," in *Proc. Web Conf. 2021 (WWW '21)*, 2021, pp. 2745–2756, doi: 10.1145/3442381.3450030.
+- edwards: L. Edwards and E. Harbinja, "Protecting post-mortem privacy: Reconsidering the privacy interests of the deceased in a digital world," *Cardozo Arts & Entertainment Law J.*, vol. 32, no. 1, pp. 83–129, 2013.
+- holtervennhoff: S. Höltervennhoff, N. Wöhler, A. Möhle, M. Oltrogge, Y. Acar, O. Wiese, and S. Fahl, "A mixed-methods study on user experiences and challenges of recovery codes for an end-to-end encrypted service," in *Proc. 33rd USENIX Security Symp.*, 2024, pp. 7267–7284.
+- whitten: A. Whitten and J. D. Tygar, "Why Johnny can't encrypt: A usability evaluation of PGP 5.0," in *Proc. 8th USENIX Security Symp.*, 1999, pp. 169–184.
+- civilcode: Republic of Kazakhstan, Civil Code (Special Part), No. 409-I, 1 Jul. 1999, as amended, Art. 1040 [in Russian]. [Online]. Available: https://adilet.zan.kz/rus/docs/K990000409_ (accessed 22.10.2026).
+- zakirov: Р. Ю. Закиров и Э. А. Хаярова, «Перспектива включения аккаунта в социальной сети в наследственную массу», *Юридический вестник Дагестанского государственного университета*, т. 46, № 2, с. 99–104, 2023, doi: 10.21779/2224-0241-2023-46-2-99-104.
+- zhanabilova: А. Б. Жанабилова, «Наследование цифровых активов», дис. … канд. юрид. наук, Санкт-Петербургский государственный университет, 2025. [Online]. Available: https://disser.spbu.ru/files/2025/disser_zhanabilova.pdf (accessed 22.10.2026).
+- kazinform: Т. Корякина, «Как казахстанцам заранее позаботиться о своих цифровых данных и аккаунтах» [in Russian], Kazinform, 8 Nov. 2026. [Online]. Available: https://www.inform.kz/ru/chto-budet-svashimi-akkauntami-posle-smerti-kto-poluchit-dostup-ktsifrovomu-nasl-3e51aacb (accessed 26.12.2026).
+- personaldata: Republic of Kazakhstan, Law No. 94-V "On Personal Data and Their Protection," 21 May 2013, as amended, Art. 12 [in Russian]. [Online]. Available: https://adilet.zan.kz/rus/docs/Z1300000094 (accessed 26.12.2026).
+- lamport: L. Lamport, *Specifying Systems: The TLA+ Language and Tools for Hardware and Software Engineers*. Boston, MA, USA: Addison-Wesley, 2002.
+- hkdf: H. Krawczyk and P. Eronen, "HMAC-based extract-and-expand key derivation function (HKDF)," IETF, RFC 5869, May 2010, doi: 10.17487/RFC5869.
+- rfc8032: S. Josefsson and I. Liusvaara, "Edwards-curve digital signature algorithm (EdDSA)," IETF, RFC 8032, Jan. 2017, doi: 10.17487/RFC8032.
+- shostack: A. Shostack, *Threat Modeling: Designing for Security*. Indianapolis, IN, USA: Wiley, 2014.
+- sus: J. Brooke, "SUS: A 'quick and dirty' usability scale," in *Usability Evaluation in Industry*, P. W. Jordan, B. Thomas, B. A. Weerdmeester, and I. L. McClelland, Eds. London, U.K.: Taylor & Francis, 1996, pp. 189–194.
+- iso25010: *Systems and Software Engineering – Systems and Software Quality Requirements and Evaluation (SQuaRE) – Product Quality Model*, ISO/IEC 25010:2023, 2023.
+- bass: L. Bass, P. Clements, and R. Kazman, *Software Architecture in Practice*, 4th ed. Boston, MA, USA: Addison-Wesley, 2021.
+- rfc9457: M. Nottingham, E. Wilde, and S. Dalal, "Problem details for HTTP APIs," IETF, RFC 9457, Jul. 2023, doi: 10.17487/RFC9457.
