@@ -221,7 +221,7 @@ Source: [`diagrams/src/06-deployment.puml`](../diagrams/src/06-deployment.puml) 
 | PostgreSQL also stores the encrypted files | Files on the server, S3-compatible storage | A capsule and its content change in one transaction; one backup; no extra service | section 5.2 |
 | Long polling for the bots | Webhook | Used in development; the webhook is planned for deployment | ADR 0004 |
 
-**Limits.** The stand runs on one laptop: when it sleeps, nothing is sent and nothing is released, and due events are processed after it wakes up. There are no replicas and no automatic backups. The production environment is not built. It must keep personal data in Kazakhstan (LD-01, section 12.3), and the provider is not chosen yet, so no real personal data may be used on the stand.
+**Limits.** The stand runs on one laptop: when it sleeps, nothing is sent and nothing is released, and due events are processed after it wakes up. There are no replicas; encrypted backups exist but are switched off by default ([`deploy/backup`](../deploy/backup/README.md)). The production environment is not built. It must keep personal data in Kazakhstan (LD-01, section 12.3), and the provider is not chosen yet, so no real personal data may be used on the stand.
 
 **In the code:** [`compose.yaml`](../compose.yaml), [`compose.stand.yaml`](../compose.stand.yaml), [`compose.demo.yaml`](../compose.demo.yaml), [`deploy/web/`](../deploy/web/), [`src/backend/Dockerfile`](../src/backend/Dockerfile). How the stand was checked: [DIP-40 report](verification/dip40/stand.md).
 
