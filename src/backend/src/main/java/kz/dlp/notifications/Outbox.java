@@ -289,7 +289,9 @@ public class Outbox {
             }
         }
         String address = addresses.of(message, delivery.channel());
-        if (address == null || !listener(message).wanted(message)) {
+        Duration useful = listener(message).usefulFor(message);
+        boolean tooOld = useful != null && delivery.createdAt().plus(useful).isBefore(now);
+        if (address == null || tooOld || !listener(message).wanted(message)) {
             store.update(delivery.with(Delivery.Status.DROPPED, null, null));
             return Optional.empty();
         }

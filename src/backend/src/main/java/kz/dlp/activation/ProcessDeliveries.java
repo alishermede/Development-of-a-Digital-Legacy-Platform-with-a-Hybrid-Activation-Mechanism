@@ -1,5 +1,6 @@
 package kz.dlp.activation;
 
+import java.time.Duration;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
@@ -8,6 +9,7 @@ import kz.dlp.notifications.DeliveryListener;
 import kz.dlp.notifications.Message;
 import kz.dlp.notifications.Outbox;
 import kz.dlp.shared.clock.BusinessClock;
+import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Component;
 
 /**
@@ -89,6 +91,16 @@ class ProcessDeliveries implements DeliveryListener {
             // PHONE_CODE has no attempt after the first.
             default -> false;
         };
+    }
+
+    /**
+     * A check-in that no channel took waits for the next check-in time, so nothing is late for {@link LateEvents} when
+     * the server starts again at night, or when a provider asked to wait for hours. A retry then would open the answer
+     * window at that hour (section 13.4).
+     */
+    @Override
+    public @Nullable Duration usefulFor(Message message) {
+        return CHECK_IN.equals(message.kind()) ? LateEvents.TOLERANCE : null;
     }
 
     @Override

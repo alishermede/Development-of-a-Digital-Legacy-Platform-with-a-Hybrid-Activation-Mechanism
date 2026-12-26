@@ -1,5 +1,8 @@
 package kz.dlp.notifications;
 
+import java.time.Duration;
+import org.jspecify.annotations.Nullable;
+
 /**
  * The module that a kind of message belongs to: only it knows whether the message still makes sense and what a delivery
  * changes. {@link Outbox} calls it.
@@ -10,6 +13,14 @@ public interface DeliveryListener {
 
     /** Asked before every attempt; after a no the message is dropped. Without locks. */
     boolean wanted(Message message);
+
+    /**
+     * How long after its creation, by the real clock, an attempt for this message may still start; null without a limit.
+     * An older message is dropped.
+     */
+    default @Nullable Duration usefulFor(Message message) {
+        return null;
+    }
 
     /** Every finished attempt, also one of a message that was dropped meanwhile; for the history. */
     default void attempted(Message message, Channel channel, int attempt, boolean accepted) {

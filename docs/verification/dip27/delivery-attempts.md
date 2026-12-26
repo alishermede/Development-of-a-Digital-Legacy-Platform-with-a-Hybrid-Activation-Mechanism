@@ -1,6 +1,6 @@
 # DIP-27: verification of the delivery attempts and retries
 
-Checked on 24.12.2026. Environment: Windows 10, JDK 25 building for Java 21, Spring Boot 4.2.0, PostgreSQL 18 in Testcontainers. No real provider was called: the tests record what Telegram, the SMS emulator and the mail server would get and choose their answers.
+Checked on 24.12.2026, the one-hour rule for check-ins on 26.12.2026. Environment: Windows 10, JDK 25 building for Java 21, Spring Boot 4.2.0, PostgreSQL 18 in Testcontainers. No real provider was called: the tests record what Telegram, the SMS emulator and the mail server would get and choose their answers.
 
 Requirements: FR-NOT-12, FR-NOT-13, FR-NOT-14, NFR-REL-02; sections 13.1 to 13.5 of [`13-notification-reliability.md`](../../13-notification-reliability.md). Contract v0.11.0. Migration `V15__deliveries.sql`. The code is `Outbox` with its neighbours in the `notifications` module, `ProcessDeliveries` in `activation` and `TrustDeliveries` in `trust`.
 
@@ -8,7 +8,7 @@ Requirements: FR-NOT-12, FR-NOT-13, FR-NOT-14, NFR-REL-02; sections 13.1 to 13.5
 
 1. **A gateway answers with a result** (`DeliveryResult`): accepted, with the provider's message ID when there is one; a transient failure; or a permanent one. A failure has a category such as `TIMEOUT` or `BLOCKED` and may have the waiting time the provider asked for. It never holds an address or a text.
 2. **A message on a channel is a row** of `delivery`. The rows of one logical message share `message_id`. Every attempt is a row of `delivery_attempt`: its number, the planned and the actual time, the status, the category, the provider's ID.
-3. **Schedule.** After a transient failure there are three more attempts, 1, 5 and 15 minutes after the first one, by the real clock, also in the demo. Two attempts have at least one minute between them. `Retry-After` moves an attempt later, never earlier; more than 24 hours ends the message on that channel. A permanent failure ends it at once.
+3. **Schedule.** After a transient failure there are three more attempts, 1, 5 and 15 minutes after the first one, by the real clock, also in the demo. Two attempts have at least one minute between them. `Retry-After` moves an attempt later, never earlier; more than 24 hours ends the message on that channel. A check-in is not sent more than one hour after it was created, so a longer `Retry-After` ends it too, and its step goes out again at the next check-in time. A permanent failure ends it at once.
 4. **Workers.** One Quartz job per channel runs every 5 seconds (`dl.notifications.tick`), so a slow channel does not hold another one.
 5. **An attempt of a worker is two short transactions** with the sending between them, without a lock and without a database connection. The first one takes the row, asks the owning module whether the message still makes sense, reads the address again and stores the attempt as `STARTED`. The second one stores the result under the owner lock, writes the history line and lets the module act on it.
 6. **First attempts.** Check-ins, waiting-period notices, requests and cancellations to trusted persons, and "a capsule is available" are tried first inside the transaction of their step, as before: the state depends on the result, or the owner's request waits for it. What failed is stored in the same transaction. All other messages are stored in the transaction of their event and sent right after it. If the server stops in between, a worker sends them after a minute.
@@ -22,6 +22,7 @@ Requirements: FR-NOT-12, FR-NOT-13, FR-NOT-14, NFR-REL-02; sections 13.1 to 13.5
 - **A late result of an old step or an old episode** is written into the history and changes nothing else.
 - **After an outage** (section 13.4) the retries of the message before a late event stop, also when the worker runs before the event. A late final check-in waits for the next check-in time, and until then no copy of the old one goes out. A retry that was already under way confirms nothing: neither the new check-in nor the new waiting period.
 - **A button or link that reached the owner works.** The token of a check-in without a confirmed transport is in `pending_token_hash`. It answers until a new check-in replaces it, because a message can arrive although its result was a timeout.
+- **A check-in that no channel took** is not late for the rule above, because its step waits for the next check-in time. So a retry of it does not start more than one hour after it was created. Before this rule, a server that came back at 03:00 sent the final check-in of the day before, and the trusted persons were asked at 04:00. Nothing could be released without the waiting period.
 - **A retry never looks like an outage.** The end of a window that a retry started is counted from that retry, so it is on time.
 
 ## The fallback of 60 seconds
@@ -71,6 +72,7 @@ The tests are in [`DeliveryTests`](../../../src/backend/src/test/java/kz/dlp/tel
 | The result of an old step arrives during the next step: the process does not change, the history shows it | NR-05 | `aLateResultOfAnOldStepChangesNothing` |
 | A final window that the last retry started ends on time, without a second final check-in; a retry on another channel moves nothing | NR-06, 13.4 | `theLastRetryOfAStepDoesNotLookLikeAnOutage`, `aLateRetryOnAnotherChannelLeavesTheFinalWindowAsItIs` |
 | After an outage the old final check-in is not repeated, and a retry of it that was under way does not start a window | NR-05, NR-09, 13.4 | `afterAnOutageTheOldFinalCheckInIsNotRepeated`, `aRetryOfAReplacedFinalCheckInDoesNotConfirmTheNewOne`, `aFinalCheckInWithoutConfirmationStartsNoWindowAfterAnOutageButAnswers` |
+| A check-in that no channel took does not go out at night after an outage, nor more than an hour after its time | NR-05, 13.4 | `afterAnOutageAnUnconfirmedFinalCheckInDoesNotGoOutAtNight`, `aCheckInIsNotSentMoreThanAnHourAfterItsTime` |
 | The link of a check-in without a confirmed transport answers until a new check-in replaces it | FR-ACT-16, 13.4 | `aCheckInThatArrivedWithoutConfirmationAnswersUntilItIsReplaced`, `aFinalCheckInWithoutConfirmationStartsNoWindowAfterAnOutageButAnswers` |
 | The same for a waiting notice: the countdown stays paused until a retry of the new notice | NR-05, NR-09, 13.4 | `aRetryOfAReplacedWaitingNoticeDoesNotStartTheCountdown` |
 | A retried waiting notice starts the full period once and names the new end | FR-NOT-14 | `aRetriedWaitingNoticeStartsTheFullPeriodAgain` |

@@ -637,6 +637,51 @@ class DeliveryTests {
     }
 
     /**
+     * No channel took the final check-in at 10:00, and the server stops before the retries. The next try is due the next
+     * day, so nothing looks late when the server starts again at 03:00. A retry at that hour would open the answer
+     * window at night, and the trusted persons would be asked at 04:00.
+     */
+    @Test
+    void afterAnOutageAnUnconfirmedFinalCheckInDoesNotGoOutAtNight() {
+        arm("TELEGRAM", "SMS");
+        Instant last = upToTheFinalCheckIn();
+        telegram.answer = TIMEOUT;
+        sms.answer = TIMEOUT;
+        moveTo(last);
+        SendMessage old = sms.sent.getFirst();
+        telegram.answer = null;
+        sms.answer = null;
+        Instant next = last.plus(Duration.ofDays(1));
+        workAt(last.plus(Duration.ofHours(17)));
+        moveTo(last.plus(Duration.ofHours(18)));
+        assertThat(sms.sent).as("nothing at night").hasSize(1);
+        assertThat(telegram.sent).hasSize(1);
+        assertThat(activation().path("state").asString()).isEqualTo("CHECK_IN_PENDING");
+        assertThat(dueAt()).isEqualTo(next);
+        assertThat(link(old, "GET", "")).as("the link that arrived after the timeout").isEqualTo(200);
+
+        moveTo(next);
+        assertThat(sms.sent).as("the final check-in at its time").hasSize(2);
+        assertThat(dueAt()).isEqualTo(next.plus(Duration.ofHours(1)));
+    }
+
+    /** Telegram may ask to wait for hours; a check-in does not follow that into the night. */
+    @Test
+    void aCheckInIsNotSentMoreThanAnHourAfterItsTime() {
+        arm("TELEGRAM");
+        telegram.answer = DeliveryResult.rateLimited(Duration.ofHours(16));
+        Instant scheduled = nextCheckIn();
+        moveTo(scheduled);
+        telegram.answer = null;
+        workAt(scheduled.plus(Duration.ofHours(16)));
+        assertThat(telegram.sent).hasSize(1);
+        assertThat(activation().path("state").asString()).isEqualTo("ACTIVE");
+        moveTo(scheduled.plus(Duration.ofDays(1)));
+        assertThat(telegram.sent).hasSize(2);
+        assertThat(activation().path("state").asString()).isEqualTo("CHECK_IN_PENDING");
+    }
+
+    /**
      * A retry of the old final check-in is under way when its window turns out to be late. Its "accepted" starts no
      * window, neither now nor when the new final check-in reaches no channel: only a retry of the new one does.
      */
