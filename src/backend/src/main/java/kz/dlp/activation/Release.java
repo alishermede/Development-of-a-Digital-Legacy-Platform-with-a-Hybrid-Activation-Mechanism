@@ -99,7 +99,7 @@ public class Release {
     /** Enough confirmations: the waiting period starts with its first notice to the owner. */
     void startWaiting(ActivationStore.Process process) {
         Instant now = business.now();
-        ActivationStore.Process waiting = process.withState("WAITING_PERIOD", null)
+        ActivationStore.Process waiting = process.withState("WAITING_PERIOD", null).withDue(null, null)
                 .waiting(now.plus(waitingPeriod(process.ownerId())), false);
         store.audit(process.ownerId(), now, "STATE_CHANGED", process.state(), "WAITING_PERIOD", null, null);
         outbox.drop(process.ownerId(), ProcessDeliveries.CONFIRMATION_REQUEST, ProcessDeliveries.CONFIRMATION_CHANGED);

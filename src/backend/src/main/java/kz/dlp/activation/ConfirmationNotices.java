@@ -168,7 +168,8 @@ public class ConfirmationNotices {
         Message message = Message.toOwner(ProcessDeliveries.CONFIRMATION_CHANGED, ownerId)
                 .about(due.activationId(), due.state(), personId);
         outbox.store(message, release.ownerContents(ownerId, ConfirmationTexts.of(store.owner(ownerId).language())
-                .message(due.state(), trust.name(ownerId, personId), releases.count(ownerId, due.activationId()),
+                .message(due.state(), store.find(ownerId).reported(), trust.name(ownerId, personId),
+                        releases.count(ownerId, due.activationId()),
                         readiness.confirmationsNeeded(ownerId), release.cabinet())));
         return message.id();
     }

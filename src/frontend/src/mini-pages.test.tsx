@@ -22,7 +22,7 @@ const initData = (language_code?: string) =>
   }).toString();
 
 let me: MiniMe, capsules: ReceivedCapsule[];
-let taskAnswer: () => Response;
+let taskAnswer: () => Response, reportAnswer: () => Response;
 let calls: Array<{ path: string; method: string; body?: any }>;
 let page: Awaited<ReturnType<typeof renderDom>>;
 const problem = (status: number, code: string) =>
@@ -66,6 +66,7 @@ beforeEach(async () => {
         expiresAt: "2027-01-01T00:00:00Z",
       });
     if (path.startsWith("/confirmations/")) return taskAnswer();
+    if (path.endsWith("/report-event")) return reportAnswer();
     throw new Error("unexpected " + path);
   });
 });
@@ -146,6 +147,43 @@ it.each<[string, string, string, string]>([
     expect(calls.some((c) => c.method !== "GET")).toBe(false);
   },
 );
+
+it("lets a trusted person report the event and then asks for the own confirmation", async () => {
+  me.roles[0].status = "ACCEPTED";
+  reportAnswer = () => {
+    me.roles[0].status = "CONFIRMATION_REQUESTED";
+    return new Response(null, { status: 204 });
+  };
+  taskAnswer = () =>
+    Response.json({ ownerId, activationId: "a1", blockedRecipients: [] });
+  await open();
+  await click(button("Сообщить о событии"));
+  expect(text()).toContain("Ждать пропущенных проверок не нужно");
+  expect(calls.some((c) => c.method === "POST")).toBe(false);
+  await click(button("Да, сообщить"));
+  await waitFor("the own confirmation", () => has("Я подтверждаю событие"));
+  expect(calls.filter((c) => c.method === "POST").map((c) => c.path)).toEqual([
+    `/owners/${ownerId}/report-event`,
+  ]);
+});
+
+it("explains that enough others confirmed already", async () => {
+  me.roles[0].status = "ACCEPTED";
+  reportAnswer = () => problem(409, "WAITING_PERIOD");
+  await open();
+  await click(button("Сообщить о событии"));
+  await click(button("Да, сообщить"));
+  await waitFor("the explanation", () =>
+    text().includes("уже подтвердили другие доверенные лица"),
+  );
+});
+
+it("offers no report to a person who is only a recipient", async () => {
+  me.roles[0].status = "ACCEPTED";
+  me.roles[0].roles = ["RECIPIENT"];
+  await open();
+  expect(has("Сообщить о событии")).toBe(false);
+});
 
 it("says when a scheduled capsule opens", async () => {
   capsules = [

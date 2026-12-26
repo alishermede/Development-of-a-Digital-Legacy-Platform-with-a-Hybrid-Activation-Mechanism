@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Digital Legacy Platform API
-  version: 0.11.0
+  version: 0.12.0
   description: |
     Contract between the owner web application, the Telegram Mini App and the backend (DIP-35).
     This is the working contract for implementation: the backend (DIP-31) and both clients
@@ -183,8 +183,18 @@ info:
       after its retries, or the next try fails too, the owner gets an email: which channels fail, and that the process
       does not go on meanwhile. It is repeated at most every 7 days while the fault lasts. It has no token, and its
       delivery does not count as that of a check-in. In the history it is a `NOTICE_SENT` with the channel EMAIL.
+    - Missed check-ins are not the only way to AWAITING_CONFIRMATION. A trusted person who knows that something happened
+      reports it with `POST /mini/owners/{ownerId}/report-event` (FR-ACT-17) in ACTIVE or CHECK_IN_PENDING, without
+      waiting for the owner's silence. The owner is notified at once on every channel (SMS, Telegram, email), the other
+      trusted persons are asked, and from here the process is the same: enough confirmations start WAITING_PERIOD.
+      `ActivationState.startedBy` tells the two ways apart: SILENCE or REPORT. The report is not a confirmation; the
+      person who sent it confirms like the others. The confirmations and the waiting period are needed in both ways.
+    - A report without any confirmation for 24 hours, also after every confirmation was withdrawn, ends: the process
+      returns to ACTIVE with the same `activationId`, the owner is told, and the check-ins go on from the last answer (an
+      overdue one goes out at the next `checkInTime`). With at least one confirmation the process waits without a limit,
+      as after missed check-ins.
     - In AWAITING_CONFIRMATION every trusted person gets a Telegram message with a button to the Mini App, or an SMS
-      with the bot link when Telegram does not accept it (FR-NOT-04).
+      with the bot link when Telegram does not accept it (FR-NOT-04). The person who reported the event gets none.
     - A valid confirmation counts only when the person, at the moment of confirming, can confirm in the sense above: a
       VERIFIED key and a current share of every capsule with shares. Otherwise it is accepted and its shares are
       stored, but it is not in `ActivationState.confirmations` and does not bring WAITING_PERIOD closer. A key lost
@@ -1131,7 +1141,7 @@ paths:
       summary: Audit log of transitions and notifications (FR-ACT-13, FR-OWN-10)
       description: |
         Types: `STATE_CHANGED` (from, to), `CHECK_IN_SENT` and `NOTICE_SENT` (channel, result, attempt; one event per
-        attempt), `CHECK_IN_ANSWERED` (channel), `CONFIRMED` and `WITHDRAWN` (personId), `CANCELLED`, `CAPSULE_AVAILABLE` (capsuleId),
+        attempt), `CHECK_IN_ANSWERED` (channel), `REPORTED`, `CONFIRMED` and `WITHDRAWN` (personId), `CANCELLED`, `CAPSULE_AVAILABLE` (capsuleId),
         `SHARES_REQUESTED` (capsuleId, personId of the recipient whose capsule did not open) and `SHARE_SENT`
         (personId of the trusted person who answered such a request). Times are
         business times. No event names a capsule title or shows content.
@@ -1292,6 +1302,28 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { description: This Telegram user has no accepted role with this owner, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
         '422': { $ref: '#/components/responses/Invalid' }
+
+  /mini/owners/{ownerId}/report-event:
+    parameters:
+      - $ref: '#/components/parameters/OwnerId'
+    post:
+      operationId: miniReportEvent
+      tags: [mini-app]
+      summary: A trusted person reports that something happened to the owner; the trusted persons are asked at once (FR-ACT-17)
+      description: |
+        Starts the collection of confirmations without missed check-ins (see "Activation"). It releases nothing and is
+        no confirmation: afterwards the Mini App gets the task of `/mini/confirmations/{ownerId}`, and the person confirms.
+        In AWAITING_CONFIRMATION it changes nothing. It is accepted only from a person whose confirmation would count.
+        At most 5 reports in 24 hours of the real clock per Telegram user.
+      security:
+        - telegramInitData: []
+      responses:
+        '204': { description: "The trusted persons are asked, now or already before" }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { description: This Telegram user is not an accepted trusted person of this owner, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '409': { description: "The owner's process does not run (NOT_ARMED); enough persons confirmed already (WAITING_PERIOD) or the capsules are released (RELEASED); the owner has to renew the capsule keys after a cancellation (REKEY_REQUIRED); this person's key is LOST (KEY_LOST), or not VERIFIED or without a current share of every capsule (CANNOT_CONFIRM). Nothing changes", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '422': { $ref: '#/components/responses/Invalid' }
+        '429': { $ref: '#/components/responses/RateLimited' }
 
   /mini/key-check:
     get:
@@ -2030,6 +2062,7 @@ components:
         lastCheckInAnsweredAt: { type: string, format: date-time }
         nextCheckInAt: { type: string, format: date-time }
         waitingPeriodEndsAt: { type: string, format: date-time }
+        startedBy: { type: string, enum: [SILENCE, REPORT], description: "Only in AWAITING_CONFIRMATION and WAITING_PERIOD: what asked the trusted persons, unanswered check-ins (FR-ACT-07) or the report of a trusted person (FR-ACT-17)" }
         deliveryFault: { type: boolean, description: "A check-in or notice could not be sent (FR-NOT-13, FR-NOT-14)" }
         rekeyRequired: { type: boolean, description: "Capsule keys must be rotated before the next activation (FR-CRY-18)" }
         readinessIssues: { type: array, items: { $ref: '#/components/schemas/ReadinessIssue' }, description: "Empty when the configuration is ready" }

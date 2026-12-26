@@ -24,6 +24,7 @@ import kz.dlp.contract.model.RecipientCapsuleKeys;
 import kz.dlp.contract.model.Role;
 import kz.dlp.shared.security.CurrentTelegramUser;
 import kz.dlp.shared.security.TelegramAuthentication;
+import kz.dlp.activation.ActivationEngine;
 import kz.dlp.activation.Confirmations;
 import kz.dlp.activation.Release;
 import kz.dlp.capsules.CapsuleCatalog;
@@ -49,14 +50,16 @@ class MiniAppController implements MiniAppApi {
     private final Invitations invitations;
     private final PersonKeys keys;
     private final Confirmations confirmations;
+    private final ActivationEngine engine;
     private final Release release;
     private final kz.dlp.activation.InvalidShares invalidShares;
 
-    MiniAppController(Invitations invitations, PersonKeys keys, Confirmations confirmations, Release release,
-            kz.dlp.activation.InvalidShares invalidShares) {
+    MiniAppController(Invitations invitations, PersonKeys keys, Confirmations confirmations,
+            ActivationEngine engine, Release release, kz.dlp.activation.InvalidShares invalidShares) {
         this.invitations = invitations;
         this.keys = keys;
         this.confirmations = confirmations;
+        this.engine = engine;
         this.release = release;
         this.invalidShares = invalidShares;
     }
@@ -168,6 +171,12 @@ class MiniAppController implements MiniAppApi {
         return ResponseEntity.ok(new InvalidSharesResult(InvalidSharesResult.OutcomeEnum.fromValue(
                 invalidShares.report(CurrentTelegramUser.get().getPrincipal(), capsuleId, body.getSealedShares())
                         .name())));
+    }
+
+    @Override
+    public ResponseEntity<Void> miniReportEvent(UUID ownerId) {
+        engine.report(ownerId, CurrentTelegramUser.get().getPrincipal());
+        return ResponseEntity.noContent().build();
     }
 
     @Override

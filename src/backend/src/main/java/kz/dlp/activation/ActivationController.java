@@ -106,6 +106,8 @@ class ActivationController implements ActivationApi {
         state.setLastCheckInAnsweredAt(utc(view.lastAnswerAt()));
         state.setNextCheckInAt(utc(view.nextCheckInAt()));
         state.setWaitingPeriodEndsAt(utc(view.waitingPeriodEndsAt()));
+        state.setStartedBy(view.startedBy() == null ? null
+                : ActivationState.StartedByEnum.fromValue(view.startedBy()));
         return state;
     }
 

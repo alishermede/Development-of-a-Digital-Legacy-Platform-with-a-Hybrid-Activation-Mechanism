@@ -10,6 +10,8 @@ enum ReleaseTexts {
 
     RU("MURA: %s не отвечает на проверки связи. Подтвердите в приложении, только если знаете, что случилось "
                     + "что-то серьёзное. Если не уверены, не подтверждайте и свяжитесь с этим человеком.",
+            "MURA: доверенное лицо сообщило, что с человеком по имени %s что-то случилось. Подтвердите в приложении, "
+                    + "только если знаете об этом. Если не уверены, не подтверждайте и свяжитесь с этим человеком.",
             "Открыть MURA",
             " Откройте бота: %s",
             "MURA: %s отменяет процесс, подтверждение больше не нужно.",
@@ -27,6 +29,8 @@ enum ReleaseTexts {
                     """,
             "MURA: вам доступна капсула. Её оставил человек по имени %s. Откройте приложение, чтобы её увидеть."),
     KK("MURA: %s байланыс тексерулеріне жауап бермеді. Маңызды бір нәрсе болғанын білсеңіз ғана, қосымшада "
+                    + "растаңыз. Сенімді болмасаңыз, растамаңыз және осы адаммен байланысыңыз.",
+            "MURA: сенімді адам %s деген кісіге бір нәрсе болғанын хабарлады. Бұл туралы білсеңіз ғана, қосымшада "
                     + "растаңыз. Сенімді болмасаңыз, растамаңыз және осы адаммен байланысыңыз.",
             "MURA ашу",
             " Ботты ашыңыз: %s",
@@ -46,6 +50,7 @@ enum ReleaseTexts {
             "MURA: %s сізге капсула қалдырды. Көру үшін қосымшаны ашыңыз.");
 
     final String askTrusted;
+    final String askReported;
     final String openButton;
     final String smsBot;
     final String cancelled;
@@ -53,9 +58,10 @@ enum ReleaseTexts {
     final String waiting;
     final String capsuleAvailable;
 
-    ReleaseTexts(String askTrusted, String openButton, String smsBot, String cancelled, String waitingSubject,
-            String waiting, String capsuleAvailable) {
+    ReleaseTexts(String askTrusted, String askReported, String openButton, String smsBot, String cancelled,
+            String waitingSubject, String waiting, String capsuleAvailable) {
         this.askTrusted = askTrusted;
+        this.askReported = askReported;
         this.openButton = openButton;
         this.smsBot = smsBot;
         this.cancelled = cancelled;

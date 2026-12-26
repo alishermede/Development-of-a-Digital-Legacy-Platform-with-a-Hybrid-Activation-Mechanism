@@ -26,6 +26,9 @@ class ProcessDeliveries implements DeliveryListener {
     /** Only by email: no check-in channel works. */
     static final String CHECK_INS_FAILING = "CHECK_INS_FAILING";
     static final String CONFIRMATION_CHANGED = "CONFIRMATION_CHANGED";
+    /** A trusted person reported the event, and the end of a report that nobody confirmed. */
+    static final String EVENT_REPORTED = "EVENT_REPORTED";
+    static final String REPORT_ENDED = "REPORT_ENDED";
     static final String SHARES_REPORTED = "SHARES_REPORTED";
     static final String PHONE_CODE = "PHONE_CODE";
     /** To trusted persons. */
@@ -37,7 +40,7 @@ class ProcessDeliveries implements DeliveryListener {
     static final String SHARE_ARRIVED = "SHARE_ARRIVED";
 
     private static final Set<String> KINDS = Set.of(CHECK_IN, CHECK_INS_FAILING, WAITING_NOTICE, CHECKS_STOPPED, CONFIRMATION_CHANGED,
-            SHARES_REPORTED, PHONE_CODE, CONFIRMATION_REQUEST, CANCELLED, SHARE_REQUEST, CAPSULE_AVAILABLE,
+            EVENT_REPORTED, REPORT_ENDED, SHARES_REPORTED, PHONE_CODE, CONFIRMATION_REQUEST, CANCELLED, SHARE_REQUEST, CAPSULE_AVAILABLE,
             SHARE_ARRIVED);
 
     private final ActivationStore store;
@@ -78,6 +81,9 @@ class ProcessDeliveries implements DeliveryListener {
                     && ("ACTIVE".equals(state) || "CHECK_IN_PENDING".equals(state));
             case CHECKS_STOPPED -> "NOT_ARMED".equals(state);
             case CONFIRMATION_CHANGED -> confirmationNotices.wanted(message);
+            case EVENT_REPORTED -> "AWAITING_CONFIRMATION".equals(state) && process.reported()
+                    && process.activationId().equals(message.activationId());
+            case REPORT_ENDED -> "ACTIVE".equals(state) || "CHECK_IN_PENDING".equals(state);
             case CONFIRMATION_REQUEST -> "AWAITING_CONFIRMATION".equals(state)
                     && process.activationId().equals(message.activationId())
                     && !releases.confirmed(ownerId, process.activationId(), message.personId());
