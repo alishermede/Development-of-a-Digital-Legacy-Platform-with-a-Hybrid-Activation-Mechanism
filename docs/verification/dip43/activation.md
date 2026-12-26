@@ -1,5 +1,7 @@
 # DIP-43: verification of the activation engine
 
+**Since 26.12.2026 the trusted persons can also start the confirmations themselves** (FR-ACT-17), without unanswered check-ins. This report describes the start by silence; the rules after it are the same for both. See [DIP-54](../dip54/report-path.md).
+
 Checked on 17.12.2026. Environment:
 - Windows 10, JDK 25 building for Java 21, Spring Boot 4.2.0, Quartz from the Spring Boot BOM;
 - PostgreSQL 18 in Testcontainers;

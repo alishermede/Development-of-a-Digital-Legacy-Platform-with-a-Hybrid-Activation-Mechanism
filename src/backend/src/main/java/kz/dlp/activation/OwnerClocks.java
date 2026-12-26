@@ -148,7 +148,7 @@ class OwnerClocks {
             case "SEND_REPEATED" -> "REPEATED_CHECK_IN";
             case "SEND_FINAL" -> "FINAL_CHECK_IN";
             case "FINAL_EXPIRED" -> "CHECK_INS_EXPIRED";
-            case "WAITING_NOTICE", "WAITING_END", "CAPSULE_AVAILABLE" -> event;
+            case ActivationEngine.REPORT_EXPIRED, "WAITING_NOTICE", "WAITING_END", "CAPSULE_AVAILABLE" -> event;
             default -> throw new IllegalStateException("An event without a contract type: " + event);
         };
     }

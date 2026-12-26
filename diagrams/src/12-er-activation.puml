@@ -75,6 +75,7 @@ package "Process" #F7F7F7 {
     * state : text
     stage : text
     * activation_id : uuid
+    started_by : text
     last_answer_at : timestamptz
     check_in_token_hash : bytea <<UQ>>
     * delivery_fault : boolean

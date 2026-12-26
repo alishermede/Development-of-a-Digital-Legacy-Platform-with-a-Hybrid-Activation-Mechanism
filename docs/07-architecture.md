@@ -20,7 +20,7 @@ The diagram shows the Digital Legacy Platform as one system, the people who use 
 | Actor | Interface | Interaction with the system | Related requirements |
 |---|---|---|---|
 | Owner | Web application (registered account) | Creates encrypted capsules, configures trusted persons, recipients, check-in interval and waiting period, answers check-ins, cancels the activation | FR-CRY-01…03, FR-ACT-01…05, FR-ACT-10 |
-| Trusted person | Telegram bot and Mini App (no registration) | Accepts the invitation, generates a key pair on the phone, keeps an encrypted key share, confirms the event | FR-CRY-03a, FR-CRY-05, FR-CRY-06, FR-INV-01…05 |
+| Trusted person | Telegram bot and Mini App (no registration) | Accepts the invitation, generates a key pair on the phone, keeps an encrypted key share, reports and confirms the event | FR-CRY-03a, FR-CRY-05, FR-CRY-06, FR-ACT-17, FR-INV-01…05 |
 | Recipient | Telegram bot and Mini App (no registration) | Accepts the invitation, generates a key pair on the phone, receives and decrypts the capsule after release | FR-CRY-03a, FR-CRY-07, FR-ACT-11, FR-INV-01…05 |
 
 ### External systems
@@ -54,7 +54,7 @@ The diagrams show what each actor can do in the platform. The actors are the sam
 | Actor | Interface | Role in the diagram |
 |---|---|---|
 | Owner | Web application (registered account) | Prepares capsules and rules, answers check-ins, cancels activation |
-| Trusted person | Telegram bot and Mini App | Confirms the event, keeps and checks a key share |
+| Trusted person | Telegram bot and Mini App | Reports and confirms the event, keeps and checks a key share |
 | Recipient | Telegram bot and Mini App | Receives and opens capsules after release |
 | Invited person | Telegram bot and Mini App | Generalization of the trusted person and the recipient: both accept or decline an invitation in the same way |
 | System timer | Scheduler (Quartz) | Starts check-ins, escalation and release by time; the waiting period starts on the counted confirmation that reaches the number needed |
@@ -80,14 +80,15 @@ The diagrams show what each actor can do in the platform. The actors are the sam
 | UC-15 Open released capsule | Recipient | FR-TRU-08, FR-CRY-07, FR-ACT-11 |
 | UC-16 Download file from capsule (extends UC-15) | Recipient | FR-TRU-09 |
 | UC-17 Send check-ins and escalate | System timer | FR-ACT-02, FR-ACT-03, FR-ACT-07, FR-ACT-16, FR-NOT-02, FR-NOT-03, FR-NOT-09 |
-| UC-18 Start activation and notify trusted persons | System timer | FR-ACT-03, FR-ACT-06, FR-NOT-04 |
+| UC-18 Start activation and notify trusted persons | System timer (final check-in unanswered); trusted person (via UC-22) | FR-ACT-03, FR-ACT-06, FR-ACT-17, FR-NOT-04 |
 | UC-19 Start waiting period (enough confirmations) | Trusted person (via UC-13, on the counted confirmation that reaches the number needed) | FR-ACT-06, FR-ACT-08, FR-ACT-09 |
 | UC-20 Release capsules and notify recipients | System timer | FR-ACT-06, FR-ACT-11, FR-ACT-15, FR-NOT-06 |
 | UC-21 Request key checks | System timer | FR-CRY-10, FR-TRU-07, FR-NOT-05 |
+| UC-22 Report the event | Trusted person | FR-ACT-17, FR-NOT-05 |
 
 ### Notes
 
-- The system timer triggers use cases that need no human action. A missed check-in only starts the process (UC-18); the data is never released without *k* confirmations (UC-13, UC-19) and the end of the waiting period (UC-20), see FR-ACT-07.
+- The system timer triggers use cases that need no human action. A missed check-in or a report (UC-22) only starts the process (UC-18); the data is never released without *k* confirmations (UC-13, UC-19) and the end of the waiting period (UC-20), see FR-ACT-07.
 - Requirements that apply to many use cases are not repeated in the table: FR-TRU-02 and FR-TRU-10 (what a trusted person sees, help screens), FR-NOT-01, FR-NOT-07, FR-NOT-08 (notification catalogue, no sensitive data in messages, language), NFR-SEC, NFR-USE and NFR-L10N. FR-NOT-11 (WhatsApp) is not planned for this version.
 - The owner can cancel (UC-10) in every state before RELEASED.
 
@@ -110,7 +111,7 @@ The backend is a **modular monolith** on Spring Boot 4.2 (section 5.1): one depl
 | Server | Capsule Service | Stores and returns ciphertext through the `FileStorage` interface; 50 MB limit | FR-OWN-02…05, NFR-CAP-01 |
 | Server | Trust Network Service | Trusted persons, recipients, invitations, consent, public keys, key verification status | FR-INV-01…08, FR-CRY-11, FR-OWN-06 |
 | Server | Share Vault | Encrypted shares; release after the waiting period and the capsule delay | FR-CRY-05, FR-CRY-06, FR-ACT-11, FR-ACT-15 |
-| Server | Activation Engine | State machine (section 7.5); check-ins, escalation, waiting period and release are due events processed by one periodic Quartz job (ADR 0003) | FR-ACT-01…16, NFR-REL-01 |
+| Server | Activation Engine | State machine (section 7.5); check-ins, escalation, waiting period and release are due events processed by one periodic Quartz job (ADR 0003) | FR-ACT-01…17, NFR-REL-01 |
 | Server | Notification Service | Notification catalogue; `SmsGateway`, `EmailGateway`, `TelegramGateway`; retries | FR-NOT-01…10, NFR-REL-02 |
 | Server | Telegram Bot Adapter | Webhook, welcome message, buttons, contact sharing | FR-INV-04, FR-INV-05, CON-01 |
 | Server | Audit Log | History of transitions and notifications without sensitive data | FR-ACT-13, NFR-SEC-07 |
@@ -177,16 +178,20 @@ There is one process per owner (FR-ACT-14). Every transition and the timer that 
 | ACTIVE | Scheduled check-in missed | CHECK-IN PENDING | Repeated check-in at +2 days | FR-ACT-03 |
 | CHECK-IN PENDING | Answer (Telegram button, or SMS link and "I'm OK") | ACTIVE | Next check-in scheduled | FR-ACT-03, FR-ACT-16 |
 | CHECK-IN PENDING | Final check-in (day +3) missed | AWAITING CONFIRMATION | Trusted persons notified | FR-ACT-07, FR-NOT-04 |
+| ACTIVE, CHECK-IN PENDING | A trusted person who can confirm reports the event | AWAITING CONFIRMATION | Owner notified on all channels at once; the other trusted persons asked; the report ends after 24 h without a confirmation | FR-ACT-17, FR-NOT-04, FR-NOT-05 |
+| AWAITING CONFIRMATION, started by a report | 24 h without any confirmation, also after all were withdrawn | ACTIVE (NOT ARMED if too few persons can confirm) | Owner notified; the check-ins continue from the last answer | FR-ACT-17 |
 | AWAITING CONFIRMATION | Confirmation or withdrawal by a trusted person | AWAITING CONFIRMATION | Count of distinct confirmations updated; the owner is told on every configured channel | FR-ACT-08, FR-ACT-12, FR-NOT-05 |
 | AWAITING CONFIRMATION | *k*-th distinct confirmation that counts (verified key and current shares of every capsule) | WAITING PERIOD | Owner notified on all channels, then every 24 h | FR-ACT-08, FR-ACT-09 |
 | AWAITING CONFIRMATION, WAITING PERIOD | Owner cancels with the master password | CANCELLED → ACTIVE | Submitted shares deleted, trusted persons notified | FR-ACT-10 |
 | WAITING PERIOD | Waiting period ends | RELEASED | Each capsule enters LOCKED | FR-ACT-11 |
 
+**Two ways to start, one way to the release.** Silence and a report differ only in how the process reaches AWAITING CONFIRMATION (`startedBy` in the contract, `started_by` in the database). From there the rules are the same: *k* counted confirmations start the waiting period at once, and missed check-ins are not a condition for it.
+
 After RELEASED, each capsule follows its own release delay (FR-ACT-15): **LOCKED → AVAILABLE** when the delay is 0, otherwise **LOCKED → SCHEDULED → AVAILABLE**. A recipient is notified when a capsule becomes AVAILABLE (FR-NOT-06) and sees a SCHEDULED capsule only as unavailable until its date (FR-TRU-08).
 
 Notification transition guards: [section 13](13-notification-reliability.md) applies in addition to the table. A check-in cannot be missed without confirmed transport; total check-in-channel failure holds ACTIVE/CHECK-IN PENDING with a persisted delivery-fault flag. WAITING PERIOD pauses when every permitted owner channel fails; recovery delivers a fresh notice and restarts the full waiting period (FR-NOT-13/14). **An event that is processed more than one hour late does not count against the owner.** A late waiting-period notice or end restarts the full waiting period with a fresh notice. A final check-in that is late, or whose window ended late, goes out at the next check-in time, and nobody is asked before its new window ends. A check-in sent more than one hour after the check-in time moves the next step by a day, so its answer window keeps its length. An outage that ends within the hour is not seen; section 13.4 lists what this allows, up to a release after a waiting period of one day in which the owner could not cancel. Existing diagram transitions are conditional on those guards; the delivery fault is metadata, not an extra activation state.
 
-Any transition not listed in the table is rejected. In particular, an SMS check-in link cannot leave WAITING PERIOD (FR-ACT-16), and missed check-ins can never lead to RELEASED without *k* confirmations (FR-ACT-07).
+Any transition not listed in the table is rejected. In particular, an SMS check-in link cannot leave WAITING PERIOD (FR-ACT-16), and neither missed check-ins nor a report can lead to RELEASED without *k* confirmations (FR-ACT-07). A report is refused in WAITING PERIOD and RELEASED, and while new capsule keys are owed after a cancellation (FR-CRY-18).
 
 ## 7.6 Deployment
 
@@ -226,7 +231,7 @@ Four sequence diagrams show the scenarios where keys and shares move between dev
 
 UML sequence diagrams were chosen because the order of the messages and the place of each cryptographic step matter here. The state machine (section 7.5) shows the same process as states, but not who does what.
 
-The diagrams follow contract v0.9.0, the backend and the client code. The automatic key update after a cancellation, the retry of an unfinished save and the message about a replaced key are in PR #80.
+The diagrams follow contract v0.12.0, the backend and the client code. The automatic key update after a cancellation, the retry of an unfinished save and the message about a replaced key are in PR #80.
 
 ### 7.7.1 Capsule creation and distribution of key shares
 
@@ -246,24 +251,25 @@ Source: [`diagrams/src/07-sequence-capsule-creation.puml`](../diagrams/src/07-se
 
 **Requirements:** FR-OWN-02, FR-OWN-03, FR-CRY-01, FR-CRY-04, FR-CRY-05, FR-CRY-17, NFR-CAP-01. **In the code:** `cabinet-api.ts` (`create`), `Capsules` (`create`, `upload`, `commit`), `ShareVault`.
 
-### 7.7.2 Unanswered check-ins and confirmation
+### 7.7.2 Start of the activation and confirmation
 
 ![Confirmation by trusted persons](../diagrams/export/08-sequence-confirmation.png)
 
 Source: [`diagrams/src/08-sequence-confirmation.puml`](../diagrams/src/08-sequence-confirmation.puml)
 
-**What it shows.** Silence alone releases nothing: it only leads to the question to the trusted persons. Each of them opens the own share on the phone, seals it to every recipient and signs the whole confirmation.
+**What it shows.** The trusted persons are asked in two cases: the final check-in stayed unanswered, or one of them reported the event (FR-ACT-17). Neither of them releases anything alone; both only lead to the question. Each of them opens the own share on the phone, seals it to every recipient and signs the whole confirmation.
 
 **Main decision.** The share is sealed again on the phone, not on the server, so the server never sees an open share (FR-CRY-06). The signature is checked with the key registered for this person, so access to the Telegram account without the key is not enough (FR-CRY-16).
 
 | Failure | Result |
 |---|---|
 | No channel accepts a check-in | The step does not count as missed; it is sent again at the next check-in time (FR-NOT-13) |
+| Nobody confirms a report for 24 hours | The process returns to ACTIVE, the owner is told, the check-ins go on (FR-ACT-17) |
 | Telegram does not accept the request to a trusted person | An SMS with the bot link is sent (FR-NOT-04) |
 | The confirmation belongs to an earlier activation, or its time or items do not match | 409 or 422; nothing is stored |
 | The person has no verified key or no current share of some capsule | The confirmation is stored but does not count (FR-ACT-08) |
 
-**Requirements:** FR-ACT-03, FR-ACT-07, FR-ACT-08, FR-CRY-06, FR-CRY-16, FR-NOT-04, FR-NOT-13. **In the code:** `ActivationEngine` (`send`, `awaitConfirmation`), `Confirmations`, `Readiness`, `mini-api.ts` (`confirm`).
+**Requirements:** FR-ACT-03, FR-ACT-07, FR-ACT-08, FR-ACT-17, FR-CRY-06, FR-CRY-16, FR-NOT-04, FR-NOT-05, FR-NOT-13. **In the code:** `ActivationEngine` (`send`, `awaitConfirmation`, `report`, `reportExpired`), `Confirmations`, `Readiness`, `mini-api.ts` (`reportEvent`, `confirm`).
 
 ### 7.7.3 Cancellation in the waiting period
 
@@ -334,7 +340,7 @@ Source: [`diagrams/src/12-er-activation.puml`](../diagrams/src/12-er-activation.
 | The timer is a pair of columns of `activation_process` | Quartz JDBC JobStore | It changes in the same transaction as the state, without 11 more tables | ADR 0006 |
 | Content in `bytea`, stored outside the row | Files, object storage | One transaction with the shares | section 5.2, ADR 0005 |
 
-**Limits.** `audit_event.person_id` and `capsule_id` have no foreign key. `confirmation.activation_id` is not a foreign key to `activation_process` either: it names one episode of the process and changes after a cancellation. Rules that need several rows, such as the limits per owner, are checked in the code under the lock of the owner's row, not by the schema.
+**Limits.** The tables of migrations V11–V15 (invalid shares, notices about confirmations, deliveries and their attempts) are not drawn; the column `started_by` of V16 is. `audit_event.person_id` and `capsule_id` have no foreign key. `confirmation.activation_id` is not a foreign key to `activation_process` either: it names one episode of the process and changes after a cancellation. Rules that need several rows, such as the limits per owner, are checked in the code under the lock of the owner's row, not by the schema.
 
 **In the code:** [`db/migration`](../src/backend/src/main/resources/db/migration). The diagrams were compared with the schema that the ten migrations create in PostgreSQL: tables, columns, types, null constraints, keys and all 33 relations match.
 

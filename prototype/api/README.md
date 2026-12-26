@@ -1,8 +1,8 @@
-# API contract (v0.11.0)
+# API contract (v0.12.0)
 
-Specification: [`openapi.yaml`](openapi.yaml) (OpenAPI 3.0.3, 50 paths, 64 operations, each with an `operationId`; validated with `openapi-spec-validator` and Redocly CLI; TypeScript types generated with `openapi-typescript` without errors). Open it in [Swagger Editor](https://editor.swagger.io) to browse the endpoints, schemas and examples.
+Specification: [`openapi.yaml`](openapi.yaml) (OpenAPI 3.0.3, 51 paths, 65 operations, each with an `operationId`; validated with `openapi-spec-validator` and Redocly CLI; TypeScript types generated with `openapi-typescript` without errors). Open it in [Swagger Editor](https://editor.swagger.io) to browse the endpoints, schemas and examples.
 
-Version 0.11.0 (delivery attempts, 23.12.2026, on top of v0.10.0 for retention, key checks and invalid shares, v0.9.0 for the owner's clock on a test stand, v0.8.0 for activation rules and the owner's channels, v0.7.0 for the person's key, v0.6.0 for invitations, v0.5.0 for capsules and persons, v0.4.0 for owner authentication and v0.3.1 after Aibyn's review of 10.12.2026) replaces the pre-defense draft (DIP-20) and is the **working contract** between the backend (DIP-31) and both clients (owner web application, Telegram Mini App). Any change to the API starts with a pull request that edits `openapi.yaml`; the backend and the generated TypeScript client follow it.
+Version 0.12.0 (report of a trusted person, 26.12.2026, on top of v0.11.0 for delivery attempts, v0.10.0 for retention, key checks and invalid shares, v0.9.0 for the owner's clock on a test stand, v0.8.0 for activation rules and the owner's channels, v0.7.0 for the person's key, v0.6.0 for invitations, v0.5.0 for capsules and persons, v0.4.0 for owner authentication and v0.3.1 after Aibyn's review of 10.12.2026) replaces the pre-defense draft (DIP-20) and is the **working contract** between the backend (DIP-31) and both clients (owner web application, Telegram Mini App). Any change to the API starts with a pull request that edits `openapi.yaml`; the backend and the generated TypeScript client follow it.
 
 The server receives only ciphertext, sealed shares, public keys, signatures and the authentication key (NFR-SEC-01). Byte formats (ciphertext, share packages, safety codes, signatures) are defined in [`src/crypto-core/README.md`](../../src/crypto-core/README.md).
 
@@ -21,7 +21,7 @@ The server receives only ciphertext, sealed shares, public keys, signatures and 
 | Unknown paths and methods | A path under `/api/v1` that the contract does not define, or a method other than HEAD and OPTIONS that it does not define for a path, answers `404 NOT_FOUND` (problem+json), with or without a session; never `405`. The checks of a request come first: a change (POST, PUT, PATCH, DELETE) with a session but without its CSRF token gets `403 CSRF` (not under `/mini/` and `/checkins/`, which ignore the session), and a POST under `/checkins/` without the right `Origin` gets `403 FORBIDDEN`. HEAD (like GET without a body) and OPTIONS (with `Allow`) are answered by the framework and need the authentication of the path. The paths answered in another way are in "Known limits" of the description |
 | Strict values | In request bodies defined by the contract (not the Telegram webhook, whose body is Telegram's): a value of another JSON type is `422 INVALID`, never converted; so is an explicit `null`, also inside an array; a repeated value in an array with `uniqueItems`, or more items than `maxItems`, is `422 INVALID`. No string may contain NUL (U+0000); names sent to other people (the owner's and persons' names) also may not contain control characters or bidirectional controls |
 | Limits | Per owner: 20 capsules, 20 persons, 5 of them trusted persons; beyond them `409 LIMIT_REACHED`. At most 20 invitations (new or resent) per owner in 24 hours |
-| Rate limits | `429` with `Retry-After` on registration, login, recovery, check-in and confirmation endpoints (NFR-SEC-05); key loss reports and new keys: 5 in 24 hours per Telegram user, because each notifies owners; the owner's Telegram links and phone codes: each at most one a minute and 10 in 24 hours, because a code costs an SMS |
+| Rate limits | `429` with `Retry-After` on registration, login, recovery, check-in and confirmation endpoints (NFR-SEC-05); key loss reports and new keys: 5 in 24 hours per Telegram user, because each notifies owners; the owner's Telegram links and phone codes: each at most one a minute and 10 in 24 hours, because a code costs an SMS; reports of the event: 5 an hour per Telegram user |
 | Logging | Request bodies of these endpoints are never logged (NFR-SEC-07) |
 
 ## Authentication
@@ -43,10 +43,19 @@ The server receives only ciphertext, sealed shares, public keys, signatures and 
 | Persons | `GET/POST /persons`; `PATCH/DELETE /persons/{id}`; `POST /persons/{id}/resend`, `/persons/{id}/verify-key` | FR-OWN-06, FR-OWN-13, FR-INV-02, 03, 06, 07, FR-CRY-11, 17 |
 | Activation | `GET/PUT /activation/settings`; `GET /activation`; `POST /activation/arm`, `/activation/check-in`, `/activation/cancel`; `GET /activation/history` | FR-ACT-01…06, 10, 13, 14, FR-OWN-07…10, FR-NOT-09, 13, 14, FR-CRY-18 |
 | Check-in page | `GET /checkins/{token}`; `POST /checkins/{token}/answer` | FR-ACT-16, FR-NOT-02, FR-NOT-03 |
-| Mini App | `GET /mini/me`; `GET /mini/invitations/{token}`; `POST …/accept`, `…/decline`; `POST /mini/owners/{id}/decline-role`; `GET/POST /mini/key-check`; `POST /mini/key/lost`; `PUT /mini/key`; `GET/POST/DELETE /mini/confirmations/{ownerId}`; `GET /mini/capsules`, `/mini/capsules/{id}`, `/mini/capsules/{id}/content` | FR-INV-04, 05, 08, FR-TRU-01…09, FR-CRY-03a, 06, 07, 10, 15, 16, FR-ACT-08, 12 |
+| Mini App | `GET /mini/me`; `GET /mini/invitations/{token}`; `POST …/accept`, `…/decline`; `POST /mini/owners/{id}/decline-role`; `GET/POST /mini/key-check`; `POST /mini/key/lost`; `PUT /mini/key`; `POST /mini/owners/{ownerId}/report-event`; `GET/POST/DELETE /mini/confirmations/{ownerId}`; `GET /mini/capsules`, `/mini/capsules/{id}`, `/mini/capsules/{id}/content` | FR-INV-04, 05, 08, FR-TRU-01…09, FR-CRY-03a, 06, 07, 10, 15, 16, FR-ACT-08, 12, 17 |
 | Telegram | `POST /telegram/webhook` | FR-INV-04, FR-INV-05 |
 | System | `GET /health` | — |
 | Dev (demo profile only) | `GET/PUT /dev/clock`, `POST /dev/clock/advance` (localhost); `GET /dev/owner-clock`, `POST /dev/owner-clock/advance`, `POST /dev/owner-clock/next-event` (owner session) | — |
+
+## Changes in v0.12.0 (report of a trusted person, 26.12.2026)
+
+| # | Problem | Decision |
+|---|---|---|
+| 1 | The trusted persons were asked only after three unanswered check-ins, so a release needed silence, *k* confirmations and the waiting period one after another, also when the trusted persons knew that something had happened | `POST /mini/owners/{ownerId}/report-event` (FR-ACT-17): the process goes from ACTIVE or CHECK_IN_PENDING to AWAITING_CONFIRMATION at once, the owner is notified on every channel, and the other trusted persons are asked. *k* counted confirmations start the waiting period, as before |
+| 2 | The owner and the history must show what started the process | `ActivationState.startedBy`: `SILENCE` or `REPORT`; history type `REPORTED` with the `personId` |
+| 3 | One person could hold the process in AWAITING_CONFIRMATION | A report without a confirmation ends after 24 hours: back to ACTIVE with the same `activationId`, and the check-ins go on. `OwnerClockEvent.type` got `REPORT_EXPIRED` for the demo |
+| 4 | Who may report | A trusted person whose confirmation would count (`409 CANNOT_CONFIRM` or `KEY_LOST` otherwise); not between a cancellation and the new keys (`409 REKEY_REQUIRED`). At most 5 reports an hour per Telegram user |
 
 ## Changes in v0.11.0 (delivery attempts, 23.12.2026)
 
@@ -220,7 +229,7 @@ Known limitation: `recovery/start` returns the real `ownerId` of an existing add
 2. **Owner adds a trusted person** (`POST /persons`) and gets a single-use bot link. The person opens the bot, shares the phone number, gives consent; the Mini App creates an Ed25519 key pair in SecureStorage and sends only the public key (`POST /mini/invitations/{token}/accept`).
 3. **Owner compares safety codes** by phone and marks the key as verified (`POST /persons/{id}/verify-key`).
 4. **Owner creates a capsule** (`POST /capsules`), uploads the encrypted content container (`PUT /capsules/{id}/content`, key version 1, returns `uploadId`), splits the capsule key and seals each share to a verified key, and commits content, title and shares together (`PUT /capsules/{id}/shares` with the `uploadId`), then arms the process (`POST /activation/arm`).
-5. **The owner stops answering.** After the final check-in the state becomes AWAITING_CONFIRMATION and trusted persons are notified.
+5. **The process starts.** Either the owner stops answering and the final check-in expires, or a trusted person reports the event (`POST /mini/owners/{ownerId}/report-event`). In both cases the state becomes AWAITING_CONFIRMATION and trusted persons are notified.
 6. **A trusted person confirms.** The Mini App gets its sealed shares (`GET /mini/confirmations/{ownerId}`), opens them, seals them again for each recipient and signs the confirmation (`POST /mini/confirmations/{ownerId}`):
    ```json
    { "activationId": "…", "issuedAt": "2026-12-01T12:00:00Z",

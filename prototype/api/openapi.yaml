@@ -2252,8 +2252,8 @@ components:
       properties:
         type:
           type: string
-          enum: [SCHEDULED_CHECK_IN, REPEATED_CHECK_IN, FINAL_CHECK_IN, CHECK_INS_EXPIRED, WAITING_NOTICE, WAITING_END, CAPSULE_AVAILABLE]
-          description: "CHECK_INS_EXPIRED asks the trusted persons for confirmations; CAPSULE_AVAILABLE releases a capsule or repeats a recipient's notice"
+          enum: [SCHEDULED_CHECK_IN, REPEATED_CHECK_IN, FINAL_CHECK_IN, CHECK_INS_EXPIRED, REPORT_EXPIRED, WAITING_NOTICE, WAITING_END, CAPSULE_AVAILABLE]
+          description: "CHECK_INS_EXPIRED asks the trusted persons for confirmations; REPORT_EXPIRED ends a report that nobody confirmed (FR-ACT-17); CAPSULE_AVAILABLE releases a capsule or repeats a recipient's notice"
         at: { type: string, format: date-time, description: "Business time in the moved process" }
     OwnerClockAdvance:
       type: object

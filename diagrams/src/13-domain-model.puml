@@ -56,6 +56,7 @@ class "Activation settings" as Settings {
 class "Activation process" as Process {
   state
   activation ID
+  started by silence or a report
   next due event and its time
   rekey required
 }

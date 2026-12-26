@@ -1,5 +1,7 @@
 # DIP-32: Monte Carlo sensitivity experiment, first iteration
 
+**Scope since 26.12.2026.** The models of DIP-32 describe the start of the process by silence only. A trusted person can now also report the event (FR-ACT-17), so "every false release of the hybrid is also a false release of the timer" holds only for that way. The report is modelled separately in [DIP-54](../dip54/report-path.md); the numbers here are unchanged.
+
 The original three-scenario sweep below remains the first-iteration specification. A separate model 0.3.0 extension adds alternate absence distributions, dependent compromise and seed replication: see [replication-method.md](replication-method.md). Exclusions below refer to this original sweep unless explicitly updated there.
 
 Updated 2 December 2026. Responsible: Aibyn Samat; reviewer: Alisher Medebaev. First-result checkpoint: 5 December 2026. Model version 0.3.0.

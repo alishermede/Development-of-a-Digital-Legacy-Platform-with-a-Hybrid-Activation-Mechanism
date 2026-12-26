@@ -293,6 +293,8 @@ class ConfirmationReleaseTests {
         Instant reported = clock.now();
         report(trusted.get(0), 204, null);
         report(trusted.get(1), 204, null);
+        assertThat(jdbc.sql("select due_event from activation_process where owner_id = ?").param(id())
+                .query(String.class).single()).isEqualTo("REPORT_EXPIRED");
         assertThat(jdbc.sql("select count(*) from audit_event where owner_id = ? and type = 'REPORTED'").param(id())
                 .query(Integer.class).single()).as("a second report changes nothing").isEqualTo(1);
         emails.sent.clear();

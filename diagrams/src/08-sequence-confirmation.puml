@@ -1,11 +1,11 @@
 @startuml 08-sequence-confirmation
-' DIP-53 — UC-17, UC-18, UC-13, UC-19: unanswered check-ins and confirmation by the trusted persons
-' Code: kz.dlp.activation.ActivationEngine (send, awaitConfirmation), Confirmations (ask, task, submit),
+' DIP-53, DIP-54 — UC-17, UC-18, UC-22, UC-13, UC-19: start of the activation and confirmation by the trusted persons
+' Code: kz.dlp.activation.ActivationEngine (send, awaitConfirmation, report), Confirmations (ask, task, submit),
 ' src/frontend/src/mini-api.ts (confirm)
 skinparam shadowing false
 skinparam sequenceMessageAlign left
 hide footbox
-title Unanswered check-ins and confirmation by trusted persons
+title Start of the activation and confirmation by trusted persons
 
 actor Owner as owner
 actor "Trusted person" as person
@@ -18,7 +18,7 @@ box "Server (sees only ciphertext)" #F3F3F3
   database "PostgreSQL" as db
 end box
 
-== Check-ins: scheduled, repeated after 2 days, final after 1 more day ==
+== Start, way 1: silence. Check-ins: scheduled, repeated after 2 days, final after 1 more day ==
 loop each step, started by the periodic job when due_at is reached
   api -> channel : "Are you OK?" (each call: 5 s timeout)
   alt at least one chosen channel accepted the message
@@ -35,9 +35,17 @@ opt the owner answers at any step
   note right of api : the scenario ends here
 end
 
-== One hour after the final check-in without an answer ==
-api -> db : AWAITING_CONFIRMATION
-api -> channel : ask every trusted person\n(Telegram; SMS if Telegram fails)
+api -> db : one hour after the final check-in:\nAWAITING_CONFIRMATION, started_by = SILENCE
+
+== Start, way 2: a trusted person reports the event, no missed check-in is needed ==
+person -> mini : "Report the event", second tap
+mini -> api : POST /mini/owners/{ownerId}/report-event
+api -> db : AWAITING_CONFIRMATION, started_by = REPORT
+api -> channel : warn the owner on every channel, also by email
+note right of api : without a confirmation the report\nends after 24 h: back to ACTIVE
+
+== The same from here ==
+api -> channel : ask the trusted persons, except the one who reported\n(Telegram; SMS if Telegram fails)
 channel -> person : request with a button
 
 == Confirmation (each trusted person) ==
@@ -57,7 +65,7 @@ group one transaction, owner row locked
       a current share of every capsule. A repeated one
       replaces the first.
     end note
-    opt enough confirmations count (k)
+    opt k confirmations count (silence is not a condition)
       api -> db : WAITING_PERIOD, waiting_ends_at
       api -> channel : first notice to the owner\n(also by email)
     end

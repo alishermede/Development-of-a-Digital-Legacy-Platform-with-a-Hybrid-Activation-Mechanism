@@ -32,7 +32,7 @@ Existing digital legacy tools either work only inside one ecosystem, release dat
 
 ### 1.3 Product and scope
 
-The product is a web application for owners and a Telegram bot with Mini App for trusted persons and recipients. Capsules are encrypted on the owner's device, and the server stores only ciphertext. Data is released only by the hybrid activation mechanism: missed check-ins start the process, *k* of *n* trusted persons must confirm the event, and a waiting period follows during which the owner can cancel. The full scope is in [01-proposal.md](../01-proposal.md), section 1.8.
+The product is a web application for owners and a Telegram bot with Mini App for trusted persons and recipients. Capsules are encrypted on the owner's device, and the server stores only ciphertext. Data is released only by the hybrid activation mechanism: missed check-ins or the report of a trusted person start the process, *k* of *n* trusted persons must confirm the event, and a waiting period follows during which the owner can cancel. The full scope is in [01-proposal.md](../01-proposal.md), section 1.8.
 
 ## 2. Aim and objectives
 
@@ -42,7 +42,7 @@ The product is a web application for owners and a Telegram bot with Mini App for
 
 1. Analyse existing digital legacy solutions, the literature on secret sharing, encryption and activation, and the Kazakhstan personal-data and inheritance law, and derive traceable requirements from user interviews (proposal objectives 1, 2, 8).
 2. Design the cryptographic protocol, the key lifecycle and a STRIDE threat model in which the server stores only ciphertext and no single trusted person can open a capsule (objective 3).
-3. Implement the client-side cryptographic core (AES-256-GCM, Argon2id, *k*-of-*n* Shamir's Secret Sharing, encrypted share delivery, owner recovery key) and the hybrid activation state machine (missed check-ins, *k* distinct confirmations, cancellable waiting period) (objectives 4, 5).
+3. Implement the client-side cryptographic core (AES-256-GCM, Argon2id, *k*-of-*n* Shamir's Secret Sharing, encrypted share delivery, owner recovery key) and the hybrid activation state machine (start by missed check-ins or by a report, *k* distinct confirmations, cancellable waiting period) (objectives 4, 5).
 4. Develop the owner web application and the Telegram bot and Mini App for trusted persons and recipients, with Kazakh and Russian interfaces and notifications (objectives 6, 9).
 5. Evaluate false activation, confidentiality, performance and usability of the platform against a timer-only dead man's switch baseline (objective 7).
 

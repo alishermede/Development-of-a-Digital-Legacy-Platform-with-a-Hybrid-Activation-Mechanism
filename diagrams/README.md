@@ -10,7 +10,7 @@
 | `src/05-threat-model-dfd.puml` → `export/05-threat-model-dfd.png`, `.svg` | Data flow diagram with trust boundaries (threat model) | DIP-28 |
 | `src/06-deployment.puml` → `export/06-deployment.png`, `.svg` | Deployment of the development stand (C4 deployment) | DIP-53 |
 | `src/07-sequence-capsule-creation.puml` → `export/07-sequence-capsule-creation.png`, `.svg` | Sequence: capsule creation and distribution of key shares | DIP-53 |
-| `src/08-sequence-confirmation.puml` → `export/08-sequence-confirmation.png`, `.svg` | Sequence: unanswered check-ins and confirmation | DIP-53 |
+| `src/08-sequence-confirmation.puml` → `export/08-sequence-confirmation.png`, `.svg` | Sequence: start of the activation and confirmation | DIP-53, DIP-54 |
 | `src/09-sequence-cancellation.puml` → `export/09-sequence-cancellation.png`, `.svg` | Sequence: cancellation in the waiting period | DIP-53 |
 | `src/10-sequence-release.puml` → `export/10-sequence-release.png`, `.svg` | Sequence: release and opening by the recipient | DIP-53 |
 | `src/11-er-accounts-capsules.puml` → `export/11-er-accounts-capsules.png`, `.svg` | ER diagram, part 1: accounts, persons, capsules, shares | DIP-53 |

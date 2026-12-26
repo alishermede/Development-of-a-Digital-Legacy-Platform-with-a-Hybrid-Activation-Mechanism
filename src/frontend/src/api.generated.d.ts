@@ -1908,10 +1908,10 @@ export interface components {
         /** @description The next event of the owner's process; absent when nothing is scheduled */
         OwnerClockEvent: {
             /**
-             * @description CHECK_INS_EXPIRED asks the trusted persons for confirmations; CAPSULE_AVAILABLE releases a capsule or repeats a recipient's notice
+             * @description CHECK_INS_EXPIRED asks the trusted persons for confirmations; REPORT_EXPIRED ends a report that nobody confirmed (FR-ACT-17); CAPSULE_AVAILABLE releases a capsule or repeats a recipient's notice
              * @enum {string}
              */
-            type: "SCHEDULED_CHECK_IN" | "REPEATED_CHECK_IN" | "FINAL_CHECK_IN" | "CHECK_INS_EXPIRED" | "WAITING_NOTICE" | "WAITING_END" | "CAPSULE_AVAILABLE";
+            type: "SCHEDULED_CHECK_IN" | "REPEATED_CHECK_IN" | "FINAL_CHECK_IN" | "CHECK_INS_EXPIRED" | "REPORT_EXPIRED" | "WAITING_NOTICE" | "WAITING_END" | "CAPSULE_AVAILABLE";
             /**
              * Format: date-time
              * @description Business time in the moved process
