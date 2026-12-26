@@ -19,6 +19,18 @@
 
 Editable sources are written in [PlantUML](https://plantuml.com) with the bundled C4-PlantUML library. Exports have the same file name as the source.
 
+## Quality attributes ([docs/15](../docs/15-quality-attributes.md))
+
+| File | Diagram |
+|---|---|
+| `src/quality-diagrams.js` → `export/14-quality-components.png` | Components with the quality scenarios QA-01 to QA-06 |
+| `src/15-quality-restart.puml` → `export/15-quality-restart.png` | Sequence: restart of the server during the waiting period (QA-01) |
+| `src/16-quality-channel-outage.puml` → `export/16-quality-channel-outage.png` | Sequence: failure of all check-in channels (QA-02) |
+| `src/17-quality-stolen-database.puml` → `export/17-quality-stolen-database.png` | Sequence: capsule creation and theft of the database (QA-03) |
+| `src/quality-diagrams.js` → `export/18-quality-utility-tree.png` | Utility tree of the quality attributes |
+
+The three sequences share the style in `src/quality-style.iuml`. The other two are drawn by a script: `node diagrams/src/quality-diagrams.js` (needs Chrome and the npm package `playwright`).
+
 ## How to render
 
 - **VS Code:** install the "PlantUML" extension, open a `.puml` file and export it to PNG / SVG.

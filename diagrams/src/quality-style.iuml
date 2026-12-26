@@ -1,0 +1,24 @@
+skinparam dpi 200
+skinparam shadowing false
+skinparam defaultFontName Arial
+skinparam defaultFontSize 12
+skinparam roundcorner 6
+skinparam ArrowColor #44546A
+skinparam ArrowFontSize 11
+skinparam NoteBackgroundColor #FFF8DC
+skinparam NoteBorderColor #C9B458
+skinparam NoteFontSize 11
+skinparam sequence {
+  LifeLineBorderColor #7F8FA6
+  ParticipantBackgroundColor #DCE6F2
+  ParticipantBorderColor #2E5C8A
+  ActorBorderColor #1F3864
+  DatabaseBackgroundColor #DCE6F2
+  DatabaseBorderColor #2E5C8A
+  DividerBackgroundColor #EEF2F7
+  GroupBackgroundColor #EEF2F7
+  GroupHeaderFontSize 11
+  GroupFontSize 11
+  MessageAlignment left
+}
+hide footbox
