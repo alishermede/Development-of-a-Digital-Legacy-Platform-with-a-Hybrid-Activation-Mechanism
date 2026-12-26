@@ -9,7 +9,7 @@ skinparam state {
 title Activation state machine (one process per owner)
 
 [*] --> NOT_ARMED
-state "NOT ARMED" as NOT_ARMED : configuration not ready\n(fewer than k trusted persons\nor a recipient has not accepted)
+state "NOT ARMED" as NOT_ARMED : configuration not ready\n(too few trusted persons can confirm\nor a recipient has not accepted)
 state "ACTIVE" as ACTIVE : scheduled check-ins\n(interval 1–180 days)
 state "CHECK-IN PENDING" as PENDING : repeated check-in at +2 days,\nfinal check-in at +1 day
 state "AWAITING CONFIRMATION" as AWAIT : trusted persons notified;\nconfirmations counted
@@ -25,12 +25,12 @@ state "RELEASED" as RELEASED {
   SCHEDULED --> AVAILABLE : delay ends
 }
 
-NOT_ARMED --> ACTIVE : ≥ k trusted persons and\nall recipients accepted
-ACTIVE --> NOT_ARMED : fewer than k trusted persons\n(declined, removed, key lost)
+NOT_ARMED --> ACTIVE : enough trusted persons can confirm\nand all recipients accepted
+ACTIVE --> NOT_ARMED : too few trusted persons can confirm\n(declined, removed, key lost)
 ACTIVE --> PENDING : scheduled check-in missed
 PENDING --> ACTIVE : answer (Telegram button\nor SMS link + "I'm OK")
 PENDING --> AWAIT : final check-in missed
-AWAIT --> WAIT : k-th distinct confirmation
+AWAIT --> WAIT : enough counted\nconfirmations
 AWAIT --> AWAIT : confirmation withdrawn
 AWAIT --> CANCELLED : owner cancels\n(master password)
 WAIT --> CANCELLED : owner cancels\n(master password)

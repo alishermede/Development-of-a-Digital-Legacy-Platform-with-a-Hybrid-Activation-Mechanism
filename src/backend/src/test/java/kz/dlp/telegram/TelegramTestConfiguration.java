@@ -2,8 +2,12 @@ package kz.dlp.telegram;
 
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import kz.dlp.notifications.EmailMessage;
 import kz.dlp.notifications.EmailSender;
+import kz.dlp.notifications.MessageQueue;
+import org.jspecify.annotations.Nullable;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
@@ -11,6 +15,26 @@ import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.telegram.telegrambots.meta.api.methods.AnswerCallbackQuery;
 import org.telegram.telegrambots.meta.api.methods.send.SendMessage;
+
+/** Waits until the queue of messages is empty; what must not be sent is then really not sent. */
+final class Settled {
+
+    private Settled() {
+    }
+
+    static void await(MessageQueue messages) {
+        for (int i = 0; i < 1_000 && messages.pending() > 0; i++) {
+            try {
+                Thread.sleep(10);
+            } catch (InterruptedException interrupted) {
+                throw new IllegalStateException(interrupted);
+            }
+        }
+        if (messages.pending() > 0) {
+            throw new IllegalStateException("messages are still waiting");
+        }
+    }
+}
 
 /** Records the messages of both bots and the emails instead of sending them. */
 @TestConfiguration(proxyBeanMethods = false)
@@ -34,14 +58,19 @@ class TelegramTestConfiguration {
         return new RecordingSmsTransport();
     }
 
-    /** The SMS emulator bot's messages, in order; Telegram accepts every one. */
+    /** The SMS emulator bot's messages, in order; Telegram accepts every one, unless told to fail. */
     static class RecordingSmsTransport implements SmsEmulatorTransport {
 
         final List<SendMessage> sent = new CopyOnWriteArrayList<>();
+        /** Every call fails with an exception. */
+        volatile boolean failing;
 
         @Override
         public boolean send(SendMessage message) {
             sent.add(message);
+            if (failing) {
+                throw new IllegalStateException("a failure of the emulator bot");
+            }
             return true;
         }
     }
@@ -53,11 +82,30 @@ class TelegramTestConfiguration {
         final List<AnswerCallbackQuery> answers = new CopyOnWriteArrayList<>();
         /** When false, Telegram refuses every message, as when the bot is blocked. */
         volatile boolean accepting = true;
+        /** While set, every message waits for it, as when Telegram is slow. */
+        volatile @Nullable CountDownLatch gate;
+        /** The call for this chat fails with an exception. */
+        volatile @Nullable String failingChat;
 
         @Override
         public boolean send(SendMessage message) {
             sent.add(message);
+            CountDownLatch slow = gate;
+            if (slow != null) {
+                try {
+                    slow.await(20, TimeUnit.SECONDS);
+                } catch (InterruptedException interrupted) {
+                    throw new IllegalStateException(interrupted);
+                }
+            }
+            if (message.getChatId().equals(failingChat)) {
+                throw new IllegalStateException("a failure of this chat");
+            }
             return accepting;
+        }
+
+        List<SendMessage> to(long telegramUserId) {
+            return sent.stream().filter(message -> message.getChatId().equals(Long.toString(telegramUserId))).toList();
         }
 
         @Override
