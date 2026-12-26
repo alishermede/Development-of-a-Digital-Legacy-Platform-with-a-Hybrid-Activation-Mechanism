@@ -79,6 +79,11 @@ public class TrustNetwork {
             @Nullable String phone, @Nullable String language, String keyStatus, byte @Nullable [] currentKey) {
     }
 
+    /** The name the owner typed; null when it was deleted, or when the owner has no such person. */
+    public @Nullable String name(UUID ownerId, UUID personId) {
+        return persons.find(ownerId, personId).map(PersonRepository.PersonRow::name).orElse(null);
+    }
+
     /** The owner's persons who accepted. */
     public List<Contact> contacts(UUID ownerId) {
         return persons.acceptedContacts(ownerId).stream().map(TrustNetwork::contact).toList();

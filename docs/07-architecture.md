@@ -60,7 +60,7 @@ The diagrams show what each actor can do in the platform. The actors are the sam
 | Trusted person | Telegram bot and Mini App | Confirms the event, keeps and checks a key share |
 | Recipient | Telegram bot and Mini App | Receives and opens capsules after release |
 | Invited person | Telegram bot and Mini App | Generalization of the trusted person and the recipient: both accept or decline an invitation in the same way |
-| System timer | Scheduler (Quartz) | Starts check-ins, escalation and release by time; the waiting period starts on the k-th distinct confirmation |
+| System timer | Scheduler (Quartz) | Starts check-ins, escalation and release by time; the waiting period starts on the counted confirmation that reaches the number needed |
 
 ### Use cases and requirements
 
@@ -84,7 +84,7 @@ The diagrams show what each actor can do in the platform. The actors are the sam
 | UC-16 Download file from capsule (extends UC-15) | Recipient | FR-TRU-09 |
 | UC-17 Send check-ins and escalate | System timer | FR-ACT-02, FR-ACT-03, FR-ACT-07, FR-ACT-16, FR-NOT-02, FR-NOT-03, FR-NOT-09 |
 | UC-18 Start activation and notify trusted persons | System timer | FR-ACT-03, FR-ACT-06, FR-NOT-04 |
-| UC-19 Start waiting period (k confirmations) | Trusted person (via UC-13, on the k-th distinct confirmation) | FR-ACT-06, FR-ACT-08, FR-ACT-09 |
+| UC-19 Start waiting period (enough confirmations) | Trusted person (via UC-13, on the counted confirmation that reaches the number needed) | FR-ACT-06, FR-ACT-08, FR-ACT-09 |
 | UC-20 Release capsules and notify recipients | System timer | FR-ACT-06, FR-ACT-11, FR-ACT-15, FR-NOT-06 |
 | UC-21 Request key checks | System timer | FR-CRY-10, FR-TRU-07, FR-NOT-05 |
 
@@ -130,9 +130,9 @@ The server components are packages of one Spring Boot application, [`src/backend
 | `auth` | Identity & Auth | Registration with email confirmation, login, sessions with a CSRF token, password change, recovery, account deletion (DIP-38); the owner's name for invited persons (DIP-41); tables `owner`, `owner_session`, `pending_registration` |
 | `notifications` | Notification Service | Email through SMTP after the transaction commits (Mailpit on the development machine; on a tester stand a real server, only over STARTTLS); the interfaces `SmsGateway`, implemented by the SMS emulator until a real provider (DIP-42), and `TelegramMessenger`, implemented by the bot (DIP-43) |
 | `capsules` | Capsule Service | Capsules, recipients and content behind `FileStorage` (table `capsule_content`): uploads streamed through a temporary file, downloads in 1 MiB slices, the commit of content, title, wrapped key and shares in one transaction (DIP-39) |
-| `trust` | Trust Network Service | Trusted persons and recipients, invitation links to the stand's bot, key status and verification (DIP-39); binding an invitation to the Telegram user who shared their own contact, acceptance with a key and decline (DIP-41); key checks, a lost key and its replacement, giving up a role, emails to the owner about them (DIP-42) |
+| `trust` | Trust Network Service | Trusted persons and recipients, invitation links to the stand's bot, key status and verification (DIP-39); binding an invitation to the Telegram user who shared their own contact, acceptance with a key and decline (DIP-41); key checks, a lost key and its replacement, giving up a role, emails to the owner about them (DIP-42); deletion of the data of unanswered invitations and the regular key check every 180 days (hourly job) |
 | `shares` | Share Vault | Sealed shares of the current key version, with the key each was sealed to (DIP-39); release comes with DIP-43 |
-| `activation` | Activation Engine | Owner-level settings (DIP-39); the owner's channels, the state machine with check-ins by Telegram and SMS, escalation, cancellation and the return to NOT_ARMED, due events in `activation_process` processed by one periodic Quartz job, the history (DIP-43, part 1; ADR 0006); confirmations of trusted persons, the waiting period with its notices, the release and the recipients' capsules (DIP-43, part 2) |
+| `activation` | Activation Engine | Owner-level settings (DIP-39); the owner's channels, the state machine with check-ins by Telegram and SMS, escalation, cancellation and the return to NOT_ARMED, due events in `activation_process` processed by one periodic Quartz job, the history (DIP-43, part 1; ADR 0006); confirmations of trusted persons, the waiting period with its notices, the release and the recipients' capsules (DIP-43, part 2); requests for new shares when a released capsule does not open (FR-CRY-15) |
 | `telegram` | Telegram Bot Adapter | Long polling with TelegramBots 10.4.0 (ADR 0004), the invitation dialog of the bot, the check of the Mini App's `initData`, the Mini App invitation operations (DIP-41) and the operations of the person's key (DIP-42); the SMS emulator, a second bot that delivers SMS as Telegram messages (DIP-42); the webhook comes with deployment |
 | `audit` | Audit Log | Empty module |
 
@@ -160,7 +160,7 @@ There are two trusted zones: the owner's browser and the phone of each trusted p
 | Private key of a trusted person or recipient | Telegram SecureStorage on their phone | Never leaves the device | FR-CRY-03a |
 | Public keys | PostgreSQL | Plain; authenticity checked with safety codes | FR-CRY-11 |
 | Shares submitted on confirmation | PostgreSQL | Sealed for the recipient | FR-CRY-06 |
-| Name and phone number of invited persons | PostgreSQL | Plain (needed for SMS); deleted after a decline or expiry | FR-INV-08, NFR-LAW-01 |
+| Name and phone number of invited persons | PostgreSQL | Plain (needed for SMS); deleted at once after a decline and within 24 hours after an invitation expired | FR-INV-08, NFR-LAW-01 |
 | Messages via Telegram, SMS, email | External providers | Owner's name and links only | FR-NOT-07 |
 
 **What the server is trusted for.** The server cannot read capsules, but it is trusted for **availability and timing**: it runs the timers and decides when shares are released (waiting period, capsule delay). A compromised server alone still cannot decrypt anything; a compromised server colluding with a recipient could release shares to that recipient early. This, the substitution of public keys (mitigated by FR-CRY-11) and the suppression of activation by a person holding the owner's phone are recorded for the threat model (NFR-SEC-03).
@@ -180,13 +180,13 @@ There is one process per owner (FR-ACT-14). Every transition and the timer that 
 | ACTIVE | Scheduled check-in missed | CHECK-IN PENDING | Repeated check-in at +2 days | FR-ACT-03 |
 | CHECK-IN PENDING | Answer (Telegram button, or SMS link and "I'm OK") | ACTIVE | Next check-in scheduled | FR-ACT-03, FR-ACT-16 |
 | CHECK-IN PENDING | Final check-in (day +3) missed | AWAITING CONFIRMATION | Trusted persons notified | FR-ACT-07, FR-NOT-04 |
-| AWAITING CONFIRMATION | Confirmation or withdrawal by a trusted person | AWAITING CONFIRMATION | Count of distinct confirmations updated | FR-ACT-08, FR-ACT-12 |
+| AWAITING CONFIRMATION | Confirmation or withdrawal by a trusted person | AWAITING CONFIRMATION | Count of distinct confirmations updated; the owner is told on every configured channel | FR-ACT-08, FR-ACT-12, FR-NOT-05 |
 | AWAITING CONFIRMATION | *k*-th distinct confirmation that counts (verified key and current shares of every capsule) | WAITING PERIOD | Owner notified on all channels, then every 24 h | FR-ACT-08, FR-ACT-09 |
 | AWAITING CONFIRMATION, WAITING PERIOD | Owner cancels with the master password | CANCELLED → ACTIVE | Submitted shares deleted, trusted persons notified | FR-ACT-10 |
 | WAITING PERIOD | Waiting period ends | RELEASED | Each capsule enters LOCKED | FR-ACT-11 |
 
 After RELEASED, each capsule follows its own release delay (FR-ACT-15): **LOCKED → AVAILABLE** when the delay is 0, otherwise **LOCKED → SCHEDULED → AVAILABLE**. A recipient is notified when a capsule becomes AVAILABLE (FR-NOT-06) and sees a SCHEDULED capsule only as unavailable until its date (FR-TRU-08).
 
-Notification transition guards: [section 13](13-notification-reliability.md) applies in addition to the table. A check-in cannot be missed without confirmed transport; total check-in-channel failure holds ACTIVE/CHECK-IN PENDING with a persisted delivery-fault flag. WAITING PERIOD pauses when every permitted owner channel fails; recovery delivers a fresh notice and restarts the full waiting period (FR-NOT-13/14). Existing diagram transitions are conditional on those guards; the delivery fault is metadata, not an extra activation state.
+Notification transition guards: [section 13](13-notification-reliability.md) applies in addition to the table. A check-in cannot be missed without confirmed transport; total check-in-channel failure holds ACTIVE/CHECK-IN PENDING with a persisted delivery-fault flag. WAITING PERIOD pauses when every permitted owner channel fails; recovery delivers a fresh notice and restarts the full waiting period (FR-NOT-13/14). **An event that is processed more than one hour late does not count against the owner.** A late waiting-period notice or end restarts the full waiting period with a fresh notice. A final check-in that is late, or whose window ended late, goes out at the next check-in time, and nobody is asked before its new window ends. A check-in sent more than one hour after the check-in time moves the next step by a day, so its answer window keeps its length. An outage that ends within the hour is not seen; section 13.4 lists what this allows, up to a release after a waiting period of one day in which the owner could not cancel. Existing diagram transitions are conditional on those guards; the delivery fault is metadata, not an extra activation state.
 
 Any transition not listed in the table is rejected. In particular, an SMS check-in link cannot leave WAITING PERIOD (FR-ACT-16), and missed check-ins can never lead to RELEASED without *k* confirmations (FR-ACT-07).

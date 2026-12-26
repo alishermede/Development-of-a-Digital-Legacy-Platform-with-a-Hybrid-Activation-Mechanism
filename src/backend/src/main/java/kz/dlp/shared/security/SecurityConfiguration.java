@@ -129,7 +129,8 @@ class SecurityConfiguration {
                         .requestMatchers(HttpMethod.GET, "/api/v1/mini/confirmations/*", "/api/v1/mini/capsules/*",
                                 "/api/v1/mini/capsules/*/content")
                         .hasRole(TelegramAuthentication.ROLE)
-                        .requestMatchers(HttpMethod.POST, "/api/v1/mini/confirmations/*")
+                        .requestMatchers(HttpMethod.POST, "/api/v1/mini/confirmations/*",
+                                "/api/v1/mini/capsules/*/invalid-shares")
                         .hasRole(TelegramAuthentication.ROLE)
                         .requestMatchers(HttpMethod.DELETE, "/api/v1/mini/confirmations/*")
                         .hasRole(TelegramAuthentication.ROLE)

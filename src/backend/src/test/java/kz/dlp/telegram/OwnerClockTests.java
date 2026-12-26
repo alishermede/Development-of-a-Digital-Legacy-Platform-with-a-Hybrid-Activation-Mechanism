@@ -7,7 +7,9 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
@@ -108,6 +110,21 @@ class OwnerClockTests {
         for (JsonNode event : a.owner.expect(200, "GET", "/api/v1/activation/history", null)) {
             assertThat(instant(event, "at")).as("history moved with the process").isBeforeOrEqualTo(clock.now());
         }
+    }
+
+    @Test
+    void aMoveOverTheWaitingPeriodReleasesOnceWithEveryNotice() {
+        Armed a = armed();
+        Instant now = clock.now();
+        jdbc.sql("""
+                update activation_process set state = 'WAITING_PERIOD', stage = null, due_event = 'WAITING_NOTICE',
+                       due_at = ?, waiting_ends_at = ? where owner_id = ?""")
+                .params(now.plus(Duration.ofDays(1)).atOffset(ZoneOffset.UTC),
+                        now.plus(Duration.ofDays(7)).atOffset(ZoneOffset.UTC), a.owner.owner().id()).update();
+        a.owner.expect(200, "POST", CLOCK + "/advance", "{\"days\":7}");
+        assertThat(a.owner.expect(200, "GET", "/api/v1/activation", null).path("state").asString())
+                .isEqualTo("RELEASED");
+        assertThat(telegram.sent).as("the notices of days 1 to 6").hasSize(6);
     }
 
     @Test
