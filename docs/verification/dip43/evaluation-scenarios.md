@@ -1,18 +1,18 @@
 # DIP-43: evaluation scenarios E1-E11 and M1b on the real engine
 
-Measured on 23 and 24.12.2026. This report has the results of sections 9.2-9.4 of the [verification plan](../../09-verification-plan.md): the scenarios run on the real `ActivationEngine`, PostgreSQL and the HTTP API, as the proposed system and, where it applies, as the baseline. E4, E5, E7 and E11 have no baseline, E6 is not measured here, and M1b calls the services directly, without HTTP. E1, E2, E3 and M1b also run a control: the baseline with the same waiting period as the proposed system.
+Measured on 23, 24 and 26.12.2026. This report has the results of sections 9.2-9.4 of the [verification plan](../../09-verification-plan.md): the scenarios run on the real `ActivationEngine`, PostgreSQL and the HTTP API, as the proposed system and, where it applies, as the baseline. E4, E5, E7 and E11 have no baseline, E6 is not measured here, and M1b calls the services directly, without HTTP. E1, E2, E3 and M1b also run a control: the baseline with the same waiting period as the proposed system.
 
 **Result.** With a check-in interval of 7 days, on the real engine:
 
 1. A timer without a waiting period released the data of every simulated living owner who was silent for 14, 30 or 60 days. The proposed system released none after 14 days. After 30 or 60 days it released only where at least two of the three trusted persons confirmed by mistake and the owner did not cancel in time: 0, 0.8-1.3% and 10.0-10.3% of the runs for the assumed p = 0, 0.05 and 0.2. In the 30-day hospital case (E2) it releases falsely if the second mistaken confirmation comes by day 23.
-2. After 14 days the waiting period alone gives this result: the timer with the same waiting period did not release either. After 30 and 60 days the confirmations give it: that timer released in every run (**PENDING EVENING RUN**: seen with 100 pairs per cell, not yet with 1,000). The price is time, and a release that may never happen: after a death the recipient waited, in the tested cases (second confirmation 1, 3 or 7 days after the request), 8 to 14 days longer than with the plain timer (1 to 7 days longer than with the timer that waits), and nothing is released at all when fewer than two trusted persons confirm.
+2. After 14 days the waiting period alone gives this result: the timer with the same waiting period did not release either. After 30 and 60 days the confirmations give it: that timer released in every run. The price is time, and a release that may never happen: after a death the recipient waited, in the tested cases (second confirmation 1, 3 or 7 days after the request), 8 to 14 days longer than with the plain timer (1 to 7 days longer than with the timer that waits), and nothing is released at all when fewer than two trusted persons confirm.
 3. These are results of rules under assumed absences and independent mistakes. They show that the engine follows the design, not how often false releases happen in real life, and they do not test H1.
 
 ## What was run
 
 | Item | Value |
 |---|---|
-| Code | commit `4866b1e` of the branch `DIP-43-evaluation-scenarios`; the production code is that of the branch `DIP-43-late-events` at `06b66ea`, which is `main` at `0ba42c6` and the fix of finding 1. The runs of 1,000 of M1b used the first version of that fix (`f9bdafd`), see [M1b](#m1b) |
+| Code | M1b with 1,000 runs: commit `2b05767`, 26.12.2026, which has `main` at `ec57c59`. The times in the tables of E1-E11: `4866b1e`, 24.12.2026; the same scenarios with the same expected times are automatic tests and passed again on the merged code |
 | Environment | Windows 10, JDK 25.0.2 building for Java 21, Spring Boot 4.2.0, PostgreSQL 18 in Testcontainers |
 | Settings | Check-in interval 7 days at 10:00 Asia/Almaty, k = 2 of n = 3, waiting period 7 days; check-ins by Telegram and SMS. E3 also with the default settings (30 and 7 days, Telegram). M1b: Telegram only, no SMS |
 | Seed of M1b | 20261223 |
@@ -103,24 +103,24 @@ A server that comes back **later than an hour** after a due time is another case
 
 Each run has one living owner in each of the three designs, with the same absence. Only the proposed system uses the random draws: they say who confirms by mistake. The owner comes back after the absence and answers, or cancels if that is still possible. Each trusted person confirms by mistake with probability p as soon as they are asked, which is the worst case for the owner. The cells are assumptions of the project (ASM), not a prediction of real behaviour.
 
-Two tables. The first has 1,000 runs in each cell for the baseline and the proposed system. They were measured before the control was added, with the first version of the fix (`f9bdafd`), and gave the same counts in every cell as the measurement before the fix. The control has no result with 1,000 runs yet. The second table has all three designs with 100 runs in each cell on the final code; its baseline and proposed counts equal those of the 100-run measurement made before the control was added. The share and its 95% Wilson interval are in brackets.
+Two tables: 1,000 runs in each cell on the code named above, and an earlier measurement with 100 runs. The baseline and the proposed system were also measured with 1,000 runs on 23.12.2026, before the control was added; every count was the same ([raw table](results/m1b-1000-two-designs.md)). The share and its 95% Wilson interval are in brackets.
 
 **1,000 runs per cell**
 
 | Absence | p | Runs | False releases, baseline | False releases, control | False releases, proposed | Formula, proposed | Runs with 2 or 3 mistakes drawn |
 |---|---|---|---|---|---|---|---|
-| 7 days | 0 | 1,000 | 0 (0.00%, 0.00% to 0.38%) | **PENDING** | 0 (0.00%, 0.00% to 0.38%) | 0 | 0 |
-| 7 days | 0.05 | 1,000 | 0 (0.00%, 0.00% to 0.38%) | **PENDING** | 0 (0.00%, 0.00% to 0.38%) | 0 | 4 |
-| 7 days | 0.2 | 1,000 | 0 (0.00%, 0.00% to 0.38%) | **PENDING** | 0 (0.00%, 0.00% to 0.38%) | 0 | 109 |
-| 14 days | 0 | 1,000 | 1,000 (100.00%, 99.62% to 100.00%) | **PENDING** | 0 (0.00%, 0.00% to 0.38%) | 0 | 0 |
-| 14 days | 0.05 | 1,000 | 1,000 (100.00%, 99.62% to 100.00%) | **PENDING** | 0 (0.00%, 0.00% to 0.38%) | 0 | 9 |
-| 14 days | 0.2 | 1,000 | 1,000 (100.00%, 99.62% to 100.00%) | **PENDING** | 0 (0.00%, 0.00% to 0.38%) | 0 | 122 |
-| 30 days | 0 | 1,000 | 1,000 (100.00%, 99.62% to 100.00%) | **PENDING** | 0 (0.00%, 0.00% to 0.38%) | 0.00% | 0 |
-| 30 days | 0.05 | 1,000 | 1,000 (100.00%, 99.62% to 100.00%) | **PENDING** | 8 (0.80%, 0.41% to 1.57%) | 0.73% | 8 |
-| 30 days | 0.2 | 1,000 | 1,000 (100.00%, 99.62% to 100.00%) | **PENDING** | 100 (10.00%, 8.29% to 12.02%) | 10.40% | 100 |
-| 60 days | 0 | 1,000 | 1,000 (100.00%, 99.62% to 100.00%) | **PENDING** | 0 (0.00%, 0.00% to 0.38%) | 0.00% | 0 |
-| 60 days | 0.05 | 1,000 | 1,000 (100.00%, 99.62% to 100.00%) | **PENDING** | 13 (1.30%, 0.76% to 2.21%) | 0.73% | 13 |
-| 60 days | 0.2 | 1,000 | 1,000 (100.00%, 99.62% to 100.00%) | **PENDING** | 103 (10.30%, 8.57% to 12.34%) | 10.40% | 103 |
+| 7 days | 0 | 1,000 | 0 (0.00%, 0.00% to 0.38%) | 0 (0.00%, 0.00% to 0.38%) | 0 (0.00%, 0.00% to 0.38%) | 0 | 0 |
+| 7 days | 0.05 | 1,000 | 0 (0.00%, 0.00% to 0.38%) | 0 (0.00%, 0.00% to 0.38%) | 0 (0.00%, 0.00% to 0.38%) | 0 | 4 |
+| 7 days | 0.2 | 1,000 | 0 (0.00%, 0.00% to 0.38%) | 0 (0.00%, 0.00% to 0.38%) | 0 (0.00%, 0.00% to 0.38%) | 0 | 109 |
+| 14 days | 0 | 1,000 | 1,000 (100.00%, 99.62% to 100.00%) | 0 (0.00%, 0.00% to 0.38%) | 0 (0.00%, 0.00% to 0.38%) | 0 | 0 |
+| 14 days | 0.05 | 1,000 | 1,000 (100.00%, 99.62% to 100.00%) | 0 (0.00%, 0.00% to 0.38%) | 0 (0.00%, 0.00% to 0.38%) | 0 | 9 |
+| 14 days | 0.2 | 1,000 | 1,000 (100.00%, 99.62% to 100.00%) | 0 (0.00%, 0.00% to 0.38%) | 0 (0.00%, 0.00% to 0.38%) | 0 | 122 |
+| 30 days | 0 | 1,000 | 1,000 (100.00%, 99.62% to 100.00%) | 1,000 (100.00%, 99.62% to 100.00%) | 0 (0.00%, 0.00% to 0.38%) | 0.00% | 0 |
+| 30 days | 0.05 | 1,000 | 1,000 (100.00%, 99.62% to 100.00%) | 1,000 (100.00%, 99.62% to 100.00%) | 8 (0.80%, 0.41% to 1.57%) | 0.73% | 8 |
+| 30 days | 0.2 | 1,000 | 1,000 (100.00%, 99.62% to 100.00%) | 1,000 (100.00%, 99.62% to 100.00%) | 100 (10.00%, 8.29% to 12.02%) | 10.40% | 100 |
+| 60 days | 0 | 1,000 | 1,000 (100.00%, 99.62% to 100.00%) | 1,000 (100.00%, 99.62% to 100.00%) | 0 (0.00%, 0.00% to 0.38%) | 0.00% | 0 |
+| 60 days | 0.05 | 1,000 | 1,000 (100.00%, 99.62% to 100.00%) | 1,000 (100.00%, 99.62% to 100.00%) | 13 (1.30%, 0.76% to 2.21%) | 0.73% | 13 |
+| 60 days | 0.2 | 1,000 | 1,000 (100.00%, 99.62% to 100.00%) | 1,000 (100.00%, 99.62% to 100.00%) | 103 (10.30%, 8.57% to 12.34%) | 10.40% | 103 |
 
 **100 runs per cell, the three designs**
 
@@ -152,7 +152,7 @@ The baseline and the control do not depend on the draws: their result is fixed b
 | Metric | Target | Result | Verdict |
 |---|---|---|---|
 | M1, false activation rate | 0 in all scenarios of section 9.4 | 0 releases of a living owner in E1, E2 with one confirmation or a return within the waiting period, E4, E5, E10 and E11 with a cancellation. **A false release in E2 with two confirmations and no return in time (E2c)**, and in M1b. The baseline released in E1 and E2, the control in E2 | Met with fewer than k confirmations or a return within the waiting period; not met in E2c |
-| M1b, share of false activations | Not higher than the baseline in every cell; 0 with p = 0 | Baseline 100% and proposed 0% to 10.3% for 14, 30 and 60 days; both 0 for 7 days; proposed 0 with p = 0. Control (100 runs; 1,000 **PENDING**): 0 for 7 and 14 days, 100% for 30 and 60 days | Met; "not higher" follows from the design |
+| M1b, share of false activations | Not higher than the baseline in every cell; 0 with p = 0 | Baseline 100% and proposed 0% to 10.3% for 14, 30 and 60 days; both 0 for 7 days; proposed 0 with p = 0. Control: 0 for 7 and 14 days, 100% for 30 and 60 days | Met; "not higher" follows from the design |
 | M3, substituted key | 100% detected when the codes are compared | 1,000 of 1,000 random keys; a search over about 10^12 keys finds an equal code (see Limits). The crypto core has its own tests (`identity.test.ts`: another key gives another code, no equal codes among 1,000 keys; `CryptoVectorsTests.safetyCodes`: Java and TypeScript agree), and `PersonsTests.theOwnerVerifiesOnlyTheCurrentKey` checks that only the current key can be marked | Met for random keys |
 | M6, timers after a restart | 0 lost or duplicated, at most 1 hour late | 0 lost, 0 duplicated. By the choice of the test the server came back 40 minutes after each due time, and each step came at most 1.1 s after the start began: 40 minutes and about 1 s late, against at most 1 hour | Met. After a longer downtime a step is repeated on purpose, see E8 |
 | M7, time from death to release with default settings | Reported: 30 + 3 days + confirmations + 7 days | 41, 43 and 47 days, each + 1:00, with the second confirmation 1, 3 and 7 days after the request. This is the formula plus the final window of one hour. The baseline: 33 days + 1:00; the control: 40 days + 1:00. All count from the last answer, so they are the longest case: a death later in the interval makes the time from death up to 30 days shorter | Reported |
@@ -160,8 +160,8 @@ The baseline and the control do not depend on the draws: their result is fixed b
 
 ## Findings
 
-1. **Fixed: the time in which the server was down counted against the owner.** The TLA+ model of the process (DIP-30) and the first runs of E8 found the same fault on 23.12.2026. After 8 days without the server the owner got the second notice at the same instant as the release, so there was no time to cancel (FR-ACT-09). When the server was down for the whole final window, the baseline released and the proposed system asked the trusted persons at once after the restart, although the owner could not have answered. The timers fired only once, so M6 alone did not show it. The branch `DIP-43-late-events` corrects this for both designs when an event is more than an hour late, and E8 now asserts the new behaviour.
-2. **Open: no email warns the owner while the check-in channels fail.** FR-NOT-13 and E10 ask for a warning by email when email is available. In E10 email worked for all 60 days and the owner got none: `ActivationEngine.send` stores `deliveryFault`, which only the dashboard shows. The safe part of the requirement holds: no escalation and no release.
+1. **Fixed: the time in which the server was down counted against the owner.** The TLA+ model of the process (DIP-30) and the first runs of E8 found the same fault on 23.12.2026. After 8 days without the server the owner got the second notice at the same instant as the release, so there was no time to cancel (FR-ACT-09). When the server was down for the whole final window, the baseline released and the proposed system asked the trusted persons at once after the restart, although the owner could not have answered. The timers fired only once, so M6 alone did not show it. Pull request #87 corrects this for both designs when an event is more than an hour late, and E8 now asserts the new behaviour.
+2. **Open: no email warns the owner while the check-in channels fail.** FR-NOT-13 and E10 ask for a warning by email when email is available. In E10 email worked for all 60 days and the owner got none: `ActivationEngine.send` stores `deliveryFault`, which only the dashboard shows. Pull request #95 (DIP-27) adds this email. The safe part of the requirement holds: no escalation and no release.
 
 ### Did the fix change the baseline?
 
