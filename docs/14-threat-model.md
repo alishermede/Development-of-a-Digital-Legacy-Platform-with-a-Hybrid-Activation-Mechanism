@@ -1,5 +1,13 @@
 # 14. Threat Model
 
+### Selected-file export: additional public path and capability
+
+| Threat | Boundary and impact | Controls and residual risk |
+|---|---|---|
+| Export link disclosed through browser history, copied navigation, another app on the phone or the recipient sharing it | The fragment of `save-file.html` contains a one-read relay token, export ID and fresh export-only key. Whoever obtains the whole link before consumption/expiry can read this **one selected file**. It grants neither account access nor other capsule files | The fragment never reaches HTTP and is removed from the current history entry before fetching. Reads omit cookies/initData; no-store and no-referrer are used. Ciphertext expires after five real minutes and one GET consumes the capability. These controls cannot retract a link or file already copied on the phone; treat the link as private. Expiry alone does not erase external history/sync copies |
+| Relay capacity exhausted through the new `POST /api/v1/mini/file-exports` path | Four stored/in-flight exports are shared by all recipients | Valid Telegram initData alone is insufficient: require an accepted recipient with an already available released capsule before reading the body. Six attempts/user/minute, one upload/user, bounded ciphertext size and a two-minute total nonblocking upload deadline. Timeout/disconnect removes partial data and releases capacity. Several eligible accounts can still occupy all four slots until expiry; monitor this bounded shared resource |
+
+
 Task: DIP-28. Responsible: Alisher Medebaev. Reviewer: Aibyn Samat. Requirement: NFR-SEC-03.
 
 ## 14.1 Scope and assumptions

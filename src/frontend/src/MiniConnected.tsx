@@ -704,7 +704,7 @@ export function MiniConnected({
                   {opened.bundle.files.map((f, i) => (
                     <DecryptedFile key={i} file={f}
                       browserExport={(signal) => prepareFileExport(f,
-                        (ciphertext) => api.exportFile(ciphertext, signal), location.origin)}
+                        (ciphertext) => api.exportFile(ciphertext, signal), location.origin, i18n.language)}
                       openBrowser={(url) => {
                         if (!openLink.isAvailable()) throw new Error("BROWSER_UNAVAILABLE");
                         openLink(url, { tryBrowser: "chrome" });

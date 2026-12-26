@@ -1,6 +1,6 @@
 # Android Mini App file export (issue #85)
 
-Status: implementation under verification. **Not installed on Alisher’s stand and not yet verified on the participant’s Android phone.** No claim that the live failure is closed.
+Status: **the participant's Android TXT download passed on 24 December**, with matching SHA256 as recorded below. The later authorization/deadline changes still need deployment and a phone regression check; this report does not claim they were already tested on a phone.
 
 ## Trigger and behavior
 
@@ -18,6 +18,14 @@ Keep Web Share where available. In the Mini App add an explicit browser fallback
 6. Unconsumed exports expire after five real minutes and are swept every 30 seconds. Expired reads fail immediately; a consumed file is deleted when its response stream closes. Discard is idempotent. Restart drops capabilities; temporary ciphertext cleanup on abrupt process kill is a known limitation of the local temporary directory.
 
 No plaintext endpoint, plaintext upload or bot sendDocument workaround is added. Existing capsule/private keys and access-control rules are unchanged. Contract extension is v0.9.1, on dedicated file-exports tag (does not add inherited mappings to MiniAppController). The bounded-stream controller maps these new endpoints directly.
+
+## Review fixes
+
+Creation requires an accepted recipient who has an already available released capsule, checked through the Release recipient catalogue before reading body bytes. A stranger with valid Telegram initData, a trustee without a recipient role, or a recipient whose release date is still in the future cannot reserve a slot (403). This is eligibility, not proof that the opaque bytes came from a particular capsule: the server cannot inspect their plaintext.
+
+The upload uses servlet nonblocking ReadListener and a two-minute total AsyncContext timeout, independent of demo clocks. It never waits in a blocking network read. Timeout returns 408 UPLOAD_TIMEOUT, deletes partial ciphertext and releases the slot; disconnect uses the same idempotent cleanup. Replacing an existing export reuses its slot even when the relay is full; starting a replacement invalidates the older export. The save page follows Russian/Kazakh from the Mini App, with only the non-secret language in its query string.
+
+Regression tests cover unauthorized users/future availability on real recipient/release tables, a stalled real HTTP upload and a subsequent successful upload by the same user, partial-upload cancellation, and replacement at capacity. The streaming-controller exception is in ADR 0002, and link disclosure in the threat model.
 
 ## Failure and retest
 

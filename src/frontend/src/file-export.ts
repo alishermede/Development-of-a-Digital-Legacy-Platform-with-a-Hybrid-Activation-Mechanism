@@ -16,6 +16,7 @@ export async function prepareFileExport(
   file: CapsuleBundle["files"][number],
   upload: (ciphertext: Uint8Array) => Promise<ExportTicket>,
   origin: string,
+  language = "ru",
 ): Promise<PreparedExport> {
   const key = generateCapsuleKey();
   const id = crypto.randomUUID();
@@ -27,6 +28,7 @@ export async function prepareFileExport(
     if (!tokenPattern.test(ticket.token) || !Number.isFinite(Date.parse(ticket.expiresAt)))
       throw new Error("INVALID_EXPORT_TICKET");
     const url = new URL("/save-file.html", origin);
+    if (language.startsWith("kk")) url.searchParams.set("lang", "kk");
     if (url.protocol !== "https:" && url.hostname !== "127.0.0.1" && url.hostname !== "localhost")
       throw new Error("HTTPS_REQUIRED");
     url.hash = new URLSearchParams({ token: ticket.token, id, key: base64url(key) }).toString();

@@ -6,6 +6,15 @@ const file = { name: "../письмо.txt", type: "text/plain", data: new TextEn
 const token = "A".repeat(43);
 const ticket = () => ({ token, expiresAt: new Date(Date.now() + 300000).toISOString() });
 
+it("carries only the non-secret UI language outside the private fragment", async () => {
+  const prepared = await prepareFileExport(file, async () => ticket(), "https://stand.example", "kk-KZ");
+  const url = new URL(prepared.url);
+  expect(url.search).toBe("?lang=kk");
+  const replaceState = vi.fn();
+  takeExportFragment(url, { replaceState });
+  expect(replaceState).toHaveBeenCalledWith(null, "", "/save-file.html?lang=kk");
+});
+
 it("hands off only an encrypted selected file, removes URL secrets, preserves bytes and wipes the export key", async () => {
   let ciphertext!: Uint8Array;
   const prepared = await prepareFileExport(file, async (bytes) => {

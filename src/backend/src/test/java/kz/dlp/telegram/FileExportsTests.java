@@ -43,6 +43,29 @@ class FileExportsTests {
     }
 
     @Test
+    void replacementReusesItsSlotWhenTheRelayIsFull() throws Exception {
+        FileExports.Created old = create(1);
+        FileExports.Created other = create(2);
+        FileExports.Created newer = create(1);
+        assertThatThrownBy(() -> exports.take(old.token())).isInstanceOf(ApiException.class);
+        assertThat(read(other.token())).hasSize(40);
+        assertThat(read(newer.token())).hasSize(40);
+    }
+
+    @Test
+    void cancellingAPartialUploadReleasesItsSlotAndCannotPublishLater() throws Exception {
+        FileExports.Upload partial = exports.begin(1, -1);
+        partial.write(ciphertext, 10);
+        create(2);
+        assertThatThrownBy(() -> exports.begin(3, -1)).isInstanceOf(ApiException.class);
+        partial.close();
+        partial.close();
+        assertThatThrownBy(partial::finish).isInstanceOf(IOException.class);
+        assertThatThrownBy(() -> partial.write(ciphertext, 1)).isInstanceOf(IOException.class);
+        assertThat(create(3).token()).isNotBlank();
+    }
+
+    @Test
     void expiresAtTheRealTimeBoundaryAndReleasesCapacity() throws Exception {
         FileExports.Created first = create(1);
         create(2);
