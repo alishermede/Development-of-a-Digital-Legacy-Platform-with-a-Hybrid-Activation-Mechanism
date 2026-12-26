@@ -1,6 +1,6 @@
 # DIP-34: attack tests for the threat model
 
-Checked on 26.12.2026 on commit `@@COMMIT@@` of the branch `DIP-34-attack-tests`. All CI workflows of this commit passed: Backend, Frontend, Docker, OWASP ZAP and End to end. The crypto core is not changed here, so its workflow did not run. All tests use invented data.
+Checked on 26.12.2026 on commit `3e10405` of the branch `DIP-34-attack-tests`. All CI workflows of this commit passed: Backend, Frontend, Docker, OWASP ZAP and End to end. The crypto core is not changed here, so its workflow did not run. All tests use invented data.
 
 **Question:** which tests cover the threats marked DIP-34 in [section 14.4 of the threat model](../../14-threat-model.md#144-threat-catalogue), and what do they leave open? The threats are T-02, T-04, T-09, T-13, T-15, T-16, T-17, T-19, T-23, T-24, T-28 and T-31.
 
@@ -76,7 +76,7 @@ ZAP 2.17.1 scans a fresh stand on the CI runner, never another address ([`tests/
 | | Pages | API without login | API with a session |
 |---|---|---|---|
 | Sent | 37 addresses found | 60 operations of the contract | 53 operations; those that delete objects or end the session are left out |
-| Active attack | No, there is only static content | @@A1@@ | @@A2@@ |
+| Active attack | No, there is only static content | Yes, 4 min 24 s, ended before the limit of 10 minutes | Yes, 4 min 18 s, ended before the limit of 10 minutes |
 | High, medium or low risk | 0 | 0 | 0 |
 | Informational | 3 kinds | 1 kind | 1 kind |
 
