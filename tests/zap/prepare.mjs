@@ -87,7 +87,7 @@ function contract(withSession) {
 const header = (name, value) => ({ description: name, url: `${web}/api/.*`, matchType: "req_header", matchString: name,
   matchRegex: false, replacementString: value });
 // The gateway of the stand passes bytes on. A real tunnel ends TLS and says so to the web server, which then sends HSTS.
-const tunnel = { description: "tunnel", url: `${web}/.*`, matchType: "req_header", matchString: "X-Forwarded-Proto",
+const tunnel = { description: "tunnel", url: `${web}.*`, matchType: "req_header", matchString: "X-Forwarded-Proto",
   matchRegex: false, replacementString: "https" };
 const wait = { type: "passiveScan-wait", parameters: { maxDuration: 5 } };
 
@@ -107,7 +107,12 @@ function plan(name, headers, jobs) {
   writeFileSync(new URL(`${name}.plan.yaml`, out), stringify(plan, { aliasDuplicateObjects: false }));
 }
 
-function apiPlan(name, headers, withSession) {
+// Before and after the scan: does ZAP itself still get these answers with the headers of this plan?
+const requestor = (requests) => ({ type: "requestor", requests: requests.map(([method, path, responseCode, data]) =>
+  ({ url: web + path, name: `${method} ${path}`, method, responseCode,
+    ...(data && { data: JSON.stringify(data), headers: ["Content-Type:application/json"] }) })) });
+
+function apiPlan(name, headers, withSession, probes) {
   const { spec, operations } = contract(withSession);
   writeFileSync(new URL(`${name}.openapi.json`, out), JSON.stringify(spec));
   const scan = { type: "activeScan", parameters: { context: "mura", url: api, maxScanDurationInMins: 10,
@@ -116,18 +121,18 @@ function apiPlan(name, headers, withSession) {
     { type: "openapi", parameters: { apiFile: `/zap/wrk/${name}.openapi.json`, targetUrl: web, context: "mura" },
       tests: [{ name: "every operation was sent", type: "stats", statistic: "openapi.urls.added", operator: ">=",
         value: operations, onFail: "ERROR" }] },
-    wait, ...(mode === "active" ? [scan] : []),
+    requestor(probes), wait, ...(mode === "active" ? [scan, requestor(probes)] : []),
   ]);
 }
 
 plan("pages", [], [
-  { type: "requestor", requests: ["/", "/mini", "/checkin", "/clock"].map((path) =>
-    ({ url: web + path, name: path, method: "GET", responseCode: 200 }))
-    .concat({ url: `${web}/no/such/page`, name: "404", method: "GET", responseCode: 404 }) },
+  requestor([...["/", "/mini", "/checkin", "/clock"].map((path) => ["GET", path, 200]), ["GET", "/no/such/page", 404]]),
   { type: "spider", parameters: { context: "mura", url: web, maxDuration: 2 } },
 ]);
-apiPlan("api-without-login", [header("Origin", web)], false);
+const capsule = `/api/v1/capsules/${capsuleId}`;
+apiPlan("api-without-login", [header("Origin", web)], false, [["GET", capsule, 401], ["GET", "/api/v1/mini/me", 401]]);
 apiPlan("api-with-session", [header("Origin", web), header("Cookie", session.Cookie),
-  header("X-DL-CSRF", session["X-DL-CSRF"]), header("X-Telegram-Init-Data", initData)], true);
+  header("X-DL-CSRF", session["X-DL-CSRF"]), header("X-Telegram-Init-Data", initData)], true,
+[["GET", capsule, 200], ["GET", "/api/v1/mini/me", 200], ["PATCH", "/api/v1/account", 200, { name: "Проверка" }]]);
 writeFileSync(new URL("session.json", out), JSON.stringify(session));
 console.log(`OK: an owner with a session, plans for a${mode === "active" ? "n active" : " passive"} scan`);

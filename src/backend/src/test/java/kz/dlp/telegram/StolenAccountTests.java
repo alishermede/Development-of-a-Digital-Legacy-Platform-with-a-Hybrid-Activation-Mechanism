@@ -26,6 +26,8 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.telegram.telegrambots.meta.api.methods.send.SendMessage;
+import org.telegram.telegrambots.meta.api.objects.replykeyboard.InlineKeyboardMarkup;
 
 /**
  * T-13 and T-16 (threat model): somebody took over the Telegram account of a trusted person, or has the bot token and
@@ -87,12 +89,15 @@ class StolenAccountTests {
         emails.sent.clear();
         for (Holder person : owner.trusted) {
             Holder thief = new Holder(person.personId(), person.telegramUserId(), newKey());
+            // The task that the thief can read before: a confirmation for it, signed with the thief's key.
+            String confirmation = owner.confirmation(thief);
             String key = "{\"publicKey\":\"" + b64(thief.publicKey()) + "\"}";
             mini(thief, "PUT", "/api/v1/mini/key", key, 409, "KEY_NOT_LOST");
             mini(thief, "POST", "/api/v1/mini/key/lost", null, 204, null);
             mini(thief, "PUT", "/api/v1/mini/key", key, 200, null);
             // The shares are sealed to the key on the stolen person's phone, so there is no task for the new key.
             mini(thief, "GET", task, null, 404, "NOT_FOUND");
+            mini(thief, "POST", task, confirmation, 404, "NOT_FOUND");
         }
         stillWaitsForConfirmations(0);
         List<EmailMessage> told = emails.to("owner-" + owner.id() + "@example.kz");
@@ -146,20 +151,28 @@ class StolenAccountTests {
         mini(person, "POST", task, owner.confirmation(person), 202, null);
     }
 
-    /** Check-in links: 256 random bits, a wrong one says nothing, and thirty answers an hour from one address. */
+    /** While a check-in waits for its answer, a wrong link says nothing, and one address has thirty tries an hour. */
     @Test
     void checkInLinksCannotBeGuessed() {
-        String origin = "https://stand.example.kz";
-        int refused = 0;
-        for (int i = 0; i < 31; i++) {
-            String token = Base64.getUrlEncoder().withoutPadding().encodeToString(TestOwners.bytes(32));
-            var answer = TestHttp.send("POST", "http://127.0.0.1:" + port + "/api/v1/checkins/" + token + "/answer", null,
-                    "Origin", origin, "X-Forwarded-For", "198.51.100.77");
-            assertThat(answer.statusCode()).isIn(410, 429);
-            refused += answer.statusCode() == 429 ? 1 : 0;
+        ArmedOwner asked = new ArmedOwner(port, jdbc, clock, dueEvents, 1);
+        asked.firstCheckIn();
+        SendMessage message = telegram.to(asked.telegramUserId).getLast();
+        String real = ((InlineKeyboardMarkup) message.getReplyMarkup()).getKeyboard().getFirst().getFirst()
+                .getCallbackData().substring("ci:".length());
+        assertThat(Base64.getUrlDecoder().decode(real)).as("256 bits").hasSize(32);
+        for (int i = 0; i < 30; i++) {
+            assertThat(answer(Base64.getUrlEncoder().withoutPadding().encodeToString(TestOwners.bytes(32)),
+                    "198.51.100.77")).isEqualTo(410);
         }
-        assertThat(refused).isGreaterThanOrEqualTo(1);
-        stillWaitsForConfirmations(0);
+        assertThat(answer(real, "198.51.100.77")).as("the right one comes too late from this address").isEqualTo(429);
+        assertThat(asked.activation().path("state").asString()).isEqualTo("CHECK_IN_PENDING");
+        assertThat(answer(real, "198.51.100.78")).as("the owner from another address").isEqualTo(200);
+        assertThat(asked.activation().path("state").asString()).isEqualTo("ACTIVE");
+    }
+
+    private int answer(String token, String address) {
+        return TestHttp.send("POST", "http://127.0.0.1:" + port + "/api/v1/checkins/" + token + "/answer", null,
+                "Origin", "https://stand.example.kz", "X-Forwarded-For", address).statusCode();
     }
 
     private void stillWaitsForConfirmations(int count) {

@@ -29,6 +29,6 @@ for name in pages api-without-login api-with-session; do
     tail -40 "$HERE/out/$name.log" >&2
     exit 1
   fi
-  grep -E "^Job (openapi|activeScan|spider)|URLs|warning" "$HERE/out/$name.log" || true
+  grep -E "^Job (openapi|activeScan|spider) (added|found|test|finished)|[Ww]arning" "$HERE/out/$name.log" || true
 done
 node "$HERE/check.mjs" "$mode"

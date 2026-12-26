@@ -29,6 +29,9 @@ final class ArmedOwner {
 
     final List<Holder> trusted;
     final Holder recipient;
+    /** A recipient of the same owner, but not of the capsule. */
+    final Holder otherRecipient;
+    final long telegramUserId = ThreadLocalRandom.current().nextLong(1, Long.MAX_VALUE);
     final UUID invited;
     final UUID capsule = UUID.randomUUID();
     OwnerClient client;
@@ -45,10 +48,11 @@ final class ArmedOwner {
         this.dueEvents = dueEvents;
         client = new OwnerClient(port, TestOwners.create(jdbc, clock.now(), "Алексей"));
         jdbc.sql("insert into owner_telegram (owner_id, telegram_user_id, linked_at) values (?, ?, now())")
-                .params(id(), ThreadLocalRandom.current().nextLong(1, Long.MAX_VALUE)).update();
+                .params(id(), telegramUserId).update();
         trusted = IntStream.range(0, k)
                 .mapToObj(i -> TestPersons.verified(client, jdbc, "TRUSTED_PERSON")).toList();
         recipient = TestPersons.verified(client, jdbc, "RECIPIENT");
+        otherRecipient = TestPersons.verified(client, jdbc, "RECIPIENT");
         invited = UUID.fromString(client.expect(201, "POST", "/api/v1/persons", "{\"roles\":[\"RECIPIENT\"],"
                 + "\"name\":\"Дана\",\"phone\":\"+77010000001\"}").path("personId").asString());
         client.expect(200, "PUT", "/api/v1/activation/settings", "{\"checkInIntervalDays\":1,\"checkInTime\":\"10:00\","
@@ -81,12 +85,18 @@ final class ArmedOwner {
                 + "\",\"ownerWrappedKey\":\"" + b64(61) + "\",\"shares\":[" + shares + "]}";
     }
 
-    /** From NOT_ARMED through three unanswered check-ins to AWAITING_CONFIRMATION. */
-    void askTrustedPersons() {
+    /** From NOT_ARMED to CHECK_IN_PENDING: the first check-in went out at the returned time. */
+    Instant firstCheckIn() {
         client.expect(200, "POST", "/api/v1/activation/arm", null);
         Instant scheduled = clock.now().atZone(ALMATY).toLocalDate().plusDays(1).atTime(LocalTime.of(10, 0))
                 .atZone(ALMATY).toInstant();
         moveTo(scheduled);
+        return scheduled;
+    }
+
+    /** From NOT_ARMED through three unanswered check-ins to AWAITING_CONFIRMATION. */
+    void askTrustedPersons() {
+        Instant scheduled = firstCheckIn();
         moveTo(scheduled.plus(Duration.ofDays(2)));
         moveTo(scheduled.plus(Duration.ofDays(3)));
         moveTo(scheduled.plus(Duration.ofDays(3)).plus(Duration.ofHours(1)));

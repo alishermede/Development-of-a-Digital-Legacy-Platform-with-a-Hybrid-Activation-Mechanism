@@ -28,6 +28,7 @@ import kz.dlp.TestcontainersConfiguration;
 import kz.dlp.notifications.MessageQueue;
 import kz.dlp.shared.clock.DueEventProcessor;
 import kz.dlp.shared.clock.MutableSecurityClock;
+import kz.dlp.shared.crypto.Confirmation;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -42,7 +43,7 @@ import tools.jackson.databind.JsonNode;
 /**
  * T-28 (threat model): nobody reaches an object of another owner. The operations come from {@code openapi.yaml}: every
  * one with an ID in its path needs a line in {@link #session} or {@link #mini}, so a new operation without a line fails
- * here. Each is sent with the IDs of a real object and a request that is right in every other way: the same request
+ * here. IDs in a body have their own tests, which name the fields; nothing finds a new field by itself. Each is sent with the IDs of a real object and a request that is right in every other way: the same request
  * works for the person who may send it.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
@@ -160,6 +161,15 @@ class ForeignObjectsTests {
                 refused(operation, attempt, victim.trusted.getFirst());
             }
         });
+        // A confirmation for the own owner with one more item: the capsule and the recipient of the victim.
+        Holder own = attacker.trusted.getFirst();
+        JsonNode task = attacker.task(own);
+        List<Confirmation.Item> items = new ArrayList<>(TestPersons.items(task, (share, key) -> TestOwners.bytes(80)));
+        items.add(new Confirmation.Item(victim.capsule.toString(), 1, victim.recipient.personId().toString(),
+                TestOwners.bytes(80)));
+        TestPersons.mini(port, own, clock.now(), "POST", "/api/v1/mini/confirmations/" + attacker.id(),
+                TestPersons.confirmation(attacker.id(), own.personId(), task.path("activationId").asString(),
+                        clock.now().toString(), items, own.key()), 422, "ITEMS_MISMATCH");
         assertThat(everything()).isEqualTo(before);
 
         Holder trusted = victim.trusted.getFirst();
@@ -187,7 +197,7 @@ class ForeignObjectsTests {
 
         String before = everything();
         List<Holder> others = List.of(stranger(), attacker.trusted.getFirst(), attacker.recipient,
-                victim.trusted.getFirst());
+                victim.trusted.getFirst(), victim.otherRecipient);
         attempts.forEach((operation, attempt) -> others.forEach(holder -> refused(operation, attempt, holder)));
         assertThat(everything()).isEqualTo(before);
         attempts.forEach((operation, attempt) -> assertThat(send(attempt, victim.recipient).status()).as(operation)
@@ -202,16 +212,14 @@ class ForeignObjectsTests {
                 with(attempt.headers(), "X-Telegram-Init-Data", initData)).status()).as(operation).isEqualTo(401));
         String before = everything();
         String session = "DL_SESSION=" + victim.client.owner().session() + "; DL_CSRF=" + victim.client.owner().csrf();
-        for (Attempt attempt : List.of(
-                new Attempt("GET", "/api/v1/mini/me", () -> null, 200),
-                new Attempt("GET", "/api/v1/mini/confirmations/" + victim.id(), () -> null, 200),
-                new Attempt("DELETE", "/api/v1/mini/confirmations/" + victim.id() + "?activationId="
-                        + UUID.randomUUID(), () -> null, 204),
-                new Attempt("GET", "/api/v1/mini/capsules/" + victim.capsule + "/content", () -> null, 200),
-                new Attempt("POST", "/api/v1/mini/owners/" + victim.id() + "/decline-role", () -> null, 204))) {
-            assertThat(send(attempt, attempt.path(), "Cookie", session, "X-DL-CSRF", victim.client.owner().csrf())
-                    .status()).as(attempt.path()).isEqualTo(401);
-        }
+        Map<String, Attempt> attempts = mini();
+        attempts.put("GET /mini/me", new Attempt("GET", "/api/v1/mini/me", () -> null, 200));
+        attempts.forEach((operation, attempt) -> {
+            boolean json = operation.equals("POST /mini/confirmations/{ownerId}") || operation.endsWith("/invalid-shares");
+            Attempt sent = new Attempt(attempt.method(), attempt.path(), () -> json ? "{}" : null, 401);
+            assertThat(send(sent, sent.path(), with(attempt.headers(), "Cookie", session, "X-DL-CSRF",
+                    victim.client.owner().csrf())).status()).as(operation).isEqualTo(401);
+        });
         assertThat(everything()).isEqualTo(before);
     }
 
@@ -311,19 +319,20 @@ class ForeignObjectsTests {
         return all.toArray(String[]::new);
     }
 
-    /** All rows of all tables, except the time of the last request of a session. */
+    /** All rows of all tables, except the end of a session, which moves with every request. */
     private String everything() {
         List<String> tables = jdbc.sql("""
                 select table_name from information_schema.tables
                  where table_schema = current_schema() and table_type = 'BASE TABLE'
-                   and table_name <> 'owner_session' and table_name not like 'qrtz%'
+                   and table_name not like 'qrtz%'
                  order by table_name""").query(String.class).list();
         assertThat(tables).contains("owner", "person", "capsule", "activation_process");
         StringBuilder all = new StringBuilder();
         for (String table : tables) {
-            all.append(table).append(' ').append(jdbc.sql("select count(*) || ' ' || coalesce(md5(string_agg(cast(t as "
-                    + "text), '|' order by cast(t as text))), '') from \"" + table + "\" t").query(String.class)
-                    .single()).append('\n');
+            String row = "owner_session".equals(table) ? "to_jsonb(t) - 'expires_at'" : "to_jsonb(t)";
+            all.append(table).append(' ').append(jdbc.sql("select count(*) || ' ' || coalesce(md5(string_agg(cast(" + row
+                    + " as text), '|' order by cast(" + row + " as text))), '') from \"" + table + "\" t")
+                    .query(String.class).single()).append('\n');
         }
         return all.toString();
     }
