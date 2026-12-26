@@ -126,7 +126,8 @@ class EvaluationRestartTests {
                         .as("one SMS of each step").containsExactly(1L, 1L, 1L);
             }
             assertThat(notices(fifth, hybrid)).hasSize(7);
-            assertThat(fifth.channels().to(hybrid.email)).as("one email for each notice").hasSize(7);
+            assertThat(fifth.channels().to(hybrid.email))
+                    .as("one email for the first confirmation and one for each notice").hasSize(8);
             assertThat(fifth.channels().to(Long.toString(hybrid.trusted.get(2).telegramUserId())))
                     .as("asked once").hasSize(1);
             assertThat(fifth.channels().to(Long.toString(hybrid.recipient.telegramUserId())))
@@ -329,13 +330,18 @@ class EvaluationRestartTests {
     }
 
     /** The times of the waiting-period notices that the mail server accepted, from the history. */
+    // Of the waiting period only: the message about the first confirmation is a NOTICE_SENT before it.
     private static List<Instant> notices(EvaluationServer server, OwnerCase owner) {
-        return history(server, owner, "NOTICE_SENT", "EMAIL");
+        return accepted(server.store().history(owner.id, null, 10_000).reversed().stream()
+                .dropWhile(event -> !"WAITING_PERIOD".equals(event.to())), "NOTICE_SENT", "EMAIL");
     }
 
     private static List<Instant> history(EvaluationServer server, OwnerCase owner, String type, String channel) {
-        return server.store().history(owner.id, null, 10_000).reversed().stream()
-                .filter(event -> type.equals(event.type()) && channel.equals(event.channel())
+        return accepted(server.store().history(owner.id, null, 10_000).reversed().stream(), type, channel);
+    }
+
+    private static List<Instant> accepted(Stream<ActivationStore.Audit> events, String type, String channel) {
+        return events.filter(event -> type.equals(event.type()) && channel.equals(event.channel())
                         && "ACCEPTED".equals(event.result()))
                 .map(ActivationStore.Audit::at).toList();
     }

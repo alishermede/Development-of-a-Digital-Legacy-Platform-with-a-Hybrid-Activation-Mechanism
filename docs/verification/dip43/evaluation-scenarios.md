@@ -66,7 +66,7 @@ Days count from the owner's last answer at 10:00. "Day 10 + 1:00" is 10 days and
 | E4, one false claim | Baseline | Not applicable | Not run: there is no confirmation step | - |
 | | Proposed | No release | While the owner answers: 10 of 10 claims in 5 weeks refused with 409 `NOT_AWAITING_CONFIRMATION`. After missed check-ins: 1 of 2, still AWAITING_CONFIRMATION on day 70 | As expected |
 | E5, two trusted persons collude | Baseline | Not applicable | Not run: there is no confirmation step | - |
-| | Proposed | A notice every 24 hours; the owner cancels | Waiting period from day 10 + 1:00; 7 accepted notices on each of email, Telegram and SMS, exactly 24 hours apart; cancelled after 6 days 12 hours; no release in the next 60 days | As expected |
+| | Proposed | A notice every 24 hours; the owner cancels | Waiting period from day 10 + 1:00; the owner is told of the first confirmation, then 7 accepted notices on each of email, Telegram and SMS, exactly 24 hours apart; cancelled after 6 days 12 hours; no release in the next 60 days | As expected |
 | E6, database and logs stolen | Both | No content readable | Not measured here. The separate check of the stolen database (M2) measures it | - |
 | E7, substituted key | Baseline | Not applicable | Not run: nobody holds shares in the baseline | - |
 | | Proposed | Detected by the safety code | 1,000 of 1,000 random substituted keys give another code than the phone. The person stays UNVERIFIED, and shares for this person are refused with 409 `KEY_NOT_VERIFIED`. A key replaced after the comparison is UNVERIFIED again | As expected |

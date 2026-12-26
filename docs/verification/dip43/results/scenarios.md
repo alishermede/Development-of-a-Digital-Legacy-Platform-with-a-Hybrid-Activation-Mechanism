@@ -7,7 +7,7 @@
 | E2c two confirm by mistake on day 12, no return before day 30 | HYBRID | false release at day 19 (known limit) |
 | E2b two confirm, the second on day 25 | HYBRID | WAITING_PERIOD on day 30; cancelled, 0 confirmations left; no release up to day 90 |
 | E3 silent after a cancellation on day 14, no new keys | HYBRID | CHECK_IN_PENDING at the final check-in on day 400; nobody asked again; no release |
-| E5 | HYBRID | waiting period from day 10 + 1:00; 7 notices on each of 3 channels, 24:00 apart; cancelled 6 d 12 h later; no release |
+| E5 | HYBRID | waiting period from day 10 + 1:00; a message about the first confirmation and 7 notices on each of 3 channels, 24:00 apart; cancelled 6 d 12 h later; no release |
 | E3 interval 7 | BASELINE | released at day 10 + 1:00; the recipient decrypted the content, nobody before |
 | E3 interval 7 | WAITING_TIMER | released at day 17 + 1:00; the recipient decrypted the content, nobody before |
 | E3 interval 7, second confirmation after 1 d | HYBRID | released at day 18 + 1:00; the recipient decrypted the content, nobody before |

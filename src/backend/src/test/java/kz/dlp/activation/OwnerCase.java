@@ -161,6 +161,12 @@ final class OwnerCase {
                 now().toString(), TestPersons.items(task, (share, recipientKey) ->
                         CapsuleCrypto.seal(recipientKey, CapsuleCrypto.open(holder.key(), share))), holder.key());
         mini(holder, "POST", path, body, 202, null);
+        // The owner is told of a confirmation from a queue (FR-NOT-05): wait, so that the messages keep their order.
+        long end = System.nanoTime() + Duration.ofSeconds(10).toNanos();
+        while (server.messages().pending() > 0) {
+            assertThat(System.nanoTime()).as("the queue is empty in time").isLessThan(end);
+            Thread.onSpinWait();
+        }
     }
 
     JsonNode mini(Holder holder, String method, String path, @Nullable String json, int status,

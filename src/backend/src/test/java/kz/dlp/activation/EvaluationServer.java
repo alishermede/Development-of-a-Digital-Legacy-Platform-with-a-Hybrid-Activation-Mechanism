@@ -12,6 +12,7 @@ import java.util.Set;
 import kz.dlp.auth.AuthKeyHasher;
 import kz.dlp.capsules.CapsuleCatalog;
 import kz.dlp.shared.clock.MutableSecurityClock;
+import kz.dlp.notifications.MessageQueue;
 import org.springframework.boot.web.server.context.WebServerApplicationContext;
 import org.springframework.context.ApplicationContext;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -19,7 +20,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 /** A running test server for the evaluation scenarios, and its clock, which moves from event to event. */
 record EvaluationServer(int port, JdbcClient jdbc, MutableSecurityClock clock, ActivationStore store,
         ActivationEngine engine, DueEvents dueEvents, CapsuleCatalog capsules, AuthKeyHasher hasher,
-        RecordedChannels channels) {
+        RecordedChannels channels, MessageQueue messages) {
 
     static final ZoneId ALMATY = ZoneId.of("Asia/Almaty");
     static final LocalTime CHECK_IN_TIME = LocalTime.of(10, 0);
@@ -29,7 +30,8 @@ record EvaluationServer(int port, JdbcClient jdbc, MutableSecurityClock clock, A
                 context.getBean(JdbcClient.class), context.getBean(MutableSecurityClock.class),
                 context.getBean(ActivationStore.class), context.getBean(ActivationEngine.class),
                 context.getBean(DueEvents.class), context.getBean(CapsuleCatalog.class),
-                context.getBean(AuthKeyHasher.class), context.getBean(RecordedChannels.class));
+                context.getBean(AuthKeyHasher.class), context.getBean(RecordedChannels.class),
+                context.getBean(MessageQueue.class));
     }
 
     /**

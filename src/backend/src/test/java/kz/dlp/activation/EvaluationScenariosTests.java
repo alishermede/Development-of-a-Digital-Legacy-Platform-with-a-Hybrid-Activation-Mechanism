@@ -326,9 +326,10 @@ class EvaluationScenariosTests {
 
         server.moveTo(asked.plus(ofDays(6)).plus(ofHours(12)));
         for (String address : List.of(owner.email, Long.toString(owner.telegram), owner.phone)) {
-            List<Instant> notices = server.channels().to(address).stream()
-                    .filter(message -> message.accepted() && !message.at().isBefore(asked))
-                    .map(RecordedChannels.Message::at).toList();
+            List<RecordedChannels.Message> messages = server.channels().to(address).stream()
+                    .filter(message -> message.accepted() && !message.at().isBefore(asked)).toList();
+            assertThat(messages.getFirst().text()).as("the first confirmation (FR-NOT-05)").contains("1 из 2");
+            List<Instant> notices = messages.stream().skip(1).map(RecordedChannels.Message::at).toList();
             assertThat(notices).as("at the start and every 24 hours").containsExactly(asked,
                     asked.plus(ofDays(1)), asked.plus(ofDays(2)), asked.plus(ofDays(3)), asked.plus(ofDays(4)),
                     asked.plus(ofDays(5)), asked.plus(ofDays(6)));
@@ -340,7 +341,7 @@ class EvaluationScenariosTests {
         colluding.forEach(holder -> assertClaimRefused(owner, holder));
         assertNeverReleased(owner, 60);
         results.row("E5", Design.HYBRID, "waiting period from " + owner.elapsed(asked)
-                + "; 7 notices on each of 3 channels, 24:00 apart; cancelled 6 d 12 h later; no release");
+                + "; a message about the first confirmation and 7 notices on each of 3 channels, 24:00 apart; cancelled 6 d 12 h later; no release");
     }
 
     // E7 and M3
