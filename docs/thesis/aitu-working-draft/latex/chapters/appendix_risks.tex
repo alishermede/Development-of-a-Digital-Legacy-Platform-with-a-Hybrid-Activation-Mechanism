@@ -1,0 +1,55 @@
+\chapter{Project risks and delivery evidence}\label{risks}
+
+Scales. Probability: Low (unlikely during the project), Medium (could happen), High (expected or already visible). Impact: Low (a small delay or rework), Medium (a requirement or a deliverable has to change), High (the aim or a main objective is threatened).
+
+{\small\SingleSpacing
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.1800}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.4100}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.4100}}@{}}
+\caption{Project risks and delivery evidence}\label{tab:appendix_risks-1}\\
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+ID
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Definition or condition
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Evidence or consequence
+\end{minipage} \\
+\midrule\noalign{}
+\endfirsthead
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+ID
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Definition or condition
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Evidence or consequence
+\end{minipage} \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+R-01 & Risk: The interview sample is small and not representative: three respondents aged 40+, no domain expert, short messenger answers Probability: High & Impact: Medium Mitigation: Mark findings as assumptions when only one interview supports them; add an expert interview and 1-2 younger respondents (M7); report limitations in the user-research source records Owner: Aibyn \\
+R-02 & Risk: Trusted persons depend on Telegram: a person without Telegram cannot take part, and SecureStorage support outside iOS and Android clients is unverified (CON-01 to CON-04) Probability: Medium & Impact: High Mitigation: Recommend \emph{n} greater than \emph{k}; keep SMS for invitations and notifications; verify Mini App and SecureStorage behavior on the prototype early; TelegramBots / Spring Boot 4 compatibility checked on 10.12.2026: the library works, its webhook starter is not used (ADR 0004) Owner: Alisher \\
+R-03 & Risk: A malicious server could substitute a trusted person's public key, if safety codes are not compared or a previously verified key is replaced (literature review, Section~\ref{src-03}) Probability: Medium & Impact: High Mitigation: Define key authentication (via security code verification, FR-CRY-11) in the threat model (NFR-SEC-03); add a test case to the verification plan Owner: Alisher \\
+R-04 & Risk: A lost or replaced phone destroys a trusted person's key, and fewer than \emph{k} shares remain after the owner is gone (CON-02, FR-CRY-10) Probability: Medium & Impact: High Mitigation: Periodic key checks every 180 days; re-split by the owner (FR-CRY-08); \emph{n} greater than \emph{k}; explain the consequence in the interface Owner: Alisher \\
+R-05 & Risk: False activation: the owner is alive but silent (travel, hospital) and data is released Probability: Medium & Impact: High Mitigation: Three check-ins, \emph{k} confirmations, a waiting period with daily notifications and cancellation with the master password; measure the false activation rate against the baseline (M1, M1b and scenarios E1-E11 in the verification plan, DIP-21) Owner: Alisher \\
+R-06 & Risk: Legal uncertainty in Kazakhstan: Article 12 requires Kazakhstan personal-data storage; actual hosting and transfer compliance are not yet evidenced; consent of a trusted person whose phone number is entered by the owner (FR-INV-08); transfer of numbers to an SMS provider Probability: Medium & Impact: High Mitigation: Open, partially mitigated 24.10.2026: Section~\ref{src-12} maps official articles; LD-01 selects Kazakhstan storage and NFR-LAW-01 is Must; initial invitation/transfer gates are NFR-LAW-02/04. Expert interview, provider assessment and implementation tests remain open; no claim of operational compliance Owner: Aibyn \\
+R-07 & Risk: A custom or unaudited cryptographic implementation introduces a vulnerability Probability: Low & Impact: High Mitigation: Use only WebCrypto, libsodium and an audited Shamir library (NFR-SEC-02); test with known vectors; second reviewer for every cryptographic change Owner: Alisher \\
+R-08 & Risk: Argon2id or encryption is too slow on mid-range phones (NFR-PERF-01, NFR-PERF-02) Probability: Medium & Impact: Medium Mitigation: Measure early on real devices; choose parameters by measurement and document them; lower the memory setting if the 2 s target fails Owner: Alisher \\
+R-09 & Risk: SMS or Telegram delivery in Kazakhstan is unreliable or too expensive, so check-ins or confirmations do not arrive Probability: Medium & Impact: High Mitigation: Retry at least three times and keep channels independent (NFR-REL-02); compare providers by delivery and cost (DIP-13); fall back to the other channel; an undelivered check-in is never counted as missed (FR-NOT-13); specification and model checks in Section~\ref{src-13} (DIP-27); FR-NOT-14 pauses waiting-period release during total outage; integration/live tests remain open Owner: Aibyn \\
+R-10 & Risk: Usability results are only indicative: the prototype has no real encryption or Telegram, and eight participants cannot confirm the SUS target statistically Probability: High & Impact: Medium Mitigation: Report means and ranges without claiming significance; record hints separately; measure key derivation time and SecureStorage behavior in the technical tests, not in the usability test Owner: Aibyn \\
+R-11 & Risk: The team has two members and several tasks fall due on the same days; illness or overload of one member delays the other's review Probability: Medium & Impact: High Mitigation: Keep the task table in Section~\ref{risks} up to date; start reviews as soon as a draft exists; agree in advance which tasks can move without breaking dependencies Owner: Aibyn \\
+R-12 & Risk: The literature review contains unverified details: some sources were read only in part, preprints are not peer reviewed, article numbers of laws and some bibliographic data were not rechecked Probability: Medium & Impact: Medium Mitigation: Recheck against publisher pages and adilet.zan.kz before each defense; keep the list of unchecked sources in Section~\ref{src-03} current Owner: Aibyn \\
+R-13 & Risk: Scope grows (for example additional release rules beyond FR-ACT-15, or other channels such as WhatsApp) and the core is not finished Probability: Medium & Impact: Medium Mitigation: Decide each request against the in-scope list in the proposal; record rejected ideas with a reason; build the core (M8) before extensions Owner: Alisher \\
+R-14 & Risk: Supervisor feedback arrives late and forces changes to requirements or architecture Probability: Medium & Impact: Medium Mitigation: Send proposal and requirements by 22.10 (DIP-24); keep the feedback log with a decision for every comment; keep changes small and traced to requirement IDs Owner: Alisher \\
+R-15 & Risk: Personal data or secrets are committed by mistake (interview details, keys, tokens) Probability: Low & Impact: High Mitigation: \texttt{.gitignore} and a check before every commit; anonymized notes only; review of every pull request for personal data; remove and rotate anything exposed Owner: Alisher \\
+\end{longtable}
+}
+
+\section{Remaining work for the 2027 defence}\label{remaining-work-for-the-2027-defence}
+
+The final defence year is 2027. The first January presentation has no confirmed date. The work sequence is integration, device-key lifecycle tests, guarded release and cancellation tests, usability sessions, deployment assessment and final report revision. Dates in the historical task register are not treated as new commitments. Each result should name the commit, environment, command or participant protocol, observed outcome and limitation.
+
+\input{project_schedule}

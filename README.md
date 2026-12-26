@@ -113,3 +113,7 @@ Run the standalone model with `node tests/simulation/pre-defense-model.cjs`. See
 
 Crypto core: `npm ci && npm test` in `src/crypto-core` (Node.js 22 or later, see [its README](src/crypto-core/README.md)). Backend: `./mvnw verify` in `src/backend` (JDK 21 or later and Docker), or `docker compose up --build` in the repository root after `cp config/.env.example .env` (Docker only); see [its README](src/backend/README.md). The whole development stand, with the web application and an HTTPS address for phones and Telegram: `scripts/dev-stand.sh up` or `scripts\dev-stand.ps1 up` ([guide](scripts/README.md)).
 
+
+## Diploma document
+
+[Open the AITU diploma PDF and editable LaTeX project](docs/thesis/aitu-working-draft/README.md). The working draft includes mathematical operations, measured-result charts and product UI evidence.

@@ -1,0 +1,56 @@
+\section{Project schedule}\label{project-schedule}
+
+The project began with the October 2026 analysis and planning stage. The original milestone plan dates repository and tracker setup to 20 to 21 October, followed by research, requirements and design before the 24 October submission (see \hyperref[schedule-records]{Schedule records}). The schedule below covers the full project lifecycle. Status is reported as of 17 December 2026. Past dates identify recorded milestones; future dates are team targets and remain subject to review.
+
+\begingroup\small\SingleSpacing
+\setlength{\tabcolsep}{5pt}
+\renewcommand{\arraystretch}{1.22}
+\begin{longtable}{@{}p{0.20\linewidth}p{0.46\linewidth}p{\dimexpr0.34\linewidth-20pt\relax}@{}}
+\toprule
+Stage and period & Tasks and current status & Deliverables and target \\
+\midrule
+\endfirsthead
+\toprule
+Stage and period & Tasks and current status & Deliverables and target \\
+\midrule
+\endhead
+\bottomrule
+\endfoot
+Literature review and subject-area analysis\par Oct 2026; updates through 2027 & Collect research on digital legacy, cryptography and usable security; conduct exploratory interviews and write a critical review. Initial documents completed for the October milestone (DIP-4 to DIP-9). Continue checking sources as the thesis develops. & Interview records and findings, literature review and bibliography. Initial review: 23 Oct 2026; final update with the thesis. \\
+\addlinespace
+Analysis of existing solutions\par Oct 2026; later revisions & Compare existing services and verify their cryptographic and activation criteria (DIP-10, DIP-11). Initial comparison completed for the October milestone. & Comparison table and project scope. Initial target: 22 Oct 2026; revise before final submission. \\
+\addlinespace
+Requirements definition\par Oct 2026 to Jan 2027 & Define security, activation, interface and notification requirements (DIP-14, DIP-15). Initial set completed in October. Maintain traceability and resolve integration changes (DIP-44). & Requirements catalogue, acceptance criteria and traceability matrix. Initial set: 22 Oct 2026; integration revision: Jan 2027. \\
+\addlinespace
+System design and architecture\par Oct 2026 to Jan 2027 & Prepare context, use-case and component diagrams, API examples and Figma prototype (DIP-16 to DIP-20). October design completed. Refine the threat model, API and key-loss recovery contract during implementation. & Architecture, prototype, API contract and key lifecycle. Initial design: 23 Oct 2026; revisions before the integrated demo. \\
+\addlinespace
+Technology selection\par Oct 2026 to Jan 2027 & Compare frontend, backend, storage, crypto libraries and notification services (DIP-12, DIP-13). Initial choices completed in October. Check actual library and Telegram device compatibility. & Technology comparison and decision records. Initial target: 22 Oct 2026; confirm compatibility during integration. \\
+\addlinespace
+Implementation\par Dec 2026 to Jan 2027 & Develop client cryptography, owner cabinet, Mini App, backend and bot. Client work is in progress or review (DIP-45, DIP-47); the full release flow remains pending. Agree recovery behaviour and connect server APIs. & Integrated prototype: activation engine target 20 Jan (DIP-43); first full demo target 24 Jan 2027 (DIP-51) (\hyperref[schedule-records]{DIP-51}). \\
+\addlinespace
+Testing and evaluation\par Oct 2026 to Feb 2027 & Prepare the protocol and usability plans in October (DIP-21, DIP-22). Extend simulations and device benchmarks in December. Then test real Telegram flows, restart and delivery failures, recovery and accessibility; run user sessions. & Phone-test protocol by 10 Jan; full phone run and model/backend comparison by 31 Jan 2027 (\hyperref[schedule-records]{DIP-50 and DIP-49}). Security and usability reports targeted for Feb 2027. \\
+\addlinespace
+Documentation preparation\par Oct 2026 to final submission & Maintain design, API, legal and reliability documents from the October stage. Deployment and expert checks remain open (DIP-26, DIP-27). Record changes and test evidence throughout implementation. & Technical and user documentation, evidence index and updated risk register. Reviewed at each milestone; complete for final submission. \\
+\addlinespace
+Thesis writing\par Oct 2026 to 2027 & Develop the October section drafts into one report. A consolidated LaTeX draft was prepared in December. Add the Capstone sections, evaluation results and supervisor corrections as they become available. & Report for the January review and end-of-course presentation; final thesis for the 2027 defence. Exact submission dates TBC. \\
+\addlinespace
+Presentation and defence\par Oct 2026 to 2027 & Retain the October submission record. Prepare the January review, rehearse the integrated demonstration, and present the accumulated report at the end of Capstone. Revise the thesis and presentation for final defence. & October package: 24 Oct 2026. January review and course presentation: dates TBC. Final defence: 2027; May is the original planning target, not a confirmed date. \\
+\end{longtable}
+\endgroup
+
+\subsection{Milestones and responsibilities}
+The October submission package is recorded under DIP-25 and the repository tag pre-defense-1. It is separate from the January review discussed for the current course. A working demonstration is targeted for 24 January 2027 (DIP-51); the multi-phone run and model/backend comparison follow by 31 January (DIP-50 and DIP-49). These are planned checkpoints. The December client tests do not establish completion of the integrated system.
+
+The original roadmap places usability evaluation in February, a further project review in March and final defence in May 2027. These remain provisional planning windows. The end-of-course presentation will use the report assembled through the weekly assignments; its date and the university's official defence timetable are still to be confirmed.
+
+Aibyn Samat leads the frontend, user interface and user research. Alisher Medebaev leads the backend, cryptographic protocol and activation mechanism. Both students review requirements, integrate the system and prepare the report and demonstration. Recovery-contract agreement, backend availability and access to supported Telegram devices are dependencies for the January targets.
+
+\clearpage
+\subsection{Schedule records}\label{schedule-records}
+The following project records support the dates and task identifiers in this schedule. YouTrack records were checked on 17 December 2026. These are project-management records; they do not constitute evidence that a planned test has passed.
+\begin{itemize}
+\item \href{https://github.com/alishermede/Development-of-a-Digital-Legacy-Platform-with-a-Hybrid-Activation-Mechanism/blob/main/docs/10-project-management.md}{Project management document: milestone plan and task register}.
+\item \href{https://diplom-digital-legacy.youtrack.cloud/issue/DIP-51}{YouTrack DIP-51: First end-to-end demo}.
+\item \href{https://diplom-digital-legacy.youtrack.cloud/issue/DIP-50}{YouTrack DIP-50: Multi-phone test protocol and run}.
+\item \href{https://diplom-digital-legacy.youtrack.cloud/issue/DIP-49}{YouTrack DIP-49: Model vs backend release-delay check}.
+\end{itemize}

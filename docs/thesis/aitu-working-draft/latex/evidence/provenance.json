@@ -1,0 +1,26 @@
+{
+  "repository_commit": "2152a3815c046d0584d2c6d588dc879dbfa767d5",
+  "repository_url": "https://github.com/alishermede/Development-of-a-Digital-Legacy-Platform-with-a-Hybrid-Activation-Mechanism/blob/2152a3815c046d0584d2c6d588dc879dbfa767d5/",
+  "benchmark_source": "https://github.com/alishermede/Development-of-a-Digital-Legacy-Platform-with-a-Hybrid-Activation-Mechanism/blob/2152a3815c046d0584d2c6d588dc879dbfa767d5/docs/verification/dip29/device-benchmark-report.md",
+  "model_source": "https://github.com/alishermede/Development-of-a-Digital-Legacy-Platform-with-a-Hybrid-Activation-Mechanism/blob/2152a3815c046d0584d2c6d588dc879dbfa767d5/docs/verification/pre-defense-model-results.md",
+  "manual_session_source": "https://github.com/alishermede/Development-of-a-Digital-Legacy-Platform-with-a-Hybrid-Activation-Mechanism/blob/2152a3815c046d0584d2c6d588dc879dbfa767d5/docs/verification/dip47/device-session-2026-12-21/README.md",
+  "owner_screenshot": {
+    "source": "Existing local MURA screenshot, mura-cabinet-updated.png",
+    "scope": "Disconnected demo; no server or device-run claim",
+    "build_identity": "not recorded"
+  },
+  "processing": "Screenshots copied without modification. Charts plot recorded medians or recorded model counts; no new experiment run.",
+  "implementation_mapping": {
+    "5.1--5.3": "src/crypto-core/src/kdf.ts",
+    "5.4--5.6": "src/crypto-core/src/aead.ts",
+    "5.7--5.8": "src/crypto-core/src/sharing.ts and established Shamir interpolation",
+    "5.9": "Policy abstraction; not a literal backend function or a new implementation test"
+  },
+  "figure_sha256": {
+    "ui-cancelled-owner-state.png": "9bd4dae01550c205b5db51326f6087b975f738aaa3177a89646cf1c33aaa8f8b",
+    "ui-owner-demo.png": "27f56f54fac607f19f26981db3fb591f4097f3bfb71aadb9e5c884924f2cb0b3",
+    "ui-recipient-capsule-list.png": "b42a7612488d64aa83168b9e54b219c6d028cca95e6e0db278dee7ae712ffe3b",
+    "ui-recipient-content-controls.png": "58b2c028cb72c11229a60dea7effc853f55be87fbda1b896122e32aca8952ce5"
+  },
+  "benchmark_json_sha256": "5d3bd276087c8a227f31db207cc71a99469318239e78185a8f2dc32f60e00d50"
+}

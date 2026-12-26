@@ -1,0 +1,78 @@
+\chapter{Topic analysis and project feasibility}\label{topic-analysis}
+
+\section{Topic overview, audience and application}
+MURA addresses the controlled transfer of information that an owner prepares for other people. Its main idea is to combine encrypted capsules with an activation process that includes activity checks, confirmations by trusted persons and a waiting period. The owner chooses what each recipient receives. The system's technical conditions determine when access becomes available; they do not establish legal inheritance rights.
+
+The primary audience is adults who want to prepare family documents, personal messages or instructions for relatives. A second use case is a small business owner preparing operational instructions for a successor. Trusted persons participate in activation, while recipients receive selected information. These roles may overlap, but their permissions differ. The initial application area is advance digital legacy planning in Kazakhstan, with Russian and Kazakh interface resources. Government death-register integration, banking transactions and transfer of property remain outside the scope.
+
+The relevance of the topic follows from the tension between present privacy and future access described in digital legacy research \cite{holt,brubaker}. The project's three exploratory interviews support investigating this problem locally. Their small sample does not establish market size, willingness to pay or demand across Kazakhstan. Those questions require separate research.
+
+\section{Advantages and practical significance}
+The design gives the owner control over individual capsules and recipients. This can reduce the need to share a master password and allows family information and business instructions to have different audiences. Client-side encryption is intended to keep capsule content confidential from the storage operator when clients and key handling behave as specified.
+
+The activation process gives temporary silence an intermediate interpretation: it starts further checks. Multiple trusted persons and a cancellable waiting period provide opportunities to avoid an incorrect release. Their value must be assessed against the additional burden of recruiting participants, maintaining keys and responding to notifications. Lower false-release rates remain an evaluation objective, not an established population-level result.
+
+For the target audience, the practical benefit would be a prepared route to selected information without immediate unrestricted access. For the diploma, the contribution is an implemented and evaluated combination of roles, activation rules and protected storage. The work uses established cryptographic libraries; it does not claim a new encryption algorithm.
+
+\section{Disadvantages, costs and implementation challenges}
+\subsection{Technical and operational limitations}
+The mechanism depends on trusted people being available and able to use supported Telegram clients. A lost phone, missing key or unanswered invitation can prevent activation. Requiring more confirmations can reduce some mistaken releases and also make legitimate receipt harder. Notification failures can pause progress, which protects against silence caused by delivery faults but can delay a valid transfer.
+
+The service remains responsible for scheduling, authorization and availability. Client encryption does not hide contact details, object sizes or all operational metadata. Endpoint compromise, an incorrectly verified participant key and cooperation by a sufficient number of trusted people remain relevant limitations. These conditions are addressed in the security chapter and are not resolved by adding a waiting period.
+
+Integration is a substantial part of the remaining work. The owner interface, bot, participant client and backend must agree on invitation status, key versions and cancellation. Browser benchmarks and local client tests cannot establish that the complete flow works on Telegram devices. Restart tests, real delivery observations and participant sessions are still needed.
+
+\subsection{Financial costs and resources}
+The prototype requires development time, test devices, hosting, storage, backups and notification delivery. Open-source components reduce licence expenditure, while operation and maintenance still consume resources. A development service offered without charge does not establish a sustainable production cost.
+
+No approved monetary budget or current supplier quotations are available. The financial assessment therefore identifies cost drivers instead of inventing prices. Before a pilot, the team should record the selected provider, charging unit, expected volume and monthly estimate, including taxes and a reserve for retries.
+
+{\small\SingleSpacing
+\begin{longtable}{@{}p{0.24\linewidth}p{0.37\linewidth}p{0.32\linewidth}@{}}
+\caption{Cost drivers and resource requirements}\label{tab:cost-drivers}\\
+\toprule Resource & Cost driver & Planning action \\\midrule
+\endfirsthead
+\toprule Resource & Cost driver & Planning action \\\midrule
+\endhead
+\bottomrule\endfoot
+Hosting and database & Compute, encrypted storage, backups and monitoring & Obtain a hosting quotation and assess data-location requirements. \\
+Notifications & SMS volume, email limits and retries & Estimate messages per owner and measure delivery before selecting a production plan. \\
+Devices and testing & Supported Android and iPhone devices; participant time & Record available devices and recruit participants with consent. \\
+Maintenance & Dependency updates, support and incident handling & Assign operational responsibility and document the recovery process. \\
+Legal and expert review & Consent, provider arrangements and specialist time & Arrange review before using real personal data in a pilot. \\
+\end{longtable}}
+
+The two-person team also has limited access to independent security and legal expertise. The initial interviews did not include a notary or security specialist. These gaps limit the conclusions the team can draw about deployment readiness.
+
+\clearpage
+\section{SWOT analysis}
+The SWOT distinguishes internal design and team factors from external conditions. It is a planning assessment rather than a measured ranking of competing services.
+
+{\small\SingleSpacing
+\begin{longtable}{@{}p{0.19\linewidth}p{0.74\linewidth}@{}}
+\caption{SWOT analysis of the proposed platform}\label{tab:swot}\\
+\toprule Category & Assessment \\\midrule
+\endfirsthead
+\toprule Category & Assessment \\\midrule
+\endhead
+\bottomrule\endfoot
+Strengths (internal) & Capsule-specific recipients; separate confirming and receiving roles; combined activity checks, confirmations and waiting; owner cancellation; existing requirements, prototype and evaluation records. \\
+Weaknesses (internal) & Incomplete integration and live evidence; a two-person team; complex participant onboarding and key maintenance; a small interview sample; no validated operating budget. \\
+Opportunities (external) & Collaboration with estate-planning or digital-literacy specialists; research on understandable recovery interfaces; further local user studies; use as an educational prototype for protected information transfer. These are development options, not confirmed partnerships or demand. \\
+Threats (external) & Changes to Telegram APIs or storage support; provider outages; loss of participant devices; distrust of unfamiliar services; changing data-handling requirements; established ecosystem and password-manager alternatives. \\
+\end{longtable}}
+
+\section{Competitor analysis and the proposed distinction}
+Section~\ref{src-04} compares documented alternatives. Google Inactive Account Manager covers selected Google data through inactivity-based planning \cite{google}. Apple Legacy Contact uses an access key and a post-death request, with exclusions such as iCloud Keychain information \cite{apple}. Bitwarden Emergency Access supports a contact request and owner-configured waiting, with owner approval or rejection \cite{bitwarden}. These are useful alternatives for people whose needs fit the respective account or vault.
+
+MURA's proposed distinction is the combination of scheduled activity checks, a configurable threshold of trusted persons, owner cancellation and separate recipient capsules. This comparison establishes a difference in the documented workflow. It does not establish superiority in security, usability, cost or reliability. Each additional activation step can create both a safeguard and a failure point. The evaluation must report legitimate non-receipt and delay alongside mistaken release.
+
+\section{Project potential and feasibility}
+A bounded prototype is feasible using the selected web technologies and established libraries. The repository contains design artefacts and implementation foundations, while the existing device measurements inform selected client performance decisions. The main feasibility question is whether those components can support a complete, understandable and reproducible transfer flow.
+
+The next deliverable is an integrated demonstration using synthetic data. Acceptance requires successful invitation, configuration, check-in, confirmation, cancellation and recipient-opening scenarios, together with failure handling and recorded environment details. Usability sessions should examine whether participants understand the consequences of confirming an event and replacing a phone. Operational use requires further hosting, consent and provider assessments.
+
+Further development could examine alternatives for participants without Telegram, accessible onboarding and expert-assisted planning. Such extensions should follow evaluation of the current scope. Commercial readiness would additionally require demand research, an operating budget, support arrangements and independent review. None of these outcomes follows from a working demonstration alone.
+
+\section{Analysis conclusion}
+The topic is suitable for a software engineering capstone because it combines a documented access problem with testable requirements, integration work and user-facing decisions. Its practical promise is selective preparation and transfer of information. Its main challenges are participant availability, key maintenance, notification reliability and the cost of sustaining a service over time. The next stage should establish integrated behaviour and usable participation before the team makes deployment or market claims.

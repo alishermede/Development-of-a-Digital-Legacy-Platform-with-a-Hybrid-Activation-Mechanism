@@ -1,0 +1,502 @@
+\chapter{Detailed requirements catalogue}\label{src-06}
+
+\textbf{Priority:} MoSCoW (Must / Should / Could / Won't)
+
+\textbf{Source codes:} PRP: project proposal; LIT: literature review; LAW: legislation of the Republic of Kazakhstan; ASM: assumption, to be confirmed by interviews (DIP-5, DIP-6); INT: interviews, see 02-relevance-evidence (finding IDs F-xx)
+
+\textbf{Terms}
+
+\begin{itemize}
+\tightlist
+\item
+  \textbf{Capsule}. an encrypted set of data (credentials, instructions, files, messages) intended for one or more recipients.
+\item
+  \textbf{Capsule key (CK)}. a random 256-bit key that encrypts one capsule.
+\item
+  \textbf{Share}. one of \emph{n} parts of the capsule key created with Shamir's Secret Sharing; any \emph{k} shares reconstruct the key. When \emph{k} = 1, the key is not split and each trusted person receives an encrypted copy of it.
+\item
+  \textbf{Mini App}. a web application opened inside Telegram; used by trusted persons and recipients, who have no account in the system.
+\item
+  \textbf{SecureStorage}. Telegram Mini App storage backed by the phone's Keychain (iOS) or Keystore (Android).
+\end{itemize}
+
+\clearpage
+\section{Functional requirements. Cryptographic core (FR-CRY)}\label{src-6-1}
+
+{\small\SingleSpacing
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.1800}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.4100}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.4100}}@{}}
+\caption{Functional requirements. Cryptographic core (FR-CRY)}\label{tab:appendix_requirements-1}\\
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+ID and priority
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Requirement
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Acceptance and source
+\end{minipage} \\
+\midrule\noalign{}
+\endfirsthead
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+ID and priority
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Requirement
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Acceptance and source
+\end{minipage} \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+FR-CRY-01 (Must) & The system shall encrypt capsule content in the owner's browser with AES-256-GCM using a random 256-bit capsule key before upload. & Network traffic and the database contain only ciphertext; modified ciphertext fails to decrypt (authentication tag check). Source: PRP, LIT \\
+FR-CRY-02 (Must) & The system shall derive the owner's key-encryption key from the master password with Argon2id in the browser. The master password shall never be sent to the server. & Argon2id parameters are documented; no request contains the master password or a value from which it can be directly obtained. Source: PRP, LIT \\
+FR-CRY-03 (Must) & The system shall generate an Ed25519 key pair for the owner in the browser (the X25519 key for sealed boxes is derived from it). The owner's private key and capsule keys shall be stored on the server only encrypted with a random account key; the account key is stored only encrypted with the key from FR-CRY-02 and, separately, with the recovery key (FR-CRY-09). & The stored private key cannot be used without the master password; the database contains no plaintext private keys. Source: LIT \\
+FR-CRY-03a (Must) & The system shall generate an Ed25519 key pair for each trusted person and recipient inside the Telegram Mini App on their device (the X25519 key for sealed boxes is derived from it, FR-CRY-16) and store the private key only in Telegram SecureStorage. Only the public key is sent to the server. & The private key never appears in network traffic, in the database or in Telegram CloudStorage; the server holds only the public key. Source: PRP \\
+FR-CRY-04 (Must) & If \emph{k} \(\geq\) 2, the system shall split the capsule key into \emph{n} shares with threshold \emph{k} (2 \(\leq\) \emph{k} \(\leq\) \emph{n} \(\leq\) 5) using Shamir's Secret Sharing from an audited library. If \emph{k} = 1, the key shall not be split; each of the \emph{n} trusted persons receives the capsule key encrypted for them (FR-CRY-05). & For \emph{k} \(\geq\) 2, every combination of \emph{k} shares reconstructs the key and no combination of \emph{k}-1 shares produces it; for \emph{k} = 1, any single trusted person's copy restores the key. Source: PRP, LIT \\
+FR-CRY-05 (Must) & The system shall encrypt each share (or, for \emph{k} = 1, each copy of the capsule key) with the public key of the corresponding trusted person before it leaves the owner's browser. & The server stores only encrypted shares; a share can be decrypted only with the private key of its trusted person. Source: PRP \\
+FR-CRY-06 (Must) & When confirming the event, the trusted person's Mini App shall decrypt their share with the private key from SecureStorage and re-encrypt it with each recipient's public key. & The submitted share is readable only by the recipient; the server, Telegram and other trusted persons cannot decrypt it. Source: PRP \\
+FR-CRY-07 (Must) & After release, the recipient's Mini App shall reconstruct the capsule key from \emph{k} shares and decrypt the capsule locally. & The recipient sees the original content; decryption happens without sending the key to the server. Source: PRP \\
+FR-CRY-08 (Must) & The system shall re-split the capsule key and invalidate old shares when the owner changes the trusted persons, \emph{k} or \emph{n}. & For future capsule versions, rotate the capsule key and ciphertext where revocation is required. Old material must not decrypt the new ciphertext; previously disclosed historical content cannot be revoked. Source: ASM \\
+FR-CRY-09 (Should) & The system shall generate a recovery key at registration that lets the owner regain access if the master password is forgotten. It is shown once and can be printed. The recovery key is generated in the browser, is never sent to the server and only encrypts the account key (threat T-27, Section~\ref{src-14}). & An owner who lost the password restores access with the recovery key; without the password and the recovery key, access is impossible. Source: ASM, LIT (Section~\ref{src-14}) \\
+FR-CRY-10 (Must) & Once every 180 days the system shall check that each trusted person's and recipient's private key is still present in SecureStorage. The check requires one tap: the bot sends a button, the Mini App verifies the key automatically and closes. If the person opened the Mini App during this period, the check is counted automatically. A reminder is sent only if there is no reaction within 7 days. If the key is missing and cannot be restored, the owner is notified and asked to re-create the shares (FR-CRY-08). & No more than one check request per 180 days per person; the check needs no input other than one tap; removing the key from SecureStorage is detected at the next check and the owner is notified. Source: PRP, INT (F-04) \\
+FR-CRY-11 (Must) & The system shall let the owner verify that the public key of each trusted person and recipient really belongs to that person. The owner's web application and the person's Mini App shall both show a short safety code derived from the person's public key (for example, 12 digits in groups of 4). The owner compares the codes with the person outside the system (by phone or in person) and marks the person as verified. Until then, the dashboard shows the person as ``key not verified''. & A public key replaced on the server produces a different code in the owner's application than in the person's Mini App; the dashboard shows ``key not verified'' until the owner confirms the comparison. Source: LIT (Section~\ref{src-03}, Scarlata et al.) \\
+FR-CRY-12 (Must) & The owner's browser shall derive two independent keys from the master password: an encryption key that never leaves the browser (FR-CRY-02, FR-CRY-03) and an authentication key used to log in. Both are derived with Argon2id and HKDF with different context labels. The server stores only a slow hash of the authentication key and cannot derive the encryption key from it. & The login request contains neither the master password nor the encryption key; knowing the authentication key and its stored hash does not allow decrypting the owner's private key. Source: LIT; Bitwarden Security Whitepaper \cite{bitwardensecurity} \\
+FR-CRY-13 (Must) & Every ciphertext shall start with a format version byte and bind the capsule ID, field name and version as AES-GCM associated data. Unknown or retired versions are rejected. & A ciphertext moved to another capsule or field, or with a changed or retired version byte, fails to decrypt. Source: LIT (Section~\ref{src-14}, T-06, T-07) \\
+FR-CRY-14 (Must) & The client shall refuse to derive keys with Argon2id parameters below the minimum built into the client, whatever the server sends. & Login with server-supplied parameters below the minimum is aborted before key derivation. Source: LIT (Section~\ref{src-14}, T-02, T-05) \\
+FR-CRY-15 (Should) & If the rebuilt capsule key fails the AES-GCM check, the recipient's Mini App shall try other \emph{k}-subsets of the available shares and use a valid subset when available; identify a faulty share only when the available evidence supports attribution; the system then requests confirmations from the remaining trusted persons. & With one corrupted share among \emph{k} + 1 available shares, the capsule opens from a valid subset; any attribution of the corrupted share is supported by additional consistency evidence. Source: LIT (Section~\ref{src-14}, T-18) \\
+FR-CRY-16 (Must) & Each trusted person's and recipient's device shall hold an Ed25519 key pair in SecureStorage; the X25519 key for sealed boxes is derived from it. A confirmation is counted only if it is signed with this key and the signature verifies against the registered public key. & A confirmation without a valid signature, or sent from a device without the key, is rejected and not counted. Source: LIT (Section~\ref{src-14}, T-13, T-16, T-19) \\
+FR-CRY-17 (Must) & Any change of a trusted person's or recipient's public key shall reset its status to unverified and warn the owner. No new shares are sealed to an unverified key. & After a key change the dashboard shows ``key not verified'' and re-splitting to that person is blocked until the owner confirms the safety code. Source: LIT (Section~\ref{src-14}, T-04) \\
+FR-CRY-18 (Must) & After an activation is cancelled, the owner's client shall generate new capsule keys, re-encrypt the capsules and re-split the new keys, so that shares opened by trusted persons during the cancelled activation cannot decrypt the new ciphertext. & After a cancelled activation, old shares must not decrypt newly keyed ciphertext; old ciphertext remains readable to anyone who already holds its old key; the owner sees a re-encryption prompt on the next login. Source: LIT (Section~\ref{src-14}, T-12) \\
+\end{longtable}
+}
+
+\clearpage
+\section{Functional requirements. Hybrid activation (FR-ACT)}\label{src-6-2}
+
+{\small\SingleSpacing
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.1800}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.4100}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.4100}}@{}}
+\caption{Functional requirements. Hybrid activation (FR-ACT)}\label{tab:appendix_requirements-2}\\
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+ID and priority
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Requirement
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Acceptance and source
+\end{minipage} \\
+\midrule\noalign{}
+\endfirsthead
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+ID and priority
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Requirement
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Acceptance and source
+\end{minipage} \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+FR-ACT-01 (Must) & The owner shall configure the check-in interval from 1 to 180 days (default: 30 days). & Values outside the range are rejected; the next check-in is scheduled according to the saved interval. Source: PRP, INT (F-06) \\
+FR-ACT-02 (Must) & Check-ins shall be sent via SMS and Telegram only. The owner shall configure at least one of these channels. & No check-in is sent by email; saving settings without SMS or Telegram is rejected. Source: PRP, INT (F-05) \\
+FR-ACT-03 (Must) & If a scheduled check-in is missed, the system shall send a repeated check-in after 2 days, and if that is missed, a final check-in after 1 more day. If the final check-in is missed, the activation process starts. The escalation schedule is fixed; the total time of silence before the process starts is the check-in interval plus 3 days (e.g.~7 + 3 = 10 days), and the owner's settings screen shall show this total. & Given timely confirmed transport and no responses, 3 check-ins are sent (day 0, day 2, day 3); after the final one-hour response window the state changes to AWAITING CONFIRMATION; during a delivery fault FR-NOT-13 suspends escalation; a response at any step returns the state to ACTIVE; the settings screen shows the total silence time. Source: PRP, INT (F-07) \\
+FR-ACT-04 (Must) & The owner shall choose from 1 to 5 trusted persons (\emph{n}) and the number of confirmations required (\emph{k}), where 1 \(\leq\) \emph{k} \(\leq\) \emph{n}. The default value of \emph{k} is 2 (or 1 if only one trusted person is added). & \emph{n} \textgreater{} 5 or \emph{k} \textgreater{} \emph{n} is rejected; a new configuration with two or more trusted persons proposes \emph{k} = 2; the activation requires exactly \emph{k} distinct confirmations. Source: PRP, INT (F-03) \\
+FR-ACT-05 (Must) & The owner shall configure the waiting period from 1 to 60 days (default: 7 days). & Values outside the range are rejected; new owners get 7 days by default. Source: PRP, INT (F-07) \\
+FR-ACT-06 (Must) & The system shall implement activation as a state machine with the states NOT ARMED, ACTIVE, CHECK-IN PENDING, AWAITING CONFIRMATION, WAITING PERIOD, RELEASED and CANCELLED, allowing only the transitions defined in Section~\ref{src-7-5}. NOT ARMED is the initial state until the configuration is ready (FR-INV-07); CANCELLED is recorded in the audit log and immediately returns the process to ACTIVE (FR-ACT-10). After RELEASED, each capsule has its own state: LOCKED, SCHEDULED (release delay running) or AVAILABLE (FR-ACT-15). & Every invalid transition is rejected; every transition is recorded in the audit log with time and cause; with fewer than \emph{k} accepted trusted persons the state is NOT ARMED. Source: PRP \\
+FR-ACT-07 (Must) & Missed check-ins shall only start the process (notification of trusted persons) and shall never release data by themselves. & Given all check-ins missed and 0 confirmations, no capsule is released after any amount of time. Source: PRP, INT (F-09) \\
+FR-ACT-08 (Must) & The process shall move to WAITING PERIOD only after confirmations from \emph{k} different trusted persons. & With \emph{k}-1 confirmations the state does not change; repeated confirmation by the same person is counted once. Source: PRP \\
+FR-ACT-09 (Must) & During the waiting period, the system shall notify the owner on all configured channels (SMS, Telegram, email) at its start and every 24 hours. & Notification log shows delivery attempts on every channel at the start and at least once per day. Source: PRP \\
+FR-ACT-10 (Must) & The owner shall be able to cancel the process at any state before RELEASED by entering the master password. Cancellation returns the process to ACTIVE, deletes submitted shares and notifies trusted persons. & After cancellation, no submitted shares remain on the server and recipients get no access. Source: PRP, INT (F-10) \\
+FR-ACT-11 (Must) & When the waiting period ends without cancellation, the system shall release the submitted shares of each capsule to its recipients after the capsule's release delay (FR-ACT-15) and notify them. & Recipients receive access only after the waiting period and the capsule's release delay have fully expired. Source: PRP \\
+FR-ACT-12 (Should) & A trusted person shall be able to withdraw their confirmation before the waiting period starts. & After withdrawal, the confirmation count decreases and the state is recalculated. Source: ASM \\
+FR-ACT-13 (Should) & The owner shall see a history of all activation events (check-ins, confirmations, cancellations, notifications). & All events from FR-ACT-06 are visible to the owner in chronological order. Source: ASM \\
+FR-ACT-14 (Must) & The system shall run one activation process per owner. Check-ins, trusted persons, \emph{k} and the waiting period are defined per owner; recipients are defined per capsule. & An owner with several capsules has exactly one activation state; confirmations from trusted persons apply to all capsules of this owner. Source: PRP \\
+FR-ACT-15 (Must) & The owner shall be able to set an additional release delay for each capsule from 0 to 365 days (default: 0) that starts when the waiting period ends. & A capsule with a 30-day delay becomes available to its recipients 30 days after the waiting period ends; capsules with delay 0 are released immediately. Source: INT (F-08) \\
+FR-ACT-16 (Must) & A check-in sent by SMS shall contain a link that opens without login. The link carries a single-use random token (at least 128 bits) bound to this check-in and valid until the next escalation step. The link opens a page with an ``I'm OK'' button; the answer is counted only when the button is pressed. The link works only during the check-in stage and cannot stop the waiting period (FR-ACT-10). & Opening the link alone (e.g.~by a link preview) does not count as an answer; a used or expired token is rejected; during WAITING PERIOD the link does not change the state. Source: PRP, INT (F-05) \\
+\end{longtable}
+}
+
+\clearpage
+\section{Functional requirements. Invitation and identity of trusted persons and recipients (FR-INV)}\label{src-6-3}
+
+{\small\SingleSpacing
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.1800}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.4100}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.4100}}@{}}
+\caption{Functional requirements. Invitation and identity of trusted persons and recipients (FR-INV)}\label{tab:appendix_requirements-3}\\
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+ID and priority
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Requirement
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Acceptance and source
+\end{minipage} \\
+\midrule\noalign{}
+\endfirsthead
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+ID and priority
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Requirement
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Acceptance and source
+\end{minipage} \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+FR-INV-01 (Must) & Trusted persons and recipients shall take part without registration in the system, using only the Telegram bot and Mini App. & No account, password or e-mail is required from a trusted person or recipient. Source: PRP \\
+FR-INV-02 (Must) & When the owner saves a trusted person or recipient (name and phone number), the system shall send them an SMS with a short explanation and a single-use invitation link to the Telegram bot. & The SMS is sent within 1 minute after saving; the link opens the bot with the invitation token. Source: PRP \\
+FR-INV-03 (Should) & The owner shall be able to additionally send the invitation from their own Telegram account as a prepared message with a button that opens the bot. & The prepared message opens in Telegram with the text and button already filled in; the owner only chooses the contact. Source: PRP \\
+FR-INV-04 (Must) & After the invited person presses Start, the bot shall send a welcome message explaining who added them, their role, what will be required, that they cannot see the owner's data, that participation is free, and how to decline. & The welcome message contains all listed points and the buttons Accept / Decline / More. Source: PRP \\
+FR-INV-05 (Must) & To accept the invitation, the bot shall request the person's phone number through Telegram contact sharing and accept the invitation only if it matches the number entered by the owner. & An invitation opened from another Telegram account with a different phone number is rejected. Source: PRP \\
+FR-INV-06 (Should) & Invitation links shall be single-use and expire after 14 days; the owner can resend an invitation. & A used or expired link is rejected; a resent invitation generates a new link. Source: ASM \\
+FR-INV-07 (Must) & The owner shall see the status of each invitation (sent, accepted, declined, expired). The activation is armed only when at least \emph{k} trusted persons and every recipient have accepted. & With fewer than \emph{k} accepted trusted persons the configuration is marked ``not ready'' and activation is not armed. Source: PRP \\
+FR-INV-08 (Must) & The welcome message (FR-INV-04) shall ask the invited person for consent to the processing of their name and phone number. Before consent, the name and phone number entered by the owner are used only to send the invitation. If the person declines or does not answer before the invitation expires (FR-INV-06), the name and phone number are deleted within 24 hours and only an anonymous status remains for the owner. & Accepting requires an explicit consent step; 24 hours after a decline or expiry, the database contains no name or phone number of that person. Source: LAW (Law on Personal Data, Section~\ref{src-03}) \\
+\end{longtable}
+}
+
+\clearpage
+\section{Non-functional requirements. Security, reliability, performance}\label{src-6-4}
+
+{\small\SingleSpacing
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.1800}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.4100}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.4100}}@{}}
+\caption{Non-functional requirements. Security, reliability, performance}\label{tab:appendix_requirements-4}\\
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+ID
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Definition or condition
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Evidence or consequence
+\end{minipage} \\
+\midrule\noalign{}
+\endfirsthead
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+ID
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Definition or condition
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Evidence or consequence
+\end{minipage} \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+NFR-SEC-01 & Category: Security Requirement: Zero-knowledge: the server never receives or stores plaintext content, master passwords, unencrypted private keys or a complete capsule key. & Priority: Must Source: PRP, INT (F-11) Metric / acceptance criterion: Review of the database dump and API traffic finds none of these values. \\
+NFR-SEC-02 & Category: Security Requirement: Only established cryptographic implementations are used (WebCrypto API, libsodium, an audited Shamir library); no custom cryptographic primitives. & Priority: Must Source: LIT Metric / acceptance criterion: Dependency list contains only approved libraries; no own implementations of encryption or key splitting. \\
+NFR-SEC-03 & Category: Security Requirement: A threat model is documented covering: compromised server, a single malicious trusted person, collusion of fewer than \emph{k} trusted persons, false triggering, a lost phone or hijacked Telegram account of a trusted person or recipient, a forwarded invitation link, suppression of the activation by a person holding the owner's phone (SMS check-in links), the server-enforced capsule release delay and collusion of \emph{k} trusted persons. & Priority: Must Source: PRP, LIT Metric / acceptance criterion: Each threat has a described countermeasure linked to requirements or is recorded as residual risk (Section~\ref{src-14}). \\
+NFR-SEC-04 & Category: Security Requirement: All traffic uses HTTPS (TLS 1.2+) with HSTS. & Priority: Must Source: LIT Metric / acceptance criterion: TLS check shows no weaker protocols; HTTP redirects to HTTPS. \\
+NFR-SEC-05 & Category: Security Requirement: Login, check-in and confirmation endpoints are rate-limited. & Priority: Must Source: LIT Metric / acceptance criterion: More than 10 failed attempts per minute from one account or IP are blocked. \\
+NFR-SEC-06 & Category: Security Requirement: Owners can enable two-factor authentication (TOTP). & Priority: Should Source: ASM Metric / acceptance criterion: With 2FA enabled, login without the second factor is impossible. \\
+NFR-SEC-07 & Category: Security Requirement: Logs contain no content, keys, shares or passwords. & Priority: Must Source: LIT Metric / acceptance criterion: Log review finds no sensitive values. \\
+NFR-SEC-08 & Category: Security Requirement: The web application is served with a strict Content Security Policy and Subresource Integrity for all scripts, from a host separate from the API, without third-party fonts or optional external scripts; the Mini App bridge is an explicit dependency requiring a documented CSP exception and review; the hashes of each release build are published in the repository. & Priority: Must Source: LIT (Section~\ref{src-14}, T-09) Metric / acceptance criterion: Header and network checks show the intended CSP, integrity checks where applicable and only documented external dependencies; the Mini App bridge exception is recorded; published hashes match the deployed build. \\
+NFR-SEC-09 & Category: Security Requirement: The server validates Mini App initData with a constant-time hash comparison, rejects data whose \texttt{auth\_date} is older than 1 hour and never uses \texttt{initDataUnsafe}. The bot token is stored only in server secrets and rotated on suspicion of leakage. & Priority: Must Source: LIT (Section~\ref{src-14}, T-15, T-16) Metric / acceptance criterion: Replayed initData older than 1 hour and initData with a changed field are rejected; the bot token does not appear in the repository or logs. \\
+NFR-SEC-10 & Category: Security Requirement: Every API endpoint checks that the caller may access the requested object (its owner, or a trusted person or recipient of this owner). & Priority: Must Source: LIT (Section~\ref{src-14}, T-28) Metric / acceptance criterion: Requests for another owner's capsules, persons or shares return 403 or 404 in API tests and the OWASP ZAP scan. \\
+NFR-LAW-01 & Category: Compliance Requirement: Personal-data storage, replicas, backups and contact-bearing operational copies shall be located in Kazakhstan (Section~\ref{src-12}, LD-01). & Priority: Must Source: LAW (Article 12), DIP-26 Metric / acceptance criterion: Before a real-data pilot, provider, physical region, backup/replica and recovery locations are documented; foreign personal-data storage fails the gate. \\
+NFR-LAW-02 & Category: Compliance Requirement: The operator shall document the lawful basis, purpose, minimum fields, consent notice/version, withdrawal and retention for every personal-data operation. Later invitation acceptance shall not be treated as proof of lawful initial collection. & Priority: Must Source: LAW (Articles 7, 8, 18, 25); Section~\ref{src-12-4} Metric / acceptance criterion: No real-data invitation without a reviewed initial-processing basis; acceptance without explicit consent is rejected; refusal/expiry deletion is tested under FR-INV-08. \\
+NFR-LAW-03 & Category: Compliance Requirement: The product shall distinguish technical data delivery from inheritance, legal proof of death and a notarial will. & Priority: Must Source: LAW (Civil Code Articles 1038-1040, 1046, 1050); PRP Metric / acceptance criterion: Scope and UI contain no claim that trustee confirmation establishes legal heirs, transfers property or replaces a will. \\
+NFR-LAW-04 & Category: Compliance Requirement: Personal-data transfers to SMS, Telegram, email and their subprocessors shall be assessed before real-data use, with recipients, countries, legal basis and consent scope documented. & Priority: Must Source: LAW (Articles 7(6), 8, 16); Section~\ref{src-12-3} Metric / acceptance criterion: Processor/transfer inventory exists; an unassessed route is disabled for real contacts; demonstrations use synthetic data. \\
+NFR-REL-01 & Category: Reliability Requirement: Check-in, confirmation and waiting-period timers fire no later than 1 hour after the due time and are not lost after a server restart. & Priority: Must Source: ASM Metric / acceptance criterion: Test with a restart during an active timer shows correct firing within 1 hour. \\
+NFR-REL-02 & Category: Reliability Requirement: A failure of one notification channel does not block others; failed deliveries are retried at least 3 times. & Priority: Must Source: ASM Metric / acceptance criterion: With one channel disabled, notifications still arrive through the others; retries are logged. \\
+NFR-PERF-01 & Category: Performance Requirement: Encrypting and splitting a 10 MB capsule takes \(\leq\) 3 s in the browser. & Priority: Should Source: ASM Metric / acceptance criterion: Measured in Chrome on a mid-range laptop (median of 10 runs). \\
+NFR-PERF-02 & Category: Performance Requirement: Key derivation with Argon2id takes \(\leq\) 2 s on a mid-range smartphone. & Priority: Should Source: ASM Metric / acceptance criterion: Measured in a mobile browser (median of 10 runs). \\
+NFR-CAP-01 & Category: Capacity Requirement: The total size of encrypted files in one capsule is limited to 50 MB. & Priority: Should Source: ASM Metric / acceptance criterion: Uploading a capsule larger than 50 MB is rejected with a clear message. \\
+\end{longtable}
+}
+
+\clearpage
+\section{Functional requirements. Owner cabinet (FR-OWN)}\label{src-6-5}
+
+{\small\SingleSpacing
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.1800}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.4100}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.4100}}@{}}
+\caption{Functional requirements. Owner cabinet (FR-OWN)}\label{tab:appendix_requirements-5}\\
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+ID and priority
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Requirement
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Acceptance and source
+\end{minipage} \\
+\midrule\noalign{}
+\endfirsthead
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+ID and priority
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Requirement
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Acceptance and source
+\end{minipage} \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+FR-OWN-01 (Must) & The owner shall register in the web application with an email address and a master password, and confirm the email by a link. The master password is handled as described in FR-CRY-02. & An account is usable only after email confirmation; the registration request contains no master password (FR-CRY-02). Source: PRP \\
+FR-OWN-02 (Must) & The owner shall create a capsule with a title and content of the following types: credentials, text instructions, files and photos, personal messages, business access. The content is encrypted in the browser before upload (FR-CRY-01). & A capsule containing each of the five content types is created and, after reload, decrypted with the same content; the server stores only ciphertext. Source: PRP, INT (F-01, F-02) \\
+FR-OWN-03 (Must) & The owner shall be able to create several capsules and assign one or more recipients to each capsule separately. & Two capsules with different recipients: after release, each recipient sees only the capsule assigned to them. Source: INT (F-08) \\
+FR-OWN-04 (Should) & The capsule editor shall have a field for the additional release delay of the capsule defined in FR-ACT-15 (0-365 days after the waiting period, default 0). The activation process is common to the owner (FR-ACT-14). & The field is present in the editor; values outside 0-365 are rejected; the saved value is shown after reload. Source: INT (F-08) \\
+FR-OWN-05 (Must) & The owner shall be able to edit and delete a capsule. Deleting a capsule removes its ciphertext and shares in one transaction. & After deletion, no record of the capsule, its files or its shares remains in the database; editing creates a new ciphertext. Source: PRP \\
+FR-OWN-06 (Must) & The owner shall add, edit and remove trusted persons and recipients by name and phone number, and set \emph{n} and \emph{k} (FR-ACT-04). Changes trigger re-splitting of the key (FR-CRY-08). & Entering \emph{n} \textgreater{} 5 or \emph{k} \textgreater{} \emph{n} shows an error; after the change, the old shares are invalidated. Source: PRP \\
+FR-OWN-07 (Must) & The owner shall have a settings page for the check-in interval, the time of day of check-ins (FR-NOT-09), check-in channels, waiting period (FR-ACT-01, 02, 05) and interface language. When the interval changes, the page shows the total time of silence before the process starts (FR-ACT-03). & Saved values are shown after reload; values outside the ranges of FR-ACT-01 and FR-ACT-05 are rejected with a message; for intervals of 1, 7 and 30 days the page shows about 4, 10 and 33 days. Source: PRP, INT (F-06, F-07) \\
+FR-OWN-08 (Must) & The owner's dashboard shall show: the current state of the activation process, the date of the last answered check-in, the date of the next check-in, the status of each invitation (FR-INV-07) and whether the configuration is ``ready'' or ``not ready''. & All five items are visible on one screen; the state matches the state machine (FR-ACT-06). Source: PRP \\
+FR-OWN-09 (Must) & The owner shall cancel an activation process from the dashboard with the master password (FR-ACT-10). The button is available in every state before RELEASED. & In the states AWAITING CONFIRMATION and WAITING PERIOD the cancel button is visible on the dashboard; in RELEASED it is not. Source: PRP, INT (F-10) \\
+FR-OWN-10 (Should) & The owner shall be able to view the activation history (FR-ACT-13) and the notification log. & The page lists check-ins, confirmations, cancellations and notifications with time and result. Source: ASM \\
+FR-OWN-11 (Should) & The owner shall be able to delete the account. All capsules, shares, public keys and notification contacts are deleted. & After deletion, the database contains no records linked to the owner; trusted persons and recipients are notified. Source: LAW \\
+FR-OWN-12 (Could) & The capsule editor shall offer an optional checklist for instructions (for example, ``where the documents are'', ``which subscriptions to cancel'', ``who to call''). & The editor offers the checklist; leaving it empty does not block saving. Source: ASM \\
+FR-OWN-13 (Should) & When the owner adds a trusted person or recipient, the cabinet shall warn that participation requires Telegram and recommend choosing \emph{n} greater than \emph{k}. The invitation SMS shall state that Telegram is needed (CON-04). & The warning is shown when a person is added; with \emph{n} = \emph{k} the recommendation is shown; the SMS text mentions Telegram. Source: INT (F-16) \\
+\end{longtable}
+}
+
+\clearpage
+\section{Functional requirements. Trusted person and recipient interface: bot and Mini App (FR-TRU)}\label{src-6-6}
+
+{\small\SingleSpacing
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.1800}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.4100}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.4100}}@{}}
+\caption{Functional requirements. Trusted person and recipient interface: bot and Mini App (FR-TRU)}\label{tab:appendix_requirements-6}\\
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+ID and priority
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Requirement
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Acceptance and source
+\end{minipage} \\
+\midrule\noalign{}
+\endfirsthead
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+ID and priority
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Requirement
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Acceptance and source
+\end{minipage} \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+FR-TRU-01 (Must) & The bot and Mini App shall show the role of the person (trusted person, recipient or both), the name of the owner as entered by the owner, and the status of the invitation. & After accepting, the Mini App shows the role, the owner's name and the status ``accepted''. Source: PRP \\
+FR-TRU-02 (Must) & A trusted person and a recipient shall not see any capsule titles, content or settings of the owner, except the owner's name, before release. & Inspecting the screens and API responses available to a trusted person shows no capsule data. Source: PRP, INT (F-04) \\
+FR-TRU-03 (Must) & When the process is in AWAITING CONFIRMATION, the trusted person shall see a confirmation screen with a plain explanation of what is being confirmed, and a ``Confirm the event'' button (FR-ACT-08, FR-CRY-06). & The screen appears only in AWAITING CONFIRMATION; pressing the button starts the confirmation flow. Source: PRP, INT (F-04) \\
+FR-TRU-04 (Must) & Confirmation shall require two steps: pressing the button and an explicit confirmation of the question ``Are you sure?'' that states the consequence (data will be handed over after the waiting period unless the owner cancels). & A single tap does not send a confirmation; the confirmation is sent only after the second step. Source: INT (F-09) \\
+FR-TRU-05 (Should) & A trusted person shall be able to withdraw their confirmation before the waiting period starts (FR-ACT-12). & The ``Withdraw'' button is shown until the state changes to WAITING PERIOD. Source: ASM \\
+FR-TRU-06 (Must) & A trusted person and a recipient shall be able to decline the role at any time from the bot or Mini App. The owner is notified and the configuration becomes ``not ready'' if fewer than \emph{k} trusted persons remain. & After declining, the owner receives a notification and the dashboard status changes (FR-OWN-08). Source: PRP \\
+FR-TRU-07 (Must) & The key check of FR-CRY-10 (once every 180 days) shall take one tap: the bot sends a message with an ``Open'' button, the Mini App checks the key and closes, and the person sees a short confirmation that the check is done. & The check is completed with one tap and no other action; the confirmation is shown after a successful check. Source: INT (F-04) \\
+FR-TRU-08 (Must) & After release, the recipient shall see the list of capsules intended for them and open each available capsule in the Mini App (FR-CRY-07). A capsule that is still under its release delay is shown without a title as unavailable until its date (FR-ACT-15). & The recipient sees only their capsules and, after opening, the original content; a capsule under delay cannot be opened before its date. Source: PRP \\
+FR-TRU-09 (Should) & The recipient shall be able to download files from the opened capsule. The content is decrypted in the Mini App and is not kept in Telegram. & A downloaded file is identical to the original (hash comparison); nothing is stored in CloudStorage. Source: PRP \\
+FR-TRU-10 (Must) & The Mini App shall contain a help section of at most 3 short screens that explains in plain language: what a key share is, why the server cannot read the data, and what happens if the phone is lost. & The help is available from the main screen in one tap and contains no term without explanation (checked in the usability test, NFR-USE-03). Source: INT (F-13) \\
+\end{longtable}
+}
+
+\clearpage
+\section{Functional requirements. Notifications (FR-NOT)}\label{src-6-7}
+
+{\small\SingleSpacing
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.1800}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.4100}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.4100}}@{}}
+\caption{Functional requirements. Notifications (FR-NOT)}\label{tab:appendix_requirements-7}\\
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+ID and priority
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Requirement
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Acceptance and source
+\end{minipage} \\
+\midrule\noalign{}
+\endfirsthead
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+ID and priority
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Requirement
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Acceptance and source
+\end{minipage} \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+FR-NOT-01 (Must) & The system shall maintain a catalogue of notifications that defines, for each event, the receiver, the channels and the message template (see the table below). & Every event in the table has a template in both languages (NFR-L10N-03). Source: PRP \\
+FR-NOT-02 (Must) & A check-in message shall be an ``Are you OK?'' question with a single action to answer: a button in Telegram, or a link in SMS that opens a page with an ``I'm OK'' button (FR-ACT-16). & One tap on the Telegram button, or one tap on the link and one on the page button, is enough to answer; the answer returns the state to ACTIVE (FR-ACT-03). Source: PRP, INT (F-05) \\
+FR-NOT-03 (Must) & A check-in link in SMS shall work as specified in FR-ACT-16 (single-use token of at least 128 bits, ``I'm OK'' button, only during the check-in stage). A used, expired or foreign link shall show a clear message in the user's language. & Opening the link alone does not change the state (FR-ACT-16); a used or expired link shows a clear message in Kazakh or Russian. Source: LIT \\
+FR-NOT-04 (Must) & When the process moves to AWAITING CONFIRMATION, every trusted person shall be notified in Telegram. If Telegram delivery fails (for example, the bot is blocked), an SMS is sent instead. & Given two accepted trusted persons, one with successful Telegram delivery and one whose bot is blocked, both are notified within 5 minutes: Telegram for the first and SMS fallback for the second. Source: PRP \\
+FR-NOT-05 (Must) & The owner shall be notified on every configured channel when a trusted person confirms, withdraws or declines, and when the key check of a trusted person fails (FR-CRY-10). & Each of the four events produces a notification in the owner's channels. Source: PRP \\
+FR-NOT-06 (Must) & Recipients shall be notified when a capsule becomes available to them: after the waiting period for capsules without a delay, and at the end of the delay for the others (FR-ACT-11, FR-ACT-15). The notification contains only the owner's name and a link to the bot. & The message contains no capsule content, title or key; a capsule with a delay of 30 days produces its notification 30 days after the waiting period ends. Source: PRP \\
+FR-NOT-07 (Must) & Notifications shall never contain capsule content, capsule titles, keys or shares. & Review of all templates finds none of these values. Source: PRP, LIT \\
+FR-NOT-08 (Must) & Notifications to a person shall be sent in the language chosen by that person (see NFR-L10N-02). & The same event is received in Kazakh by a user with Kazakh selected and in Russian by a user with Russian. Source: PRP \\
+FR-NOT-09 (Should) & The owner shall choose the time of day for check-ins (default 10:00 in the owner's time zone). The repeated and final check-ins (FR-ACT-03) are sent at the same time of day. & With 18:00 chosen, the scheduled, repeated and final check-ins are sent at 18:00; with no choice, at 10:00; the schedule of FR-ACT-03 (day 0, +2, +1) does not change. Source: ASM \\
+FR-NOT-10 (Could) & The owner shall be able to pause check-ins (``vacation mode'') for up to 60 days. & During the pause no check-in is sent; the process resumes automatically at the end. Source: INT (F-07) \\
+FR-NOT-11 (Won't) & WhatsApp as an additional channel for owner check-ins and notifications. Not planned for this version: WhatsApp has no equivalent of the Mini App with protected key storage, so trusted persons and recipients cannot use it. It stays in the list of future improvements; for notifications it is reconsidered in Section~\ref{src-05} (DIP-13). & Not applicable in this version. Source: INT (F-05, F-16) \\
+FR-NOT-12 (Must) & Each notification attempt shall be persistently recorded with event/process version, pseudonymous receiver, channel, attempt number, times, provider ID and sanitized status. Transport confirmation is final SMS delivery status, successful Telegram Bot API acknowledgement or SMTP acceptance as defined in Section~\ref{src-13-2}; it is not proof of human reading. & Pending, failed, stale or unauthenticated callbacks cannot confirm transport; duplicate callbacks cannot advance a process twice; logs contain no contact numbers, tokens, keys or capsule data. Source: ASM; DIP-27 \\
+FR-NOT-13 (Must) & A check-in without transport confirmation on any permitted check-in channel shall not be counted as missed. Freeze the current escalation step, persist the fault, retry at the next configured daily time, and show a cabinet warning; email warns only if available. Recovery restarts that step's response window; a delayed job cannot cause immediate escalation. & With all check-in channels failing for 60 days, no outage-caused AWAITING CONFIRMATION or release; the existing state and delivery-fault flag persist across restart; no guaranteed email warning is claimed during total outage. Source: ASM; DIP-27 \\
+FR-NOT-14 (Must) & During WAITING PERIOD, failure to confirm the required start/daily owner notice on every permitted owner channel shall pause the release countdown. Recovery delivers a fresh notice and restarts the full configured waiting period; cancellation remains available and every release transaction rechecks the guard. & NR-03/NR-07: advancing past the old release deadline during total outage never releases; recovery cannot release before a full fresh waiting period; cancellation invalidates stale release jobs. Source: ASM; DIP-27 \\
+\end{longtable}
+}
+
+\subsection{Delivery reliability}\label{src-6-7-1}
+
+A check-in that never reaches the owner looks the same as a check-in the owner ignored. For this reason the reliability of notifications is treated as a requirement of the activation mechanism, not as a technical detail. The rules are:
+
+\begin{itemize}
+\tightlist
+\item
+  Timers survive a server restart and fire within 1 hour of the due time (NFR-REL-01).
+\item
+  A failure of one channel does not block the others; every failed delivery is retried at least 3 times (NFR-REL-02).
+\item
+  Every attempt is logged, and ``delivered'' has a defined meaning (FR-NOT-12).
+\item
+  A check-in that was not delivered on any channel is \textbf{not} counted as missed (FR-NOT-13). This is a deliberate trade-off: a long failure of all channels delays the start of the process instead of starting it by mistake. The availability trade-off is evaluated in E10/E11; E9 is the separate limitation of an attacker who answers the owner's check-ins.
+\end{itemize}
+
+The complete specification is 13-notification-reliability.md, prepared for DIP-27 on 24.10.2026: event/channel/fallback matrix, transport semantics, retry intervals, persistence, monitoring and NR-01 to NR-08. M6, M8, M12 and E10/E11 define integration checks; live execution is pending. FR-NOT-14 also guards waiting-period release during an outage.
+
+Notification catalogue (FR-NOT-01):
+
+{\small\SingleSpacing
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.1800}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.4100}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.4100}}@{}}
+\caption{Delivery reliability}\label{tab:appendix_requirements-8}\\
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Event
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Receiver
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Channels
+\end{minipage} \\
+\midrule\noalign{}
+\endfirsthead
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Event
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Receiver
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Channels
+\end{minipage} \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+Invitation & Trusted person, recipient & SMS (+ Telegram from the owner, FR-INV-03) \\
+Scheduled check-in, repeated check-in, final check-in & Owner & SMS, Telegram \\
+Process started (AWAITING CONFIRMATION) & Trusted persons & Telegram (SMS if Telegram delivery fails, e.g.~the bot is blocked, FR-NOT-04) \\
+Confirmation received, withdrawn, declined; key check failed & Owner & SMS, Telegram, email \\
+Waiting period started and every 24 hours & Owner & SMS, Telegram, email (FR-ACT-09) \\
+Cancellation & Trusted persons & Telegram \\
+Capsule becomes available (after the waiting period or the capsule's release delay) & Recipients & Telegram (SMS if the bot has not been started) \\
+Key check request & Trusted persons, recipients & Telegram \\
+\end{longtable}
+}
+
+\clearpage
+\section{Non-functional requirements. Usability and localization (NFR-USE, NFR-L10N)}\label{src-6-8}
+
+{\small\SingleSpacing
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.1800}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.4100}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.4100}}@{}}
+\caption{Non-functional requirements. Usability and localization (NFR-USE, NFR-L10N)}\label{tab:appendix_requirements-9}\\
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+ID
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Definition or condition
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Evidence or consequence
+\end{minipage} \\
+\midrule\noalign{}
+\endfirsthead
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+ID
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Definition or condition
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Evidence or consequence
+\end{minipage} \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+NFR-USE-01 & Category: Usability Requirement: The overall usability of the owner cabinet, bot and Mini App shall be rated at least 70 on the System Usability Scale (SUS). & Priority: Must Source: PRP, LIT Metric / acceptance criterion: SUS \(\geq\) 70 in the evaluation with at least 5 participants (DIP-22). \\
+NFR-USE-02 & Category: Usability Requirement: A new owner shall be able to create the first capsule with two trusted persons without help. & Priority: Should Source: PRP Metric / acceptance criterion: At least 80\% of test participants complete the task in at most 15 minutes. \\
+NFR-USE-03 & Category: Usability Requirement: Encryption and key splitting shall be explained in plain language at the steps where they appear (capsule creation, adding trusted persons, setting \emph{k}). Technical terms are accompanied by a one-sentence explanation. & Priority: Must Source: INT (F-13) Metric / acceptance criterion: In the usability test, at least 4 of 5 participants correctly explain in their own words what \emph{k} of \emph{n} means after the setup. \\
+NFR-USE-04 & Category: Usability Requirement: The initial setup shall be a step-by-step wizard: capsule to trusted persons and \emph{k} to check-in and waiting period settings to review. & Priority: Must Source: INT (F-13) Metric / acceptance criterion: The wizard has 4 steps with progress shown and the ability to return to a previous step without losing data. \\
+NFR-USE-05 & Category: Usability Requirement: A trusted person shall accept the invitation in at most 5 taps and confirm an event in at most 3 steps (including the second step of FR-TRU-04). & Priority: Must Source: INT (F-04) Metric / acceptance criterion: Counted on the prototype for each scenario. \\
+NFR-USE-06 & Category: Usability Requirement: Irreversible actions (delete capsule, delete account, confirm event, cancel) shall require an explicit confirmation that states the consequence. & Priority: Must Source: INT (F-09) Metric / acceptance criterion: Each listed action has a confirmation dialog in the prototype and in the application. \\
+NFR-USE-07 & Category: Usability Requirement: The owner cabinet shall work on screens from 360 px wide. & Priority: Should Source: PRP Metric / acceptance criterion: Key scenarios are completed on a 360 px viewport without horizontal scrolling. \\
+NFR-USE-08 & Category: Usability Requirement: Text and controls shall meet WCAG 2.1 level AA contrast. & Priority: Should Source: LIT Metric / acceptance criterion: Automatic check (for example, Lighthouse) shows no contrast errors on key screens. \\
+NFR-L10N-01 & Category: Localization Requirement: The owner cabinet, the bot and the Mini App shall be fully available in Kazakh and Russian. & Priority: Must Source: PRP Metric / acceptance criterion: 100\% of interface strings exist in both languages; no untranslated strings on key screens. \\
+NFR-L10N-02 & Category: Localization Requirement: The language is chosen per user and stored. The default comes from the Telegram language or the browser language; Russian is used if neither is Kazakh or Russian. & Priority: Must Source: PRP Metric / acceptance criterion: A new user with Kazakh Telegram sees Kazakh; the choice is kept after re-login. \\
+NFR-L10N-03 & Category: Localization Requirement: All SMS, Telegram and email templates shall exist in Kazakh and Russian. An SMS shall fit in at most 2 segments (Cyrillic, 67 characters per segment). & Priority: Should Source: PRP Metric / acceptance criterion: Every template is available in both languages; test messages are at most 2 segments. \\
+NFR-L10N-04 & Category: Localization Requirement: Dates and times are shown as DD.MM.YYYY and 24-hour time in the user's time zone (default UTC+5). & Priority: Should Source: ASM Metric / acceptance criterion: Time of a check-in shown in the cabinet matches the time of the SMS on the owner's phone. \\
+NFR-L10N-05 & Category: Localization Requirement: Kazakh and Russian texts shall be reviewed by a native speaker. & Priority: Should Source: PRP Metric / acceptance criterion: Review is recorded in the repository. \\
+\end{longtable}
+}
+
+\clearpage
+\section{Constraints}\label{src-6-9}
+
+{\small\SingleSpacing
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.1800}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.4100}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.4100}}@{}}
+\caption{Constraints}\label{tab:appendix_requirements-10}\\
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+ID
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Constraint
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Impact
+\end{minipage} \\
+\midrule\noalign{}
+\endfirsthead
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+ID
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Constraint
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Impact
+\end{minipage} \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+CON-01 & A Telegram bot cannot send the first message to a user who has never started it. & Invitations are delivered by SMS and, optionally, by the owner from their own Telegram account (FR-INV-02, FR-INV-03); the bot writes only after the person presses Start. \\
+CON-02 & Telegram SecureStorage holds up to 10 items per user per bot and can restore a value only on the same device. & One key pair per person; a lost or replaced phone requires re-creating the shares (FR-CRY-08, FR-CRY-10). \\
+CON-03 & SecureStorage is documented for the iOS and Android Telegram clients; support in Telegram Desktop and Web must be verified on the prototype. & Trusted persons and recipients are expected to use mobile Telegram. \\
+CON-04 & The participation of trusted persons and recipients depends on the availability of Telegram. & The owner is advised to choose \emph{n} greater than \emph{k}; SMS remains a fallback for invitations and notifications. \\
+\end{longtable}
+}
