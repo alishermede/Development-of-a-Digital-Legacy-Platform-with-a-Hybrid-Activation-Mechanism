@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Digital Legacy Platform API
-  version: 0.9.0
+  version: 0.10.0
   description: |
     Contract between the owner web application, the Telegram Mini App and the backend (DIP-35).
     This is the working contract for implementation: the backend (DIP-31) and both clients
@@ -52,7 +52,8 @@ info:
       `ACTIVATION_IN_PROGRESS` in CHECK_IN_PENDING, AWAITING_CONFIRMATION and WAITING_PERIOD (the owner first
       answers the check-in or cancels), and `409` `RELEASED` after the release.
     - Limits per owner: at most 20 capsules and 20 persons, at most 5 of them trusted persons (FR-ACT-04).
-      Persons who declined are not counted; the whole list, with these entries, has at most 100. An operation that would go beyond them answers `409` `LIMIT_REACHED`.
+      Persons who declined, or whose name and phone were deleted after the invitation expired, are not counted; the
+      whole list, with these entries, has at most 100. An operation that would go beyond them answers `409` `LIMIT_REACHED`.
     - Sizes of encrypted capsule values: `encryptedTitle` 29 to 4,096 bytes, `ownerWrappedKey` 29 to 1,024 bytes,
       `sealedShare` 1 to 1,024 bytes, content 29 to 50,000,029 bytes. A smaller or larger value gets `422`; content
       above the limit gets `413`.
@@ -102,11 +103,24 @@ info:
        accepts, the owner sees no key and `keyStatus` `NONE`, even if the same Telegram user already has a key
        for another owner.
 
+    6. A person who does not answer within the 14 days of the last link loses the invitation: within the next 24
+       hours of the real clock the server deletes the name and phone (FR-INV-08), and forgets the Telegram user when
+       no other owner needs it. The owner keeps an entry with its roles, `invitation` `EXPIRED` and no `name`; it can only
+       be deleted, and the same person can be added again. A resend before the deletion starts a new term of 14 days.
+       A decline deletes the same data at once.
+
     **The person's key.** One Telegram user has one Ed25519 key for every owner (CON-02).
     - A key check (`/mini/key-check`, FR-CRY-10, FR-TRU-07) shows that the key is still in SecureStorage: the Mini
       App signs a single-use challenge, valid for 5 minutes of the real clock, with `signKeyCheck`. The Mini App may
       run it every time it opens; the server keeps the time of the last success. A signature that does not verify
       notifies every owner who accepted the person, at most once in 24 hours per person (FR-NOT-05).
+    - The server asks for a key check itself: 180 days after the last successful check or the registration of the
+      key, the bot sends one message per Telegram user, whatever the number of owners, with a button that opens
+      `<web origin>/mini?key-check=1`. With this parameter the Mini App runs the check at once, shows a short
+      confirmation and closes. A check that succeeds earlier moves the request. Without a check, passed or
+      failed, the person is reminded once after 7 days; 7 days later their owners are told once that the key was
+      not checked, except an owner whose invitation the person accepted after the request. The next request comes 180 days after this one. An SMS with the bot link replaces a message that
+      Telegram does not accept. Messages go from 10:00 to 18:00 of Kazakhstan time, by the real clock.
     - A lost key (new phone, reinstalled Telegram, cleared SecureStorage) is reported with `POST /mini/key/lost`.
       Every owner sees `keyStatus` `LOST` and is notified; their shares need a re-split. `PUT /mini/key` then
       registers a new key, never the lost one. It is `UNVERIFIED` for every owner, who are notified again, and no
@@ -114,8 +128,10 @@ info:
     - `POST /mini/owners/{ownerId}/decline-role` ends the person's part for one owner, like a declined invitation:
       the owner's entry becomes `DECLINED`, its name and phone are deleted (FR-INV-08), and the owner is notified
       (FR-TRU-06). Capsules that list the person as a recipient keep the entry until the owner edits them.
-    - Owners are notified by email until their Telegram channel exists. No notification names a capsule or shows
-      its content (FR-NOT-07).
+    - A declined invitation notifies the owner like a role given up (FR-NOT-05); the notice names the person as the
+      owner typed it, because the entry has no name afterwards.
+    - Owners are notified on the channels of "The owner's channels". No notification names a capsule or shows its
+      content (FR-NOT-07), and an SMS names no person.
 
     **The owner's channels.** Check-ins go by Telegram and SMS only (FR-ACT-02), so the owner links them first:
     - Telegram: `POST /account/telegram-link` gives a single-use bot link `https://t.me/<bot>?start=own_<token>`,
@@ -130,7 +146,10 @@ info:
       of such SMS from one account; a mistyped number costs one minute, not a day. A refused request answers `429`
       with `Retry-After` in seconds and sends nothing.
     - A channel of `ActivationSettings.channels` that is not linked is the readiness issue `CHANNEL_NOT_LINKED`.
-    - Once Telegram is linked, notices to the owner go by Telegram as well as by email.
+    - Notices to the owner always go by email, and also by Telegram once it is linked. The notices of FR-NOT-05 (a
+      confirmation, a withdrawal, a declined invitation or role, a failed key check) and those of the waiting period
+      and of invalid shares also go by SMS once the number is verified. `ActivationSettings.channels` chooses the
+      channels of check-ins only, never those of notices.
 
     **Activation.** One process per owner (FR-ACT-14), on the business clock; every transition is in the history.
     - `arm` starts it from NOT_ARMED when the configuration is ready; arming counts as an answer. In ACTIVE the
@@ -169,6 +188,17 @@ info:
       The owner is notified on every channel (SMS, Telegram, email) at its start and every 24 hours (FR-ACT-09). When none of the owner's channels confirms a notice, the countdown pauses, and the next confirmed
       notice starts the full waiting period again (FR-NOT-14). A notice or an end that the server processes more
       than an hour late starts the full period again too.
+    - In AWAITING_CONFIRMATION the owner is notified on every channel when a trusted person confirms or withdraws
+      (FR-NOT-05): how many confirmations count and how many are needed, that `cancel` stops the process, and whether
+      the confirmation does not count. Only the email names the person, as the history does; the Telegram message says
+      "a trusted person" and the SMS mentions nobody, because someone else may hold the owner's phone. The message goes after the
+      answer to the person. A repeated confirmation that changes nothing sends nothing. Further changes by the same
+      person are told after an hour, and after 5 messages in one activation after 24 hours (real clock), always with
+      the state of that moment. Only messages that a channel took count towards the 5; one that no channel took is
+      tried again after an hour. After a crash during the sending the message may come a second time. A confirmation
+      withdrawn before its message was tried sends nothing; if the message was tried but reached no channel, the
+      owner may be told of the withdrawal only. The confirmation that starts the waiting period sends only the notice
+      of the waiting period. Every attempt is a `NOTICE_SENT` in the history, without a `personId`.
     - `POST /activation/cancel` works in AWAITING_CONFIRMATION and WAITING_PERIOD: CANCELLED is recorded, the process
       returns to ACTIVE with a new `activationId`, submitted confirmations are deleted, trusted persons are notified,
       and `rekeyRequired` is set until every capsule has committed a new key version (FR-ACT-10, FR-CRY-18).
@@ -179,6 +209,17 @@ info:
     - A recipient whose key is not VERIFIED when a trusted person confirms is left out of that confirmation
       (`blockedRecipients`) and gets nothing from this activation: a new key could be trusted only after the owner
       compared its safety code. The owner is warned as soon as such a key appears (readiness issue and email).
+    - Invalid shares (FR-CRY-15): when no k of the shares open a released capsule, the Mini App reports the shares it
+      could not use (`POST /mini/capsules/{capsuleId}/invalid-shares`). The server cannot check a share. It asks only
+      trusted persons who can add something: with a VERIFIED key and a current share sealed to it, who sent no share
+      for this recipient or whose share was reported. If too few such persons are left to reach k, the answer says so
+      and nobody is asked. Otherwise they get a message, their status is `SHARE_REQUESTED`, and the operations of
+      `/mini/confirmations/{ownerId}` give them a task with `afterRelease: true` and take the same signed
+      `Confirmation`. The recipient is told about every new share, which replaces the reported one of the same person.
+      The owner is notified on every channel. A trusted person gets at most one message for an owner in 24 hours, and
+      the owner at most one notice, whatever the number of capsules and reports; the task covers all open requests.
+      Messages are sent after the answer to the report. One that no channel took is tried again after an hour, for 7
+      days; after a crash during the sending it may come a second time. The release, k and the recipients never change.
 
     **Two clocks.** The server uses two `java.time.Clock` instances.
     - The *business clock* drives only the activation process: check-in schedule and stages, answer windows,
@@ -1069,7 +1110,9 @@ paths:
       summary: Audit log of transitions and notifications (FR-ACT-13, FR-OWN-10)
       description: |
         Types: `STATE_CHANGED` (from, to), `CHECK_IN_SENT` and `NOTICE_SENT` (channel, result), `CHECK_IN_ANSWERED`
-        (channel), `CONFIRMED` and `WITHDRAWN` (personId), `CANCELLED`, `CAPSULE_AVAILABLE` (capsuleId). Times are
+        (channel), `CONFIRMED` and `WITHDRAWN` (personId), `CANCELLED`, `CAPSULE_AVAILABLE` (capsuleId),
+        `SHARES_REQUESTED` (capsuleId, personId of the recipient whose capsule did not open) and `SHARE_SENT`
+        (personId of the trusted person who answered such a request). Times are
         business times. No event names a capsule title or shows content.
       parameters:
         - { name: before, in: query, schema: { type: string, format: date-time }, description: "Page before this time" }
@@ -1201,7 +1244,7 @@ paths:
       summary: Decline the invitation; name and phone are deleted (FR-INV-08)
       description: |
         Needs no shared contact, so a person who does not want to share the number can still decline. The owner sees
-        `DECLINED` and no name or phone.
+        `DECLINED` and no name or phone, and is notified (FR-NOT-05).
       security:
         - telegramInitData: []
       responses:
@@ -1316,12 +1359,15 @@ paths:
     get:
       operationId: miniGetConfirmationTask
       tags: [mini-app]
-      summary: The trusted person's own sealed shares and recipients' verified keys; only in AWAITING CONFIRMATION
+      summary: The trusted person's own sealed shares and recipients' verified keys; in AWAITING CONFIRMATION, or after the release when new shares were requested
       description: |
         Lists every capsule where this trusted person holds a share of the current key version sealed to their current
         key, with its recipients. A share sealed to an earlier key is left out: the phone cannot open it.
         Only recipients whose key is VERIFIED are listed; a recipient whose key is LOST or UNVERIFIED appears in
         `blockedRecipients` and gets nothing from this activation (see "Activation").
+
+        After the release the task exists only while this person has open requests for new shares (FR-CRY-15). Then
+        `afterRelease` is true, only the requested pairs are listed and `blockedRecipients` is empty.
       security:
         - telegramInitData: []
       responses:
@@ -1332,12 +1378,15 @@ paths:
               schema: { $ref: '#/components/schemas/ConfirmationTask' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { description: "This Telegram user is not an accepted trusted person of this owner, or has no share to re-seal for a recipient with a VERIFIED key", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
-        '409': { description: "Not in AWAITING_CONFIRMATION (code NOT_AWAITING_CONFIRMATION), or this person's key is LOST (KEY_LOST)", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '409': { description: "Not in AWAITING_CONFIRMATION and no open request for new shares (code NOT_AWAITING_CONFIRMATION), or this person's key is LOST (KEY_LOST)", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
         '422': { $ref: '#/components/responses/Invalid' }
     post:
       operationId: miniSubmitConfirmation
       tags: [mini-app]
       summary: Confirm the event with re-sealed shares and an Ed25519 signature (FR-CRY-06, FR-CRY-16, FR-ACT-08)
+      description: |
+        After the release the same body answers the open requests for new shares (FR-CRY-15): exactly the pairs of the
+        `afterRelease` task, with its `activationId`. It closes the requests and never counts as a confirmation.
       security:
         - telegramInitData: []
       requestBody:
@@ -1349,7 +1398,7 @@ paths:
         '202': { description: "Recorded; the number of other confirmations is not returned (FR-TRU-02). A second confirmation of the same person replaces the first and is counted at most once; whether it counts is described in Activation" }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { description: "This Telegram user is not an accepted trusted person of this owner, or has no share to re-seal for a recipient with a VERIFIED key", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
-        '409': { description: "Not in AWAITING_CONFIRMATION (NOT_AWAITING_CONFIRMATION), activationId is not current (STALE_ACTIVATION), or this person's key is LOST (KEY_LOST)", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '409': { description: "Not in AWAITING_CONFIRMATION and no open request for new shares (NOT_AWAITING_CONFIRMATION), activationId is not current (STALE_ACTIVATION), or this person's key is LOST (KEY_LOST)", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
         '422': { description: "Signature does not verify (SIGNATURE_INVALID), items do not match the task exactly (ITEMS_MISMATCH), or issuedAt is outside 10 minutes of the real clock (ISSUED_AT_OUT_OF_RANGE); not counted", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
         '429': { $ref: '#/components/responses/RateLimited' }
     delete:
@@ -1434,6 +1483,43 @@ paths:
         '403': { description: "SCHEDULED, not AVAILABLE yet (code NOT_AVAILABLE)", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
         '404': { $ref: '#/components/responses/NotFound' }
         '422': { $ref: '#/components/responses/Invalid' }
+
+  /mini/capsules/{capsuleId}/invalid-shares:
+    parameters:
+      - $ref: '#/components/parameters/CapsuleId'
+    post:
+      operationId: miniReportInvalidShares
+      tags: [mini-app]
+      summary: The capsule does not open with any k of its shares; ask for new ones (FR-CRY-15)
+      description: |
+        Only when the Mini App tried every subset and none opened the encrypted title. `sealedShares` are the values of
+        `GET /mini/capsules/{capsuleId}` that could not be used, exactly as received: all of them when nothing tells a
+        good share from a bad one. The reported shares stay available until new ones replace them.
+
+        `REQUESTED` says that enough trusted persons were asked, not that they will answer; the bot tells the
+        recipient when a new share arrives. `NOT_ENOUGH_PERSONS` says that no person is left who could send a new
+        share, or that they and the shares left out of the report cannot reach k: nobody was asked. Neither answer tells how many persons there
+        are or who sent a share. A capsule and recipient have at most one `REQUESTED` in 24 hours
+        and 5 in 30 days of the real clock.
+      security:
+        - telegramInitData: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/InvalidShares' }
+      responses:
+        '200':
+          description: The report was checked
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InvalidSharesResult' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: "SCHEDULED, not AVAILABLE yet (code NOT_AVAILABLE)", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: "A value is not a share this recipient has now, for example because a new one arrived (code SHARES_CHANGED; load the shares and try again), this recipient's key is not VERIFIED (KEY_NOT_VERIFIED), or 5 requests were made in the last 30 days (REPORT_LIMIT)", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '422': { $ref: '#/components/responses/Invalid' }
+        '429': { $ref: '#/components/responses/RateLimited' }
 
   /telegram/webhook:
     post:
@@ -1968,7 +2054,7 @@ components:
               ownerId: { type: string, format: uuid }
               ownerName: { type: string }
               roles: { type: array, items: { $ref: '#/components/schemas/Role' } }
-              status: { type: string, enum: [ACCEPTED, CONFIRMATION_REQUESTED, CONFIRMED, CAPSULES_AVAILABLE] }
+              status: { type: string, enum: [ACCEPTED, CONFIRMATION_REQUESTED, CONFIRMED, CAPSULES_AVAILABLE, SHARE_REQUESTED], description: "SHARE_REQUESTED: a trusted person is asked for new shares after the release; it comes before CAPSULES_AVAILABLE when the person is also a recipient" }
     KeyCheckChallenge:
       type: object
       required: [challenge, expiresAt]
@@ -2015,6 +2101,22 @@ components:
             properties:
               capsuleId: { type: string, format: uuid }
               recipientId: { type: string, format: uuid }
+        afterRelease: { type: boolean, description: "True when the capsules are already released and a recipient needs new shares (FR-CRY-15); absent otherwise" }
+    InvalidShares:
+      type: object
+      required: [sealedShares]
+      properties:
+        sealedShares:
+          type: array
+          minItems: 1
+          maxItems: 5
+          uniqueItems: true
+          items: { type: string, format: byte }
+    InvalidSharesResult:
+      type: object
+      required: [outcome]
+      properties:
+        outcome: { type: string, enum: [REQUESTED, NOT_ENOUGH_PERSONS] }
     Confirmation:
       type: object
       required: [activationId, issuedAt, items, signature]

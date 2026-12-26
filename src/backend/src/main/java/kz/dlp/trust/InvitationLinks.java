@@ -24,6 +24,11 @@ class InvitationLinks {
         this.botUsername = botUsername;
     }
 
+    /** The bot itself, for an SMS to a person who already accepted. */
+    String bot() {
+        return "https://t.me/" + botUsername;
+    }
+
     /** The start parameter is {@code inv_} and the token: 47 characters, within Telegram's 64. */
     String link(String token) {
         return "https://t.me/" + botUsername + "?start=inv_" + token;

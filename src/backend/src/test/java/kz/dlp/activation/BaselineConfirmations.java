@@ -42,10 +42,10 @@ class BaselineConfirmations extends Confirmations {
     private final BusinessClock business;
 
     BaselineConfirmations(ActivationStore store, ReleaseStore releases, Release release, Readiness readiness,
-            TrustNetwork trust, ShareVault shares, CapsuleCatalog capsules, TelegramMessenger telegram,
-            SmsGateway sms, WebOrigins origins, OwnerLock ownerLock, RateLimiter limiter, BusinessClock business,
+            TrustNetwork trust, ShareVault shares, CapsuleCatalog capsules, InvalidShares invalidShares,
+            ConfirmationNotices notices, OwnerLock ownerLock, RateLimiter limiter, BusinessClock business,
             SecurityClock security) {
-        super(store, releases, release, readiness, trust, shares, capsules, telegram, sms, origins, ownerLock,
+        super(store, releases, release, readiness, trust, shares, capsules, invalidShares, notices, ownerLock,
                 limiter, business, security);
         this.store = store;
         this.release = release;

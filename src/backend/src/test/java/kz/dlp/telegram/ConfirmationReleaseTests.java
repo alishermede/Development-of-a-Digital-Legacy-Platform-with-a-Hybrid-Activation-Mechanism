@@ -2,8 +2,13 @@ package kz.dlp.telegram;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.atlassian.oai.validator.model.Request;
+import com.zaxxer.hikari.HikariDataSource;
+import java.io.IOException;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
-import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.time.Duration;
 import java.time.Instant;
@@ -14,29 +19,45 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.TimeUnit;
 import kz.dlp.ClockedTestConfiguration;
 import kz.dlp.OwnerClient;
+import kz.dlp.SplitClocksTestConfiguration;
 import kz.dlp.TestHttp;
 import kz.dlp.TestInitData;
 import kz.dlp.TestOwners;
-import kz.dlp.TestPersons;
-import kz.dlp.TestPersons.Holder;
 import kz.dlp.TestcontainersConfiguration;
+import kz.dlp.activation.ConfirmationNotices;
+import kz.dlp.activation.InvalidShares;
 import kz.dlp.auth.AuthKeyHasher;
+import kz.dlp.notifications.EmailMessage;
+import kz.dlp.notifications.MessageQueue;
 import kz.dlp.shared.clock.DueEventProcessor;
+import kz.dlp.shared.clock.MutableBusinessClock;
 import kz.dlp.shared.clock.MutableSecurityClock;
 import kz.dlp.shared.crypto.Confirmation;
+import kz.dlp.shared.crypto.Signatures;
 import org.bouncycastle.crypto.params.Ed25519PrivateKeyParameters;
+import org.bouncycastle.crypto.signers.Ed25519Signer;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.context.ApplicationContext;
+import org.springframework.context.SmartLifecycle;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.telegram.telegrambots.meta.api.methods.send.SendMessage;
 import org.telegram.telegrambots.meta.api.objects.replykeyboard.InlineKeyboardMarkup;
 import tools.jackson.databind.JsonNode;
@@ -49,10 +70,12 @@ import tools.jackson.databind.json.JsonMapper;
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = "dl.web.origins=https://stand.example.kz")
-@Import({TestcontainersConfiguration.class, ClockedTestConfiguration.class, TelegramTestConfiguration.class})
+@Import({TestcontainersConfiguration.class, ClockedTestConfiguration.class, SplitClocksTestConfiguration.class,
+        TelegramTestConfiguration.class})
 class ConfirmationReleaseTests {
 
     private static final JsonMapper JSON = JsonMapper.builder().build();
+    private static final HttpClient HTTP = HttpClient.newHttpClient();
     private static final SecureRandom RANDOM = new SecureRandom();
     private static final ZoneId ALMATY = ZoneId.of("Asia/Almaty");
     private static final String CONTENT = "c".repeat(100);
@@ -78,6 +101,30 @@ class ConfirmationReleaseTests {
     @Autowired
     TelegramTestConfiguration.RecordingEmailSender emails;
 
+    @Autowired
+    MutableBusinessClock business;
+
+    @Autowired
+    InvalidShares invalidShares;
+
+    @Autowired
+    ConfirmationNotices notices;
+
+    @Autowired
+    TelegramTestConfiguration.RecordingSmsTransport sms;
+
+    @Autowired
+    MessageQueue messages;
+
+    @Autowired
+    HikariDataSource pool;
+
+    @Autowired
+    TransactionTemplate transaction;
+
+    @Autowired
+    ApplicationContext context;
+
     OwnerClient owner;
     byte[] authKey;
     List<Holder> trusted;
@@ -85,10 +132,16 @@ class ConfirmationReleaseTests {
     Holder secondRecipient;
     UUID capsule;
 
+    /** A person with a Telegram account and a real key. */
+    record Holder(UUID personId, long telegramUserId, Ed25519PrivateKeyParameters key) {
+    }
+
     @BeforeEach
     void anOwner() {
         jdbc.sql("update activation_process set due_event = null, due_at = null").update();
         jdbc.sql("update released_capsule set notified = true").update();
+        jdbc.sql("delete from share_request").update();
+        jdbc.sql("delete from share_report").update();
         owner = new OwnerClient(port, TestOwners.create(jdbc, clock.now(), "Алексей"));
         authKey = TestOwners.bytes(32);
         jdbc.sql("update owner set auth_key_hash = ? where id = ?").params(hasher.hash(authKey), id()).update();
@@ -169,6 +222,502 @@ class ConfirmationReleaseTests {
         confirm(holder, task, clock.now().minus(Duration.ofMinutes(9)).toString(), 202, null);
         assertThat(owner.expect(200, "GET", "/api/v1/activation", null).path("state").asString())
                 .isEqualTo("WAITING_PERIOD");
+    }
+
+    // The owner's messages about confirmations (FR-NOT-05)
+
+    @Test
+    void theOwnerLearnsOnEveryChannelOfAConfirmationAndAWithdrawal() {
+        ready(2, 0);
+        long phone = OwnerChannels.phone(jdbc, id());
+        armAndEscalate();
+        Holder holder = trusted.get(0);
+        emails.sent.clear();
+        telegram.sent.clear();
+        sms.sent.clear();
+        confirmNow(holder);
+        String subject = "MURA: доверенное лицо подтвердило событие: 1 из 2";
+        EmailMessage email = emails.to(email()).getLast();
+        assertThat(email.subject()).isEqualTo(subject);
+        assertThat(email.text()).contains("«" + nameOf(holder) + "»: получено подтверждение", "отмените процесс",
+                "мастер-паролем", "https://stand.example.kz/").doesNotContain("не засчитано");
+        // The preview of a Telegram message is on the lock screen of a phone that someone else may hold.
+        assertThat(lastTo(ownerTelegram()).getText()).isEqualTo(subject + "\n\n"
+                + email.text().replace("«" + nameOf(holder) + "»", "Доверенное лицо"));
+        assertThat(OwnerChannels.texts(sms, phone)).hasSize(1);
+        assertThat(OwnerChannels.texts(sms, phone).getFirst()).contains("MURA: подтвердили 1 из 2, что с вами что-то "
+                + "случилось. Если всё хорошо, отмените: https://stand.example.kz/").doesNotContain(nameOf(holder));
+        assertThat(telegram.to(holder.telegramUserId())).isEmpty();
+        assertThat(jdbc.sql("select count(*) from audit_event where owner_id = ? and type = 'NOTICE_SENT' "
+                + "and person_id is null and result = 'ACCEPTED'").param(id()).query(Integer.class).single())
+                .as("one history line for each channel").isEqualTo(3);
+
+        confirmNow(holder);
+        assertThat(emails.to(email())).as("the same confirmation again").hasSize(1);
+        clock.tick(Duration.ofHours(1));
+        withdraw(holder);
+        assertThat(emails.to(email())).hasSize(2);
+        assertThat(emails.to(email()).getLast().text()).contains("«" + nameOf(holder) + "»: подтверждение отозвано");
+        assertThat(lastTo(ownerTelegram()).getText()).contains("Доверенное лицо: подтверждение отозвано")
+                .doesNotContain(nameOf(holder));
+        assertThat(emails.to(email()).getLast().subject()).isEqualTo("MURA: подтверждение отозвано: 0 из 2");
+        assertThat(emails.to(email()).getLast().text()).contains("Процесс продолжается", "мастер-паролем");
+        assertThat(OwnerChannels.texts(sms, phone).getLast())
+                .contains("MURA: подтверждение отозвано, осталось 0 из 2. Если всё хорошо, отмените: ");
+    }
+
+    @Test
+    void theConfirmationThatStartsTheWaitingPeriodSendsOnlyItsNotice() {
+        ready(2, 0);
+        armAndEscalate();
+        confirmNow(trusted.get(0));
+        emails.sent.clear();
+        telegram.sent.clear();
+        confirmNow(trusted.get(1));
+        assertThat(emails.to(email())).hasSize(1);
+        assertThat(emails.to(email()).getFirst().subject()).isEqualTo("MURA: начался период ожидания");
+        assertThat(telegram.to(ownerTelegram())).hasSize(1);
+        clock.tick(Duration.ofHours(1));
+        noticesWaiting();
+        assertThat(emails.to(email())).hasSize(1);
+    }
+
+    @Test
+    void aConfirmationThatDoesNotCountSaysSo() {
+        ready(1, 0);
+        capsule = createCapsule(0);
+        commit(1);
+        owner.expect(200, "POST", "/api/v1/activation/arm", null);
+        trusted.add(person("TRUSTED_PERSON"));
+        commit(2, 1);
+        escalate();
+        jdbc.sql("update owner set language = 'kk' where id = ?").param(id()).update();
+        emails.sent.clear();
+        confirmNow(trusted.get(1));
+        EmailMessage email = emails.to(email()).getLast();
+        assertThat(email.subject()).isEqualTo("MURA: растау есепке алынбады: 0 / 1");
+        assertThat(email.text()).contains("Бұл растау есепке алынбады", "мастер-құпиясөзбен");
+    }
+
+    /** Confirming and withdrawing in turn: at most a message an hour, then one a day, always with the last state. */
+    @Test
+    void changesOfOnePersonAreBoundedAndTheLastStateIsTold() {
+        ready(3, 0);
+        armAndEscalate();
+        Holder restless = trusted.get(0);
+        emails.sent.clear();
+        confirmNow(restless);
+        withdraw(restless);
+        confirmNow(restless);
+        clock.tick(Duration.ofHours(1));
+        noticesWaiting();
+        assertThat(emails.to(email())).as("the state is the one told").hasSize(1);
+        withdraw(restless);
+        confirmNow(restless);
+        withdraw(restless);
+        assertThat(subjects()).as("the first change after an hour goes at once").hasSize(2);
+        // Another person is not held back by the first one.
+        confirmNow(trusted.get(1));
+        assertThat(subjects()).hasSize(3);
+        assertThat(subjects().getLast()).isEqualTo("MURA: доверенное лицо подтвердило событие: 1 из 3");
+        confirmNow(restless);
+        clock.tick(Duration.ofMinutes(59));
+        noticesWaiting();
+        assertThat(subjects()).hasSize(3);
+        clock.tick(Duration.ofMinutes(1));
+        noticesWaiting();
+        assertThat(subjects()).hasSize(4);
+        assertThat(subjects().getLast()).isEqualTo("MURA: доверенное лицо подтвердило событие: 2 из 3");
+        for (int message = 4; message <= 5; message++) {
+            clock.tick(Duration.ofHours(1));
+            if (message == 4) {
+                withdraw(restless);
+            } else {
+                confirmNow(restless);
+            }
+            assertThat(subjects()).hasSize(message + 1);
+        }
+        withdraw(restless);
+        clock.tick(Duration.ofHours(23));
+        noticesWaiting();
+        assertThat(subjects()).as("after five messages one a day").hasSize(6);
+        clock.tick(Duration.ofHours(1));
+        noticesWaiting();
+        noticesWaiting();
+        assertThat(subjects()).hasSize(7);
+        assertThat(subjects().getLast()).isEqualTo("MURA: подтверждение отозвано: 1 из 3");
+    }
+
+    @Test
+    void theHourBetweenTwoMessagesIsRealTime() {
+        ready(3, 0);
+        armAndEscalate();
+        emails.sent.clear();
+        confirmNow(trusted.get(0));
+        business.lead(Duration.ofDays(3));
+        try {
+            withdraw(trusted.get(0));
+            noticesWaiting();
+            assertThat(subjects()).hasSize(1);
+        } finally {
+            business.lead(Duration.ZERO);
+        }
+    }
+
+    /** No channel works: nothing is lost, the state of the moment goes when one works again. */
+    @Test
+    void aMessageNoChannelTookIsTriedAgainWithTheStateOfThen() {
+        ready(3, 0);
+        armAndEscalate();
+        emails.sent.clear();
+        telegram.accepting = false;
+        emails.accepting = false;
+        confirmNow(trusted.get(0));
+        assertThat(subjects()).hasSize(1);
+        clock.tick(Duration.ofMinutes(59));
+        noticesWaiting();
+        assertThat(subjects()).hasSize(1);
+        clock.tick(Duration.ofMinutes(1));
+        noticesWaiting();
+        assertThat(subjects()).hasSize(2);
+        telegram.accepting = true;
+        emails.accepting = true;
+        confirmNow(trusted.get(1));
+        clock.tick(Duration.ofHours(1));
+        noticesWaiting();
+        assertThat(subjects()).hasSize(4);
+        assertThat(subjects().getLast()).isEqualTo("MURA: доверенное лицо подтвердило событие: 2 из 3");
+        clock.tick(Duration.ofDays(2));
+        noticesWaiting();
+        assertThat(subjects()).as("told once").hasSize(4);
+    }
+
+    /** An exception is a refusal of that channel only: the others are still tried, and nobody is told twice. */
+    @Test
+    void aChannelThatFailsWithAnExceptionDidNotTakeTheMessage() {
+        ready(2, 0);
+        long phone = OwnerChannels.phone(jdbc, id());
+        armAndEscalate();
+        emails.sent.clear();
+        sms.sent.clear();
+        telegram.failingChat = Long.toString(ownerTelegram());
+        try {
+            confirmNow(trusted.get(0));
+            assertThat(OwnerChannels.texts(sms, phone)).as("the channel after the failed one").hasSize(1);
+            clock.tick(Duration.ofHours(1));
+            noticesWaiting();
+            assertThat(subjects()).as("a channel took it").hasSize(1);
+        } finally {
+            telegram.failingChat = null;
+        }
+    }
+
+    @Test
+    void anExceptionWithNoChannelLeftLeadsToANewAttempt() {
+        ready(2, 0);
+        armAndEscalate();
+        emails.sent.clear();
+        emails.accepting = false;
+        telegram.failingChat = Long.toString(ownerTelegram());
+        try {
+            confirmNow(trusted.get(0));
+        } finally {
+            telegram.failingChat = null;
+            emails.accepting = true;
+        }
+        clock.tick(Duration.ofMinutes(59));
+        noticesWaiting();
+        assertThat(subjects()).hasSize(1);
+        clock.tick(Duration.ofMinutes(1));
+        noticesWaiting();
+        clock.tick(Duration.ofDays(1));
+        noticesWaiting();
+        assertThat(subjects()).as("told an hour later, once").hasSize(2);
+    }
+
+    /** The server stops while a channel hangs, after another one refused: the message goes after the restart. */
+    @Test
+    void aMessageInterruptedByAStopGoesAfterTheRestart() throws Exception {
+        ready(2, 0);
+        armAndEscalate();
+        emails.sent.clear();
+        telegram.sent.clear();
+        emails.accepting = false;
+        telegram.gate = new CountDownLatch(1);
+        try {
+            confirmWithoutWaiting(trusted.get(0));
+            awaitSent(1);
+            messages.stop();
+        } finally {
+            telegram.gate = null;
+            emails.accepting = true;
+            messages.start();
+        }
+        Settled.await(messages);
+        assertThat(subjects()).hasSize(1);
+        clock.tick(Duration.ofHours(1));
+        noticesWaiting();
+        clock.tick(Duration.ofDays(1));
+        noticesWaiting();
+        assertThat(subjects()).hasSize(2);
+    }
+
+    /** Messages that nobody took do not use up the five frequent ones. */
+    @Test
+    void afterALongOutageTheOwnerIsToldWithinAnHour() {
+        ready(2, 0);
+        armAndEscalate();
+        emails.sent.clear();
+        telegram.accepting = false;
+        emails.accepting = false;
+        confirmNow(trusted.get(0));
+        for (int hour = 1; hour <= 7; hour++) {
+            clock.tick(Duration.ofHours(1));
+            noticesWaiting();
+        }
+        assertThat(subjects()).hasSize(8);
+        telegram.accepting = true;
+        emails.accepting = true;
+        clock.tick(Duration.ofHours(1));
+        noticesWaiting();
+        clock.tick(Duration.ofDays(1));
+        noticesWaiting();
+        assertThat(subjects()).hasSize(9);
+    }
+
+    /** After five messages the next is a day later, but if no channel takes that one, it goes an hour later. */
+    @Test
+    void aFailureAfterFiveMessagesIsTriedAgainAfterAnHour() {
+        ready(3, 0);
+        armAndEscalate();
+        Holder restless = trusted.get(0);
+        emails.sent.clear();
+        for (int message = 1; message <= 5; message++) {
+            if (message % 2 == 1) {
+                confirmNow(restless);
+            } else {
+                withdraw(restless);
+            }
+            assertThat(subjects()).hasSize(message);
+            clock.tick(Duration.ofHours(1));
+        }
+        clock.tick(Duration.ofHours(23));
+        telegram.accepting = false;
+        emails.accepting = false;
+        withdraw(restless);
+        assertThat(subjects()).hasSize(6);
+        telegram.accepting = true;
+        emails.accepting = true;
+        clock.tick(Duration.ofHours(1));
+        noticesWaiting();
+        assertThat(subjects()).hasSize(7);
+    }
+
+    /** One chat throws: that person gets the SMS instead, nobody is asked twice, and the process moves on. */
+    @Test
+    void aThrowingChatNeitherStopsTheProcessNorRepeatsTheRequestToTheOthers() {
+        ready(3, 0);
+        Holder failing = trusted.get(1);
+        long phone = OwnerChannels.subscribe(jdbc, jdbc.sql("select phone from person where id = ?")
+                .param(failing.personId()).query(String.class).single());
+        owner.expect(200, "POST", "/api/v1/activation/arm", null);
+        telegram.sent.clear();
+        sms.sent.clear();
+        telegram.failingChat = Long.toString(failing.telegramUserId());
+        try {
+            escalate();
+            for (int tick = 0; tick < 3; tick++) {
+                dueEvents.processDue();
+            }
+            for (Holder holder : trusted) {
+                assertThat(telegram.to(holder.telegramUserId())).hasSize(1);
+            }
+            assertThat(OwnerChannels.texts(sms, phone)).hasSize(1);
+
+            // The cancellation tells the same persons in its own transaction.
+            owner.expect(200, "POST", "/api/v1/activation/cancel", "{\"authKey\":\"" + b64(authKey) + "\"}");
+            for (Holder holder : trusted) {
+                assertThat(telegram.to(holder.telegramUserId())).hasSize(2);
+            }
+            assertThat(OwnerChannels.texts(sms, phone)).hasSize(2);
+        } finally {
+            telegram.failingChat = null;
+        }
+    }
+
+    /** A check-in whose channels throw was not sent: a delivery fault and the next attempt a day later. */
+    @Test
+    void aCheckInWhoseChannelsThrowIsAFailedSendNotAnEndlessOne() {
+        ready(2, 0);
+        long phone = OwnerChannels.phone(jdbc, id());
+        jdbc.sql("update activation_settings set sms = true where owner_id = ?").param(id()).update();
+        owner.expect(200, "POST", "/api/v1/activation/arm", null);
+        telegram.sent.clear();
+        sms.sent.clear();
+        telegram.failingChat = Long.toString(ownerTelegram());
+        sms.failing = true;
+        try {
+            Instant scheduled = clock.now().atZone(ALMATY).toLocalDate().plusDays(1).atTime(LocalTime.of(10, 0))
+                    .atZone(ALMATY).toInstant();
+            moveTo(scheduled);
+            dueEvents.processDue();
+            dueEvents.processDue();
+        } finally {
+            telegram.failingChat = null;
+            sms.failing = false;
+        }
+        assertThat(telegram.to(ownerTelegram())).hasSize(1);
+        assertThat(OwnerChannels.texts(sms, phone)).hasSize(1);
+        JsonNode state = owner.expect(200, "GET", "/api/v1/activation", null);
+        assertThat(state.path("state").asString()).isEqualTo("ACTIVE");
+        assertThat(state.path("deliveryFault").asBoolean()).isTrue();
+    }
+
+    /** The server stops while the message about invalid shares is being sent: it goes after the restart. */
+    @Test
+    void aRequestForANewShareInterruptedByAStopGoesAfterTheRestart() throws Exception {
+        releasedByTwoOfThree(false);
+        List<String> reported = shares();
+        telegram.sent.clear();
+        emails.sent.clear();
+        emails.accepting = false;
+        telegram.gate = new CountDownLatch(1);
+        try {
+            assertThat(send(recipient, "POST", reports(), body(reported)).statusCode()).isEqualTo(200);
+            awaitSent(4);
+            messages.stop();
+        } finally {
+            telegram.gate = null;
+            emails.accepting = true;
+            messages.start();
+        }
+        Settled.await(messages);
+        clock.tick(Duration.ofMinutes(59));
+        sendWaiting();
+        expectMessages(1);
+        clock.tick(Duration.ofMinutes(1));
+        sendWaiting();
+        expectMessages(2);
+        clock.tick(Duration.ofDays(2));
+        sendWaiting();
+        expectMessages(2);
+    }
+
+    /** The waiting period starts while a slow channel has the message: the later channels do not get the old state. */
+    @Test
+    void anOutdatedMessageIsNotGivenToTheNextChannel() throws Exception {
+        ready(2, 0);
+        long phone = OwnerChannels.phone(jdbc, id());
+        armAndEscalate();
+        sms.sent.clear();
+        telegram.sent.clear();
+        CountDownLatch gate = new CountDownLatch(1);
+        telegram.gate = gate;
+        try {
+            confirmWithoutWaiting(trusted.get(0));
+            awaitSent(1);
+            telegram.gate = null;
+            confirmWithoutWaiting(trusted.get(1));
+        } finally {
+            telegram.gate = null;
+            gate.countDown();
+        }
+        Settled.await(messages);
+        assertThat(OwnerChannels.texts(sms, phone)).hasSize(1);
+        assertThat(OwnerChannels.texts(sms, phone).getFirst()).contains("начался период ожидания");
+    }
+
+    /** The shares were made with k = 3, so 3 are needed although the settings say 2. */
+    @Test
+    void theMessageSaysHowManyConfirmationsTheStoredSharesNeed() {
+        ready(3, 0);
+        owner.expect(200, "POST", "/api/v1/activation/arm", null);
+        settings(2);
+        escalate();
+        emails.sent.clear();
+        confirmNow(trusted.get(0));
+        assertThat(subjects()).containsExactly("MURA: доверенное лицо подтвердило событие: 1 из 3");
+    }
+
+    @Test
+    void theSamePersonIsToldAgainInTheNextActivation() {
+        ready(2, 0);
+        armAndEscalate();
+        confirmNow(trusted.get(0));
+        owner.expect(200, "POST", "/api/v1/activation/cancel", "{\"authKey\":\"" + b64(authKey) + "\"}");
+        commit(2, 2);
+        escalate();
+        emails.sent.clear();
+        confirmNow(trusted.get(0));
+        assertThat(subjects()).containsExactly("MURA: доверенное лицо подтвердило событие: 1 из 2");
+    }
+
+    /** The queue loses the message; meanwhile the owner cancels: nothing is left to say. */
+    @Test
+    void aWaitingMessageGoesWithTheJobButNotAfterACancellation() {
+        ready(2, 0);
+        armAndEscalate();
+        emails.sent.clear();
+        confirmWhileTheQueueIsStopped(trusted.get(0));
+        assertThat(subjects()).isEmpty();
+        noticesWaiting();
+        assertThat(subjects()).hasSize(1);
+        for (int minutes = 0; minutes < 60; minutes += 20) {
+            clock.tick(Duration.ofMinutes(20));
+            owner.expect(200, "GET", "/api/v1/activation", null);
+        }
+        JsonNode task = mini(trusted.get(0), "GET", "/api/v1/mini/confirmations/" + id(), null, 200, null);
+        messages.stop();
+        try {
+            mini(trusted.get(0), "DELETE", "/api/v1/mini/confirmations/" + id() + "?activationId="
+                    + task.path("activationId").asString(), null, 204, null);
+        } finally {
+            messages.start();
+        }
+        owner.expect(200, "POST", "/api/v1/activation/cancel", "{\"authKey\":\"" + b64(authKey) + "\"}");
+        noticesWaiting();
+        assertThat(subjects()).as("after the cancellation").hasSize(1);
+    }
+
+    /** The message waits in the queue for the owner lock while the owner cancels or deletes the account. */
+    @Test
+    void aMessageThatMeetsACancellationOrADeletedAccountIsNotSent() {
+        ready(2, 0);
+        armAndEscalate();
+        emails.sent.clear();
+        UUID person = trusted.get(0).personId();
+        confirmWhileTheQueueIsStopped(trusted.get(0));
+        overtaken(person, () -> jdbc.sql("update activation_process set activation_id = ?, state = 'ACTIVE' "
+                + "where owner_id = ?").params(UUID.randomUUID(), id()).update());
+        overtaken(person, () -> jdbc.sql("update activation_process set state = 'WAITING_PERIOD' where owner_id = ?")
+                .param(id()).update());
+        overtaken(person, () -> jdbc.sql("delete from owner where id = ?").param(id()).update());
+        assertThat(emails.sent).isEmpty();
+    }
+
+    /** The answer to the person does not wait for a slow channel, and nothing is locked meanwhile. */
+    @Test
+    void aSlowChannelHoldsNeitherTheConfirmationNorALock() throws Exception {
+        ready(2, 0);
+        armAndEscalate();
+        Holder holder = trusted.get(0);
+        String body = confirmation(holder, mini(holder, "GET", "/api/v1/mini/confirmations/" + id(), null, 200, null),
+                clock.now().toString(), holder.key(), true);
+        telegram.sent.clear();
+        CountDownLatch gate = new CountDownLatch(1);
+        telegram.gate = gate;
+        try (ExecutorService requests = Executors.newSingleThreadExecutor()) {
+            try {
+                assertThat(requests.submit(() -> send(holder, "POST", "/api/v1/mini/confirmations/" + id(), body)
+                        .statusCode()).get(5, TimeUnit.SECONDS)).isEqualTo(202);
+                awaitSent(1);
+                assertNothingIsHeld();
+            } finally {
+                gate.countDown();
+                telegram.gate = null;
+            }
+        }
+        Settled.await(messages);
     }
 
     // Confirmations follow the k of the stored shares
@@ -582,6 +1131,22 @@ class ConfirmationReleaseTests {
         jdbc.sql("insert into rekey_baseline (owner_id, capsule_id, key_version) values (?, ?, 1)")
                 .params(id(), capsule).update();
 
+        jdbc.sql("insert into share_report (capsule_id, recipient_id, reported_at) values (?, ?, now())")
+                .params(capsule, recipient.personId()).update();
+        jdbc.sql("insert into share_request (capsule_id, recipient_id, person_id, requested_at) values (?, ?, ?, now())")
+                .params(capsule, recipient.personId(), holder.personId()).update();
+        jdbc.sql("insert into share_notice (owner_id, person_id, sent_at) values (?, ?, now()), (?, null, now())")
+                .params(id(), holder.personId(), id()).update();
+        long answer = jdbc.sql("insert into share_answer (owner_id, activation_id, person_id, issued_at, signature) "
+                + "values (?, ?, ?, '2026-12-24T09:00:00Z', ?) returning id")
+                .params(id(), UUID.randomUUID(), holder.personId(), TestOwners.bytes(64)).query(Long.class).single();
+        jdbc.sql("insert into share_answer_item (answer_id, position, capsule_id, recipient_id, key_version, "
+                + "sealed_share) values (?, 0, ?, ?, 1, ?)")
+                .params(answer, capsule, recipient.personId(), TestOwners.bytes(80)).update();
+
+        jdbc.sql("insert into confirmation_notice (owner_id, person_id, activation_id, told, sent_at) "
+                + "values (?, ?, ?, 'CONFIRMED', now())").params(id(), holder.personId(), UUID.randomUUID()).update();
+
         UUID ownerId = id();
         List<UUID> persons = jdbc.sql("select id from person where owner_id = ?").param(ownerId).query(UUID.class)
                 .list();
@@ -608,7 +1173,684 @@ class ConfirmationReleaseTests {
         assertThat(emails.sent).isEmpty();
     }
 
+    // A released capsule that no k of its shares open (FR-CRY-15)
+
+    @Test
+    void afterAReportOfEveryShareThePersonsWhoCanSendANewOneAreAskedAndTheirSharesReachTheRecipient() {
+        releasedByTwoOfThree(false);
+        List<String> before = shares();
+        int counted = owner.expect(200, "GET", "/api/v1/activation", null).path("confirmations").asInt();
+        telegram.sent.clear();
+        emails.sent.clear();
+
+        assertThat(report(before)).isEqualTo("REQUESTED");
+        for (Holder holder : trusted) {
+            assertThat(lastTo(holder.telegramUserId()).getText())
+                    .startsWith("MURA: получатель не может открыть капсулу, которую оставил человек по имени Алексей:")
+                    .doesNotContain("Айгерим");
+            assertThat(status(holder)).isEqualTo("SHARE_REQUESTED");
+        }
+        assertThat(emails.to(email()).getLast().subject()).isEqualTo("MURA: получатель не смог открыть капсулу");
+        assertThat(emails.to(email()).getLast().text()).doesNotContain("Айгерим");
+        assertThat(lastTo(ownerTelegram()).getText()).startsWith("MURA: получатель не смог открыть капсулу");
+        assertThat(shares()).as("a report deletes nothing").isEqualTo(before);
+
+        Holder third = trusted.get(2);
+        JsonNode task = mini(third, "GET", "/api/v1/mini/confirmations/" + id(), null, 200, null);
+        assertThat(task.path("afterRelease").asBoolean()).isTrue();
+        mini(third, "POST", "/api/v1/mini/confirmations/" + id(), confirmation(third, task, clock.now().toString(),
+                new Ed25519PrivateKeyParameters(RANDOM), true), 422, "SIGNATURE_INVALID");
+        mini(third, "POST", "/api/v1/mini/confirmations/" + id(), confirmation(third, task, clock.now().toString(),
+                third.key(), false), 422, "ITEMS_MISMATCH");
+        assertThat(shares()).isEqualTo(before);
+        telegram.sent.clear();
+        String added = confirm(third, task, clock.now().toString(), 202, null);
+        assertThat(shares()).hasSize(3).containsAll(before).contains(added);
+        assertThat(lastTo(recipient.telegramUserId()).getText())
+                .startsWith("MURA: для капсулы пришла новая часть ключа.").doesNotContain("Алексей", "Айгерим");
+        assertThat(status(third)).isEqualTo("ACCEPTED");
+        mini(third, "GET", "/api/v1/mini/confirmations/" + id(), null, 409, "NOT_AWAITING_CONFIRMATION");
+        confirm(third, task, clock.now().toString(), 409, "NOT_AWAITING_CONFIRMATION");
+
+        Holder first = trusted.get(0);
+        String replaced = confirm(first, mini(first, "GET", "/api/v1/mini/confirmations/" + id(), null, 200, null),
+                clock.now().toString(), 202, null);
+        assertThat(shares()).as("one share per person, the new one").hasSize(3).contains(added, replaced);
+        assertThat(shares().stream().filter(before::contains)).as("the second person has not answered").hasSize(1);
+
+        expectConfirmations(counted, "RELEASED");
+        List<String> types = new ArrayList<>();
+        owner.expect(200, "GET", "/api/v1/activation/history", null).forEach(line -> types.add(line.path("type")
+                .asString()));
+        assertThat(types).contains("SHARES_REQUESTED", "SHARE_SENT");
+    }
+
+    @Test
+    void aShareNobodyReportedIsNotAskedForAgain() {
+        releasedByTwoOfThree(false);
+        Holder good = trusted.get(0);
+        String bad = shareOf(trusted.get(1));
+        assertThat(report(List.of(bad))).isEqualTo("REQUESTED");
+        assertThat(status(good)).isEqualTo("ACCEPTED");
+        mini(good, "GET", "/api/v1/mini/confirmations/" + id(), null, 409, "NOT_AWAITING_CONFIRMATION");
+        assertThat(status(trusted.get(1))).isEqualTo("SHARE_REQUESTED");
+        assertThat(status(trusted.get(2))).isEqualTo("SHARE_REQUESTED");
+    }
+
+    @Test
+    void onlyTheRecipientWhoReportedGetsNewShares() {
+        releasedByTwoOfThree(true);
+        JsonNode others = mini(secondRecipient, "GET", "/api/v1/mini/capsules/" + capsule, null, 200, null)
+                .path("sealedShares");
+        report(shares());
+        Holder first = trusted.get(0);
+        JsonNode task = mini(first, "GET", "/api/v1/mini/confirmations/" + id(), null, 200, null);
+        assertThat(task.path("capsules").get(0).path("recipients")).hasSize(1);
+        assertThat(task.path("capsules").get(0).path("recipients").get(0).path("recipientId").asString())
+                .isEqualTo(recipient.personId().toString());
+        telegram.sent.clear();
+        confirm(first, task, clock.now().toString(), 202, null);
+        assertThat(telegram.sent).hasSize(1);
+        assertThat(mini(secondRecipient, "GET", "/api/v1/mini/capsules/" + capsule, null, 200, null)
+                .path("sealedShares")).isEqualTo(others);
+    }
+
+    @Test
+    void theRecipientLearnsWhenTooFewPersonsAreLeft() {
+        releasedByTwoOfThree(false);
+        List<String> all = shares();
+        String bad = shareOf(trusted.get(1));
+        replaceKey(trusted.get(1));
+        jdbc.sql("update contact set key_lost = true where telegram_user_id = ?")
+                .param(trusted.get(2).telegramUserId()).update();
+        telegram.sent.clear();
+        emails.sent.clear();
+        assertThat(report(List.of(bad))).as("one good share, nobody who could send the second")
+                .isEqualTo("NOT_ENOUGH_PERSONS");
+        assertThat(telegram.sent).isEmpty();
+        assertThat(emails.sent).isEmpty();
+        assertThat(report(all)).as("not counted; the first can send again, and the share of the second may be good")
+                .isEqualTo("REQUESTED");
+        assertThat(status(trusted.get(0))).isEqualTo("SHARE_REQUESTED");
+        assertThat(status(trusted.get(1))).as("the new key cannot open the share").isEqualTo("ACCEPTED");
+    }
+
+    @Test
+    void aPersonWhoseShareIsSealedToAnEarlierKeyIsNotAsked() {
+        ready(3, 0);
+        settings(2);
+        commit(2, 2);
+        owner.expect(200, "POST", "/api/v1/activation/arm", null);
+        Holder replaced = replaceKey(trusted.get(2));
+        verify(replaced);
+        escalate();
+        confirmNow(trusted.get(0));
+        confirmNow(trusted.get(1));
+        runTo(instant(owner.expect(200, "GET", "/api/v1/activation", null), "waitingPeriodEndsAt"));
+        telegram.sent.clear();
+        assertThat(report(shares())).isEqualTo("REQUESTED");
+        assertThat(telegram.sent).extracting(SendMessage::getChatId).containsExactlyInAnyOrder(
+                Long.toString(trusted.get(0).telegramUserId()), Long.toString(trusted.get(1).telegramUserId()),
+                Long.toString(ownerTelegram()));
+        assertThat(status(replaced)).isEqualTo("ACCEPTED");
+    }
+
+    @Test
+    void theGoodSharesAndThePersonsToAskMustReachK() {
+        ready(3, 0);
+        armAndEscalate();
+        trusted.forEach(this::confirmNow);
+        runTo(instant(owner.expect(200, "GET", "/api/v1/activation", null), "waitingPeriodEndsAt"));
+        String first = shareOf(trusted.get(0));
+        String second = shareOf(trusted.get(1));
+        replaceKey(trusted.get(0));
+        assertThat(report(List.of(first, second))).as("k = 3: one good share and one person")
+                .isEqualTo("NOT_ENOUGH_PERSONS");
+        assertThat(report(List.of(second))).as("two good shares and one person").isEqualTo("REQUESTED");
+    }
+
+    @Test
+    void aReportIsLimitedToOneADayAndFiveInThirtyDays() {
+        releasedByTwoOfThree(false);
+        for (int i = 0; i < 5; i++) {
+            assertThat(report(shares())).isEqualTo("REQUESTED");
+            HttpResponse<String> tooEarly = send(recipient, "POST", reports(), body(shares()));
+            assertThat(tooEarly.statusCode()).isEqualTo(i < 4 ? 429 : 409);
+            if (i < 4) {
+                assertThat(tooEarly.headers().firstValue("Retry-After")).hasValue("86400");
+            }
+            clock.tick(Duration.ofHours(24));
+        }
+        clock.tick(Duration.ofDays(25).minusSeconds(1));
+        mini(recipient, "POST", reports(), body(shares()), 409, "REPORT_LIMIT");
+        clock.tick(Duration.ofSeconds(1));
+        assertThat(report(shares())).as("30 days after the first").isEqualTo("REQUESTED");
+        clock.tick(Duration.ofHours(23));
+        assertThat(send(recipient, "POST", reports(), body(shares())).statusCode()).isIn(409, 429);
+    }
+
+    @Test
+    void aReportNeedsTheRecipientsOwnCurrentSharesAndAVerifiedKey() {
+        releasedByTwoOfThree(false);
+        String unknown = b64(TestOwners.bytes(80));
+        mini(recipient, "POST", reports(), body(List.of(shares().getFirst(), unknown)), 409, "SHARES_CHANGED");
+        mini(recipient, "POST", reports(), "{\"sealedShares\":[]}", 422, "INVALID");
+        mini(recipient, "POST", reports(), "{\"sealedShares\":[null]}", 422, "INVALID");
+        mini(recipient, "POST", reports(), body(List.of(shares().getFirst(), shares().getFirst())), 422, "INVALID");
+        mini(trusted.get(0), "POST", reports(), body(shares()), 404, "NOT_FOUND");
+        String body = body(shares());
+        mini(replaceKey(recipient), "POST", reports(), body, 409, "KEY_NOT_VERIFIED");
+        assertThat(jdbc.sql("select count(*) from share_request where capsule_id = ?").param(capsule)
+                .query(Integer.class).single()).isZero();
+    }
+
+    @Test
+    void theDayBetweenReportsIsRealTimeAlsoWhenTheDemoRunsFaster() {
+        releasedByTwoOfThree(false);
+        report(shares());
+        business.lead(Duration.ofDays(40));
+        try {
+            assertThat(send(recipient, "POST", reports(), body(shares())).statusCode()).isEqualTo(429);
+        } finally {
+            business.lead(Duration.ZERO);
+        }
+    }
+
+    @Test
+    void reportsThatAskNobodyAreLimitedToTwentyAnHour() {
+        releasedByTwoOfThree(false);
+        String unknown = body(List.of(b64(TestOwners.bytes(80))));
+        for (int i = 0; i < 20; i++) {
+            mini(recipient, "POST", reports(), unknown, 409, "SHARES_CHANGED");
+        }
+        assertThat(send(recipient, "POST", reports(), unknown).statusCode()).isEqualTo(429);
+    }
+
+    @Test
+    void aReportWaitsForTheOwnerLock() throws Exception {
+        releasedByTwoOfThree(false);
+        String body = body(shares());
+        try (ExecutorService requests = Executors.newFixedThreadPool(2)) {
+            Future<Integer> report = transaction.execute(status -> {
+                jdbc.sql("select id from owner where id = ? for update").param(id()).query(UUID.class).single();
+                Future<Integer> waiting = requests.submit(() -> send(recipient, "POST", reports(), body).statusCode());
+                try {
+                    // In a session of its own: within a transaction the list of sessions does not change.
+                    requests.submit(() -> {
+                        BlockedSessions.await(jdbc, 1);
+                        return null;
+                    }).get();
+                } catch (InterruptedException | ExecutionException failed) {
+                    throw new IllegalStateException(failed);
+                }
+                // The share that is reported was replaced while the report waited.
+                jdbc.sql("update confirmation_share set sealed_share = ? where recipient_id = ?")
+                        .params(TestOwners.bytes(80), recipient.personId()).update();
+                return waiting;
+            });
+            assertThat(report.get()).as("SHARES_CHANGED").isEqualTo(409);
+        }
+    }
+
+    /** Telegram answers nobody: the requests are stored and visible, and nothing is locked or connected. */
+    @Test
+    void messagesGoAfterTheCommitAndASlowTelegramHoldsNothing() throws Exception {
+        releasedByTwoOfThree(false);
+        List<String> before = shares();
+        telegram.sent.clear();
+        CountDownLatch gate = new CountDownLatch(1);
+        telegram.gate = gate;
+        try (ExecutorService requests = Executors.newSingleThreadExecutor()) {
+            try {
+                assertThat(requests.submit(() -> send(recipient, "POST", reports(), body(before)).statusCode())
+                        .get(5, TimeUnit.SECONDS)).isEqualTo(200);
+                awaitSent(3);
+                assertNothingIsHeld();
+                Holder first = trusted.get(0);
+                assertThat(TestHttp.json(send(first, "GET", "/api/v1/mini/me", null)).toString())
+                        .contains("SHARE_REQUESTED");
+                JsonNode task = TestHttp.json(send(first, "GET", "/api/v1/mini/confirmations/" + id(), null));
+                String answer = confirmation(first, task, clock.now().toString(), first.key(), true);
+                assertThat(requests.submit(() -> send(first, "POST", "/api/v1/mini/confirmations/" + id(), answer)
+                        .statusCode()).get(5, TimeUnit.SECONDS)).isEqualTo(202);
+                assertNothingIsHeld();
+                assertThat(TestHttp.json(send(recipient, "GET", "/api/v1/mini/capsules/" + capsule, null))
+                        .path("sealedShares").toString()).as("before the recipient is told")
+                        .contains(JSON.readTree(answer).path("items").get(0).path("sealedShare").asString());
+            } finally {
+                gate.countDown();
+                telegram.gate = null;
+            }
+        }
+        Settled.await(messages);
+        assertThat(telegram.to(recipient.telegramUserId())).hasSize(1);
+    }
+
+    @Test
+    void aPersonGetsOneMessageADayForAnOwnerWhateverTheNumberOfCapsules() {
+        List<UUID> capsules = releasedCapsules(4);
+        Holder answering = trusted.get(0);
+        Holder silent = trusted.get(1);
+        telegram.sent.clear();
+        emails.sent.clear();
+        for (UUID each : capsules.subList(0, 3)) {
+            capsule = each;
+            assertThat(report(shares())).isEqualTo("REQUESTED");
+            clock.tick(Duration.ofMinutes(1));
+        }
+        for (Holder holder : trusted) {
+            assertThat(telegram.to(holder.telegramUserId())).hasSize(1);
+        }
+        assertThat(emails.to(email())).hasSize(1);
+        assertThat(telegram.to(ownerTelegram())).hasSize(1);
+        JsonNode task = mini(answering, "GET", "/api/v1/mini/confirmations/" + id(), null, 200, null);
+        assertThat(task.path("capsules")).as("one answer covers them all").hasSize(3);
+        confirm(answering, task, clock.now().toString(), 202, null);
+
+        clock.tick(Duration.ofHours(23));
+        sendWaiting();
+        assertThat(telegram.to(silent.telegramUserId())).as("less than a day later").hasSize(1);
+        clock.tick(Duration.ofHours(1));
+        sendWaiting();
+        sendWaiting();
+        assertThat(telegram.to(silent.telegramUserId())).as("for the later reports, once").hasSize(2);
+        assertThat(telegram.to(answering.telegramUserId())).as("nothing is open").hasSize(1);
+        assertThat(emails.to(email())).hasSize(2);
+        clock.tick(Duration.ofDays(3));
+        sendWaiting();
+        assertThat(telegram.to(silent.telegramUserId())).as("no reminders without a new report").hasSize(2);
+        assertThat(emails.to(email())).hasSize(2);
+
+        // An answered person is told of a later request too, but not on the same day.
+        capsule = capsules.get(0);
+        report(shares());
+        assertThat(telegram.to(answering.telegramUserId())).hasSize(2);
+        confirm(answering, mini(answering, "GET", "/api/v1/mini/confirmations/" + id(), null, 200, null),
+                clock.now().toString(), 202, null);
+        clock.tick(Duration.ofHours(1));
+        capsule = capsules.get(3);
+        report(shares());
+        assertThat(telegram.to(answering.telegramUserId())).hasSize(2);
+        assertThat(status(answering)).isEqualTo("SHARE_REQUESTED");
+        clock.tick(Duration.ofHours(23));
+        sendWaiting();
+        assertThat(telegram.to(answering.telegramUserId())).hasSize(3);
+    }
+
+    /** A restart or a full queue: the request is stored, and the next run of the job sends the message. */
+    @Test
+    void aMessageThatWasNotSentGoesWithTheNextRunOfTheJob() {
+        releasedByTwoOfThree(false);
+        telegram.sent.clear();
+        emails.sent.clear();
+        messages.stop();
+        try {
+            assertThat(report(shares())).isEqualTo("REQUESTED");
+        } finally {
+            messages.start();
+        }
+        assertThat(telegram.sent).isEmpty();
+        assertThat(status(trusted.get(0))).isEqualTo("SHARE_REQUESTED");
+        sendWaiting();
+        for (Holder holder : trusted) {
+            assertThat(telegram.to(holder.telegramUserId())).hasSize(1);
+        }
+        assertThat(emails.to(email())).hasSize(1);
+        sendWaiting();
+        assertThat(emails.to(email())).hasSize(1);
+    }
+
+    /** Telegram, SMS and email fail for a while: tried again every hour, until one message was accepted. */
+    @Test
+    void aMessageNoChannelAcceptedIsTriedAgainEveryHourUntilOneIsAccepted() {
+        releasedByTwoOfThree(false);
+        telegram.sent.clear();
+        emails.sent.clear();
+        telegram.accepting = false;
+        emails.accepting = false;
+        assertThat(report(shares())).isEqualTo("REQUESTED");
+        clock.tick(Duration.ofMinutes(59));
+        sendWaiting();
+        expectMessages(1);
+        clock.tick(Duration.ofMinutes(1));
+        sendWaiting();
+        sendWaiting();
+        expectMessages(2);
+        clock.tick(Duration.ofDays(6).plusHours(22));
+        sendWaiting();
+        expectMessages(3);
+        telegram.accepting = true;
+        emails.accepting = true;
+        clock.tick(Duration.ofMinutes(59));
+        report(shares());
+        expectMessages(3);
+        clock.tick(Duration.ofMinutes(1));
+        sendWaiting();
+        expectMessages(4);
+        clock.tick(Duration.ofHours(23));
+        sendWaiting();
+        expectMessages(4);
+        clock.tick(Duration.ofHours(1));
+        report(shares());
+        expectMessages(5);
+    }
+
+    @Test
+    void aMessageIsGivenUpSevenDaysAfterTheReport() {
+        releasedByTwoOfThree(false);
+        telegram.sent.clear();
+        emails.sent.clear();
+        telegram.accepting = false;
+        emails.accepting = false;
+        report(shares());
+        clock.tick(Duration.ofDays(7).minusSeconds(1));
+        sendWaiting();
+        expectMessages(2);
+        clock.tick(Duration.ofHours(1));
+        sendWaiting();
+        expectMessages(2);
+    }
+
+    /** The business clock of a demo, far ahead, does not shorten the 24 hours between messages. */
+    @Test
+    void theDayBetweenMessagesIsRealTimeAlsoWhenTheDemoRunsFaster() {
+        List<UUID> capsules = releasedCapsules(2);
+        telegram.sent.clear();
+        emails.sent.clear();
+        report(shares());
+        expectMessages(1);
+        business.lead(Duration.ofDays(2));
+        try {
+            capsule = capsules.get(0);
+            report(shares());
+            sendWaiting();
+            expectMessages(1);
+        } finally {
+            business.lead(Duration.ZERO);
+        }
+    }
+
+    /** Nor does it give up a message that still waits. */
+    @Test
+    void theSevenDaysOfAWaitingMessageAreRealTimeAlsoWhenTheDemoRunsFaster() {
+        releasedByTwoOfThree(false);
+        telegram.sent.clear();
+        emails.sent.clear();
+        messages.stop();
+        try {
+            report(shares());
+        } finally {
+            messages.start();
+        }
+        business.lead(Duration.ofDays(8));
+        try {
+            sendWaiting();
+            expectMessages(1);
+        } finally {
+            business.lead(Duration.ZERO);
+        }
+    }
+
+    /** With a slow Telegram the job must not fill the queue with the same messages every minute. */
+    @Test
+    void theJobWaitsWhileEarlierMessagesAreInTheQueue() {
+        releasedByTwoOfThree(false);
+        List<String> shares = shares();
+        CountDownLatch gate = new CountDownLatch(1);
+        telegram.gate = gate;
+        try {
+            assertThat(send(recipient, "POST", reports(), body(shares)).statusCode()).isEqualTo(200);
+            int pending = messages.pending();
+            assertThat(pending).as("three persons and the owner").isEqualTo(4);
+            clock.tick(Duration.ofHours(24));
+            jdbc.sql("update share_request set requested_at = requested_at + interval '1 day'").update();
+            invalidShares.sendWaiting();
+            assertThat(messages.pending()).isEqualTo(pending);
+        } finally {
+            gate.countDown();
+            telegram.gate = null;
+        }
+        Settled.await(messages);
+    }
+
+    /** What stops earlier has a higher phase: requests and jobs must end before the queue takes no more messages. */
+    @Test
+    void theQueueStopsAfterTheJobsAndTheWebServer() {
+        for (String earlier : List.of("webServerStartStop", "webServerGracefulShutdown", "quartzScheduler")) {
+            assertThat(context.getBean(earlier.equals("quartzScheduler") ? "&" + earlier : earlier,
+                    SmartLifecycle.class).getPhase()).as(earlier).isGreaterThan(messages.getPhase());
+        }
+    }
+
+    /** The second report renews the requests, so its lost messages are found too; who cannot answer gets none. */
+    @Test
+    void theJobAlsoFindsARenewedRequestButTellsNobodyWhoCannotAnswer() {
+        releasedByTwoOfThree(false);
+        report(shares());
+        clock.tick(Duration.ofHours(24));
+        telegram.sent.clear();
+        messages.stop();
+        try {
+            assertThat(report(shares())).isEqualTo("REQUESTED");
+        } finally {
+            messages.start();
+        }
+        replaceKey(trusted.get(2));
+        telegram.sent.clear();
+        sendWaiting();
+        assertThat(telegram.to(trusted.get(0).telegramUserId())).hasSize(1);
+        assertThat(telegram.to(trusted.get(1).telegramUserId())).hasSize(1);
+        assertThat(telegram.to(trusted.get(2).telegramUserId())).isEmpty();
+    }
+
+    @Test
+    void aPersonWhoDidNotAnswerIsAskedAgainAndOneWhoCannotAnswerIsNot() {
+        releasedByTwoOfThree(false);
+        String second = shareOf(trusted.get(1));
+        report(shares());
+        replaceKey(trusted.get(2));
+        assertThat(status(trusted.get(2))).as("the new key cannot open the share").isEqualTo("ACCEPTED");
+        clock.tick(Duration.ofHours(24));
+        telegram.sent.clear();
+        report(List.of(second));
+        assertThat(telegram.to(trusted.get(0).telegramUserId())).as("not reported now, but still asked").hasSize(1);
+        assertThat(telegram.to(trusted.get(1).telegramUserId())).hasSize(1);
+        assertThat(telegram.to(trusted.get(2).telegramUserId())).isEmpty();
+    }
+
+    /** T-19: every signature the server keeps can be checked against the items it covers. */
+    @Test
+    void everyStoredSignatureCanBeCheckedAlsoAfterAPartialSecondAnswer() {
+        releasedByTwoOfThree(true);
+        Holder first = trusted.get(0);
+        report(shares());
+        mini(secondRecipient, "POST", reports(), body(sharesOf(secondRecipient)), 200, null);
+        confirmNow(first);
+        clock.tick(Duration.ofHours(24));
+        report(shares());
+        JsonNode task = mini(first, "GET", "/api/v1/mini/confirmations/" + id(), null, 200, null);
+        assertThat(task.path("capsules").get(0).path("recipients")).as("only one pair is asked again").hasSize(1);
+        List<String> others = sharesOf(secondRecipient);
+        List<String> earlier = shares();
+        confirm(first, task, clock.now().toString(), 202, null);
+        assertThat(shares()).as("the newest answer counts").hasSameSizeAs(earlier).isNotEqualTo(earlier);
+        assertThat(sharesOf(secondRecipient)).isEqualTo(others);
+
+        assertThat(verified("select owner_id, activation_id, person_id, issued_at, signature, id as answer from "
+                + "share_answer where person_id = ?", "select * from share_answer_item where answer_id = ? "
+                + "order by position", first)).isEqualTo(2);
+        assertThat(verified("select owner_id, activation_id, person_id, issued_at, signature, person_id as answer from "
+                + "confirmation where person_id = ?", "select * from confirmation_share where person_id = ? "
+                + "order by position", first)).isEqualTo(1);
+    }
+
+    /** How many stored answers there are; each must verify with the person's key. */
+    private int verified(String answers, String itemsOf, Holder holder) {
+        List<Map<String, Object>> rows = jdbc.sql(answers).param(holder.personId()).query().listOfRows();
+        for (Map<String, Object> row : rows) {
+            List<Confirmation.Item> items = jdbc.sql(itemsOf).param(row.get("answer")).query().listOfRows().stream()
+                    .map(item -> new Confirmation.Item(item.get("capsule_id").toString(),
+                            (Integer) item.get("key_version"), item.get("recipient_id").toString(),
+                            (byte[]) item.get("sealed_share")))
+                    .toList();
+            assertThat(Signatures.verifyConfirmation(holder.key().generatePublicKey().getEncoded(),
+                    new Confirmation(row.get("owner_id").toString(), row.get("person_id").toString(),
+                            row.get("activation_id").toString(), (String) row.get("issued_at"), items),
+                    (byte[]) row.get("signature"))).isTrue();
+        }
+        return rows.size();
+    }
+
+    @Test
+    void aScheduledCapsuleCannotBeReported() {
+        ready(1, 30);
+        armAndEscalate();
+        confirmNow(trusted.get(0));
+        runTo(instant(owner.expect(200, "GET", "/api/v1/activation", null), "waitingPeriodEndsAt"));
+        mini(recipient, "POST", reports(), body(List.of(b64(TestOwners.bytes(80)))), 403, "NOT_AVAILABLE");
+    }
+
     // Helpers
+
+    /** k = 2 of three trusted persons; the first two confirmed, and the capsule is AVAILABLE. */
+    private void releasedByTwoOfThree(boolean twoRecipients) {
+        ready(3, 0, twoRecipients);
+        settings(2);
+        commit(2, 2);
+        armAndEscalate();
+        confirmNow(trusted.get(0));
+        confirmNow(trusted.get(1));
+        runTo(instant(owner.expect(200, "GET", "/api/v1/activation", null), "waitingPeriodEndsAt"));
+        assertThat(shares()).hasSize(2);
+    }
+
+    /** As above, with this many capsules. */
+    private List<UUID> releasedCapsules(int count) {
+        ready(3, 0);
+        settings(2);
+        commit(2, 2);
+        List<UUID> capsules = new ArrayList<>(List.of(capsule));
+        while (capsules.size() < count) {
+            capsule = createCapsule(0);
+            commit(1, 2);
+            capsules.add(capsule);
+        }
+        armAndEscalate();
+        confirmNow(trusted.get(0));
+        confirmNow(trusted.get(1));
+        runTo(instant(owner.expect(200, "GET", "/api/v1/activation", null), "waitingPeriodEndsAt"));
+        return capsules;
+    }
+
+    /** Every trusted person got this many messages, and the owner as many emails. */
+    private void expectMessages(int count) {
+        for (Holder holder : trusted) {
+            assertThat(telegram.to(holder.telegramUserId())).hasSize(count);
+        }
+        assertThat(emails.to(email())).hasSize(count);
+    }
+
+    /** One run of the job for the owner's messages about confirmations. */
+    private void noticesWaiting() {
+        notices.sendWaiting();
+        Settled.await(messages);
+    }
+
+    private List<String> subjects() {
+        return emails.to(email()).stream().map(EmailMessage::subject).toList();
+    }
+
+    private String nameOf(Holder holder) {
+        return jdbc.sql("select name from person where id = ?").param(holder.personId()).query(String.class).single();
+    }
+
+    private void withdraw(Holder holder) {
+        mini(holder, "DELETE", "/api/v1/mini/confirmations/" + id() + "?activationId=" + jdbc
+                .sql("select activation_id from activation_process where owner_id = ?").param(id()).query(UUID.class)
+                .single(), null, 204, null);
+    }
+
+    /** The confirmation is answered; its messages may still be on their way. */
+    private void confirmWithoutWaiting(Holder holder) throws Exception {
+        JsonNode task = TestHttp.json(send(holder, "GET", "/api/v1/mini/confirmations/" + id(), null));
+        String body = confirmation(holder, task, clock.now().toString(), holder.key(), true);
+        assertThat(send(holder, "POST", "/api/v1/mini/confirmations/" + id(), body).statusCode()).isEqualTo(202);
+    }
+
+    private void confirmWhileTheQueueIsStopped(Holder holder) {
+        messages.stop();
+        try {
+            confirmNow(holder);
+        } finally {
+            messages.start();
+        }
+    }
+
+    /** The job queues a message, and the change commits while it waits for the owner lock; then it is undone. */
+    private void overtaken(UUID person, Runnable change) {
+        transaction.executeWithoutResult(status -> {
+            jdbc.sql("select id from owner where id = ? for update").param(id()).query(UUID.class).single();
+            try (ExecutorService other = Executors.newSingleThreadExecutor()) {
+                other.submit(() -> {
+                    notices.sendWaiting();
+                    BlockedSessions.await(jdbc, 1);
+                    return null;
+                }).get();
+            } catch (InterruptedException | ExecutionException failed) {
+                throw new IllegalStateException(failed);
+            }
+            change.run();
+        });
+        Settled.await(messages);
+        jdbc.sql("update activation_process set state = 'AWAITING_CONFIRMATION', activation_id = (select max(activation_id::text)"
+                + "::uuid from confirmation where owner_id = ? and person_id = ?) where owner_id = ?")
+                .params(id(), person, id()).update();
+    }
+
+    /** One run of the job that sends what is still waiting. */
+    private void sendWaiting() {
+        invalidShares.sendWaiting();
+        Settled.await(messages);
+    }
+
+    private void awaitSent(int count) throws InterruptedException {
+        for (int i = 0; i < 300 && telegram.sent.size() < count; i++) {
+            Thread.sleep(10);
+        }
+        assertThat(telegram.sent).hasSizeGreaterThanOrEqualTo(count);
+    }
+
+    /** No connection of the pool is in use, so no lock can be held either. */
+    private void assertNothingIsHeld() throws InterruptedException {
+        for (int i = 0; i < 100 && pool.getHikariPoolMXBean().getActiveConnections() > 0; i++) {
+            Thread.sleep(10);
+        }
+        assertThat(pool.getHikariPoolMXBean().getActiveConnections()).isZero();
+    }
+
+    private List<String> sharesOf(Holder holder) {
+        List<String> shares = new ArrayList<>();
+        mini(holder, "GET", "/api/v1/mini/capsules/" + capsule, null, 200, null).path("sealedShares")
+                .forEach(share -> shares.add(share.asString()));
+        return shares;
+    }
+
+    private String shareOf(Holder holder) {
+        return b64(jdbc.sql("select sealed_share from confirmation_share where person_id = ? and recipient_id = ?")
+                .params(holder.personId(), recipient.personId()).query(byte[].class).single());
+    }
+
+    private String report(List<String> shares) {
+        return mini(recipient, "POST", reports(), body(shares), 200, null).path("outcome").asString();
+    }
+
+    private String reports() {
+        return "/api/v1/mini/capsules/" + capsule + "/invalid-shares";
+    }
+
+    private static String body(List<String> shares) {
+        return "{\"sealedShares\":[\"" + String.join("\",\"", shares) + "\"]}";
+    }
 
     /** All three confirm; the second recipient loses the key before the third. What that recipient sees at the end. */
     private JsonNode releaseWithTwoSharesForTheSecondRecipient() {
@@ -630,10 +1872,7 @@ class ConfirmationReleaseTests {
 
     /** The shares that the recipient of the released capsule gets. */
     private List<String> shares() {
-        List<String> shares = new ArrayList<>();
-        mini(recipient, "GET", "/api/v1/mini/capsules/" + capsule, null, 200, null).path("sealedShares")
-                .forEach(share -> shares.add(share.asString()));
-        return shares;
+        return sharesOf(recipient);
     }
 
     private void expectConfirmations(int count, String state) {
@@ -696,8 +1935,19 @@ class ConfirmationReleaseTests {
     }
 
     private void commit(int keyVersion, int k) {
-        String uploadId = TestPersons.upload(port, owner, capsule, keyVersion,
-                CONTENT.getBytes(StandardCharsets.UTF_8));
+        String path = "/api/v1/capsules/" + capsule + "/content";
+        HttpRequest request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
+                .headers(owner.owner().headers("Content-Type", "application/octet-stream", "X-DL-Key-Version",
+                        Integer.toString(keyVersion)))
+                .PUT(HttpRequest.BodyPublishers.ofString(CONTENT)).build();
+        String uploadId;
+        try {
+            HttpResponse<String> response = HTTP.send(request, HttpResponse.BodyHandlers.ofString());
+            assertThat(response.statusCode()).as(response.body()).isEqualTo(201);
+            uploadId = TestHttp.json(response).path("uploadId").asString();
+        } catch (IOException | InterruptedException e) {
+            throw new IllegalStateException(e);
+        }
         owner.expect(204, "PUT", "/api/v1/capsules/" + capsule + "/shares", shareSet(keyVersion, uploadId, k));
     }
 
@@ -715,7 +1965,20 @@ class ConfirmationReleaseTests {
     }
 
     private Holder person(String role) {
-        return TestPersons.verified(owner, jdbc, role);
+        UUID personId = UUID.fromString(owner.expect(201, "POST", "/api/v1/persons", "{\"roles\":[\"" + role
+                + "\"],\"name\":\"Айгерим\",\"phone\":\"+7703" + ThreadLocalRandom.current().nextInt(1_000_000,
+                10_000_000) + "\"}").path("personId").asString());
+        Ed25519PrivateKeyParameters key = new Ed25519PrivateKeyParameters(RANDOM);
+        byte[] publicKey = key.generatePublicKey().getEncoded();
+        long telegramUserId = ThreadLocalRandom.current().nextLong(1, Long.MAX_VALUE);
+        UUID contactId = UUID.randomUUID();
+        jdbc.sql("insert into contact (id, telegram_user_id, public_key, language, created_at) values (?, ?, ?, 'ru', now())")
+                .params(contactId, telegramUserId, publicKey).update();
+        jdbc.sql("update person set contact_id = ?, invitation = 'ACCEPTED', invitation_token_hash = null where id = ?")
+                .params(contactId, personId).update();
+        owner.expect(204, "POST", "/api/v1/persons/" + personId + "/verify-key",
+                "{\"publicKey\":\"" + b64(publicKey) + "\"}");
+        return new Holder(personId, telegramUserId, key);
     }
 
     private void armAndEscalate() {
@@ -744,14 +2007,34 @@ class ConfirmationReleaseTests {
 
     private String confirmation(Holder holder, JsonNode task, String issuedAt, Ed25519PrivateKeyParameters key,
             boolean allItems) {
-        List<Confirmation.Item> items = TestPersons.items(task, (share, recipientKey) -> TestOwners.bytes(80));
+        List<Confirmation.Item> items = new ArrayList<>();
+        StringBuilder json = new StringBuilder();
+        for (JsonNode capsuleTask : task.path("capsules")) {
+            for (JsonNode recipientTask : capsuleTask.path("recipients")) {
+                byte[] sealed = TestOwners.bytes(80);
+                items.add(new Confirmation.Item(capsuleTask.path("capsuleId").asString(),
+                        capsuleTask.path("keyVersion").asInt(), recipientTask.path("recipientId").asString(), sealed));
+            }
+        }
         if (!allItems) {
             Confirmation.Item first = items.removeFirst();
             items.add(new Confirmation.Item(first.capsuleId(), first.keyVersion(), UUID.randomUUID().toString(),
                     first.sealedShare()));
         }
-        return TestPersons.confirmation(id(), holder.personId(), task.path("activationId").asString(), issuedAt, items,
-                key);
+        for (Confirmation.Item item : items) {
+            json.append(json.isEmpty() ? "" : ",").append("{\"capsuleId\":\"").append(item.capsuleId())
+                    .append("\",\"keyVersion\":").append(item.keyVersion()).append(",\"recipientId\":\"")
+                    .append(item.recipientId()).append("\",\"sealedShare\":\"").append(b64(item.sealedShare()))
+                    .append("\"}");
+        }
+        String activationId = task.path("activationId").asString();
+        byte[] message = new Confirmation(id().toString(), holder.personId().toString(), activationId, issuedAt,
+                items).canonicalBytes();
+        Ed25519Signer signer = new Ed25519Signer();
+        signer.init(true, key);
+        signer.update(message, 0, message.length);
+        return "{\"activationId\":\"" + activationId + "\",\"issuedAt\":\"" + issuedAt + "\",\"items\":[" + json
+                + "],\"signature\":\"" + b64(signer.generateSignature()) + "\"}";
     }
 
     private String status(Holder holder) {
@@ -795,9 +2078,22 @@ class ConfirmationReleaseTests {
         owner = new OwnerClient(port, TestOwners.login(jdbc, id(), clock.now()));
     }
 
+    private HttpResponse<String> send(Holder holder, String method, String path, @Nullable String json) {
+        return TestHttp.send(method, "http://127.0.0.1:" + port + path, json, InitDataAuthenticator.HEADER,
+                TestInitData.of(holder.telegramUserId(), clock.now()));
+    }
+
     private JsonNode mini(Holder holder, String method, String path, @Nullable String json, int status,
             @Nullable String code) {
-        return TestPersons.mini(port, holder, clock.now(), method, path, json, status, code);
+        HttpResponse<String> response = send(holder, method, path, json);
+        Settled.await(messages);
+        String contractPath = path.contains("?") ? path.substring(0, path.indexOf('?')) : path;
+        TestHttp.assertMatchesContract(Request.Method.valueOf(method), contractPath, response);
+        if (code != null) {
+            return TestHttp.problem(response, status, code);
+        }
+        assertThat(response.statusCode()).as(response.body()).isEqualTo(status);
+        return response.body().isEmpty() ? JSON.createObjectNode() : TestHttp.json(response);
     }
 
     /** Tables with a column that names an owner, a person or a capsule (information_schema). */
