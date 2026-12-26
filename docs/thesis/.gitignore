@@ -1,0 +1,6 @@
+__pycache__/
+out/img/
+out/*.aux
+out/*.log
+out/*.out
+out/*.toc
