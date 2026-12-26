@@ -1314,7 +1314,7 @@ paths:
         Starts the collection of confirmations without missed check-ins (see "Activation"). It releases nothing and is
         no confirmation: afterwards the Mini App gets the task of `/mini/confirmations/{ownerId}`, and the person confirms.
         In AWAITING_CONFIRMATION it changes nothing. It is accepted only from a person whose confirmation would count.
-        At most 5 reports in 24 hours of the real clock per Telegram user.
+        At most 5 reports an hour of the real clock per Telegram user.
       security:
         - telegramInitData: []
       responses:

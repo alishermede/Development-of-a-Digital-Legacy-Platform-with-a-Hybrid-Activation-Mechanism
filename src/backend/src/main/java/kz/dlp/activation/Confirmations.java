@@ -47,7 +47,7 @@ public class Confirmations {
     /** A trusted person whom no channel reached is asked again this long after the last request, in business time. */
     static final Duration REQUEST_INTERVAL = Duration.ofHours(24);
     /** Each report writes to the owner and to every other trusted person, so there are few of them. */
-    static final RateLimiter.Limit REPORTS = new RateLimiter.Limit("event-reports", 5, Duration.ofHours(24));
+    static final RateLimiter.Limit REPORTS = new RateLimiter.Limit("event-reports", 5, Duration.ofHours(1));
     static final RateLimiter.Limit SUBMISSIONS = new RateLimiter.Limit("confirmations", 20, Duration.ofHours(1));
 
     /** FR-ACT-17: a report without any confirmation ends after this time. */
