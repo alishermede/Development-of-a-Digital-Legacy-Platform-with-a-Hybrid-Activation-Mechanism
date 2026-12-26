@@ -9,6 +9,8 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.security.SecureRandom;
 import java.time.Duration;
 import java.time.Instant;
@@ -28,6 +30,8 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
+
+import javax.sql.DataSource;
 import kz.dlp.ClockedTestConfiguration;
 import kz.dlp.OwnerClient;
 import kz.dlp.SplitClocksTestConfiguration;
@@ -50,12 +54,15 @@ import org.bouncycastle.crypto.signers.Ed25519Signer;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.context.ApplicationContext;
 import org.springframework.context.SmartLifecycle;
 import org.springframework.context.annotation.Import;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.telegram.telegrambots.meta.api.methods.send.SendMessage;
@@ -88,6 +95,9 @@ class ConfirmationReleaseTests {
 
     @Autowired
     JdbcClient jdbc;
+
+    @Autowired
+    DataSource dataSource;
 
     @Autowired
     DueEventProcessor dueEvents;
@@ -1040,6 +1050,84 @@ class ConfirmationReleaseTests {
         runTo(end.minusSeconds(1));
         moveTo(end.plus(Duration.ofHours(1)));
         assertThat(state()).isEqualTo("RELEASED");
+    }
+
+    /**
+     * The owner cancelled after the last backup, then the database was restored: the cancellation is lost, so the old
+     * end must not release, neither before it is due nor within the hour in which an event is not late.
+     */
+    @ParameterizedTest
+    @ValueSource(ints = {-5, 5, 60})
+    void afterARestoreTheOwnerGetsAFreshNoticeAndTheFullPeriod(int minutesAfterTheOldEnd) throws IOException {
+        Instant end = waiting();
+        runTo(end.minus(Duration.ofMinutes(10)));
+        restoreAfter(() -> owner.expect(200, "POST", "/api/v1/activation/cancel",
+                "{\"authKey\":\"" + b64(authKey) + "\"}"));
+        emails.sent.clear();
+        moveTo(end.plus(Duration.ofMinutes(minutesAfterTheOldEnd)));
+        expectWaitingUntil(clock.now().plus(Duration.ofDays(7)));
+        assertThat(emails.sent).as("the fresh notice").hasSize(1);
+        owner.expect(200, "POST", "/api/v1/activation/cancel", "{\"authKey\":\"" + b64(authKey) + "\"}");
+        assertThat(state()).isEqualTo("ACTIVE");
+    }
+
+    @Test
+    void afterARestoreNothingIsReleasedBeforeAChannelTookTheNotice() throws IOException {
+        Instant end = waiting();
+        runTo(end.minus(Duration.ofMinutes(10)));
+        restoreAfter(() -> { });
+        telegram.accepting = false;
+        emails.accepting = false;
+        moveTo(end.plus(Duration.ofMinutes(5)));
+        moveTo(end.plus(Duration.ofDays(3)));
+        assertThat(state()).isEqualTo("WAITING_PERIOD");
+        emails.accepting = true;
+        moveTo(clock.now().plus(Duration.ofHours(1)));
+        Instant fresh = clock.now().plus(Duration.ofDays(7));
+        expectWaitingUntil(fresh);
+        runTo(fresh);
+        assertThat(state()).as("the full period ended without a cancellation").isEqualTo("RELEASED");
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {-5, 5, 60})
+    void afterARestoreTheFinalCheckInIsSentAgainBeforeAnybodyIsAsked(int minutesAfterTheOldEnd) throws IOException {
+        ready(1, 0);
+        owner.expect(200, "POST", "/api/v1/activation/arm", null);
+        Instant sent = clock.now().atZone(ALMATY).toLocalDate().plusDays(4).atTime(LocalTime.of(10, 0))
+                .atZone(ALMATY).toInstant();
+        runTo(sent.plus(Duration.ofMinutes(50)));
+        assertThat(state()).isEqualTo("CHECK_IN_PENDING");
+        restoreAfter(() -> owner.expect(200, "POST", "/api/v1/activation/check-in", null));
+        moveTo(sent.plus(Duration.ofMinutes(60 + minutesAfterTheOldEnd)));
+        JsonNode state = owner.expect(200, "GET", "/api/v1/activation", null);
+        assertThat(state.path("state").asString()).as("nobody is asked").isEqualTo("CHECK_IN_PENDING");
+        assertThat(instant(state, "nextCheckInAt")).isEqualTo(sent.plus(Duration.ofDays(1)));
+    }
+
+    /**
+     * The process of this owner is copied, the action happens, and the copy comes back with the real script of a
+     * restore. Views limit the script to this owner, because other test classes use the same database.
+     */
+    private void restoreAfter(Runnable lost) throws IOException {
+        String script = Files.readString(Path.of("../../deploy/backup/after-restore.sql"));
+        JdbcTemplate database = new JdbcTemplate(dataSource);
+        List<String> tables = List.of("activation_process", "confirmation", "confirmation_share");
+        String mine = " where owner_id = '" + id() + "'";
+        database.execute("create schema restored");
+        try {
+            tables.forEach(table -> database.execute(
+                    "create table restored.copy_" + table + " as select * from " + table + mine));
+            lost.run();
+            StringBuilder restore = new StringBuilder("begin;");
+            tables.reversed().forEach(table -> restore.append("delete from " + table + mine + ";"));
+            tables.forEach(table -> restore.append(
+                    "insert into " + table + " select * from restored.copy_" + table + ";"));
+            database.execute(restore + "create view restored.activation_process as select * from public.activation_process"
+                    + mine + "; set local search_path = restored, public;" + script + "commit;");
+        } finally {
+            database.execute("drop schema restored cascade");
+        }
     }
 
     @Test
