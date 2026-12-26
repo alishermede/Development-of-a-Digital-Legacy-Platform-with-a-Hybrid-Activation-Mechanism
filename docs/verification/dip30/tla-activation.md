@@ -1,6 +1,6 @@
 # DIP-30: TLA+ model of the activation process, properties S1-S4 (M14)
 
-Checked on 24.12.2026 with TLC of the TLA+ tools 1.8.0, JDK 25, Windows 10, 4 workers, 700 MB heap. The model follows the backend at commit 6e9a822 (pull request #87, the rules for late events of section 13.4). Model, script and the table "action - Java method": [`tests/formal/activation/`](../../../tests/formal/activation/README.md).
+Checked on 24.12.2026 with TLC of the TLA+ tools 1.8.0 (the build before the release of 24.12.2026; CI repeats every check with the released file), JDK 25, Windows 10, 4 workers, 700 MB heap. The model follows the backend at commit 6e9a822 (pull request #87, the rules for late events of section 13.4). Model, script and the table "action - Java method": [`tests/formal/activation/`](../../../tests/formal/activation/README.md).
 
 **Result.** All 85 checks gave the expected result.
 - The model of the code satisfies S1, S2, S3 and S4, also when the server may stop at any moment and be down for any time. **S2 is about messages that a channel accepted, not about whether the server was up to take an answer.** An outage that ends at most one hour after the next event is not noticed: the owner can lose the final hour, the last day and, in the extreme, every window (see "What is still not guaranteed").
