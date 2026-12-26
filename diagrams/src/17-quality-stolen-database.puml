@@ -1,0 +1,19 @@
+@startuml 17-quality-stolen-database
+!include quality-style.iuml
+actor "Owner" as o
+participant "Browser +\nCrypto Core" as b
+participant "Backend" as s
+database "PostgreSQL" as db
+actor "Thief" as t
+== Capsule creation: keys never leave the browser ==
+o -> b : title, text, files
+b -> b : new capsule key,\nAES-256-GCM
+b -> b : split the key k of n,\nseal each share to\none trusted person
+b -> s : ciphertext,\nsealed shares
+s -> db : one transaction
+== The database and the logs are stolen ==
+t -> db : copies the dump,\ndata files, logs
+db --> t : ciphertext,\nsealed shares
+t -> t : tries every value\nas a key and every\nset of shares
+note over b, t : Test result: 0 of 6 ciphertexts opened. To read a capsule, the thief also needs\nthe private keys of k phones, the recovery key or the master password.
+@enduml
