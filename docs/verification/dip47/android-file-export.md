@@ -17,7 +17,7 @@ Keep Web Share where available. In the Mini App add an explicit browser fallback
 5. The browser immediately removes the fragment from its current history entry, then fetches ciphertext without cookies or initData. HEAD does not consume; GET consumes once; responses are no-store. Decryption stays on the device. The export key and decrypted byte container are wiped after creating the downloadable File. Filename is rendered as text, content is never inserted as HTML.
 6. Unconsumed exports expire after five real minutes and are swept every 30 seconds. Expired reads fail immediately; a consumed file is deleted when its response stream closes. Discard is idempotent. Restart drops capabilities; temporary ciphertext cleanup on abrupt process kill is a known limitation of the local temporary directory.
 
-No plaintext endpoint, plaintext upload or bot sendDocument workaround is added. Existing capsule/private keys and access-control rules are unchanged. Contract extension is v0.9.1, on dedicated file-exports tag (does not add inherited mappings to MiniAppController). The bounded-stream controller maps these new endpoints directly.
+No plaintext endpoint, plaintext upload or bot sendDocument workaround is added. Existing capsule/private keys and capsule access-control rules are unchanged. The extension originally used v0.9.1; after integration with main it is v0.10.1, on the dedicated file-exports tag (does not add inherited mappings to MiniAppController). The bounded-stream controller maps these endpoints directly.
 
 ## Review fixes
 
@@ -42,6 +42,8 @@ The success screenshot also exposed redundant save actions: on this client both 
 ![Android Mini App after successful TXT download, before duplicate-action cleanup](android-file-export/android-download-success-before-cleanup.jpg)
 
 ## Validation log
+
+Review-fix local checks: 349 frontend tests in 37 files, TypeScript and the production build passed. OpenAPI parsed/generated successfully with openapi-typescript 7.13.0 after merging main and retaining both invalid-shares and file-export paths. Backend/real HTTP tests are run by GitHub CI; Docker and shared bots were not started locally. This is not a new phone check.
 
 Local frontend: 348 tests in 37 files passed, TypeScript passed. GitHub frontend and stand-image builds passed at 0775e41. Backend CI ran 360 tests: one existing contract-negotiation test failed (406 instead of 422 for an invalid export token with Accept JSON). Fixed by allowing error negotiation before returning the explicit binary success response; rerun at 36d301e passed (backend verify, frontend and stand image).
 
