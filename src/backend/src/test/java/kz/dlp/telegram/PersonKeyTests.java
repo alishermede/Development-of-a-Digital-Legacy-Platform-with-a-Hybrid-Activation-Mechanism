@@ -128,6 +128,7 @@ class PersonKeyTests {
         Ed25519PrivateKeyParameters other = new Ed25519PrivateKeyParameters(RANDOM);
         byte[] challenge = challenge();
         mini("POST", "/api/v1/mini/key-check", answer(challenge, sign(other, challenge)), 422, "KEY_CHECK_FAILED");
+        Settled.await(messages);
         EmailMessage notice = only(emails.to(email(alexei)));
         assertThat(notice.subject()).isEqualTo("MURA: ключ не прошёл проверку");
         assertThat(notice.text()).contains("«Айгерим»", "https://stand.example.kz/").doesNotContain(phone);
@@ -295,6 +296,7 @@ class PersonKeyTests {
                 assertThat(answer.get()).isEqualTo(204);
             }
         }
+        Settled.await(messages);
         assertThat(emails.sent).hasSize(2);
         assertThat(jdbc.sql("select count(*) from key_change kc join contact c on c.id = kc.contact_id "
                 + "where c.telegram_user_id = ?").param(person).query(Integer.class).single()).isEqualTo(1);
@@ -335,6 +337,7 @@ class PersonKeyTests {
         jdbc.sql("update owner set language = 'kk' where id = ?").param(dana.owner().id()).update();
         join(dana, "RECIPIENT", publicKey(key));
         mini("POST", "/api/v1/mini/owners/" + dana.owner().id() + "/decline-role", null, 204, null);
+        Settled.await(messages);
         EmailMessage notice = only(emails.to(email(dana)));
         assertThat(notice.subject()).isEqualTo("MURA: қатысудан бас тарту");
         assertThat(notice.text()).startsWith("Сәлеметсіз бе!").contains("«Айгерим»");
@@ -358,9 +361,9 @@ class PersonKeyTests {
 
     private org.telegram.telegrambots.meta.api.objects.Update update(String content) {
         return JSON.readValue("""
-                {"update_id":1,"message":{"message_id":1,"date":%d,"chat":{"id":%d,"type":"private"},
+                {"update_id":1,"message":{"message_id":1,"date":1,"chat":{"id":%d,"type":"private"},
                  "from":{"id":%d,"is_bot":false,"first_name":"A","language_code":"ru"},%s}}"""
-                .formatted(clock.now().getEpochSecond(), person, person, content),
+                .formatted(person, person, content),
                 org.telegram.telegrambots.meta.api.objects.Update.class);
     }
 
@@ -419,6 +422,7 @@ class PersonKeyTests {
     /** A Mini App request of the person, checked against the contract. */
     private JsonNode mini(String method, String path, @Nullable String json, int status, @Nullable String code) {
         HttpResponse<String> response = send(method, path, json);
+        Settled.await(messages);
         TestHttp.assertMatchesContract(Request.Method.valueOf(method), path, response);
         if (code != null) {
             return TestHttp.problem(response, status, code);

@@ -32,6 +32,7 @@ It would add 11 Quartz tables and Quartz's own locking for a trigger that never 
 
 - Since 23.12.2026 a second job of the same kind, `PersonUpkeepJob`, runs every hour (`dl.persons.tick`) on the real clock: it deletes the data of unanswered invitations (FR-INV-08) and asks for the regular key checks (FR-CRY-10). It also keeps nothing in Quartz: what is due is read from the `person` and `contact` rows.
 - A third job, `ShareRequestsJob`, runs every minute (`dl.activation.share-requests-tick`) and queues the messages about reported shares that were not sent yet (FR-CRY-15). What is due is read from `share_request`, `share_report` and `share_notice`. It also queues the owner's messages about confirmations that were not sent yet (FR-NOT-05), read from `confirmation` and `confirmation_notice`.
+- Three jobs `OutboxJob`, one for each channel, run every 5 seconds (`dl.notifications.tick`) on the real clock and make the attempts of messages that are due (NFR-REL-02). What is due is read from `delivery`.
 - Section 5.4b and the summary table 5.5 name Quartz with its job in memory and refer to this record.
 - A clustered deployment would need one scheduler at a time; the advisory lock already keeps the processing single, so a second instance only adds idle ticks.
 - A failed event is logged by its exception class only (NFR-SEC-07) and tried again at the next tick.

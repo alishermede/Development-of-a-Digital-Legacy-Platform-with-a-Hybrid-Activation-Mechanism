@@ -5,6 +5,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import kz.dlp.notifications.Outbox;
 import kz.dlp.shared.clock.SecurityClock;
 import kz.dlp.shared.crypto.Tokens;
 import kz.dlp.shared.data.OwnerLock;
@@ -56,10 +57,13 @@ public class Invitations {
 
     private final PersonRepository persons;
     private final PersonNotices notices;
+    private final Outbox outbox;
     private final OwnerLock ownerLock;
     private final SecurityClock clock;
 
-    Invitations(PersonRepository persons, PersonNotices notices, OwnerLock ownerLock, SecurityClock clock) {
+    Invitations(PersonRepository persons, PersonNotices notices, Outbox outbox, OwnerLock ownerLock,
+            SecurityClock clock) {
+        this.outbox = outbox;
         this.persons = persons;
         this.notices = notices;
         this.ownerLock = ownerLock;
@@ -126,6 +130,7 @@ public class Invitations {
         Instant now = clock.now();
         persons.registerKey(contact.id(), publicKey, language, now);
         persons.accept(row.personId(), now);
+        outbox.dropTo(row.ownerId(), row.personId(), TrustDeliveries.INVITATION);
         return profile(telegramUserId);
     }
 
@@ -136,6 +141,7 @@ public class Invitations {
         // Read before the name goes (FR-INV-08).
         PersonRepository.Link link = persons.linkOf(row.personId());
         persons.decline(row.personId());
+        outbox.dropTo(row.ownerId(), row.personId(), TrustDeliveries.INVITATION);
         notices.invitationDeclined(link);
     }
 

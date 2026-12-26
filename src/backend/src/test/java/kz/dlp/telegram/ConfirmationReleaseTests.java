@@ -139,6 +139,7 @@ class ConfirmationReleaseTests {
     @BeforeEach
     void anOwner() {
         jdbc.sql("update activation_process set due_event = null, due_at = null").update();
+        jdbc.sql("delete from confirmation_request").update();
         jdbc.sql("update released_capsule set notified = true").update();
         jdbc.sql("delete from share_request").update();
         jdbc.sql("delete from share_report").update();
@@ -1146,6 +1147,9 @@ class ConfirmationReleaseTests {
 
         jdbc.sql("insert into confirmation_notice (owner_id, person_id, activation_id, told, sent_at) "
                 + "values (?, ?, ?, 'CONFIRMED', now())").params(id(), holder.personId(), UUID.randomUUID()).update();
+        jdbc.sql("insert into confirmation_request (person_id, owner_id, activation_id, message_id, again_at) "
+                + "values (?, ?, ?, ?, now())")
+                .params(holder.personId(), id(), UUID.randomUUID(), UUID.randomUUID()).update();
 
         UUID ownerId = id();
         List<UUID> persons = jdbc.sql("select id from person where owner_id = ?").param(ownerId).query(UUID.class)

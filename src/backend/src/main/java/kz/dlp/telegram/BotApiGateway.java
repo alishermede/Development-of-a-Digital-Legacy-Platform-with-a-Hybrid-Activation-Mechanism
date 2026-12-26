@@ -8,6 +8,8 @@ import org.springframework.stereotype.Component;
 import org.telegram.telegrambots.client.okhttp.OkHttpTelegramClient;
 import java.io.Serializable;
 import java.time.Duration;
+import java.util.function.Function;
+import kz.dlp.notifications.DeliveryResult;
 import okhttp3.OkHttpClient;
 import org.telegram.telegrambots.meta.api.methods.AnswerCallbackQuery;
 import org.telegram.telegrambots.meta.api.methods.botapimethods.BotApiMethod;
@@ -37,27 +39,28 @@ class BotApiGateway implements TelegramGateway {
     }
 
     @Override
-    public boolean send(SendMessage message) {
-        return call(message);
+    public DeliveryResult send(SendMessage message) {
+        return call(message, sent -> String.valueOf(sent.getMessageId()));
     }
 
     @Override
     public void answer(AnswerCallbackQuery answer) {
-        call(answer);
+        call(answer, done -> null);
     }
 
-    private <T extends Serializable> boolean call(BotApiMethod<T> method) {
+    private <T extends Serializable> DeliveryResult call(BotApiMethod<T> method,
+            Function<T, @Nullable String> messageId) {
         if (client == null) {
-            return false;
+            return DeliveryResult.permanentFailure(DeliveryResult.Category.NOT_CONFIGURED);
         }
         try {
-            client.execute(method);
-            return true;
+            return DeliveryResult.accepted(messageId.apply(client.execute(method)));
         } catch (TelegramApiRequestException refused) {
             LOG.warn("Telegram did not accept a request: error {}", refused.getErrorCode());
+            return BotApiAnswers.failure(refused);
         } catch (TelegramApiException failed) {
             LOG.warn("Telegram did not accept a request: {}", failed.getClass().getSimpleName());
+            return BotApiAnswers.failure(failed);
         }
-        return false;
     }
 }

@@ -11,7 +11,7 @@ The design is in [ADR 0003, point 6](../../adr/0003-two-clocks.md). The contract
 
 Testers go through the whole cycle by themselves, from registration to the release, without the developer and without waiting for real days.
 
-- **Time.** An owner moves only their own process: by 1–60 days, or to its next event. Other owners' processes do not move. With nothing scheduled both operations answer 409 `NOTHING_SCHEDULED` and record no move.
+- **Time.** An owner moves only their own process: by 1–60 days, or to its next event. Other owners' processes do not move. With nothing scheduled both operations answer 409 `NOTHING_SCHEDULED` and record no move. The daily repeat of a request that reached no trusted person is not an event of the process, so the owner's clock does not wait for it and cannot jump to it.
 - **Who may move it.** Only an owner with a session and the CSRF token. The operations exist only in the `demo` profile; without it an owner gets 404.
 - **What stays closed.** The shared demo clock stays reachable only from the stand's machine (ADR 0003, point 5).
 - **Email.** It reaches the testers' own mailboxes, and the SMTP password never travels in the clear.
