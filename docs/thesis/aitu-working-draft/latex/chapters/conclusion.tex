@@ -1,0 +1,14 @@
+\chapter*{Conclusion}\label{conclusion}
+\addcontentsline{toc}{chapter}{Conclusion}
+
+The project defines a digital legacy platform in which prepared information is encrypted on the client and released through a hybrid activation policy. The design separates the owner, trusted person and recipient, and gives each capsule its own recipients and optional delay. Silence starts a confirmation process; it does not alone authorize disclosure.
+
+The architecture joins client cryptography with a server-managed state machine and persistent notification handling. The threat analysis makes the trust boundary explicit: the provider should not learn capsule plaintext from correctly protected stored objects, but it remains the timing authority. A threshold of colluding trusted persons with access to ciphertext is outside the protection provided by the threshold scheme. An owner endpoint running modified code is also outside the guarantee of an honest-client protocol.
+
+Three exploratory interviews informed configuration and interface choices. They support investigating selective disclosure, flexible timing and simple instructions, while leaving the preferred defaults and Telegram participation open to further testing. The sample does not support a population estimate of demand or willingness to pay.
+
+The standalone design model reports fewer false releases than its timer-only baseline under the specified synthetic assumptions. Its nonzero results when trusted persons make mistakes show why the system cannot promise that every living owner is protected in every circumstance. Notification outages are handled conservatively by pausing progress, which can also delay a legitimate release indefinitely.
+
+Recorded browser benchmarks support selected performance thresholds on the tested devices. A later manual session records an integrated release with $k=1$ on an iPhone recipient and a separate cancellation path, with limitations documented in Section~\ref{sec:device-trial}. The browser timings do not establish Mini App latency, and the manual session does not cover an integrated threshold above one or complete key renewal after cancellation.
+
+Further work covers threshold combinations, key renewal, persistence, fault injection and usability sessions. A real-data pilot also requires operator and consent details, hosting and provider assessments, and legal deployment review. Acceptance records must retain unsuccessful cases alongside new results.

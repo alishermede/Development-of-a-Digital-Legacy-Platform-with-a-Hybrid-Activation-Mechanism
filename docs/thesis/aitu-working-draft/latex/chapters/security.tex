@@ -1,0 +1,447 @@
+\chapter{Cryptographic protocol and threat model}\label{src-14}
+
+\input{figures/keys}
+
+\section{Key lifecycle and protected operations}\label{key-lifecycle-and-protected-operations}
+
+The owner generates a random account key. A key derived from the master password protects that account key; a separate recovery secret protects another copy. The account key wraps the owner's private identity and the owner's capsule keys. This hierarchy lets a password change replace the account-key wrapper without uploading a master password or decrypting every capsule on the server.
+
+Each capsule receives a separate random 256-bit key. The owner encrypts its manifest and contents locally, then distributes shares protected for the configured trusted people. Recipient keys are registered and compared before material is sealed to them. A trusted person who confirms opens their own share locally and seals it to each authorized recipient. The confirmation package is signed and tied to the current activation and capsule version.
+
+The server counts distinct authorized people, rather than signature objects or HTTP requests. Repeated submissions by the same person must not increase the count. After the waiting period and capsule delay, an authorized recipient receives ciphertext and enough recipient-protected shares to reconstruct the key locally. The server's control of that delivery enforces application timing, not cryptographic time.
+
+Password recovery, trust-network changes and cancellation are separate operations. Password recovery restores the protected account key through the recovery secret. Removing a trusted person must protect future capsule versions through the required rotation procedure. Cancellation invalidates the current process and its jobs immediately, then requires the client to rotate exposed capsule keys. It cannot erase already disclosed historical information.
+
+\input{chapters/crypto_mathematics}
+
+\clearpage
+\section{Scope and assumptions}\label{src-14-1}
+
+\textbf{Assets.}
+
+{\small\SingleSpacing
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.1800}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.4100}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.4100}}@{}}
+\caption{Scope and assumptions}\label{tab:security-1}\\
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+ID
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Asset
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Why it matters
+\end{minipage} \\
+\midrule\noalign{}
+\endfirsthead
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+ID
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Asset
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Why it matters
+\end{minipage} \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+A1 & Capsule content and files & The main secret; must stay unreadable to everyone except recipients after release \\
+A2 & Capsule keys and their shares & Whoever holds a capsule key or \emph{k} shares can read A1 \\
+A3 & Owner's master password, account key, recovery key and private key & Give full access to all of the owner's capsules \\
+A4 & Private keys of trusted persons and recipients & Needed to confirm the event and to open released capsules \\
+A5 & Activation state and timers & Decide when shares are released \\
+A6 & Personal data: names, phone numbers, Telegram IDs, relationships & Protected by the Kazakhstan personal data law (Section~\ref{src-12}) \\
+\end{longtable}
+}
+
+\textbf{Adversary model.}
+
+{\small\SingleSpacing
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{(\linewidth - 2\tabcolsep) * \real{0.5000}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 2\tabcolsep) * \real{0.5000}}@{}}
+\caption{Scope and assumptions}\label{tab:security-2}\\
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Adversary
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Capabilities
+\end{minipage} \\
+\midrule\noalign{}
+\endfirsthead
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Adversary
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Capabilities
+\end{minipage} \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+Malicious server & Full control of the backend, database and responses to clients. Can read stored data, change responses and substitute keys. \textbf{Cannot} break the cryptography or read the owner's or a trusted person's device. \\
+Malicious trusted person & Holds their own key and can confirm or withhold. Collusion of up to \emph{k} - 1 trusted persons and collusion of \emph{k} (one when \emph{k} = 1) are analysed separately; \emph{k} colluding trusted persons are outside the confidentiality guarantee (see trust decisions). \\
+Malicious recipient & Wants access earlier than allowed. \\
+External attacker & Network attacker, phishing, SIM swap, theft of a phone, stolen database dump or leaked secrets. \\
+Person holding the owner's phone & Can answer check-ins after the owner's death. \\
+\end{longtable}
+}
+
+\textbf{Trust decisions.}
+
+\begin{itemize}
+\tightlist
+\item
+  \textbf{Confidentiality:} the protocol treats the backend as untrusted while assuming honest client code and authentic participant keys. Key comparison is required to detect substitution; omitted checks and modified client code remain residual risks.
+\item
+  \textbf{Confidentiality boundary for trusted persons:} the cryptography protects capsules against the server and against fewer than \emph{k} trusted persons. \emph{k} trusted persons (one when \emph{k} = 1) together hold the capsule key by design: once they have opened their sealed shares, they can rebuild the key outside the application, and with the capsule ciphertext they can decrypt it. The waiting period and the owner's cancellation do not prevent this; they only stop the server from releasing data. Against \emph{k} colluding trusted persons the platform relies on server-mediated controls only: an honest server returns a trusted person's sealed share only in AWAITING CONFIRMATION (after all check-ins are missed) and the ciphertext only to recipients after release (FR-ACT-11). These controls do not hold when a trusted person is also a recipient after release, or when the server is compromised (residual risk RR-6).
+\item
+  \textbf{Timing:} the server is trusted. A compromised server can ignore the waiting period and the capsule delay after \emph{k} trusted persons have confirmed. This is accepted as residual risk RR-1, because enforcing time cryptographically requires several independent servers or time-lock encryption, which is outside the scope of the project.
+\end{itemize}
+
+\textbf{Out of scope:} malware on the owner's or a trusted person's device, compromise of Telegram's infrastructure, and physical coercion.
+
+\section{Method}\label{src-14-2}
+
+\begin{itemize}
+\tightlist
+\item
+  \textbf{Threat identification:} STRIDE per element \cite{shostack} applied to the data flow diagram in Section~\ref{src-14-3}.
+\item
+  \textbf{Risk rating:} OWASP Risk Rating Methodology \cite{owasp}. Likelihood and impact are each rated Low, Medium or High, the same scale as the risk register (Section~\ref{risks}). The severity in Section~\ref{src-14-4} is the inherent risk before mitigation:
+\end{itemize}
+
+{\small\SingleSpacing
+\begin{longtable}[]{@{}llll@{}}
+\caption{Method}\label{tab:security-3}\\
+\toprule\noalign{}
+Impact ~Likelihood & Low & Medium & High \\
+\midrule\noalign{}
+\endfirsthead
+\toprule\noalign{}
+Impact ~Likelihood & Low & Medium & High \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+\textbf{High} & Medium & High & Critical \\
+\textbf{Medium} & Low & Medium & High \\
+\textbf{Low} & Note & Low & Medium \\
+\end{longtable}
+}
+
+\begin{itemize}
+\tightlist
+\item
+  \textbf{Attack trees} for the two main attacker goals (Section~\ref{src-14-5}).
+\item
+  DREAD is not used. The project follows a likelihood-and-impact scale; Shostack discusses limitations of DREAD \cite{dread}.
+\item
+  \textbf{Handling rule:} a threat with an inexpensive countermeasure gets a requirement. A threat whose countermeasure needs resources beyond the project (money, an external audit, several independent servers or standards that are not yet available) is recorded as residual risk with a justification.
+\end{itemize}
+
+\input{figures/dataflow}
+
+\clearpage
+\section{System model}\label{src-14-3}
+
+{\small\SingleSpacing
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.1800}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.4100}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.4100}}@{}}
+\caption{System model}\label{tab:security-4}\\
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+ID
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Element
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Zone
+\end{minipage} \\
+\midrule\noalign{}
+\endfirsthead
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+ID
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Element
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Zone
+\end{minipage} \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+D1 & Owner web application and Crypto Core & Owner's browser (trusted) \\
+D2 & Telegram Mini App and Crypto Core with SecureStorage & Phone of a trusted person or recipient (trusted) \\
+D3 & REST API and Identity \& Auth & Server (untrusted for confidentiality) \\
+D4 & Activation Engine and timers & Server (trusted for timing) \\
+D5 & PostgreSQL, including backups & Server \\
+D6 & Telegram platform and Bot API & External \\
+D7 & SMS gateway & External \\
+D8 & Static asset hosting (application code) & Server \\
+\end{longtable}
+}
+
+\textbf{Trust boundaries:} TB1 between the owner's browser and the internet; TB2 between the phone of a trusted person or recipient and Telegram or the server; TB3 between the server and external providers (Telegram, SMS).
+
+\section{Threat catalogue}\label{src-14-4}
+
+L = likelihood, I = impact. ``New'' marks a requirement added in Section~\ref{src-14-6}. Verification labels identify planned or repository-reported checks; their presence in this catalogue is not a claim that those tests were rerun for this report.
+
+{\small\SingleSpacing
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.1800}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.4100}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.4100}}@{}}
+\caption{Threat catalogue}\label{tab:security-5}\\
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Threat and risk
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Threat / element
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Countermeasure and verification
+\end{minipage} \\
+\midrule\noalign{}
+\endfirsthead
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Threat and risk
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Threat / element
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Countermeasure and verification
+\end{minipage} \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+T-01; I; M / H: High & Database or backup is stolen Element: D5 & Only ciphertext, sealed shares and encrypted keys are stored Requirements: NFR-SEC-01, FR-CRY-01, 03, 05. Verification: E6, M2, M5 \\
+T-02; I; M / H: High & Offline guessing of the master password from the stored authentication hash or the encrypted account key Element: D5 & Argon2id with a minimum enforced by the client; only a slow hash of the authentication key is stored Requirements: FR-CRY-02, FR-CRY-12, FR-CRY-14 (new). Verification: M11; DIP-34 \\
+T-03; T; M / H: High & Server substitutes a trusted person's public key Element: D3 & Safety code comparison Requirements: FR-CRY-11. Verification: E7, M3 \\
+T-04; T; M / H: High & Server replaces a key after it was verified Element: D3 & Any key change resets the status to unverified and warns the owner; no new shares are sealed to an unverified key Requirements: FR-CRY-17 (new). Verification: DIP-34 \\
+T-05; T; M / H: High & Server sends weakened Argon2id parameters at login (KDF downgrade) \cite{scarlata} Element: D3 & Client refuses parameters below the built-in minimum Requirements: FR-CRY-14 (new). Verification: Crypto Core unit test \\
+T-06; T; M / M: Medium & Server swaps ciphertexts between capsules or between fields, such as title and content \cite{scarlata} Element: D3, D5 & Capsule ID, field name and format version are bound as AES-GCM associated data Requirements: FR-CRY-13 (new). Verification: Crypto Core unit test \\
+T-07; T; L / H: Medium & Downgrade to an older or weaker data format \cite{scarlata} Element: D3 & Version byte; unknown and retired versions are rejected Requirements: FR-CRY-13 (new). Verification: Crypto Core unit test \\
+T-08; E; L / H: Medium & Compromised server releases shares before the waiting period or capsule delay ends (once enough usable protected share material exists) Element: D3, D4 & Audit log; owner notifications. No cryptographic countermeasure Requirements: FR-ACT-13. Verification: \textbf{Residual RR-1} \\
+T-09; T; L / H: Medium & Server delivers modified JavaScript that steals the master password \cite{mozilla} Element: D8 & Restrictive CSP, integrity checks where applicable, separated static assets and published build hashes; the Mini App bridge is an explicit dependency to assess Requirements: NFR-SEC-08 (new). Verification: DIP-34 (header check); \textbf{residual RR-2} \\
+T-10; S; M / H: High & One trusted person falsely confirms death Element: D2 & \emph{k} \(\geq\) 2 by default; owner notified; waiting period Requirements: FR-ACT-04, 05, 10. Verification: E4, M1 \\
+T-11; I; M / H: High & Fewer than \emph{k} trusted persons collude to read capsules Element: D2 & Shamir's Secret Sharing: \emph{k} - 1 shares reveal nothing Requirements: FR-CRY-04. Verification: M2, M4 \\
+T-12; I, S; L / H: Medium & \emph{k} trusted persons (one when \emph{k} = 1) collude while the owner is alive to read capsules Element: D2 & \textbf{Not prevented cryptographically.} Server-mediated controls only: sealed shares are returned to trusted persons only in AWAITING CONFIRMATION and the ciphertext only to recipients after release; the waiting period with notifications on all channels and the owner's cancellation stop the server's release, not decryption of shares already opened; after a cancelled activation the owner's client must rotate capsule keys for future versions Requirements: FR-ACT-05, 10, 11, FR-NOT-01 to 10, FR-CRY-18 (new). Verification: E5, M1; \textbf{residual RR-6} \\
+T-13; S; M / H: High & A trusted person's Telegram account is hijacked (SIM swap) and used from a new device Element: D6, D2 & Possession of the registered private key remains a separate condition from Telegram login \cite{telegram}; a confirmation counts only if signed with the device key Requirements: FR-CRY-03a, FR-CRY-16 (new), CON-02. Verification: DIP-34 \\
+T-14; S; L / M: Low & A trusted person's unlocked phone is stolen Element: D2 & Counts as one confirmation; \emph{k} are needed Requirements: FR-ACT-04. Verification: E4 \\
+T-15; S; M / M: Medium & Replay of captured Mini App initData Element: D3 & Hash validated with constant-time comparison; stale \texttt{auth\_date} rejected; \texttt{initDataUnsafe} never used \cite{telegram} Requirements: NFR-SEC-09 (new). Verification: DIP-34 \\
+T-16; S; L / H: Medium & Bot token leaks, so initData of any user can be forged Element: D3, D6 & Token only in server secrets, rotated on suspicion; a forged identity cannot sign confirmations without the device key Requirements: NFR-SEC-09 (new), FR-CRY-16 (new). Verification: DIP-34 \\
+T-17; S; M / M: Medium & Invitation link is forwarded to someone else Element: D7, D6 & Single-use token; phone number shared in Telegram must match the invited number Requirements: FR-INV-04, 05. Verification: DIP-34 \\
+T-18; T; L / H: Medium & A trusted person submits a corrupted share, and recipients cannot rebuild the key from the received material \cite{tompa} Element: D2 & A valid AES-GCM tag checks a candidate key; on failure the Mini App tries other \emph{k}-subsets, uses a valid subset when available, and requests more shares if necessary; attribution requires sufficient evidence Requirements: FR-CRY-15 (new). Verification: Crypto Core unit test \\
+T-19; R; L / M: Low & A trusted person denies having confirmed Element: D3 & Confirmations are signed with the device key and recorded in the audit log Requirements: FR-ACT-13, FR-CRY-16 (new). Verification: DIP-34 \\
+T-20; D; L / H: Medium & A person holding the owner's phone keeps answering check-ins after death Element: D7, D6 & None technical Requirements: NFR-SEC-03. Verification: E9; \textbf{residual RR-5} \\
+T-21; D; M / H: High & A delivery outage causes a false escalation Element: D6, D7 & An undelivered check-in is never counted as missed; release paused during total outage Requirements: FR-NOT-13, FR-NOT-14. Verification: E10, E11, M12 \\
+T-22; S; M / M: Medium & An SMS link preview or a reused link answers a check-in Element: D7 & Single-use token, answer only on a button press, link invalid during WAITING PERIOD Requirements: FR-ACT-16. Verification: M9 \\
+T-23; D; M / H: High & Trusted persons lose phones, so fewer than \emph{k} shares remain Element: D2 & Key check every 180 days; owner prompted to re-split; \emph{n} \textgreater{} \emph{k} recommended Requirements: FR-CRY-08, FR-CRY-10, CON-04. Verification: R-04; DIP-34 \\
+T-24; D; M / M: Medium & Brute force or flooding of login, check-in and confirmation endpoints Element: D3 & Rate limiting Requirements: NFR-SEC-05. Verification: DIP-34 (OWASP ZAP) \\
+T-25; I; M / H: High & A phishing site captures the master password Element: D1 & TOTP protects login but not the key Requirements: NFR-SEC-06. Verification: \textbf{Residual RR-4} \\
+T-26; I; H / M: High & Metadata leakage: who trusts whom, phone numbers, timing Element: D3, D6, D7 & Minimal message content; data deleted after decline; storage in Kazakhstan Requirements: FR-NOT-07, FR-INV-08, NFR-LAW-01. Verification: \textbf{Residual RR-7} \\
+T-27; I; L / H: Medium & The recovery mechanism leaks the account key to the server (key escrow) \cite{scarlata} Element: D3 & Recovery key generated on the client, never sent; it only encrypts the account key Requirements: FR-CRY-09 (amended). Verification: Crypto Core unit test; M5 \\
+T-28; E; M / H: High & A recipient or trusted person accesses another owner's objects through the API (IDOR) Element: D3 & Object-level authorization on every endpoint Requirements: NFR-SEC-10 (new). Verification: DIP-34 (OWASP ZAP and API tests) \\
+T-29; I; L / H: Medium & Logs contain secrets Element: D3, D5 & No content, keys, shares or passwords in logs Requirements: NFR-SEC-07. Verification: M5 \\
+T-30; D; M / H: High & Timers are lost or fire twice after a restart Element: D4 & Persistent Quartz jobs in PostgreSQL Requirements: NFR-REL-01. Verification: E8, M6 \\
+T-31; T, I; L / H: Medium & Network interception or modification Element: TB1, TB2 & HTTPS with TLS 1.2+ and HSTS Requirements: NFR-SEC-04. Verification: DIP-34 \\
+T-32; D; L / H: Medium & The service shuts down, and recipients never get the data Element: All & None within scope (offline paper shares were removed from scope) Requirements: none within scope. Verification: \textbf{Residual RR-3} \\
+\end{longtable}
+}
+
+\section{Attack trees}\label{src-14-5}
+
+\textbf{Goal A: read the capsules of a living owner.}
+
+\begin{itemize}
+\tightlist
+\item
+  A1. Obtain \emph{k} shares:
+
+  \begin{itemize}
+  \tightlist
+  \item
+    A1.1. \emph{k} trusted persons collude (one when \emph{k} = 1): \textbf{not prevented by the cryptography} (T-12):
+
+    \begin{itemize}
+    \tightlist
+    \item
+      honest server: they receive their sealed shares only after the owner misses all check-ins, and the ciphertext only if one of them is a recipient after release. The waiting period and cancellation stop the server's release but not decryption by trusted persons who already opened their shares and obtain the ciphertext. After a cancellation the capsule keys must be rotated (FR-CRY-18), so shares opened during the cancelled activation do not open the new ciphertext: residual RR-6;
+    \item
+      compromised server (A3) cooperating with them: shares and ciphertext can be handed over at any time: residual RR-6 combined with RR-1.
+    \end{itemize}
+  \item
+    A1.2. Hijack \emph{k} Telegram accounts: no keys on new devices; unsigned confirmations are rejected (T-13).
+  \item
+    A1.3. Fewer than \emph{k} collude: Shamir's scheme reveals nothing (T-11).
+  \end{itemize}
+\item
+  A2. Obtain the owner's keys:
+
+  \begin{itemize}
+  \tightlist
+  \item
+    A2.1. Phishing: residual RR-4 (T-25).
+  \item
+    A2.2. Modified JavaScript: partly mitigated, residual RR-2 (T-09).
+  \item
+    A2.3. Guess the password from a database dump: Argon2id with enforced minimum parameters (T-02, T-05).
+  \end{itemize}
+\item
+  A3. Compromised server:
+
+  \begin{itemize}
+  \tightlist
+  \item
+    A3.1. Substitute keys: safety codes (T-03, T-04).
+  \item
+    A3.2. Release early: possible once the attacker obtains enough usable protected share material, residual RR-1 (T-08).
+  \end{itemize}
+\end{itemize}
+
+\textbf{Goal B: prevent recipients from getting the data after the owner's death.}
+
+\begin{itemize}
+\tightlist
+\item
+  B1. Answer check-ins with the owner's phone: residual RR-5 (T-20).
+\item
+  B2. Make more than \emph{n} - \emph{k} trusted persons unavailable, keyless or withholding: key checks, re-split, \emph{n} \textgreater{} \emph{k} (T-23).
+\item
+  B3. Submit a corrupted share: try alternative subsets when sufficient valid material exists; a failed subset alone does not identify the sender (T-18).
+\item
+  B4. The service shuts down: residual RR-3 (T-32).
+\end{itemize}
+
+\clearpage
+\section{New and amended requirements}\label{src-14-6}
+
+These requirements are added to Section~\ref{src-06}.
+
+{\small\SingleSpacing
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{(\linewidth - 6\tabcolsep) * \real{0.2500}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 6\tabcolsep) * \real{0.2500}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 6\tabcolsep) * \real{0.2500}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 6\tabcolsep) * \real{0.2500}}@{}}
+\caption{New and amended requirements}\label{tab:security-6}\\
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+ID
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Requirement
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Priority
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Threats
+\end{minipage} \\
+\midrule\noalign{}
+\endfirsthead
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+ID
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Requirement
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Priority
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Threats
+\end{minipage} \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+FR-CRY-13 & Every ciphertext shall start with a format version byte and bind the capsule ID, field name and version as AES-GCM associated data. Unknown or retired versions are rejected. & Must & T-06, T-07 \\
+FR-CRY-14 & The client shall refuse to derive keys with Argon2id parameters below the minimum built into the client, whatever the server sends. & Must & T-02, T-05 \\
+FR-CRY-15 & If the rebuilt capsule key fails the AES-GCM check, the recipient's Mini App shall try other \emph{k}-subsets of the available shares and report which share is invalid; the system then requests confirmations from the remaining trusted persons. & Should & T-18 \\
+FR-CRY-16 & Each trusted person's and recipient's device shall hold an Ed25519 key pair in SecureStorage; the X25519 key for sealed boxes is derived from it. A confirmation is counted only if it is signed with this key and the signature verifies against the registered public key. & Must & T-13, T-16, T-19 \\
+FR-CRY-17 & Any change of a trusted person's or recipient's public key shall reset its status to unverified and warn the owner. No new shares are sealed to an unverified key. & Must & T-04 \\
+FR-CRY-18 & After an activation is cancelled, the owner's client shall generate new capsule keys, re-encrypt the capsules and re-split the new keys, so that shares opened during the cancelled activation cannot decrypt the new ciphertext. & Must & T-12 \\
+FR-CRY-09 (amended) & The recovery key shall be generated in the browser and never sent to the server; it only encrypts the account key. & Should & T-27 \\
+NFR-SEC-08 & The web application shall be served with a strict Content Security Policy and Subresource Integrity for all scripts, from a host separate from the API, without third-party fonts or optional external scripts; the Mini App bridge is an explicit dependency requiring a documented CSP exception and review; the hashes of each release build are published in the repository. & Must & T-09 \\
+NFR-SEC-09 & The server shall validate Mini App initData with a constant-time hash comparison, reject data whose \texttt{auth\_date} is older than 1 hour, and never use \texttt{initDataUnsafe}. The bot token is stored only in server secrets and rotated on suspicion of leakage. & Must & T-15, T-16 \\
+NFR-SEC-10 & Every API endpoint shall check that the caller may access the requested object (its owner, or a trusted person or recipient of this owner). & Must & T-28 \\
+\end{longtable}
+}
+
+The intended design fits constraint CON-02 (at most 10 SecureStorage items per user and bot, restorable only on the same device): each trusted person or recipient keeps a single key pair for all owners. The safety code (FR-CRY-11) is computed from the Ed25519 public key. The 1-hour limit for \texttt{auth\_date} is a project choice; Telegram recommends checking freshness but sets no value.
+
+\section{Residual risks}\label{src-14-7}
+
+{\small\SingleSpacing
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{(\linewidth - 6\tabcolsep) * \real{0.2500}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 6\tabcolsep) * \real{0.2500}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 6\tabcolsep) * \real{0.2500}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 6\tabcolsep) * \real{0.2500}}@{}}
+\caption{Residual risks}\label{tab:security-7}\\
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+ID
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Risk
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Why it is accepted
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Related
+\end{minipage} \\
+\midrule\noalign{}
+\endfirsthead
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+ID
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Risk
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Why it is accepted
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Related
+\end{minipage} \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+RR-1 & A compromised server can skip the waiting period and capsule delay after \emph{k} confirmations & Enforcing time cryptographically needs several independent servers or time-lock encryption, beyond the project's resources & T-08, Section~\ref{src-7-4} \\
+RR-2 & A compromised server can deliver modified code to the browser & Protection of delivered web code remains incomplete. Published proposals illustrate ongoing work \cite{mozilla}; NFR-SEC-08 reduces some exposure but cannot make a compromised first-party script trustworthy & T-09 \\
+RR-3 & If the service shuts down, recipients get nothing & Offline paper shares were removed from scope & T-32 \\
+RR-4 & Phishing of the master password & Phishing-resistant key derivation and recovery remain outside the tested scope; TOTP alone does not protect a password entered into a malicious page & T-25 \\
+RR-5 & A person holding the owner's phone can delay activation indefinitely, but cannot read the data & Inherent to check-in based activation & T-20, E9 \\
+RR-6 & \emph{k} colluding trusted persons (one when \emph{k} = 1) can rebuild capsule keys and, with access to the ciphertext, decrypt capsules regardless of the waiting period and cancellation. With an honest server, possession of sufficient shares and ciphertext depends on its access rules; with a compromised server it is possible at any time & Inherent to \emph{k}-of-\emph{n} threshold trust: by choosing \emph{k} and \emph{n} the owner decides which group is trusted with the key. Preventing it would require trusted hardware or several independent servers, beyond the project's resources. The setup wizard tells the owner this & T-12, A1.1, E5 \\
+RR-7 & The server, Telegram and the SMS gateway see metadata & Needed to deliver messages & T-26, Section~\ref{src-12} \\
+\end{longtable}
+}
+
+\clearpage
+\section{Coverage of NFR-SEC-03}\label{src-14-8}
+
+{\small\SingleSpacing
+\begin{longtable}[]{@{}ll@{}}
+\caption{Coverage of NFR-SEC-03}\label{tab:security-8}\\
+\toprule\noalign{}
+Item required by NFR-SEC-03 & Threat IDs \\
+\midrule\noalign{}
+\endfirsthead
+\toprule\noalign{}
+Item required by NFR-SEC-03 & Threat IDs \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+Compromised server & T-01 to T-09, T-27 \\
+Single malicious trusted person & T-10, T-18 \\
+Collusion of fewer than \emph{k} trusted persons & T-11 \\
+Collusion of \emph{k} trusted persons & T-12 \\
+False triggering & T-10, T-21, T-22 \\
+Lost phone or hijacked Telegram account & T-13, T-14, T-23 \\
+Forwarded invitation link & T-17 \\
+Suppression by a person holding the owner's phone & T-20 \\
+Server-enforced capsule release delay & T-08 \\
+Key substitution and token replay & T-03, T-04, T-15, T-22 \\
+\end{longtable}
+}

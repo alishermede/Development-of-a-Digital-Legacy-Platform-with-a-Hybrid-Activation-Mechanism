@@ -1,0 +1,60 @@
+\clearpage
+\section{Measured performance and graphical results}\label{sec:measured-figures}
+
+Figures~\ref{fig:default-benchmark}--\ref{fig:capsule-benchmark} plot the recorded DIP-29 browser exports of 9 December 2026. Each point or bar is the reported median of ten measured iterations after one uncounted warm-up. Five browser sessions were recorded on four physical devices. The normalized JSON and a CSV of plotted medians are supplied with the LaTeX source. These plots were generated from the stored results; the experiments were not rerun for this revision~\cite{projectbench}.
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=\linewidth]{figures/benchmark-default.pdf}
+\caption{Default Argon2id latency in the recorded browser sessions. Lower values indicate less time spent deriving a key.}\label{fig:default-benchmark}
+\end{figure}
+
+The slowest tested phone at the default setting was the Redmi 10C, with a median of 648 ms. The three phone medians were below the 2,000 ms M11 time threshold. This establishes the browser portion of that check on the sampled devices. The exports have \texttt{telegram: null}, so these observations do not measure Telegram Mini App performance or SecureStorage behavior. Thermal state and background load were not independently recorded, and ten iterations in one session do not constitute ten independent device trials.
+
+\clearpage
+\begin{figure}[htbp]\centering
+\includegraphics[width=\linewidth]{figures/benchmark-candidates.pdf}
+\caption{Recorded Argon2id medians for four memory/iteration candidates. The horizontal axis lists discrete configurations rather than a continuous variable.}\label{fig:candidate-benchmark}
+\end{figure}
+
+The 128 MiB / 3-iteration candidate also remained below 2,000 ms in these sessions, but the sample is too small to justify raising the default for every supported device. The largest observed median for that candidate was 1,280 ms. The report therefore retains the measured 64 MiB / 3-iteration default and records broader device coverage as further work. Timing comparisons concern usability costs; they do not establish cryptographic strength or resistance to a particular attack.
+
+\clearpage
+\begin{figure}[htbp]\centering
+\includegraphics[width=\linewidth]{figures/benchmark-capsule.pdf}
+\caption{Ten-million-byte capsule operation: AES-GCM encryption, splitting the key 2-of-3, and sealing the shares.}\label{fig:capsule-benchmark}
+\end{figure}
+
+The capsule operation measured 28 ms in the specified laptop Chrome session, below the 3,000 ms M10 threshold. Input generation and recipient-key generation occurred outside the timed operation. Upload, notification delivery, confirmation by people and the waiting period are excluded. These values must not be described as total capsule-delivery time.
+
+\clearpage
+\section{Graphical interpretation of the historical activation model}\label{sec:model-figure}
+
+The October model compared a timer-only baseline with a hybrid policy for living owners under controlled assumptions. It used seed 20261024, $n=3$, $k=2$, and 1,000 paired worlds per cell. Mistaken confirmations were independent with probability $p$; transport succeeded. Figure~\ref{fig:model-visual} shows the 30- and 60-day absence cells from the recorded output~\cite{projectmodel}.
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=\linewidth]{figures/model-results.pdf}
+\caption{Recorded false releases in the historical specification model. These are conditional simulation results, not estimated real-world rates.}\label{fig:model-visual}
+\end{figure}
+
+For these long-absence cells, the timer-only baseline released in all 1,000 worlds. The hybrid model produced 7 and 5 false releases at $p=0.05$, and 91 and 112 at $p=0.20$, for 30 and 60 days respectively. At $p=0$, neither plotted hybrid cell released falsely. Extrapolation to users would require measured absence patterns, dependence between people and response behavior.
+
+The standalone model omitted the final one-hour reply grace and executed no backend, scheduler or cryptographic library. Later policy changes require a versioned comparison. The paired December study described elsewhere in this chapter remains a separate experiment.
+
+\clearpage
+\section{Manual integrated device trial}\label{sec:device-trial}
+
+The session recorded on 21 December 2026 adds integration observations to the earlier model and browser results~\cite{projectdevice}. Aibyn Samat performed the owner and trusted-person actions; a second participant used a separate Telegram account as recipient. The stand ran the backend, database and frontend behind HTTPS. Its model clock advanced time per owner, so recorded event times establish order rather than real elapsed release latency.
+
+\begin{table}[htbp]\centering\small\SingleSpacing
+\caption{Selected outcomes from the recorded manual session}\label{tab:manual-device-outcomes}
+\begin{tabular}{p{.25\linewidth}p{.66\linewidth}}\toprule
+Scenario & Recorded outcome and evidence boundary\\\midrule
+Release with $k=1$ & iPhone recipient opened one released capsule. Text and attachment controls are shown in Figures~\ref{fig:ui-recipient-list} and~\ref{fig:ui-recipient-content}; preview and saving were separately reported by the participant.\\
+Cancellation & A second owner's waiting process was cancelled. The UI returned to the contact state and required key renewal. Subsequent non-release was reported without a later screenshot.\\
+POCO trusted person & Invitation, code comparison and confirmation completed after the first-launch storage fix. This is one manual path, not exhaustive storage testing.\\
+Redmi key state & The user reported a successful key check and reopen. The saved registered-key screenshot alone does not establish the response to that check.\\
+SMS channel & A Telegram-based SMS emulator delivered the verification code. Mobile-operator delivery was not tested.\\\bottomrule
+\end{tabular}
+\end{table}
+
+This session supports a working release path and a separate cancellation observation on the recorded stand. It does not demonstrate an integrated $k>1$ release, complete key renewal after cancellation, or behavior under provider failure. The source records frontend checks and CI outcomes on their publication branches; those are historical results and were not rerun while preparing this report. Participant usability sessions and broader acceptance checks remain open.

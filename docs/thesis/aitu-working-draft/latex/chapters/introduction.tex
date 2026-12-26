@@ -1,0 +1,41 @@
+\chapter*{Introduction}\label{introduction}
+\addcontentsline{toc}{chapter}{Introduction}
+
+Digital accounts, photographs, documents and private instructions often remain accessible only through one person's devices or credentials. If that person dies or becomes unable to respond, relatives may need information that has never been prepared for transfer. At the same time, giving another person unrestricted access in advance can expose material that the owner intended to keep private. Studies of digital legacy planning describe this tension between security during life and access afterwards \cite{holt,brubaker}.
+
+This diploma project develops a digital legacy platform with a hybrid activation mechanism. The working product name is MURA. An owner places selected information in encrypted capsules and chooses their recipients. The activation policy combines periodic checks of the owner's activity, confirmations from k distinct trusted persons and a waiting period in which the owner can cancel. The platform is intended to transfer information under configured technical conditions. It does not establish death legally or replace a will.
+
+The aim is to develop and evaluate a platform that protects capsule content from the service provider and reduces release caused solely by an owner's temporary silence. The object of the project is controlled transfer of prepared digital information. Its subject is the interaction between client-side encryption, threshold key sharing, the activation state machine and the interfaces through which people participate.
+
+The project has the following objectives:
+
+\begin{enumerate}
+\def\labelenumi{\arabic{enumi}.}
+\tightlist
+\item
+  Review research and existing services relevant to digital legacy, secret sharing and protected recovery.
+\item
+  Derive and trace requirements from user interviews, the project scope and security analysis.
+\item
+  Design the architecture, key lifecycle and hybrid activation protocol.
+\item
+  Implement client-side encryption, protected shares and owner recovery using existing cryptographic libraries.
+\item
+  Implement and integrate the owner interface, invited-person interface and backend services.
+\item
+  Define reliable notification handling, including what happens when delivery fails.
+\item
+  Compare the activation rules with a timer-only baseline and assess confidentiality, performance and usability.
+\item
+  Identify Kazakhstan personal-data and inheritance constraints that affect the design.
+\end{enumerate}
+
+The method combines a targeted literature review, three exploratory interviews, requirements analysis, threat modelling, software prototyping and evaluation. Evidence includes source specifications, implementation records, a standalone design model, browser measurements and a later manual integrated device trial. Each result is reported with its environment and limitations. A model result is not presented as a backend integration test, and browser timing is kept separate from Telegram device observations.
+
+The working report preserves historical experiments alongside later implementation evidence. The added figures and mathematical implementation mapping use repository snapshot \texttt{2152a38}; exact source paths and the full commit identifier are recorded in the accompanying evidence manifest. The manual trial describes its own stand baseline. Subsequent branches and policy changes require a new acceptance record before their behavior is adopted as a result in this report.
+
+The scope includes encrypted text and files, separate recipients for capsules, a responsive owner application, a Telegram bot and Mini App, configurable activation settings and Russian and Kazakh interface resources. Banking access, cryptocurrency wallets, government death-register integration, native mobile applications and legal transfer of property are outside the scope. The prototype uses synthetic material for demonstrations until deployment, consent and provider arrangements are reviewed.
+
+Alisher Medebaev is responsible for the backend, cryptographic protocol and hybrid activation mechanism. Aibyn Samat is responsible for the frontend, user interface and user research, including collection of the recorded device measurements. Both contribute to requirements review, integration and the report. The repository and the approved project justification provide the basis for these responsibilities.
+
+The report proceeds from related work and user requirements to architecture, security and implementation. It then describes notification reliability and legal design constraints, followed by evaluation methods and available results. The appendices retain the detailed requirements and supporting project evidence so that later implementation changes can be traced to their original acceptance criteria.

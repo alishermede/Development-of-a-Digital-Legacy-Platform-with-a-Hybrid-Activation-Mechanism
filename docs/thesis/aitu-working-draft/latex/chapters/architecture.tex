@@ -1,0 +1,391 @@
+\chapter{System architecture}\label{src-07}
+
+\input{figures/context}
+
+\section{System context}\label{src-7-1}
+
+The context treats the Digital Legacy Platform as one system, the people who use it and the external services it depends on.
+
+\subsection{People}\label{people}
+
+{\small\SingleSpacing
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{(\linewidth - 6\tabcolsep) * \real{0.2500}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 6\tabcolsep) * \real{0.2500}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 6\tabcolsep) * \real{0.2500}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 6\tabcolsep) * \real{0.2500}}@{}}
+\caption{People}\label{tab:architecture-1}\\
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Actor
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Interface
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Interaction with the system
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Related requirements
+\end{minipage} \\
+\midrule\noalign{}
+\endfirsthead
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Actor
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Interface
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Interaction with the system
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Related requirements
+\end{minipage} \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+Owner & Web application (registered account) & Creates encrypted capsules, configures trusted persons, recipients, check-in interval and waiting period, answers check-ins, cancels the activation & FR-CRY-01 to 03, FR-ACT-01 to 05, FR-ACT-10 \\
+Trusted person & Telegram bot and Mini App (no registration) & Accepts the invitation, generates a key pair on the phone, keeps an encrypted key share, confirms the event & FR-CRY-03a, FR-CRY-05, FR-CRY-06, FR-INV-01 to 05 \\
+Recipient & Telegram bot and Mini App (no registration) & Accepts the invitation, generates a key pair on the phone, receives and decrypts the capsule after release & FR-CRY-03a, FR-CRY-07, FR-ACT-11, FR-INV-01 to 05 \\
+\end{longtable}
+}
+
+\subsection{External systems}\label{external-systems}
+
+{\small\SingleSpacing
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{(\linewidth - 6\tabcolsep) * \real{0.2500}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 6\tabcolsep) * \real{0.2500}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 6\tabcolsep) * \real{0.2500}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 6\tabcolsep) * \real{0.2500}}@{}}
+\caption{External systems}\label{tab:architecture-2}\\
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+System
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Purpose
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Data exchanged
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Related requirements
+\end{minipage} \\
+\midrule\noalign{}
+\endfirsthead
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+System
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Purpose
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Data exchanged
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Related requirements
+\end{minipage} \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+Telegram (Bot API, Mini App platform) & Invitations, check-ins, confirmation requests and notifications; runs the Mini App; SecureStorage keeps private keys on the user's phone & Bot messages; from the Mini App: public keys, encrypted shares, confirmations; to the Mini App: encrypted capsules and shares & FR-ACT-02, FR-INV-04, FR-CRY-03a, CON-01 to 04 \\
+SMS gateway & SMS invitations with a link to the bot, check-ins & Invitation links, check-in messages & FR-INV-02, FR-ACT-02 \\
+Email service & Owner registration and waiting-period notifications & Email messages & FR-ACT-09 \\
+\end{longtable}
+}
+
+\subsection{Key properties shown by the diagram}\label{key-properties-shown-by-the-diagram}
+
+\begin{itemize}
+\tightlist
+\item
+  The platform receives and stores only ciphertext, encrypted key shares and public keys (NFR-SEC-01). Private keys stay in the owner's browser (encrypted) or in Telegram SecureStorage on the phones of trusted persons and recipients.
+\item
+  Trusted persons and recipients interact only through Telegram; a Telegram bot cannot write first, so the first contact is an SMS invitation (CON-01).
+\item
+  Telegram, SMS and email carry only messages and links; they never receive keys or plaintext capsule content.
+\end{itemize}
+
+\section{Use cases}\label{src-7-2}
+
+The use cases describe what each actor can do in the platform. The actors are the same as in the system context diagram (Section~\ref{src-7-1}); the system timer is added as the actor that drives the activation process.
+
+\subsection{Actors}\label{actors}
+
+{\small\SingleSpacing
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.1800}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.4100}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.4100}}@{}}
+\caption{Actors}\label{tab:architecture-3}\\
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Actor
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Interface
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Role in the diagram
+\end{minipage} \\
+\midrule\noalign{}
+\endfirsthead
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Actor
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Interface
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Role in the diagram
+\end{minipage} \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+Owner & Web application (registered account) & Prepares capsules and rules, answers check-ins, cancels activation \\
+Trusted person & Telegram bot and Mini App & Confirms the event, keeps and checks a key share \\
+Recipient & Telegram bot and Mini App & Receives and opens capsules after release \\
+Invited person & Telegram bot and Mini App & Generalization of the trusted person and the recipient: both accept or decline an invitation in the same way \\
+System timer & Scheduler (Quartz) & Starts check-ins, escalation and release by time; the waiting period starts on the k-th distinct confirmation \\
+\end{longtable}
+}
+
+\subsection{Use cases and requirements}\label{use-cases-and-requirements}
+
+{\small\SingleSpacing
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.1800}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.4100}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.4100}}@{}}
+\caption{Use cases and requirements}\label{tab:architecture-4}\\
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Use case
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Actor
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Main requirements
+\end{minipage} \\
+\midrule\noalign{}
+\endfirsthead
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Use case
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Actor
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Main requirements
+\end{minipage} \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+UC-01 Register and confirm email & Owner & FR-OWN-01, FR-CRY-02, FR-CRY-03, FR-CRY-09 \\
+UC-02 Create capsule & Owner & FR-OWN-02, FR-OWN-03, FR-OWN-04, FR-ACT-15, FR-OWN-12, FR-CRY-01, FR-CRY-04, FR-CRY-05 \\
+UC-03 Edit or delete capsule & Owner & FR-OWN-05, FR-CRY-01 \\
+UC-04 Recover access with recovery key & Owner & FR-CRY-09 \\
+UC-05 Delete account & Owner & FR-OWN-11 \\
+UC-06 Manage trusted persons, recipients, \emph{n} and \emph{k} & Owner & FR-OWN-06, FR-ACT-04, FR-CRY-04, FR-CRY-05, FR-CRY-08, FR-INV-02, FR-INV-03, FR-INV-07, FR-OWN-13 \\
+UC-07 Configure check-ins and waiting period & Owner & FR-OWN-07, FR-ACT-01, FR-ACT-02, FR-ACT-05, FR-NOT-09, FR-NOT-10 \\
+UC-08 View dashboard, history and invitation status & Owner & FR-OWN-08, FR-OWN-10, FR-ACT-13, FR-INV-07 \\
+UC-09 Answer check-in (``Are you OK?'') & Owner & FR-NOT-02, FR-NOT-03, FR-ACT-03, FR-ACT-16 \\
+UC-10 Cancel activation & Owner & FR-OWN-09, FR-ACT-10 \\
+UC-11 Accept or decline invitation & Invited person & FR-INV-04, FR-INV-05, FR-INV-06, FR-TRU-01, FR-TRU-06, FR-CRY-03a, FR-CRY-11 \\
+UC-12 Check own key & Invited person (trusted person or recipient) & FR-TRU-07, FR-CRY-10 \\
+UC-13 Confirm event & Trusted person & FR-TRU-03, FR-TRU-04, FR-ACT-08, FR-CRY-06 \\
+UC-14 Withdraw confirmation & Trusted person & FR-TRU-05, FR-ACT-12 \\
+UC-15 Open released capsule & Recipient & FR-TRU-08, FR-CRY-07, FR-ACT-11 \\
+UC-16 Download file from capsule (extends UC-15) & Recipient & FR-TRU-09 \\
+UC-17 Send check-ins and escalate & System timer & FR-ACT-02, FR-ACT-03, FR-ACT-07, FR-ACT-16, FR-NOT-02, FR-NOT-03, FR-NOT-09 \\
+UC-18 Start activation and notify trusted persons & System timer & FR-ACT-03, FR-ACT-06, FR-NOT-04 \\
+UC-19 Start waiting period (k confirmations) & Trusted person (via UC-13, on the k-th distinct confirmation) & FR-ACT-06, FR-ACT-08, FR-ACT-09 \\
+UC-20 Release capsules and notify recipients & System timer & FR-ACT-06, FR-ACT-11, FR-ACT-15, FR-NOT-06 \\
+UC-21 Request key checks & System timer & FR-CRY-10, FR-TRU-07, FR-NOT-05 \\
+\end{longtable}
+}
+
+\subsection{Notes}\label{notes}
+
+\begin{itemize}
+\tightlist
+\item
+  The system timer triggers use cases that need no human action. A missed check-in only starts the process (UC-18); the data is never released without \emph{k} confirmations (UC-13, UC-19) and the end of the waiting period (UC-20), see FR-ACT-07.
+\item
+  Requirements that apply to many use cases are not repeated in the table: FR-TRU-02 and FR-TRU-10 (what a trusted person sees, help screens), FR-NOT-01, FR-NOT-07, FR-NOT-08 (notification catalogue, no sensitive data in messages, language), NFR-SEC, NFR-USE and NFR-L10N. FR-NOT-11 (WhatsApp) is not planned for this version.
+\item
+  The owner can cancel (UC-10) in every state before RELEASED.
+\end{itemize}
+
+\input{figures/components}
+
+\section{Components (draft)}\label{src-7-3}
+
+The backend is a \textbf{modular monolith} on Spring Boot 4.2 (Section~\ref{src-05}): one deployable application with modules separated by interfaces. For a team of two this keeps one deployment, one database transaction for a state change and its timer (Section~\ref{src-05}), and still allows a module to be extracted later. The frontend is one React code base with two entry points: the owner web application and the Telegram Mini App (Section~\ref{src-05}).
+
+{\small\SingleSpacing
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{(\linewidth - 6\tabcolsep) * \real{0.2500}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 6\tabcolsep) * \real{0.2500}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 6\tabcolsep) * \real{0.2500}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 6\tabcolsep) * \real{0.2500}}@{}}
+\caption{Components (draft)}\label{tab:architecture-5}\\
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Zone
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Component
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Responsibility
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Main requirements
+\end{minipage} \\
+\midrule\noalign{}
+\endfirsthead
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Zone
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Component
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Responsibility
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Main requirements
+\end{minipage} \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+Owner's browser & Owner Web App & Capsule editor, setup wizard, dashboard, settings & FR-OWN-01 to 13, NFR-USE-04 \\
+Owner's browser & Crypto Core (\texttt{src/crypto-core}) & AES-256-GCM with versioned format, Argon2id + HKDF (encryption and authentication keys), account and recovery keys, Ed25519 keys with X25519 sealed boxes, key splitting, safety codes & FR-CRY-01 to 05, FR-CRY-09, FR-CRY-11 to 15, FR-CRY-17, FR-CRY-18 \\
+Phone of trusted person / recipient & Telegram Mini App & Invitation and consent, key check, confirmation, opening capsules & FR-INV-04 to 08, FR-TRU-01 to 10 \\
+Phone of trusted person / recipient & Crypto Core + SecureStorage adapter & Ed25519 key pair in SecureStorage, share re-encryption, signed confirmations, key reconstruction with detection of invalid shares & FR-CRY-03a, FR-CRY-06, FR-CRY-07, FR-CRY-10, FR-CRY-15, FR-CRY-16 \\
+Server & REST API & Single entry point for both clients; per-endpoint rate limiting & NFR-SEC-04, NFR-SEC-05 \\
+Server & Identity \& Auth & Owner accounts and sessions, TOTP, validation of Telegram init data & FR-OWN-01, FR-CRY-12, NFR-SEC-06 \\
+Server & Capsule Service & Stores and returns ciphertext through the \texttt{FileStorage} interface; 50 MB limit & FR-OWN-02 to 05, NFR-CAP-01 \\
+Server & Trust Network Service & Trusted persons, recipients, invitations, consent, public keys, key verification status & FR-INV-01 to 08, FR-CRY-11, FR-OWN-06 \\
+Server & Share Vault & Encrypted shares; release after the waiting period and the capsule delay & FR-CRY-05, FR-CRY-06, FR-ACT-11, FR-ACT-15 \\
+Server & Activation Engine & State machine (Section~\ref{src-7-5}) and Quartz timers for check-ins, escalation, waiting period and release & FR-ACT-01 to 16, NFR-REL-01 \\
+Server & Notification Service & Notification catalogue; \texttt{SmsGateway}, \texttt{EmailGateway}, \texttt{TelegramGateway}; retries & FR-NOT-01 to 10, NFR-REL-02 \\
+Server & Telegram Bot Adapter & Webhook, welcome message, buttons, contact sharing & FR-INV-04, FR-INV-05, CON-01 \\
+Server & Audit Log & History of transitions and notifications without sensitive data & FR-ACT-13, NFR-SEC-07 \\
+Storage & PostgreSQL & All persistent data, including Quartz job tables & Section~\ref{src-05} \\
+\end{longtable}
+}
+
+Module boundaries describe the target architecture. Completion of each service must be established by implementation and integration evidence.
+
+\section{Trust boundaries and data protection}\label{src-7-4}
+
+The protocol assumes honest client code in two trusted zones: the owner's browser and the phone of each trusted person or recipient. Everything else. the server, the database, Telegram, the SMS gateway and the email service. is \textbf{untrusted for confidentiality}: it may see metadata, but never plaintext or keys.
+
+{\small\SingleSpacing
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{(\linewidth - 6\tabcolsep) * \real{0.2500}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 6\tabcolsep) * \real{0.2500}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 6\tabcolsep) * \real{0.2500}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 6\tabcolsep) * \real{0.2500}}@{}}
+\caption{Trust boundaries and data protection}\label{tab:architecture-6}\\
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Data
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Where it is stored
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Form
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Requirements
+\end{minipage} \\
+\midrule\noalign{}
+\endfirsthead
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Data
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Where it is stored
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Form
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Requirements
+\end{minipage} \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+Capsule content and files & PostgreSQL & Ciphertext only (AES-256-GCM) & FR-CRY-01, NFR-SEC-01 \\
+Capsule key & Nowhere as a whole & \emph{k} \(\geq\) 2: Shamir shares, each sealed for one trusted person; \emph{k} = 1: a sealed copy per trusted person & FR-CRY-04, FR-CRY-05 \\
+Master password & Nowhere & Known only to the owner & FR-CRY-02 \\
+Owner's authentication key & PostgreSQL & Slow hash only & FR-CRY-12 \\
+Owner's private key & PostgreSQL & Encrypted with the key derived from the master password & FR-CRY-03 \\
+Private key of a trusted person or recipient & Telegram SecureStorage on their phone & Never leaves the device & FR-CRY-03a \\
+Public keys & PostgreSQL & Plain; authenticity checked with safety codes & FR-CRY-11 \\
+Shares submitted on confirmation & PostgreSQL & Sealed for the recipient & FR-CRY-06 \\
+Name and phone number of invited persons & PostgreSQL & Plain (needed for SMS); deleted after a decline or expiry & FR-INV-08, NFR-LAW-01 \\
+Messages via Telegram, SMS, email & External providers & Owner's name and links only & FR-NOT-07 \\
+\end{longtable}
+}
+
+The timing authority. The server cannot read capsules, but it is trusted for \textbf{availability and timing}: it runs the timers and decides when shares are released (waiting period, capsule delay). With honest clients, authentic keys and secure primitives, stored ciphertext does not by itself give a compromised server the plaintext; a compromised server colluding with a recipient could release shares to that recipient early. This, the substitution of public keys (mitigated by FR-CRY-11) and the suppression of activation by a person holding the owner's phone are recorded for the threat model (NFR-SEC-03).
+
+\input{figures/activation}
+
+\section{Activation state machine}\label{src-7-5}
+
+There is one process per owner (FR-ACT-14). Every transition and the timer that belongs to it are changed in one database transaction (Section~\ref{src-05}) and recorded in the audit log (FR-ACT-06, FR-ACT-13).
+
+{\small\SingleSpacing
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.1800}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.4100}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.4100}}@{}}
+\caption{Activation state machine}\label{tab:architecture-7}\\
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+From
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Definition or condition
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Evidence or consequence
+\end{minipage} \\
+\midrule\noalign{}
+\endfirsthead
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+From
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Definition or condition
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Evidence or consequence
+\end{minipage} \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+NOT ARMED & Event: At least \emph{k} trusted persons and every recipient have accepted To: ACTIVE & Effect: First check-in is scheduled Requirements: FR-INV-07 \\
+ACTIVE & Event: Fewer than \emph{k} trusted persons remain (declined, removed, key lost) To: NOT ARMED & Effect: Owner notified Requirements: FR-TRU-06, FR-CRY-10 \\
+ACTIVE & Event: Scheduled check-in missed To: CHECK-IN PENDING & Effect: Repeated check-in at +2 days Requirements: FR-ACT-03 \\
+CHECK-IN PENDING & Event: Answer (Telegram button, or SMS link and ``I'm OK'') To: ACTIVE & Effect: Next check-in scheduled Requirements: FR-ACT-03, FR-ACT-16 \\
+CHECK-IN PENDING & Event: Final check-in (day +3) missed To: AWAITING CONFIRMATION & Effect: Trusted persons notified Requirements: FR-ACT-07, FR-NOT-04 \\
+AWAITING CONFIRMATION & Event: Confirmation or withdrawal by a trusted person To: AWAITING CONFIRMATION & Effect: Count of distinct confirmations updated Requirements: FR-ACT-08, FR-ACT-12 \\
+AWAITING CONFIRMATION & Event: \emph{k}-th distinct confirmation To: WAITING PERIOD & Effect: Owner notified on all channels, then every 24 h Requirements: FR-ACT-08, FR-ACT-09 \\
+AWAITING CONFIRMATION, WAITING PERIOD & Event: Owner cancels with the master password To: CANCELLED to ACTIVE & Effect: Submitted shares deleted, trusted persons notified Requirements: FR-ACT-10 \\
+WAITING PERIOD & Event: Waiting period ends To: RELEASED & Effect: Each capsule enters LOCKED Requirements: FR-ACT-11 \\
+\end{longtable}
+}
+
+After the account reaches RELEASED, each capsule follows its own release delay (FR-ACT-15): \textbf{LOCKED to AVAILABLE} when the delay is 0, otherwise \textbf{LOCKED to SCHEDULED to AVAILABLE}. A recipient is notified when a capsule becomes AVAILABLE (FR-NOT-06) and sees a SCHEDULED capsule only as unavailable until its date (FR-TRU-08).
+
+Notification transition guards: Section~\ref{src-13} applies in addition to the table. A check-in cannot be missed without confirmed transport; total check-in-channel failure holds ACTIVE/CHECK-IN PENDING with a persisted delivery-fault flag. WAITING PERIOD pauses when every permitted owner channel fails; recovery delivers a fresh notice and restarts the full waiting period (FR-NOT-13/14). Existing diagram transitions are conditional on those guards; the delivery fault is metadata, not an extra activation state.
+
+Any transition not listed in the table is rejected. In particular, an SMS check-in link cannot leave WAITING PERIOD (FR-ACT-16), and missed check-ins can never lead to RELEASED without \emph{k} confirmations (FR-ACT-07).
+
+\section{Technology choices}\label{src-05}
+
+The backend is designed as a modular monolith on Java and Spring Boot. The current repository specifies Java 21 and Spring Boot 4.2. One deployable application keeps account state, activation transitions and persisted scheduling close to the same database transaction. For a two-person team this limits deployment work while keeping module responsibilities explicit. These versions are project selections; the report makes no independent claim about future support dates.
+
+PostgreSQL stores account metadata, contacts, encrypted shares, activation state, jobs and encrypted capsule content. The project limits a plaintext capsule container to 50,000,000 bytes. A FileStorage interface separates content operations from the physical storage choice. Database storage is convenient at the prototype's scale, but larger volumes and backup costs would require a separate assessment. Encryption of content does not remove the sensitivity of contact metadata.
+
+The owner application uses React, TypeScript and Vite. A second entry point serves the Telegram Mini App. The earlier justification named Next.js; the later repository decision uses a static React application. This report follows the implementation described in the repository and treats the older framework name as a superseded plan. Browser cryptography is shared between the two interfaces.
+
+WebCrypto provides AES-GCM and HKDF. The selected libsodium build provides Argon2id, Ed25519 signatures and sealed boxes. A sealed box protects a message for a recipient without itself authenticating the sender \cite{sodium}. The protocol therefore signs confirmation packages separately. The format must bind the intended activation, capsule version and recipient to prevent the server from moving protected material between contexts.
+
+The project uses the shamir-secret-sharing library rather than implementing the primitive. A public Cure53 report is evidence that a particular library version and scope were audited \cite{audit}. It is not an audit of MURA, later versions or the way this project composes encryption, identity and release.
+
+Quartz with a JDBC-backed job store is the selected scheduling mechanism. A transactional outbox records notification intent alongside application state. These choices support persistence, but selecting them does not automatically prevent every duplicate or lost timer. Transaction integration, stale-job checks and restart tests still determine the application's behavior.
+
+REST endpoints are described through an OpenAPI contract. Generated interfaces reduce divergence between the Java server and TypeScript client. Request authorization remains a backend responsibility even when the frontend disables an action. A typed client cannot establish that a user is entitled to act on the referenced account or capsule.
+
+Telegram's Mini App interface provides a bridge to device storage and initialization data \cite{telegram}. The application must detect supported capabilities and validate the received identity data on the server. The bot cannot initiate a private conversation with a user who has not started it \cite{botfaq}. Invitation design must account for that restriction without assuming that later consent justifies earlier processing of a third person's phone number.
+
+The original provider choices are SMSC.kz for SMS, Telegram Bot API and a provisional email service. A supplier name is not a guarantee of delivery, local processing or lawful transfer. The prototype uses gateway interfaces so provider behavior and failure can be tested separately from activation rules. No price comparison is used as an enduring architectural guarantee.

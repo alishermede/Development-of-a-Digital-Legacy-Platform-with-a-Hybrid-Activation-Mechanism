@@ -1,0 +1,109 @@
+\chapter{Background and related work}\label{src-03}
+
+\section{Digital legacy and the access problem}\label{digital-legacy-and-the-access-problem}
+
+A digital legacy includes the information, files and account-related instructions that remain after a person can no longer manage them. The owner may want a relative to recover family photographs, a colleague to receive business instructions, and another person to close subscriptions. These needs differ from handing over one password. They require a choice of recipients, a definition of the release conditions and protection for information that should remain private.
+
+Brubaker et al.~studied the management of post-mortem data as a form of stewardship involving responsibilities and relationships \cite{brubaker}. Their work supports separating the person who confirms an event from the person who receives particular information. In this project these roles are called the trusted person and the recipient. One individual may hold both roles, but the permissions remain distinct.
+
+Holt et al.~describe a conflict between maintaining strong security during life and arranging access after death \cite{holt}. Sharing a master password in advance makes later access easier while weakening present confidentiality. The proposed platform therefore lets the owner prepare encrypted capsules without giving relatives the owner's master password. This is an engineering response to the conflict, whose usefulness still needs evaluation with users.
+
+Edwards and Harbinja examine privacy interests after death and the influence of service-provider contracts \cite{privacy}. Their discussion concerns legal systems outside Kazakhstan. It motivates careful control of disclosure, but it cannot establish that a platform recipient is a lawful heir in Kazakhstan. The project treats the release of information and the transfer of property as separate matters.
+
+\section{Threshold secret sharing}\label{threshold-secret-sharing}
+
+Shamir's scheme represents a secret as the constant coefficient of a random polynomial over a finite field \cite{shamir}. A threshold of distinct shares determines the polynomial. Under the scheme's assumptions, fewer shares reveal no information about the secret. Beimel places threshold schemes within the wider study of access structures \cite{beimel}. A simple threshold fits this project's configurable rule that any k of n trusted persons may participate.
+
+For a secret s, the dealer chooses random coefficients and constructs
+
+\[ f(x)=s+a_1x+\cdots+a_{k-1}x^{k-1}. \]
+
+A share is a distinct nonzero evaluation point and its value. Reconstruction uses interpolation in the scheme's finite field, rather than ordinary real-number arithmetic. The project delegates this operation to a library; these equations describe the mechanism and are not a proposed implementation.
+
+Threshold secrecy does not determine whether a human confirmation is truthful. It also does not stop k people from combining shares outside the application if they obtain the relevant ciphertext. The platform must therefore state both its cryptographic threshold and its dependence on trusted people. A configuration with k equal to one provides no protection against a single dishonest trusted person. It is supported as an explicit weaker mode, using an encrypted copy of the capsule key for each participant instead of invoking Shamir splitting.
+
+Herzberg et al.~study proactive refresh against an attacker who gradually compromises share holders \cite{herzberg}. Their approach requires a protocol between holders. This project instead allows an active owner to replace a trust configuration and issue fresh protected material. Long-lived shares, lost phones and an unavailable owner remain practical risks. Reissuing shares alone cannot revoke a previously learned complete key; revocation of future access requires fresh capsule keys and fresh ciphertext.
+
+Tompa and Woll examine cheating in secret-sharing protocols \cite{tompa}. Their work cautions against treating plain threshold reconstruction as verification of every input. The project's recovery procedure uses authenticated ciphertext to reject a wrong reconstructed key and can try alternative subsets when additional shares exist. This is a bounded recovery procedure, not a claim that the application implements a general verifiable secret-sharing scheme.
+
+\section{Password derivation and authenticated encryption}\label{password-derivation-and-authenticated-encryption}
+
+Argon2 was designed to increase the memory and computation cost of password guessing \cite{argon}. RFC 9106 specifies Argon2 and recommends Argon2id for its intended use \cite{rfc9106}. The project's client derives material from the master password and uses separate HKDF context labels for encryption and authentication \cite{hkdf}. Only the authentication value is submitted for login; the encryption key remains in the client. This separation does not make a weak password safe against offline guessing.
+
+The implementation's present default is 64 MiB and three iterations, with parallelism one in the selected library. These are recorded project parameters. Their performance is assessed on the measured devices in the evaluation chapter. They are not a universal claim that every phone can sustain the same memory cost.
+
+AES-GCM authenticates encrypted data and associated context \cite{gcm}. The capsule format binds the object identity, purpose and version to the ciphertext. A fresh initialization vector is required whenever a field is encrypted under the same key. The client must reject a modified tag or incompatible format before displaying content. Encryption of a capsule does not hide all metadata: the server still needs account identifiers, contact details and scheduling information.
+
+\section{Server trust and protocol composition}\label{server-trust-and-protocol-composition}
+
+Scarlata et al.~analysed cloud password managers under a malicious-server model and reported attacks involving recovery, sharing and integrity \cite{scarlata}. The published conference paper concerns three products. Its extended ePrint version has a different title and includes a fourth; this report cites the conference version consistently. The lesson for this project is to examine complete flows, especially how a client obtains another person's public key.
+
+The owner and the invited person compare a short code derived from the person's key through a separate channel. A mismatch exposes substitution when both clients are honest and the comparison is actually performed. This procedure does not protect a client running malicious code or prove that the human has checked the correct person. The threat model records those boundaries.
+
+Chatzigiannis et al.~classify Web3 recovery mechanisms and their trade-offs \cite{web3}. Their later work studies composition of wallet recovery mechanisms \cite{wallet}. These are useful analogues for combining people and a delay, although wallet recovery and a digital legacy have different triggering events. Here the waiting period gives a living owner time to stop a mistaken release. Absence of an objection is still not legal proof of death.
+
+Banerjee et al.~formalize dead man's switch cryptography with release and delete modes \cite{dms}. Their construction addresses the cryptographic fate of a long-lived secret. It does not validate this project's operational rules, notification gateways or human confirmation process. The present platform uses an application state machine and a single timing authority; it makes no claim to inherit the formal security proof of that construction.
+
+\section{Usability of protected recovery}\label{usability-of-protected-recovery}
+
+Höltervennhoff et al.~report user difficulties with recovery codes in an encrypted service \cite{recovery}. A recovery secret can improve availability and also introduce another object that may be misplaced or misunderstood. The owner's recovery key is therefore shown with an explanation of what it can restore and why the provider cannot replace it.
+
+Whitten and Tygar's study of PGP illustrates how a technically functioning cryptographic interface can fail users \cite{johnny}. The project avoids requiring relatives to understand polynomial shares or key conversion to complete a routine action. Interface evaluation must still check whether they understand the consequences of confirming an event and changing a phone.
+
+The usability plan combines task observations with Brooke's System Usability Scale \cite{sus}. A score on that scale is a measure of reported usability, not a security certificate or a percentage of tasks completed. The project's target of 70 is an acceptance target chosen for this evaluation.
+
+\section{Existing services and comparison criteria}\label{src-04}
+
+The comparison focuses on release triggers, participant roles, waiting periods and the provider's documented handling of protected data. Current prices and unsupported statements about languages are excluded because they do not establish the proposed mechanism's engineering value.
+
+Google Inactive Account Manager lets an owner select data and contacts for a plan triggered by account inactivity \cite{google}. It is tied to the Google account and its activity signals. It is a useful example of advance planning, but its documentation does not describe the platform's k-of-n confirmation protocol. This does not justify inferring the internal cryptographic design from the fact that a download is available.
+
+Apple Legacy Contact uses a designated contact, an access key and a request after the owner's death \cite{apple}. Certain categories, including iCloud Keychain information, are excluded. Apple's security description explains a mechanism involving Apple and the contact \cite{applesecurity}. This differs from distributing capsule-key shares among several independently chosen trusted persons. The comparison does not equate the existence of Apple-held material with unrestricted access to every category of data.
+
+Bitwarden Emergency Access lets a designated contact request access, subject to an owner-configured wait \cite{bitwarden}. The owner can respond during that period. Its whitepaper describes the protected exchange of key material \cite{bitwardensecurity}. The documented contact-based process is a close comparison for cancellable waiting, but it is not the proposed combination of scheduled check-ins and a threshold of different confirming people.
+
+Cipherwill describes an inactivity execution timeline and a cascade-encryption mechanism \cite{cipherwill,ciphercrypto}. These pages provide vendor statements about one dedicated legacy service. They do not constitute an independent audit of its implementation. A previous repository comparison also included an App Store application called Just In Case; its cited listings returned 404 during this report's reference check, so its detailed claims are excluded from the current comparison.
+
+{\small\SingleSpacing
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.1800}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.4100}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.4100}}@{}}
+\caption{Existing services and comparison criteria}\label{tab:background-1}\\
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Service
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Documented release condition
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Comparison with the proposed design
+\end{minipage} \\
+\midrule\noalign{}
+\endfirsthead
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Service
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Documented release condition
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Comparison with the proposed design
+\end{minipage} \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+Google Inactive Account Manager & Account inactivity under the configured plan & Ecosystem data planning; no documented k-of-n confirmation in the reviewed page \\
+Apple Legacy Contact & Contact request, access key and required documentation & Post-mortem access through Apple; distinct from a threshold of capsule-key holders \\
+Bitwarden Emergency Access & A contact's request and configured waiting period & Cancellable delay; no scheduled hybrid activation in the reviewed flow \\
+Cipherwill & Vendor-defined inactivity timeline & Dedicated legacy service; technical claims require independent validation \\
+Proposed platform & Delivered unanswered check-ins, k distinct confirmations and an unchallenged waiting period & Separate encrypted capsules and explicitly stated timing and collusion limits \\
+\end{longtable}
+}
+
+\section{Research question and contribution}\label{research-question-and-contribution}
+
+The engineering question is whether a release process that requires independent confirmations after missed check-ins can reduce false release relative to a timer-only baseline, while allowing intended recipients to recover their capsules. The comparison is conditional on the chosen notification and trustee assumptions. It does not establish that no similar system exists worldwide.
+
+The contribution consists of a documented protocol, a state machine with cancellation and delivery-failure guards, interfaces for owners and invited participants, and an evaluation that distinguishes confidentiality, release timing and usability. The design's costs are later legitimate release, dependence on available trusted persons and reliance on the server to enforce time. Those costs are measured or disclosed alongside any benefit.
+
+The literature review is targeted rather than systematic. Source existence and bibliographic metadata were checked for this draft; verification of an abstract or publisher page does not mean that every proof, experiment or implementation has been independently reproduced. Preprints are identified as such. Future work should extend the search and document full-text assessment where the final argument relies on detailed technical claims.

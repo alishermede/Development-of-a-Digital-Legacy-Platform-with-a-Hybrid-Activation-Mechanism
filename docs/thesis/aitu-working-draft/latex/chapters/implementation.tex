@@ -1,0 +1,98 @@
+\chapter{Interface and implementation}\label{implementation}
+
+\section{Evidence boundary}\label{evidence-boundary}
+
+The implementation includes a client cryptography module, an owner application, a Telegram Mini App, an API contract and backend services. The descriptions below retain the development history and distinguish demonstration, mock integration and the later manual device trial. Tests were not rerun while assembling this report. A module described as present is not assumed to be connected to every live service.
+
+The early frontend record described an in-memory demonstration; subsequent work connected the client to a mock API. The later manual device-session record adds an actual stand-based release with $k=1$ and a separate cancellation case~\cite{projectdevice}. Figures in Section~\ref{sec:ui-evidence} identify which environment produced each screenshot. Section~\ref{sec:device-trial} records the integrated trial's scope and outstanding checks.
+
+\section{Owner application}\label{owner-application}
+
+The owner cabinet groups check-in status, capsules and recent events. A setup flow gathers content, recipients, trusted persons and account-level activation settings. Before a capsule can be considered ready, the application needs confirmation that the people accepted their invitations, possess their keys and satisfy the verification policy. A saved local draft cannot establish those conditions.
+
+The prototype has eight scenario groups. Registration establishes the owner identity and protected account material. Capsule creation separates authored content from activation configuration. Trust-network setup introduces n and k. Policy setup presents check-in timing and the waiting period. Check-in response confirms activity. Invitation acceptance establishes consent and a device identity. Event confirmation submits protected shares. Cancellation and recipient opening cover the two terminal paths that matter to the user.
+
+{\small\SingleSpacing
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.1800}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.4100}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.4100}}@{}}
+\caption{Owner application}\label{tab:implementation-1}\\
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Scenario
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Intended user outcome
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Main acceptance concern
+\end{minipage} \\
+\midrule\noalign{}
+\endfirsthead
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Scenario
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Intended user outcome
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Main acceptance concern
+\end{minipage} \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+S1 & Register and prepare recovery material & Master password and recovery key stay on the client \\
+S2 & Prepare selected text and files & Encrypt before upload; show recipient and size constraints \\
+S3 & Choose trusted persons and threshold & Distinguish listed, accepted and verified people \\
+S4 & Review timing and waiting period & Show account-level consequences and capsule delay \\
+S5 & Respond to a check-in & Require an explicit action; reject previews and reused tokens \\
+S6 & Accept or decline an invitation & Obtain consent and establish the device identity \\
+S7 & Confirm the event & Explain the consequence; sign and bind submitted material \\
+S8 & Cancel or open a released capsule & Authenticate cancellation; decrypt only in the recipient client \\
+\end{longtable}
+}
+
+A cancellation phrase in a demonstration is a user-interface safeguard. It is not proof that a backend authenticated the owner. The integrated flow must require the protocol's actual credentials and must recheck the process state at the server.
+
+\section{Frontend and API integration}\label{frontend-and-api-integration}
+
+The working integration described in the linked chat orders a capsule operation as client encryption, metadata creation, protected-content upload and commitment of the share set. This order makes an interrupted write visible. If a response is lost, the client should first retrieve the actual state rather than assume that repeating a request is safe.
+
+The API needs version checks for competing updates. Capsule identity, content version and share version must remain consistent. A server must reject a stale commitment that would associate a current content object with shares from an older key. Error handling must also distinguish a validation rejection from an ambiguous transport failure.
+
+A mock server can exercise client requests, loading states, session expiry and error paths. It cannot establish database transaction behavior, provider delivery, authorization in the production service or correct operation after a real backend restart. Those require integration evidence against the server implementation.
+
+\section{Cryptographic implementation}\label{cryptographic-implementation}
+
+The Crypto Core README describes modules for authenticated encryption, key derivation, account protection, identity operations, share handling and capsule containers. The owner key hierarchy separates the password-derived encryption key, the random account key and each random capsule key. A protected owner copy of a capsule key allows editing and later key rotation while the account remains accessible.
+
+The recorded ciphertext envelope contains a version byte, a 12-byte initialization vector, ciphertext and a 16-byte authentication tag. Associated data identifies the format, purpose, object and field. A version marker must be authenticated; accepting an unrecognized or retired format would create a route around the intended interpretation.
+
+The share package records its version, scheme, k and n.~The copy mode for k equal to one is distinguishable from Shamir mode. Reconstruction must reject a mix of incompatible package versions or parameters. A capsule's content container records its manifest length and file metadata before the file bytes; malformed sizes must be rejected before content is exposed or allocated without bounds.
+
+The implementation describes Ed25519 identities and conversion to the public-key format used by sealed boxes. Ed25519 is specified in RFC 8032 \cite{ed25519}. Confirmation signatures bind the owner, trusted person, activation, issue time and each capsule-recipient item. A valid signature says that the registered key signed those bytes. The backend must still enforce freshness, role authorization, the current activation and one logical confirmation per person.
+
+The README reports a focused test suite, including known-answer checks, round trips, context binding, parameter minimums, protected recovery, malformed inputs and threshold combinations. These are implementation records. They are not described here as newly executed or as an external security audit. Application-level leakage tests must additionally inspect actual server storage, logs and request handling.
+
+\section{Mini App identity and storage}\label{mini-app-identity-and-storage}
+
+The Mini App has a separate entry point while sharing cryptographic code with the owner application. Early capability detection used a harmless storage probe without real key shares or a browser-storage fallback. The later device session exercised invitation and key handling on phones after a first-launch fix. That session is narrower than a complete key-lifecycle test across supported Telegram clients.
+
+The intended private key lives in Telegram SecureStorage. Telegram documents secure local storage and restoration behavior through its bridge \cite{telegram}. Availability must be checked on each supported platform. Unsupported clients must stop clearly rather than silently place secrets in less protected storage.
+
+A new Telegram session or a restored account does not by itself reproduce the old private key. The invitation and recovery design must distinguish Telegram account identity from possession of the registered cryptographic identity. A key-check challenge proves possession of the relevant private key when the signed challenge is fresh and correctly bound.
+
+The project schedules a periodic key check at 180 days and asks the owner to repair missing keys. That interval is an operational assumption. If the owner is already unavailable and too many participants lose their keys, the platform may no longer reach k. Choosing n greater than k provides redundancy, while adding people also changes the exposure and maintenance burden.
+
+\section{Backend and remaining integration checks}\label{backend-foundation-and-remaining-integration}
+
+The backend uses a Java 21 modular monolith, generated contract models, shared error and clock facilities, and security infrastructure. The manual stand session exercised registration, invitations, release and cancellation. The existence of these paths does not establish acceptance of every concurrent update, restart or notification-failure case.
+
+Further integrated evidence must cover $k>1$, post-cancellation key renewal, concurrent attempts and inspection of stored objects. The manual recipient screen supplements the recorded release state with opened content. It does not replace database inspection or persistent-scheduler and fault-injection checks.
+
+\section{Localization and accessibility}\label{localization-and-accessibility}
+
+The owner interface and Mini App target Russian and Kazakh. Current source records describe shared translation resources; authored capsule text and personal names remain unchanged. Kazakh wording needs native-speaker review, especially the explanations of confirmation, key loss and cancellation.
+
+The usability criteria include small-screen layouts, readable contrast and short essential flows. Error messages should tell a user what happened and what action is possible without exposing protocol secrets. Detailed technical explanations belong in help and the report, while consequences that affect consent or release must remain visible at the decision point.
+
+\input{chapters/ui_evidence}

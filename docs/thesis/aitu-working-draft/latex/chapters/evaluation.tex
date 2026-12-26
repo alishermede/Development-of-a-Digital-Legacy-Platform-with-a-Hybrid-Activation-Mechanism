@@ -1,0 +1,677 @@
+\chapter{Verification and evaluation}\label{src-09}
+
+The evaluation tests whether the configured gates are enforced, capsule confidentiality holds within the stated threat model, and false releases are reduced under declared comparison assumptions. Every metric is linked to requirement IDs from \texttt{docs/06-requirements.md}.
+
+\section{Test levels and tools}\label{src-9-1}
+
+{\small\SingleSpacing
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{(\linewidth - 6\tabcolsep) * \real{0.2500}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 6\tabcolsep) * \real{0.2500}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 6\tabcolsep) * \real{0.2500}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 6\tabcolsep) * \real{0.2500}}@{}}
+\caption{Test levels and tools}\label{tab:evaluation-1}\\
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Level
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+What is tested
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Tools
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Requirements
+\end{minipage} \\
+\midrule\noalign{}
+\endfirsthead
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Level
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+What is tested
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Tools
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Requirements
+\end{minipage} \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+Unit & Crypto Core (encryption, key derivation, splitting, sealed boxes, safety codes); rules of the state machine & Vitest (TypeScript), JUnit 5 (Java) & FR-CRY-01 to 12, FR-ACT-06 \\
+Integration & REST API, PostgreSQL, Quartz timers, notification gateways replaced by test doubles & Spring Boot Test, Testcontainers (PostgreSQL) & FR-ACT-01 to 16, FR-INV-01 to 08, NFR-REL-01, NFR-REL-02 \\
+Protocol simulation & Life scenarios of an owner with a controllable clock: months of check-ins, escalation, confirmations, waiting period and release in seconds & JUnit 5 with an injected \texttt{Clock} and the Quartz test scheduler & FR-ACT-03 to 15 \\
+Security & Zero-knowledge property, key substitution, check-in tokens, rate limiting, access control of the Mini App endpoints & Own test suite, OWASP ZAP baseline scan & NFR-SEC-01 to 07, FR-CRY-11, FR-ACT-16 \\
+Performance & Encryption, splitting and key derivation in real browsers and phones & Browser benchmark page, Playwright & NFR-PERF-01, NFR-PERF-02 \\
+End-to-end & Scenarios S1-S8 of the prototype (Section~\ref{implementation}) on the running system & Playwright; Telegram test environment for the bot and Mini App & FR-OWN, FR-TRU, FR-NOT \\
+Usability & See Section~\ref{src-9-5} & . & NFR-USE-01 to 08 \\
+\end{longtable}
+}
+
+Cryptographic code uses only established libraries (NFR-SEC-02). Its tests therefore check \textbf{correct use} of the libraries. parameters, key separation, formats, error handling. not the primitives themselves. Known test vectors from RFC 9106 (Argon2id) and NIST SP 800-38D (AES-GCM) are used where they exist.
+
+\clearpage
+\section{Outcome metrics}\label{src-9-2}
+
+{\small\SingleSpacing
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.1800}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.4100}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.4100}}@{}}
+\caption{Outcome metrics}\label{tab:evaluation-2}\\
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+ID
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Definition or condition
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Evidence or consequence
+\end{minipage} \\
+\midrule\noalign{}
+\endfirsthead
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+ID
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Definition or condition
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Evidence or consequence
+\end{minipage} \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+M1 & Metric: False activation rate: data released while the owner is alive and the trusted persons are honest Target: 0 in all scenarios of Section~\ref{src-9-4} & How it is measured: Protocol simulation; count of scenarios that reach RELEASED although the owner is alive Requirements: FR-ACT-07, FR-ACT-08, FR-ACT-10 \\
+M1b & Metric: Share of false activations compared with the baseline in a randomized simulation Target: Proposed system not higher than the baseline in every cell of the table below; 0 with \emph{p} = 0 & How it is measured: Simulation of 1,000 living owners per cell (fixed random seed): absence of 7, 14, 30 or 60 days; each of \emph{n} = 3 trusted persons confirms by mistake with probability \emph{p} = 0, 0.05 or 0.2; \emph{k} = 2; check-in interval 7 days; waiting period 7 days; the owner returns after the absence and cancels if the waiting period is still running. Results are compared with the formula in the note after the table. Requirements: FR-ACT-03, 04, 07, 10 \\
+M2 & Metric: Access to content with fewer than \emph{k} shares or with a full copy of the server database Target: 0 successful attempts & How it is measured: Attempts to reconstruct the key from every combination of \emph{k}-1 shares; decryption attempts with the database dump and server logs only Requirements: FR-CRY-04, NFR-SEC-01 \\
+M3 & Metric: Detection of a substituted public key Target: 100\% of substitutions detected when safety codes are compared & How it is measured: Security test: the server returns an attacker's key; the code shown to the owner differs from the code in the Mini App Requirements: FR-CRY-11 \\
+M4 & Metric: Key reconstruction from \emph{k} shares Target: 100\% success in 1,000 random runs for every pair (\emph{k}, \emph{n}) with 2 \(\leq\) \emph{k} \(\leq\) \emph{n} \(\leq\) 5 & How it is measured: Unit test with random keys Requirements: FR-CRY-04, FR-CRY-07 \\
+M5 & Metric: Plaintext leakage Target: 0 occurrences & How it is measured: A unique ``canary'' string is stored in a capsule title and content, a test master password and a recovery key; the database dump, server logs and HTTP traffic are searched for them Requirements: NFR-SEC-01, NFR-SEC-07, FR-CRY-12 \\
+M6 & Metric: Lost or duplicated timers after a server restart Target: 0 & How it is measured: Integration test: restart during CHECK-IN PENDING and WAITING PERIOD; timers fire once and no later than 1 hour after the due time Requirements: NFR-REL-01 \\
+M7 & Metric: Time from the owner's death to release with default settings Target: Reported, not a target: 30 + 3 days + time to \emph{k} confirmations + 7 days & How it is measured: Protocol simulation with confirmations after 1, 3 and 7 days Requirements: FR-ACT-01 to 05 \\
+M8 & Metric: Notification delivery when one channel fails Target: 100\% delivered through the remaining channels; at least 3 retries logged & How it is measured: Integration test with the SMS gateway double returning errors Requirements: NFR-REL-02 \\
+M9 & Metric: Check-in token misuse Target: 0 accepted answers from a link preview, a used token or an expired token & How it is measured: Security test: GET without the button press, repeated POST, POST after expiry Requirements: FR-ACT-16 \\
+M10 & Metric: Encryption and splitting of a 10 MB capsule Target: \(\leq\) 3 s (median of 10 runs) & How it is measured: Benchmark page in Chrome on a mid-range laptop; recorded device results Requirements: NFR-PERF-01 \\
+M11 & Metric: Argon2id key derivation Target: \(\leq\) 2 s (median of 10 runs) & How it is measured: Benchmark page in the mobile browser and in the Mini App on a mid-range Android phone and an iPhone; browser results and pending Mini App runs Requirements: NFR-PERF-02 \\
+M12 & Metric: Unsafe progress caused by notification transport failure Target: 0 outage-caused escalations or releases & How it is measured: E10/E11 and NR-02/03/04/06/07 with controllable clock, transient/permanent provider doubles and restart Requirements: FR-NOT-12, FR-NOT-13, FR-NOT-14, NFR-REL-01, NFR-REL-02 \\
+\end{longtable}
+}
+
+M1 counts false releases only in the stated living-owner scenarios with honest trustees. E3 has a deceased owner; E5 is an adversarial collusion case whose cancellation outcome assumes reachable owner channels and an owner who actually cancels. No zero-false-release guarantee is made for an unreachable owner and k colluding trustees. The one-hour final reply window is rounded away in day-granularity M1b; exact timer tests must include it.
+
+M1-M3 and M5 carry the main claim of the project; the others check that the mechanism works reliably and fast enough.
+
+\textbf{Expected results of M1b.} With a check-in interval of 7 days the process starts after 10 days of silence (FR-ACT-03). The baseline releases the data on day 10, so it falsely releases in every run with an absence of 14, 30 or 60 days and does not release after 7 days. In the proposed system the earliest release is on day 17 (10 days plus the waiting period), so only absences of 30 and 60 days can end in a false release, and only when at least \emph{k} of the trusted persons confirm by mistake. If mistakes are independent, this probability is 3\emph{p}²(1 - \emph{p}) + \emph{p}³: 0 for \emph{p} = 0, 0.725\% for \emph{p} = 0.05 and 10.4\% for \emph{p} = 0.2. Report the simulated proportions with 95\% Wilson intervals; finite-sample deviation is expected and is not by itself proof of an implementation defect. Investigate discrepancies beyond the specified sampling uncertainty. The values of \emph{p} and the absence lengths are the project's own assumptions (ASM): they are used to compare the two designs, not to predict real behavior, and the results are reported as a sensitivity analysis.
+
+\textbf{M2 (unauthorized access)} is measured by two tests: (1) for every combination of \emph{k} - 1 shares with 2 \(\leq\) \emph{k} \(\leq\) \emph{n} \(\leq\) 5, the key is not reconstructed and the capsule is not decrypted; (2) a full copy of the server database and logs does not allow decryption of any capsule (scenario E6). \textbf{M10 and M11} measure the time targets of NFR-PERF-01 and NFR-PERF-02.
+
+\section{Baseline solution}\label{src-9-3}
+
+The baseline is a \textbf{simple dead man's switch}: data is released to the recipients after a fixed time of silence, with no trusted persons and no waiting period. This is an experimental control defined by this project. It is not an implementation or empirical model of any named commercial service or formal cryptographic construction.
+
+For a fair comparison the baseline is obtained \textbf{from the same Activation Engine} with a different configuration: no confirmation step (\emph{k} = 0) and a waiting period of 0 days. Both variants then share the same code for check-ins, escalation, timers and notifications, so the difference in results comes only from the rules of the hybrid activation and not from different implementations. The baseline configuration exists only in the test environment. The cryptographic threshold is never zero: for baseline delivery only, the owner wraps a capsule key directly for each recipient and the server holds that encrypted envelope until the timer gate. E3 must assert that the recipient can decrypt, not merely that a state says RELEASED. These baseline envelopes never enter the proposed trustee protocol. Both variants share the same delivery-fault guard; an extra unsafe timer-only variant may be reported separately, but cannot be presented as an isolated comparison of k-of-n activation.
+
+{\small\SingleSpacing
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.1800}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.4100}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.4100}}@{}}
+\caption{Baseline solution}\label{tab:evaluation-3}\\
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Parameter
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Baseline
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Proposed system
+\end{minipage} \\
+\midrule\noalign{}
+\endfirsthead
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Parameter
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Baseline
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Proposed system
+\end{minipage} \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+Check-ins and escalation & Same (interval, +2, +1) & Same \\
+Confirmation by trusted persons & None & \emph{k} of \emph{n}, default 2 \\
+Waiting period with cancellation & None & 1-60 days, default 7 \\
+Who can read the data & Recipients only (same encryption) & Recipients only \\
+\end{longtable}
+}
+
+\section{Evaluation scenarios and measurement conditions}\label{src-9-4}
+
+M1b is a sensitivity experiment separate from deterministic E1-E11: use a published fixed seed, 1,000 paired synthetic living-owner runs per absence/probability cell, record the absence distribution and trustee-independence assumption as ASM, and report false-release counts/percentages for each variant with uncertainty. The durations 7/14/30/60 days are conditional cells, not a measured population distribution. Initial transport is successful in those cells; outages are isolated in E10/E11.
+
+Each scenario is run in the protocol simulation for both configurations with a check-in interval of 7 days, \emph{k} = 2 of \emph{n} = 3 and a waiting period of 7 days.
+
+{\small\SingleSpacing
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.1800}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.4100}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.4100}}@{}}
+\caption{Evaluation scenarios and measurement conditions}\label{tab:evaluation-4}\\
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+ID
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Definition or condition
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Evidence or consequence
+\end{minipage} \\
+\midrule\noalign{}
+\endfirsthead
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+ID
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Definition or condition
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Evidence or consequence
+\end{minipage} \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+E1 & Scenario: Owner travels without connection for 14 days Expected result: baseline: Data released on day 10 (false activation) & Expected result: proposed system: No release: trusted persons know the owner is alive and do not confirm Metric: M1 \\
+E2 & Scenario: Owner is in hospital for 30 days, trusted persons are unsure and one confirms Expected result: baseline: Data released on day 10 & Expected result: proposed system: No release with one confirmation; if \emph{k} confirm, the owner can still cancel during the waiting period Metric: M1 \\
+E3 & Scenario: Owner dies Expected result: baseline: Data released on day 10 & Expected result: proposed system: Data released after \emph{k} confirmations and the waiting period (later than the baseline) Metric: M7 \\
+E4 & Scenario: One trusted person falsely claims the death, the owner is alive and answers check-ins Expected result: baseline: Not applicable (no confirmation step) & Expected result: proposed system: No release: the process does not start and one confirmation is not enough Metric: M1 \\
+E5 & Scenario: Two trusted persons collude while the owner is alive Expected result: baseline: Not applicable & Expected result: proposed system: Owner is notified every 24 hours during the waiting period and cancels Metric: M1 \\
+E6 & Scenario: Server database and logs are stolen Expected result: baseline: No content readable (same encryption) & Expected result: proposed system: No content readable Metric: M2, M5 \\
+E7 & Scenario: Malicious server substitutes a trusted person's public key Expected result: baseline: Not applicable & Expected result: proposed system: Detected by the safety code comparison Metric: M3 \\
+E8 & Scenario: Server restarts during the escalation and the waiting period Expected result: baseline: Timers fire once & Expected result: proposed system: Timers fire once Metric: M6 \\
+E9 & Scenario: Someone holding the owner's phone keeps answering ``I'm OK'' after the owner's death Expected result: baseline: Release delayed indefinitely & Expected result: proposed system: Release delayed as well, but the person cannot read the data Metric: Limitation, recorded in the threat model (NFR-SEC-03) \\
+E10 & Scenario: Living owner; SMS and Telegram fail for 60 days Expected result: baseline: Shared delivery guard pauses escalation; no outage-caused release & Expected result: proposed system: Same guard; persist delivery fault, email warning only if available Metric: M12, M1 \\
+E11 & Scenario: All owner channels fail during WAITING PERIOD, including across a restart; then recover Expected result: baseline: No waiting period; not applicable & Expected result: proposed system: Pause release, reject old deadline, deliver fresh notice and restart full waiting period; cancellation still succeeds Metric: M12, M6, FR-NOT-14 \\
+\end{longtable}
+}
+
+E9 is a limitation shared by both designs. It is reported openly: the proposed system protects the confidentiality of the data, but anybody who controls the owner's check-in channels can delay the release.
+
+\textbf{Measurement conditions}
+
+{\small\SingleSpacing
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{(\linewidth - 2\tabcolsep) * \real{0.5000}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 2\tabcolsep) * \real{0.5000}}@{}}
+\caption{Evaluation scenarios and measurement conditions}\label{tab:evaluation-5}\\
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Item
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Condition
+\end{minipage} \\
+\midrule\noalign{}
+\endfirsthead
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Item
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Condition
+\end{minipage} \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+Test environment & Backend and PostgreSQL in Docker on one machine; notification gateways replaced by test doubles except in the end-to-end tests \\
+Clock & Injected clock in the protocol simulation; real time in the end-to-end tests \\
+Browsers & Latest stable Chrome and Safari at the time of the measurement; versions are recorded with the results \\
+Devices & One mid-range Android phone and one iPhone for NFR-PERF-02 and the Mini App; models are recorded with the results \\
+Repetitions & Performance: 10 runs, median reported; M4: 1,000 random runs per (\emph{k}, \emph{n}); scenarios E1-E11: each run once per configuration (the simulation is deterministic); M1b: 1,000 runs per cell with a fixed random seed \\
+Data & Synthetic capsules and test accounts only; no real personal data \\
+\end{longtable}
+}
+
+Standalone design-model results are in verification/pre-defense-model-results.md, generated by \texttt{node\ tests/simulation/pre-defense-model.cjs}. They validate the specified assumptions and guards only; they are not execution of a Spring Boot/Quartz/gateway implementation and do not satisfy M2/M5/M6/M8/M10/M11 by themselves.
+
+Results are reported per metric as target, result and verdict (met, not met, not measurable), in the same format as the usability report (Section~\ref{src-9-5}). The comparison with the baseline (E1-E11 and M1b) is the main evidence for the aim of the project.
+
+\clearpage
+\section{Usability evaluation}\label{src-9-5}
+
+\subsection{Goal and what is measured}\label{src-9-5-1}
+
+The planned test checks whether participants can set up the platform and complete essential actions without help. It uses the Figma prototype (Section~\ref{implementation}) and measures the usability requirements NFR-USE-01, 02, 03, 05 and 06. The tasks are the eight prototype scenarios, so every task maps to frames that already exist.
+
+{\small\SingleSpacing
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{(\linewidth - 6\tabcolsep) * \real{0.2500}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 6\tabcolsep) * \real{0.2500}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 6\tabcolsep) * \real{0.2500}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 6\tabcolsep) * \real{0.2500}}@{}}
+\caption{Goal and what is measured}\label{tab:evaluation-6}\\
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Metric
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Target
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Source requirement
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+How it is measured
+\end{minipage} \\
+\midrule\noalign{}
+\endfirsthead
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Metric
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Target
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Source requirement
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+How it is measured
+\end{minipage} \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+SUS score & At least 70 & NFR-USE-01 & System Usability Scale \cite{sus}, filled in after all tasks \\
+Task success rate & At least 80\% of participant-task attempts completed without help & PRP (project evaluation target) & Observer marks each attempt: success, success with a hint, failure \\
+First capsule with two trusted persons (T2) & At least 80\% of participants finish in at most 15 minutes & NFR-USE-02 & Stopwatch from the first tap of S2 to the dashboard in S4-5 \\
+Time on task & Targets in the task table & PRP & Stopwatch per task \\
+Taps to accept an invitation & At most 5 & NFR-USE-05 & Observer counts taps on S6-2, S6-3, S6-5, S6-6 \\
+Steps to confirm an event & At most 3, and no confirmation after a single tap & NFR-USE-05, FR-TRU-04 & Observer counts steps and notes any accidental confirmation \\
+Understanding of k of n & At least 4 of 5 participants explain it correctly in their own words & NFR-USE-03 & Comprehension question after the setup (see below) \\
+Irreversible actions understood & Every participant who reaches a confirmation dialog can say what will happen & NFR-USE-06 & Question after T7 and T8 \\
+Ease per task & Mean of at least 5 on a 7-point scale & PRP & Single Ease Question after each task \\
+\end{longtable}
+}
+
+The targets are the project's own and come from the requirements. With five participants the numbers are indicative, and the report will give means and ranges and will not claim statistical significance.
+
+\subsection{Participants}\label{src-9-5-2}
+
+The planned sample is five owners and three helpers, eight people in total. Owners do T1 to T5 and T8 (owner part). Helpers do T6, T7 and T8 (recipient part). A participant completing both roles fills in one SUS; the unique-person count and completed task sets must be reported without double counting.
+
+{\small\SingleSpacing
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.1800}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.4100}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.4100}}@{}}
+\caption{Participants}\label{tab:evaluation-7}\\
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Group
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Number
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Profile
+\end{minipage} \\
+\midrule\noalign{}
+\endfirsthead
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Group
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Number
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Profile
+\end{minipage} \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+Owners & 5 & Adults who use several online accounts; at least one over 45 and at least one small business owner \\
+Helpers (trusted person, recipient) & 3 & Adults who use Telegram daily and have no technical background \\
+\end{longtable}
+}
+
+At least three participants should not have taken part in the earlier interviews (DIP-5), so they see the prototype for the first time. Participants speak Russian, and the test runs in Russian because the first version of the prototype is in Russian. One pilot session with a person outside the group checks the script and the timing; its results are not counted.
+
+Participants are recorded as U-01 to U-08. No names, phone numbers or photos are stored in the repository.
+
+\subsection{Tasks}\label{src-9-5-3}
+
+Each task is given as a short situation without naming the buttons. The observer does not explain the interface and gives a hint only after 90 seconds without progress; a hint is recorded and the attempt counts as ``success with a hint''.
+
+{\small\SingleSpacing
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.1800}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.4100}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.4100}}@{}}
+\caption{Tasks}\label{tab:evaluation-8}\\
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Task
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Definition or condition
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Evidence or consequence
+\end{minipage} \\
+\midrule\noalign{}
+\endfirsthead
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Task
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Definition or condition
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Evidence or consequence
+\end{minipage} \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+T1 Register & Situation given to the participant: ``You decided to try the service. Create an account.'' Prototype scenario: S1 & Success criterion: Account created and recovery key confirmed Target time: 5 min \\
+T2 First capsule and trusted persons & Situation given to the participant: ``Leave your family documents and instructions for your daughter, and choose two people who will confirm if something happens.'' Prototype scenario: S2, S3, S4 & Success criterion: Capsule saved, two people added, \emph{k} chosen, settings reviewed, ``Arm'' pressed Target time: 15 min \\
+T3 Check-in settings & Situation given to the participant: ``Make the service ask you every two weeks at 18:00.'' Prototype scenario: S4 & Success criterion: Interval 14 days and time 18:00 saved Target time: 2 min \\
+T4 Check-in answer & Situation given to the participant: ``A message arrives asking if you are OK. Answer it.'' (Telegram, then SMS link) Prototype scenario: S5 & Success criterion: Answer sent with one tap in Telegram, and by link plus one button in SMS Target time: 1 min each \\
+T5 Check the status & Situation given to the participant: ``Find out whether everyone you invited has accepted.'' Prototype scenario: S3-5, S4-5 & Success criterion: Correct statuses read aloud Target time: 1 min \\
+T6 Accept an invitation & Situation given to the participant: ``Your friend asked you to be a trusted person. Accept.'' Prototype scenario: S6 & Success criterion: Invitation accepted in at most 5 taps Target time: 2 min \\
+T7 Confirm an event & Situation given to the participant: ``You learn that your friend cannot answer. Confirm the event.'' Prototype scenario: S7 & Success criterion: Confirmed in at most 3 steps, no accidental confirmation Target time: 2 min \\
+T8 Cancel and open & Situation given to the participant: Owner: ``You are back and the process has started. Stop it.'' Recipient: ``You received access. Open the letter.'' Prototype scenario: S8 & Success criterion: Cancellation done with the master password; capsule opened Target time: 3 min each \\
+\end{longtable}
+}
+
+Task order for owners is fixed (T1 to T5, T8) because later tasks depend on earlier ones. Every helper first completes invitation acceptance. A prepared accepted identity may be used for a separate confirmation scenario; dependent tasks are not reversed without that prerequisite.
+
+\subsection{Comprehension questions}\label{src-9-5-4}
+
+Asked after the tasks, before the SUS. The observer notes the answer word for word and marks it correct, partly correct or wrong against the reference answer.
+
+{\small\SingleSpacing
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.1800}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.4100}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.4100}}@{}}
+\caption{Comprehension questions}\label{tab:evaluation-9}\\
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Question
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Reference answer
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Requirement
+\end{minipage} \\
+\midrule\noalign{}
+\endfirsthead
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Question
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Reference answer
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Requirement
+\end{minipage} \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+``In your own words, what does `2 of 3' mean here?'' & Two of the three chosen people must confirm before anything is passed on; one person cannot do it alone & NFR-USE-03 \\
+``Can the service read what you stored?'' & With honest client code and verified keys, the server stores ciphertext rather than readable capsule content; endpoint and threshold-collusion limits still apply & NFR-SEC-01 \\
+``What happens when you press `Confirm the event'?'' & Nothing is handed over at once; a waiting period starts after enough confirmations and the owner can stop it & FR-TRU-04 \\
+``What happens if you lose your phone?'' & The registered key may become unavailable; use supported restoration if available, otherwise tell the owner and replace the affected protected material & FR-TRU-10 \\
+``What do you do if you forget the master password?'' & Use the recovery key & FR-CRY-09 \\
+\end{longtable}
+}
+
+\subsection{Procedure}\label{src-9-5-5}
+
+\begin{enumerate}
+\def\labelenumi{\arabic{enumi}.}
+\tightlist
+\item
+  Welcome and consent (3 min). The consent text states that the prototype is tested and not the participant, that the session is recorded on screen only if the participant agrees, and that data is anonymized.
+\item
+  Short background questions: age group, how often they use Telegram, whether they have stored passwords for relatives (3 min).
+\item
+  Tasks with thinking aloud (about 25 min for owners, 12 min for helpers). The observer records time, taps or steps, success, hints, errors and quotes on the note sheet.
+\item
+  Single Ease Question after each task.
+\item
+  Comprehension questions (5 min).
+\item
+  SUS questionnaire (3 min).
+\item
+  Closing question: ``What would worry you before trusting the service with real data?'' (3 min).
+\end{enumerate}
+
+The session takes about 45 minutes for owners and about 25 minutes for helpers. Owner tasks are run on a laptop at desktop width and on a phone at 360 px if time allows; Telegram and Mini App tasks run on the participant's own phone through the prototype link, so the phone frame is not needed.
+
+\subsection{Scoring and analysis}\label{src-9-5-6}
+
+SUS is scored in the usual way: for odd items subtract 1 from the answer, for even items subtract the answer from 5, add all ten values and multiply by 2.5. The result is between 0 and 100. SUS is reported for owners, helpers and all participants.
+
+Problems found are listed with a severity: critical (the participant cannot finish), major (finishes with a hint or after a long detour), minor (hesitates or complains). Every critical and major problem goes into the backlog with a link to the frame where it appeared. The report states, for each metric, the target, the result and a verdict (met, not met, not testable with this prototype).
+
+\subsection{Materials and data handling}\label{src-9-5-7}
+
+{\small\SingleSpacing
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{(\linewidth - 2\tabcolsep) * \real{0.5000}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 2\tabcolsep) * \real{0.5000}}@{}}
+\caption{Materials and data handling}\label{tab:evaluation-10}\\
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Material
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Location
+\end{minipage} \\
+\midrule\noalign{}
+\endfirsthead
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Material
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Location
+\end{minipage} \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+Consent text, task cards, note sheet, SUS form in Russian & \texttt{docs/usability/} \\
+Anonymized notes and SUS answers (U-01 to U-08) & \texttt{docs/usability/results/} \\
+Screen recordings & Not stored in the repository \\
+\end{longtable}
+}
+
+No names, phone numbers or other personal data are committed.
+
+\subsection{Limits of the test}\label{src-9-5-8}
+
+The prototype has no real encryption, no real Telegram and no real SMS, so it measures understanding and flow and cannot measure the delay of key derivation or the behavior of Telegram SecureStorage on different phones (CON-03). Eight participants cannot confirm the SUS target statistically. The Kazakh interface is not covered in this round; it is tested after the Kazakh texts are reviewed by a native speaker (NFR-L10N-05). A moderated session gives the observer's hints some influence on the time results, which is why hints are recorded and reported separately.
+
+\section{Proposed H1 and additional metrics (2 December 2026)}\label{src-9-7}
+
+H1, pending supervisor approval: at n=3/k=2, default interval 30 days and waiting 7 days, the hybrid reduces living-owner false releases against the same-schedule timer control; the upper 95\% Wilson bound on deceased-owner non-receipt must be \textless=10\%. The exploratory model uses a 180-day approximation; it does not implement a legal six-calendar-month deadline. Report paired absolute risk reduction with a 95\% CI against both timer-only and timer-plus-the-same-wait controls, so the benefit of waiting is not attributed entirely to trustees. The primary timer-only effect is paired absolute risk reduction with a 95\% CI; its lower bound must be \textgreater0, alongside the non-receipt bound. McNemar is supplementary, not the acceptance rule. A waiting-only control is described in sources-and-h1.md. The proposed primary scenario is absence median 10 days, q=0, rho=0, availability=.9, mistake probability=.04, response model=tail5, n=3/k=2/interval=30/waiting=7/horizon=180. This choice is recorded after exploratory results and before supervisor approval; it is not pre-registration. Other cells are sensitivity analyses. H1 is not approved or confirmed by adding this section.
+
+{\small\SingleSpacing
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.1800}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.4100}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.4100}}@{}}
+\caption{Proposed H1 and additional metrics (2 December 2026)}\label{tab:evaluation-11}\\
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+ID
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Definition
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Status
+\end{minipage} \\
+\midrule\noalign{}
+\endfirsthead
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+ID
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Definition
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Status
+\end{minipage} \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+M13 & Deceased-owner non-receipt by declared horizon; upper 95\% Wilson bound \textless=10\% in proposed H1 & Proposed; exploratory results in verification/dip32/h1-summary.md \\
+M14 & State-machine properties S1-S4 and deliberately broken variants in TLA+/TLC & Planned, DIP-30; results owned by Alisher \\
+M15 & Usability SUS and task outcomes for eight consenting participants (Section~\ref{src-9-5}) & Planned; actual sessions not run \\
+\end{longtable}
+}
+
+M10 remains 10 MB encryption/sharing performance. M11 remains Argon2id performance with recorded device parameters, including iPhone. A model is not a substitute for these measurements.
+
+\section{Formal activation properties (DIP-30; specification pending)}\label{src-9-8}
+
+S1-S4 are reserved for the four formal safety/progress properties to be defined by Alisher in the TLA+ specification. The intended quorum-and-wait guard belongs to this work, not to a Monte Carlo p-value. No TLC result or completed formal proof is claimed. P1-P3 denote interview respondent profiles elsewhere; they are not formal property identifiers. The legacy mapping and exact S1-S4 definitions must be recorded in DIP-30 before model checking.
+
+\section{Available results and evidence status}\label{available-results-and-evidence-status}
+
+\subsection{Standalone design model, October 2026}\label{standalone-design-model-october-2026}
+
+The recorded model uses 1,000 paired living-owner runs for each absence-and-error cell, with n=3 and k=2. Its fixed seed is 20261024. The absence lengths and independent mistaken-confirmation probabilities are assumptions. The day-level model omits the final one-hour response grace and does not execute Spring Boot, Quartz, gateways or the cryptographic library.
+
+For an absence of 30 days, the timer control falsely released in all 1,000 runs. The hybrid released in zero runs with p=0, seven with p=0.05 and 91 with p=0.2. For 60 days, the corresponding hybrid counts were zero, five and 112. These are conditional simulated outcomes, not estimates of how often living users will suffer release.
+
+{\small\SingleSpacing
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.1800}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.4100}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.4100}}@{}}
+\caption{Standalone design model, October 2026}\label{tab:evaluation-12}\\
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Absence
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Definition or condition
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Evidence or consequence
+\end{minipage} \\
+\midrule\noalign{}
+\endfirsthead
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Absence
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Definition or condition
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Evidence or consequence
+\end{minipage} \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+30 days & Assumed mistake probability: 0 Timer false releases: 1000/1000 & Hybrid false releases: 0/1000 Hybrid 95\% Wilson interval: 0.00-0.38\% \\
+30 days & Assumed mistake probability: 0.05 Timer false releases: 1000/1000 & Hybrid false releases: 7/1000 Hybrid 95\% Wilson interval: 0.34-1.44\% \\
+30 days & Assumed mistake probability: 0.20 Timer false releases: 1000/1000 & Hybrid false releases: 91/1000 Hybrid 95\% Wilson interval: 7.47-11.04\% \\
+60 days & Assumed mistake probability: 0.05 Timer false releases: 1000/1000 & Hybrid false releases: 5/1000 Hybrid 95\% Wilson interval: 0.21-1.17\% \\
+60 days & Assumed mistake probability: 0.20 Timer false releases: 1000/1000 & Hybrid false releases: 112/1000 Hybrid 95\% Wilson interval: 9.39-13.31\% \\
+\end{longtable}
+}
+
+For n=3 and k=2, the probability of at least two independent mistaken confirmations is
+
+\[P(X\geq 2)=3p^2(1-p)+p^3.\]
+
+The expression concerns the assumed confirmation gate. A false release additionally requires the time and response conditions in the particular model cell. Finite-sample deviations from its analytical value are expected. A zero count in 1,000 runs does not establish a literally zero risk.
+
+The recorded notification guard checks cover undelivered check-ins, all-channel failure during waiting, object serialization/reload and cancellation of a stale job. The reload check serializes a JavaScript object. It does not establish restart safety of database transactions, callbacks or a persistent scheduler.
+
+\subsection{Exploratory H1 model, December 2026}\label{exploratory-h1-model-december-2026}
+
+The later source report proposes H1 with the default 30-day interval, n=3, k=2, a seven-day wait and a 180-day observation horizon. It compares the hybrid with both a timer-only control and a control with the same wait but no trustee gate. Each scenario uses 100,000 paired synthetic worlds. The proposed primary scenario was chosen after exploratory results and still awaits supervisor approval. It is not a pre-registered confirmatory experiment.
+
+In the proposed primary cell, the recorded timer-only false-release proportion is 33.71\%, the waiting-only control is 19.23\%, and the hybrid is 0.07\%. The paired reduction against the waiting-only control is 19.16 percentage points, with a 95\% interval of 18.92 to 19.41. Deceased-owner non-receipt is 2.87\%, with a Wilson interval of 2.77 to 2.97\%. These values quantify the model under that cell's assumptions.
+
+Adverse assumptions matter. With absence median 10 days, assumed persistent-compromise parameter q=0.45 and dependence parameter rho=0, the source reports 50.90\% non-receipt, with an interval of 50.59 to 51.20\%. This exceeds the proposed 10\% bound. No universal acceptance of H1 follows from the favourable primary cell.
+
+The probabilities of participant availability, mistake and persistent compromise are transferred assumptions. Schechter et al.'s social-authentication study concerns account recovery and particular attacks \cite{schechter}; its account-level recovery rate cannot be substituted for an individual trusted person's availability or for a natural event-confirmation error rate. Likewise, a 180-day model horizon is a modelling choice, not a statement that six calendar months always equal 180 days.
+
+The hybrid's extra gates enforce a structural subset relationship with the controls. A small p-value can therefore be a consequence of the model's construction. It does not prove that the backend is secure, that the inputs describe Kazakhstan users or that the delay is acceptable to intended recipients.
+
+\subsection{Recorded browser benchmarks, December 2026}\label{recorded-browser-benchmarks-december-2026}
+
+The team report dated 9 December 2026 records one warmed-up session per browser/device combination and ten measured repetitions per operation. There are three phones and one laptop, with two browser sessions on the laptop. The reported medians are retained from participant exports. The report is a transcription of those exports, not a benchmark rerun during thesis assembly.
+
+The Argon2id default is 64 MiB and three iterations. Its recorded browser medians are 267 ms on a POCO F6, 92 ms on an iPhone 15 Pro and 648 ms on a Redmi 10C. Each is below the project's 2,000 ms threshold. The laptop median for encrypting a 10,000,000-byte capsule, splitting its key 2-of-3 and sealing the shares is 28 ms in Chrome; a supplementary Firefox session also reports 28 ms. This is below the 3,000 ms threshold for that operation.
+
+{\small\SingleSpacing
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.1800}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.4100}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.4100}}@{}}
+\caption{Recorded browser benchmarks, December 2026}\label{tab:evaluation-13}\\
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Device or session
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Default Argon2id median
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Capsule operation median
+\end{minipage} \\
+\midrule\noalign{}
+\endfirsthead
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Device or session
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Default Argon2id median
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Capsule operation median
+\end{minipage} \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+POCO F6, browser & 267 ms & 33 ms \\
+iPhone 15 Pro, browser & 92 ms & 12 ms \\
+Redmi 10C, browser & 648 ms & 62 ms \\
+ASUS Vivobook, Firefox & 517 ms & 28 ms \\
+ASUS Vivobook, Chrome & 438 ms & 28 ms \\
+\end{longtable}
+}
+
+Input generation and recipient identity generation are outside the measured capsule operation. These times do not include upload, consent, human confirmation or waiting. The convenience sample does not establish performance for all supported devices. Thermal state, background load and sustained performance were not controlled independently.
+
+The historical exports have no Telegram launch information and no per-client build attestation. They support the browser portion of M11 and the measured laptop portion of M10. Mini App timing, SecureStorage behavior, full activation and device-key recovery remain separate acceptance items. Later benchmark improvements must not be retroactively attributed to these older exports.
+
+\subsection{Consolidated completion status}\label{consolidated-completion-status}
+
+{\small\SingleSpacing
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.1800}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.4100}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.4100}}@{}}
+\caption{Consolidated completion status}\label{tab:evaluation-14}\\
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Area
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Available evidence
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+What remains
+\end{minipage} \\
+\midrule\noalign{}
+\endfirsthead
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Area
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Available evidence
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+What remains
+\end{minipage} \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+Requirements and architecture & Versioned repository specifications and this integrated draft & Resolve implementation changes against acceptance criteria \\
+Cryptographic module & Source README and recorded test descriptions & Reproduce tests on the accepted commit; inspect application integration \\
+Client performance & Recorded browser exports on four devices & Mini App runs and broader device coverage \\
+Activation comparison & October model and December exploratory simulation & Approved protocol and integrated backend execution \\
+Persistent delivery guards & Specification and standalone model & Database, scheduler, authenticated callback and restart tests \\
+Owner and Mini App interfaces & Demo, mock-integration history and later manual $k=1$ release/cancellation trial & Integrated $k>1$, key renewal and broader device coverage \\
+Usability & Protocol and task materials & Consenting participant sessions and recorded outcomes \\
+Legal deployment & Official-text mapping and synthetic-data restriction & Expert review, operator details, hosting and transfer assessment \\
+\end{longtable}
+}
+
+\input{chapters/results_figures}

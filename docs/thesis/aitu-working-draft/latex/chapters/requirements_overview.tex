@@ -1,0 +1,122 @@
+\chapter{User research and requirements}\label{research}
+
+\section{Research method and participants}\label{research-method-and-participants}
+
+Three exploratory interviews were conducted through a messenger in Russian in October 2026. Each participant was an adult over 40 living in Kazakhstan. The repository records written consent and anonymized notes under I-01, I-02 and I-03. I-02 has an approximately 13-minute recorded conversation interval; interview duration is not documented consistently for the other participants. These are source records prepared by the team, not interviews repeated for this report.
+
+The questions covered important digital materials, current storage and access habits, previous access difficulties, attitudes to protected storage, preferred contacts and acceptable notification intervals. Short messenger answers limited follow-up. The notes separate respondents' statements from the interviewer's interpretation. This report paraphrases those findings and does not present translated statements as verbatim English quotations.
+
+The sample is small, restricted in age and recruited for exploration. It can inform interface and configuration choices, but it cannot estimate population demand, willingness to pay or a general false-activation rate. No lawyer, notary or security specialist was interviewed. The date of I-03 is recorded provisionally because the exported conversation lacks timestamps.
+
+\section{Findings and design consequences}\label{findings-and-design-consequences}
+
+All three records describe an occasion when information belonging to another person was needed during hospitalization or after a death. I-01 and I-02 describe informal arrangements such as memorized passwords, paper notes and phone storage. I-03 already uses a password manager and Google's inactive-account feature. The problem therefore includes both preparation from scratch and coordination of arrangements that already exist.
+
+The respondents named close relatives as trusted people, usually two to four. They differed on check-in frequency and the time to wait before release. Weekly and monthly checks both appeared; requested post-confirmation delays ranged from a few days to about a month. The configurable interval and waiting period reflect that variation. The default values remain project assumptions rather than a consensus from three interviews.
+
+SMS was acceptable to all three. Telegram appeared in one answer and WhatsApp in another. Selecting Telegram for cryptographic participation is consequently a technical scope decision whose suitability still needs testing. An SMS reminder does not let a relative without a supported Telegram client complete the protected-share protocol.
+
+Two records support limiting recipients to the information they need. This led to separate capsules and recipient lists. I-02 also asked for cancellation and understandable instructions. I-03 distinguished the consequences of early disclosure from the consequences of relatives receiving nothing, but one person's comparison cannot establish a universal ranking of those errors.
+
+{\small\SingleSpacing
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.1800}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.4100}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.4100}}@{}}
+\caption{Findings and design consequences}\label{tab:requirements_overview-1}\\
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Finding
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Evidence
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Requirement consequence
+\end{minipage} \\
+\midrule\noalign{}
+\endfirsthead
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Finding
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Evidence
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Requirement consequence
+\end{minipage} \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+Existing access problems during absence or death & I-01, I-02, I-03 & Prepare capsules and define a recovery process before the event \\
+Different choices of trusted relatives & I-01, I-02, I-03 & Configurable n and k; explain the consequence of k equal to one \\
+Different acceptable timing & I-01, I-02, I-03 & Configurable check-in interval and waiting period \\
+Access to selected material & I-01, I-02, I-03 & Separate capsule recipients and release delays \\
+Uneven confidence with technology & I-02 and contrasting I-03 & Plain interface language, guided setup and comprehension questions \\
+SMS is acceptable; Telegram coverage is uncertain & I-01, I-02, I-03 & Keep notification preference separate from Mini App compatibility \\
+\end{longtable}
+}
+
+These findings justify design questions. They do not establish that the present interface is usable or that the final defaults are appropriate. A separate task-based evaluation is required.
+
+\section{Roles, objects and configuration}\label{roles-objects-and-configuration}
+
+The owner has a registered account and prepares capsules. A trusted person confirms an event and holds protected share material. A recipient receives the capsules addressed to them after release. Trusted persons and recipients use invitations and device identities rather than conventional platform accounts.
+
+A capsule contains protected text, instructions, messages or files. It has its own random key, recipient set and optional delay after account activation. There is one activation process per owner. Creating several capsules does not create independent policies with different check-in schedules or thresholds.
+
+The selected parameter ranges are 1 to 180 days between check-ins, 1 to 60 days for the waiting period, one to five trusted persons, and 1 \textless= k \textless= n.~Defaults are 30 days between check-ins and seven days of waiting; k is proposed as two when at least two trusted persons are configured. A capsule may have an additional delay from zero to 365 days. These are design constraints, not values established by statistical user research.
+
+The platform remains NOT ARMED until the configured invitations and recipient prerequisites are satisfied. It should show why a configuration is incomplete. A person listed in the owner's interface is not automatically an accepted, verified holder of a usable key.
+
+\section{Requirement structure and traceability}\label{requirement-structure-and-traceability}
+
+The full catalogue in Appendix A retains stable identifiers. FR-CRY covers cryptography, FR-ACT activation, FR-INV invitations, FR-OWN owner actions, FR-TRU invited-person actions and FR-NOT notifications. Non-functional groups cover security, reliability, capacity, performance, usability, localization and legal design constraints.
+
+Priority uses Must, Should, Could and Won't. The source labels distinguish the proposal, literature, legislation, interviews and assumptions. A requirement marked ASM still needs validation even if it is mandatory for the chosen prototype. Likewise, a legal source label is a reason for a design obligation; it is not proof that deployment complies with the law.
+
+{\small\SingleSpacing
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.1800}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.4100}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.4100}}@{}}
+\caption{Requirement structure and traceability}\label{tab:requirements_overview-2}\\
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Requirement group
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Main decision
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Acceptance evidence
+\end{minipage} \\
+\midrule\noalign{}
+\endfirsthead
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Requirement group
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Main decision
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Acceptance evidence
+\end{minipage} \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+Client confidentiality & Encrypt capsules and protect shares before upload & Format tests, protocol tests and application-level canary checks \\
+Hybrid activation & Silence alone must not release a capsule & State-transition and scenario tests \\
+Identity and consent & Distinguish an invitation, acceptance and a verified key & API tests, consent records and key-substitution tests \\
+Cancellation & Stop an unreleased process and invalidate stale jobs & Transactional cancellation and race tests \\
+Delivery reliability & Undelivered notices must not count as ignored notices & Provider-double, persistence and restart tests \\
+Performance & Bound client work on recorded devices & Benchmark exports with parameters and repetitions \\
+Usability & Relatives can complete and understand essential tasks & Task success, time, comprehension and SUS \\
+\end{longtable}
+}
+
+\section{Requirements that need careful interpretation}\label{requirements-that-need-careful-interpretation}
+
+FR-CRY-08 concerns changing the trust network. A removed person's old material must not open future versions. Fresh sharing of an unchanged key cannot revoke a complete key already learned by the old group. The implementation must therefore document whether the operation reuses protected material or rotates the capsule key and ciphertext; revocation requires the latter.
+
+FR-CRY-18 concerns cancellation after shares may have been opened. New keys protect the new capsule version. The system cannot make an already disclosed plaintext or a copied old ciphertext-and-key pair disappear. Acceptance tests must compare old material against the new ciphertext rather than claim retrospective revocation.
+
+FR-CRY-15 concerns corrupted shares. Successful recovery with one bad share requires enough valid shares. If there are only k shares and one is invalid, the client may be unable to recover and must request more participation. Trying subsets can establish that a valid reconstruction exists; identifying the responsible person requires enough evidence and must not be inferred from one failed subset alone.
+
+The security guarantees also depend on endpoint integrity, key verification and the assumed authority over time. These conditions are part of the requirements and threat model, rather than qualifications to be added after implementation.

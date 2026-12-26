@@ -1,0 +1,89 @@
+% Adapted from the supplied AITU Moodle memoir template.
+\documentclass[a4paper,12pt,oneside,openbib,oldfontcommands]{memoir}
+\usepackage{fontspec}
+\newfontfamily\abstractfont{cmunrm.otf}[BoldFont=cmunbx.otf,ItalicFont=cmunti.otf,BoldItalicFont=cmunbi.otf]
+\usepackage[main=english,russian]{babel}
+\usepackage{graphicx,amsmath,amssymb,array,longtable,booktabs,calc}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta}
+\usepackage{enumitem}
+\usepackage[square,numbers,sort&compress]{natbib}
+\usepackage{hyperref}
+\usepackage{memhfixc}
+\usepackage{xurl}
+\hypersetup{hidelinks,pdftitle={Development of a digital legacy platform with a hybrid activation mechanism},pdfauthor={Aibyn Samat; Alisher Medebaev}}
+\settrimmedsize{297mm}{210mm}{*}
+\setlength{\trimtop}{0pt}
+\setlength{\trimedge}{\stockwidth}
+\addtolength{\trimedge}{-\paperwidth}
+\settypeblocksize{634pt}{448.13pt}{*}
+\setulmargins{4cm}{*}{*}
+\setlrmargins{*}{*}{1.5}
+\setmarginnotes{17pt}{51pt}{\onelineskip}
+\setheadfoot{\onelineskip}{2\onelineskip}
+\setheaderspaces{*}{2\onelineskip}{*}
+\checkandfixthelayout
+\sloppy
+\frenchspacing
+\OnehalfSpacing
+\setsecnumdepth{subsection}
+\maxtocdepth{section}
+\setpnumwidth{2.3em}
+\setrmarg{3.3em}
+\pagestyle{plain}
+\setlength{\emergencystretch}{3em}
+\widowpenalty=1000
+\clubpenalty=1000
+\providecommand{\tightlist}{\setlength{\itemsep}{0pt}\setlength{\parskip}{0pt}}
+\setlist{nosep}
+\renewcommand{\arraystretch}{1.12}
+\setlength{\tabcolsep}{4pt}
+\newcommand{\ThesisTitle}{Development of a digital legacy platform with a hybrid activation mechanism}
+\newcommand{\ThesisAuthors}{Aibyn Samat (SE-2415)\\Alisher Medebaev (SE-2414)}
+\newcommand{\ThesisSchool}{School of Software Engineering}
+\newcommand{\ThesisProgram}{6B06102, Software Engineering}
+\newcommand{\ThesisSupervisor}{Shyryn Tutkyshbayeva, PhD, Assistant Professor}
+\newcommand{\ThesisYear}{2027}
+\begin{document}
+\frontmatter
+\pagenumbering{roman}
+\hypersetup{pageanchor=false}
+\input{frontmatter/title}
+\hypersetup{pageanchor=true}
+\input{frontmatter/abstract-en}
+\chapter*{Abbreviations and notation}
+\addcontentsline{toc}{chapter}{Abbreviations and notation}
+\begin{description}
+\item[AES-GCM] Advanced Encryption Standard in Galois/Counter Mode.
+\item[API] Application programming interface.
+\item[CK] Capsule key.
+\item[HKDF] HMAC-based extract-and-expand key derivation function.
+\item[KDF] Key derivation function.
+\item[k, n] Required threshold and configured number of trusted persons.
+\item[Mini App] Web client running inside Telegram.
+\item[NFR / FR] Non-functional / functional requirement.
+\item[STRIDE] Spoofing, tampering, repudiation, information disclosure, denial of service and elevation of privilege.
+\item[SUS] System Usability Scale.
+\end{description}
+\clearpage
+\renewcommand{\contentsname}{Table of Contents}
+\begin{SingleSpace}
+\tableofcontents*
+\end{SingleSpace}
+\mainmatter
+\input{chapters/introduction}
+\input{chapters/background}
+\input{chapters/topic_analysis}
+\input{chapters/requirements_overview}
+\input{chapters/architecture}
+\input{chapters/security}
+\input{chapters/implementation}
+\input{chapters/reliability}
+\input{chapters/evaluation}
+\input{chapters/conclusion}
+\renewcommand{\bibname}{References}
+\input{references}
+\appendix
+\input{chapters/appendix_requirements}
+\input{chapters/appendix_risks}
+\end{document}
