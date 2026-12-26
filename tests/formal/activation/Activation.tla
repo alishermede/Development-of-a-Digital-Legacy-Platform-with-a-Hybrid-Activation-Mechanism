@@ -27,6 +27,7 @@ CONSTANTS
 Variants == {"code", "quorum", "kept", "undelivered", "nopause",
              "stale-timer", "lost-event", "baseline", "stale-id",
              "early", "no-cancel",
+             "report-counts", "report-stays", "report-rekey",
              "before-fix", "late-notice", "late-end", "late-step", "late-final",
              "late-night", "observed"}
 
@@ -51,6 +52,7 @@ VARIABLES
     endsIn,    \* waiting_ends_at minus now, 0 when it is past
     paused,    \* waiting_paused
     conf,      \* person -> "none", "counted" or "uncounted"
+    started,   \* started_by: what asked the trusted persons, "SILENCE" or "REPORT"
     oldKeys,   \* the capsule keys of a cancelled episode are still in use
     \* The server process.
     up,        \* the server runs
@@ -65,18 +67,19 @@ VARIABLES
     open,      \* the check-in whose accepted message waits for an answer
     sinceSent, \* time since that message was accepted
     full,      \* accepted check-ins in a row that stayed unanswered
+    reported,  \* a trusted person reported the event in this episode (FR-ACT-17)
     given,     \* able persons who confirmed in this episode, not withdrawn
     waited,    \* unbroken waiting time since the owner was told; -1 = none
     sinceTold, \* time since the last accepted waiting-period notice
     stopped,   \* the owner answered or cancelled, no new escalation yet
     flaws      \* what a server that was down took away, see Tick
 
-row      == <<state, stage, due, left, endsIn, paused, conf, oldKeys>>
+row      == <<state, stage, due, left, endsIn, paused, conf, started, oldKeys>>
 server   == <<up, picked>>
 world    == <<hour, person, stale, settled, recipient>>
 ghostCheck == <<open, sinceSent, full>>
 ghostWait  == <<waited, sinceTold>>
-observer == <<ghostCheck, given, ghostWait, stopped, flaws>>
+observer == <<ghostCheck, reported, given, ghostWait, stopped, flaws>>
 vars     == <<row, server, world, observer>>
 
 Max(a, b) == IF a > b THEN a ELSE b
@@ -133,6 +136,7 @@ ObserveStep(s, accepted) ==
 
 \* The owner answered or cancelled.
 ObserveStop == /\ stopped' = TRUE /\ open' = "none" /\ sinceSent' = 0
+               /\ reported' = FALSE
 
 \* A waiting-period notice; restarted: it announced a new full period.
 ObserveNotice(accepted, restarted, f) ==
@@ -177,7 +181,7 @@ OwnerArms ==
     /\ Enough /\ ~oldKeys /\ recipient                 \* Readiness.issues
     /\ state' = "ACTIVE"
     /\ Schedule("SEND_SCHEDULED", StepAfter(Interval))
-    /\ UNCHANGED <<stage, endsIn, paused, conf, oldKeys, server, world, observer>>
+    /\ UNCHANGED <<stage, endsIn, paused, conf, started, oldKeys, server, world, observer>>
 
 \* ActivationEngine.checkIn, answerByLink, answerByTelegram
 AnswerAllowed == state \in {"ACTIVE", "CHECK_IN_PENDING"}
@@ -186,7 +190,7 @@ OwnerAnswers ==
     /\ state' = "ACTIVE" /\ stage' = "none"
     /\ Schedule("SEND_SCHEDULED", StepAfter(Interval))
     /\ ObserveStop
-    /\ UNCHANGED <<endsIn, paused, conf, oldKeys, server, world, full, given,
+    /\ UNCHANGED <<endsIn, paused, conf, started, oldKeys, server, world, full, given,
                    ghostWait, flaws>>
 
 \* ActivationEngine.cancel, Confirmations.cancelled
@@ -197,6 +201,7 @@ OwnerCancels ==
     /\ state' = "ACTIVE" /\ stage' = "none"
     /\ endsIn' = 0 /\ paused' = FALSE
     /\ conf' = IF Variant = "kept" THEN conf ELSE NoConf
+    /\ started' = "none"
     /\ oldKeys' = TRUE
     /\ stale' = TRUE
     /\ Schedule("SEND_SCHEDULED", StepAfter(Interval))
@@ -216,12 +221,29 @@ OwnerCommitsShares ==
           IN /\ Cardinality({p \in Persons : new[p] = "able"}) >= K
              /\ person' = new
     /\ oldKeys' = FALSE /\ recipient' = TRUE
-    /\ UNCHANGED <<state, stage, due, left, endsIn, paused, conf, server, hour,
+    /\ UNCHANGED <<state, stage, due, left, endsIn, paused, conf, started, server, hour,
                    stale, settled, observer>>
 
 (***************************************************************************)
 (* The trusted persons                                                     *)
 (***************************************************************************)
+\* ActivationEngine.report (FR-ACT-17): a person whose confirmation would count
+\* reports the event.  The trusted persons are asked at once, without missed
+\* check-ins.  The report is no confirmation.  In AWAITING_CONFIRMATION it
+\* changes nothing; in the other states it is refused.
+ReportWindow == Day     \* 24 hours
+PersonReports(p) ==
+    /\ up /\ AnswerAllowed
+    /\ person[p] = "able"
+    /\ ~oldKeys \/ Variant = "report-rekey"
+    /\ state' = "AWAITING_CONFIRMATION" /\ stage' = "none" /\ started' = "REPORT"
+    /\ Schedule("REPORT_EXPIRED", ReportWindow)
+    /\ conf' = IF Variant = "report-counts" THEN [conf EXCEPT ![p] = "counted"] ELSE conf
+    /\ reported' = TRUE /\ given' = {} /\ stopped' = FALSE /\ flaws' = {}
+    /\ open' = "none" /\ sinceSent' = 0 /\ full' = 0
+    /\ waited' = -1 /\ sinceTold' = 0
+    /\ UNCHANGED <<endsIn, paused, oldKeys, server, world>>
+
 \* Confirmations.submit with the current activation ID, and
 \* Release.startWaiting when it completes the quorum.  A second confirmation
 \* of the same person replaces the first one (ReleaseStore.confirm).  Without
@@ -236,7 +258,7 @@ PersonConfirms(p) ==
        THEN /\ state' = "WAITING_PERIOD"
             /\ \E ok \in BOOLEAN : (settled => ok) /\ Notify(ok, FALSE, Waiting, FALSE)
        ELSE UNCHANGED <<state, due, left, endsIn, paused, ghostWait, flaws>>
-    /\ UNCHANGED <<stage, oldKeys, server, world, ghostCheck, stopped>>
+    /\ UNCHANGED <<stage, started, oldKeys, server, world, ghostCheck, reported, stopped>>
 
 \* Confirmations.submit with the activation ID of a cancelled episode:
 \* 409 STALE_ACTIVATION, nothing changes
@@ -245,17 +267,21 @@ PersonSendsStaleConfirmation(p) ==
     /\ person[p] # "lost"
     /\ IF Variant = "stale-id"
        THEN /\ conf' = [conf EXCEPT ![p] = "counted"]
-            /\ UNCHANGED <<state, stage, due, left, endsIn, paused, oldKeys,
+            /\ UNCHANGED <<state, stage, due, left, endsIn, paused, started, oldKeys,
                            server, world, observer>>
        ELSE UNCHANGED vars
 
-\* Confirmations.withdraw: only before the waiting period
+\* Confirmations.withdraw: only before the waiting period.  When nobody stands
+\* behind a report any more, it ends unless somebody confirms in time.
 PersonWithdraws(p) ==
     /\ up /\ ~settled /\ state = "AWAITING_CONFIRMATION" /\ conf[p] # "none"
     /\ conf' = [conf EXCEPT ![p] = "none"]
     /\ given' = given \ {p}
-    /\ UNCHANGED <<state, stage, due, left, endsIn, paused, oldKeys, server,
-                   world, ghostCheck, ghostWait, stopped, flaws>>
+    /\ IF started = "REPORT" /\ conf' = NoConf /\ Variant # "report-stays"
+       THEN Schedule("REPORT_EXPIRED", ReportWindow)
+       ELSE UNCHANGED <<due, left>>
+    /\ UNCHANGED <<state, stage, endsIn, paused, started, oldKeys, server,
+                   world, ghostCheck, reported, ghostWait, stopped, flaws>>
 
 \* PersonKeys.reportLost, possible in every state
 PersonLosesKey(p) ==
@@ -280,7 +306,7 @@ Stop == /\ state' = "NOT_ARMED" /\ stage' = "none" /\ NoTimer
 TrustChangedStops ==
     /\ up /\ state = "ACTIVE" /\ ~Enough
     /\ Stop
-    /\ UNCHANGED <<endsIn, paused, conf, oldKeys, server, world, observer>>
+    /\ UNCHANGED <<endsIn, paused, conf, started, oldKeys, server, world, observer>>
 
 IsDue == due # "none" /\ left <= 0
 
@@ -302,13 +328,13 @@ Send(s, retry) ==
                 /\ ObserveStep(s, ok)
            ELSE /\ Schedule(retry, RetryAt)
                 /\ UNCHANGED <<state, stage, ghostCheck, stopped, flaws>>
-        /\ UNCHANGED <<endsIn, paused, given, ghostWait>>
+        /\ UNCHANGED <<endsIn, paused, started, reported, given, ghostWait>>
 
 \* ActivationEngine.finalAtNextCheckInTime: nothing is sent now, so the last
 \* accepted check-in can still be answered until then
 Postpone == /\ Schedule("SEND_FINAL", RetryAt)
-            /\ UNCHANGED <<state, stage, endsIn, paused, given, ghostWait,
-                           ghostCheck, stopped, flaws>>
+            /\ UNCHANGED <<state, stage, endsIn, paused, started, reported, given,
+                           ghostWait, ghostCheck, stopped, flaws>>
 
 \* ActivationEngine.process, SEND_FINAL
 SendFinal == IF left < 0 /\ Rule("late-night") THEN Postpone
@@ -319,12 +345,13 @@ FinalExpired ==
     IF oldKeys /\ Variant # "early"
     THEN \* FR-CRY-18: nobody is asked before new keys; only an answer helps
          /\ NoTimer
-         /\ UNCHANGED <<state, stage, endsIn, paused, given, ghostWait,
-                        ghostCheck, stopped, flaws>>
+         /\ UNCHANGED <<state, stage, endsIn, paused, started, reported, given,
+                        ghostWait, ghostCheck, stopped, flaws>>
     ELSE IF left < 0 /\ Rule("late-final")
     THEN \* the owner could not answer: the final check-in goes out again
          IF Rule("late-night") THEN Postpone ELSE Send("FINAL", "SEND_FINAL")
     ELSE /\ ObserveStep("none", FALSE)
+         /\ started' = "SILENCE" /\ UNCHANGED reported
          /\ given' = {}
          /\ waited' = -1 /\ sinceTold' = 0
          /\ IF Variant = "baseline"
@@ -332,6 +359,24 @@ FinalExpired ==
             ELSE /\ state' = "AWAITING_CONFIRMATION" /\ stage' = "none"
                  /\ NoTimer
                  /\ UNCHANGED <<endsIn, paused>>
+
+\* ActivationEngine.reportExpired: a report that nobody confirmed ends, and the
+\* check-ins go on.  The next one is due at its old time, or at the next
+\* check-in time when that has passed; the model allows every such day.
+ReportExpired ==
+    IF conf # NoConf \/ Variant = "report-stays"
+    THEN NoTimer /\ UNCHANGED <<state, stage, endsIn, paused, started, observer>>
+    ELSE IF left < 0
+    THEN \* the server was down, so the trusted persons could not confirm
+         /\ Schedule("REPORT_EXPIRED", ReportWindow)
+         /\ UNCHANGED <<state, stage, endsIn, paused, started, observer>>
+    ELSE /\ IF Enough
+            THEN /\ state' = "ACTIVE" /\ stage' = "none"
+                 /\ \E days \in 1..Interval : Schedule("SEND_SCHEDULED", StepAfter(days))
+            ELSE Stop
+         /\ started' = "none"
+         /\ ObserveStop
+         /\ UNCHANGED <<endsIn, paused, full, given, ghostWait, flaws>>
 
 Skip == UNCHANGED <<row, observer>>
 
@@ -344,25 +389,26 @@ ProcessesDueEvent ==
        THEN /\ UNCHANGED <<conf, oldKeys>>
             /\ CASE picked = "SEND_SCHEDULED" ->
                         IF Enough THEN Send("SCHEDULED", due)
-                        ELSE Stop /\ UNCHANGED <<endsIn, paused, observer>>
+                        ELSE Stop /\ UNCHANGED <<endsIn, paused, started, observer>>
                  [] picked = "SEND_REPEATED" -> Send("REPEATED", due)
                  [] picked = "SEND_FINAL"    -> SendFinal
                  [] picked = "FINAL_EXPIRED" -> FinalExpired
+                 [] picked = "REPORT_EXPIRED" -> ReportExpired
                  [] picked = "WAITING_NOTICE" ->
                         /\ \E ok \in BOOLEAN :
                               (settled => ok) /\ Notify(ok, paused, endsIn, left < 0)
-                        /\ UNCHANGED <<state, stage, ghostCheck, given, stopped>>
+                        /\ UNCHANGED <<state, stage, started, ghostCheck, reported, given, stopped>>
                  [] picked = "WAITING_END" ->                 \* Release.end
                         IF left < 0 /\ Rule("late-end")
                         THEN /\ \E ok \in BOOLEAN :
                                    (settled => ok) /\ Notify(ok, TRUE, endsIn, TRUE)
-                             /\ UNCHANGED <<state, stage, ghostCheck, given, stopped>>
+                             /\ UNCHANGED <<state, stage, started, ghostCheck, reported, given, stopped>>
                         ELSE IF paused
                         THEN /\ Schedule("WAITING_NOTICE", 0)
-                             /\ UNCHANGED <<state, stage, endsIn, paused, observer>>
-                        ELSE DoRelease /\ UNCHANGED observer
+                             /\ UNCHANGED <<state, stage, endsIn, paused, started, observer>>
+                        ELSE DoRelease /\ UNCHANGED <<started, observer>>
        ELSE IF Variant = "stale-timer" /\ picked = "WAITING_END"
-            THEN DoRelease /\ UNCHANGED <<conf, oldKeys, observer>>
+            THEN DoRelease /\ UNCHANGED <<conf, started, oldKeys, observer>>
             ELSE Skip
     /\ UNCHANGED <<up, world>>
 
@@ -372,7 +418,7 @@ ServerStops ==
     /\ up /\ ~settled /\ state # "RELEASED"
     /\ up' = FALSE /\ picked' = "none"
     /\ IF Variant = "lost-event"
-       THEN NoTimer /\ UNCHANGED <<state, stage, endsIn, paused, conf, oldKeys>>
+       THEN NoTimer /\ UNCHANGED <<state, stage, endsIn, paused, conf, started, oldKeys>>
        ELSE UNCHANGED row
     /\ UNCHANGED <<world, observer>>
 
@@ -416,8 +462,8 @@ Tick ==
                               {"CHECK_IN_PENDING", "AWAITING_CONFIRMATION", "WAITING_PERIOD"}
                        THEN {"chance"} \cup (IF state = "WAITING_PERIOD"
                                              THEN {"chance-wait"} ELSE {}) ELSE {})
-    /\ UNCHANGED <<state, stage, due, paused, conf, oldKeys, server, person,
-                   stale, settled, recipient, open, full, given, stopped>>
+    /\ UNCHANGED <<state, stage, due, paused, conf, started, oldKeys, server, person,
+                   stale, settled, recipient, open, full, reported, given, stopped>>
 
 \* The premise of S4 becomes true: from now on the owner is silent, channels
 \* accept messages, the server does not stop again, nobody loses a key or
@@ -428,7 +474,8 @@ Settles == ~settled /\ settled' = TRUE
 (***************************************************************************)
 Init ==
     /\ state = "NOT_ARMED" /\ stage = "none" /\ due = "none" /\ left = 0
-    /\ endsIn = 0 /\ paused = FALSE /\ conf = NoConf /\ oldKeys = FALSE
+    /\ endsIn = 0 /\ paused = FALSE /\ conf = NoConf
+    /\ started = "none" /\ oldKeys = FALSE /\ reported = FALSE
     /\ up = TRUE /\ picked = "none"
     /\ hour \in 0..(Day - 1)
     /\ person = [p \in Persons |-> IF p \in Partial THEN "partial" ELSE "able"]
@@ -440,6 +487,7 @@ Next ==
     \/ OwnerArms \/ OwnerAnswers \/ OwnerCancels \/ OwnerCommitsShares
     \/ \E p \in Persons : \/ PersonConfirms(p) \/ PersonWithdraws(p)
                           \/ PersonSendsStaleConfirmation(p) \/ PersonLosesKey(p)
+                          \/ PersonReports(p)
     \/ RecipientLosesKey
     \/ TrustChangedStops \/ PicksDueEvent \/ ProcessesDueEvent
     \/ ServerStops \/ ServerStarts
@@ -448,14 +496,20 @@ Next ==
 Safety == Init /\ [][Next]_vars
 
 \* The fairness assumptions of S4: time passes, a stopped server starts, the
-\* job runs, and every person who is able confirms in the end.  Nothing is
-\* assumed about the owner, about losses of keys or about Settles.
-Fairness ==
+\* job runs, and every person who is able and is asked again and again confirms
+\* in the end (strong fairness: a report that nobody confirms ends, so the
+\* chance to confirm can come and go).  Nothing is assumed about the owner,
+\* about losses of keys, about reports or about Settles.
+ServerFairness ==
     /\ WF_vars(Tick) /\ WF_vars(ServerStarts)
     /\ WF_vars(PicksDueEvent) /\ WF_vars(ProcessesDueEvent)
-    /\ \A p \in Persons : WF_vars(person[p] = "able" /\ PersonConfirms(p))
+Confirms(p) == person[p] = "able" /\ PersonConfirms(p)
 
-Spec == Safety /\ Fairness
+Spec == Safety /\ ServerFairness /\ \A p \in Persons : SF_vars(Confirms(p))
+\* The persons may confirm too late every time (a limit, see below).
+WeakSpec == Safety /\ ServerFairness /\ \A p \in Persons : WF_vars(Confirms(p))
+\* Nothing is assumed about the trusted persons.
+ServerSpec == Safety /\ ServerFairness
 
 (***************************************************************************)
 (* The properties                                                          *)
@@ -466,12 +520,14 @@ TypeOK ==
     /\ stage \in {"none", "SCHEDULED", "REPEATED", "FINAL"}
     /\ (stage # "none") <=> (state = "CHECK_IN_PENDING")
     /\ due \in {"none", "SEND_SCHEDULED", "SEND_REPEATED", "SEND_FINAL",
-                "FINAL_EXPIRED", "WAITING_NOTICE", "WAITING_END"}
+                "FINAL_EXPIRED", "REPORT_EXPIRED", "WAITING_NOTICE", "WAITING_END"}
+    /\ started \in {"none", "SILENCE", "REPORT"}
+    /\ (started = "none") <=> (state \in {"NOT_ARMED", "ACTIVE", "CHECK_IN_PENDING"})
     /\ left \in -1..Max((Interval + 1) * Day, Max(3 * Day, Waiting))
     /\ endsIn \in 0..Waiting /\ paused \in BOOLEAN
     /\ conf \in [Persons -> {"none", "counted", "uncounted"}]
     /\ person \in [Persons -> {"able", "partial", "lost"}]
-    /\ {oldKeys, up, stale, settled, recipient, stopped} \subseteq BOOLEAN
+    /\ {oldKeys, up, stale, settled, recipient, stopped, reported} \subseteq BOOLEAN
     /\ hour \in 0..(Day - 1) /\ full \in 0..3 /\ given \subseteq Persons
     /\ waited \in -1..Waiting /\ flaws \subseteq {"short", "gap",
            "late-final", "late-end", "unheard-final", "unheard-end",
@@ -485,15 +541,16 @@ Released == state = "RELEASED"
 S1 == state \in {"WAITING_PERIOD", "RELEASED"} => Cardinality(given) >= K
 
 \* S2 Warned waiting.
-\* (a) three accepted check-ins stayed unanswered through their windows, and
-\*     no window was shorter than FR-ACT-03 states;
-S2a == Released => full = 3 /\ "short" \notin flaws
+\* (a) a trusted person reported the event (FR-ACT-17), or three accepted
+\*     check-ins stayed unanswered through their windows, and no window was
+\*     shorter than FR-ACT-03 states;
+S2a == Released => reported \/ (full = 3 /\ "short" \notin flaws)
 \* (b) the full waiting period passed without a break after an accepted
 \*     notice that announced it, and no required notice was missing.
 S2b == Released => waited >= Waiting /\ "gap" \notin flaws
 S2  == S2a /\ S2b
 \* What was left of S2 before the rules for late events.
-S2Core == Released => full = 3 /\ waited >= Waiting
+S2Core == Released => (reported \/ full = 3) /\ waited >= Waiting
 
 \* The rules for late events in addition to S2: nobody is asked after a late
 \* end of the final window, and nothing is released after a late end of the
@@ -511,7 +568,8 @@ TimeToCancel   == Released => sinceTold > 0
 \* S3 Owner's stop.
 S3 == /\ up /\ ~settled /\ AnswerAllowed => ENABLED OwnerAnswers
       /\ up /\ ~settled /\ CancelAllowed => ENABLED OwnerCancels
-      \* a stopped episode asks nobody and never releases
+      \* a stopped episode asks nobody and never releases; only a new check-in or
+      \* a new report begins another one
       /\ Asked => ~stopped
       \* only confirmations of this episode count
       /\ state \in {"AWAITING_CONFIRMATION", "WAITING_PERIOD"} =>
@@ -528,6 +586,11 @@ Final == [][Released => state' = "RELEASED"]_vars
 CanProgress == settled /\ state # "NOT_ARMED" /\ Enough
 S4 == (CanProgress /\ ~oldKeys /\ recipient) ~> Released
 
+\* S5 Report without support: a report that nobody confirms does not stay; the
+\* process leaves AWAITING_CONFIRMATION, whatever the trusted persons do.
+Unsupported == state = "AWAITING_CONFIRMATION" /\ started = "REPORT" /\ conf = NoConf
+S5 == (settled /\ Unsupported) ~> ~Unsupported
+
 (***************************************************************************)
 (* Statements that must be FALSE.  The first group shows that the states   *)
 (* the properties talk about are reachable.                                *)
@@ -541,6 +604,10 @@ NeverReleasedAfterPause == [][~(paused /\ state = "WAITING_PERIOD" /\ ~paused'
 NeverStoppedForTooFew == [][~(state = "ACTIVE" /\ state' = "NOT_ARMED")]_vars
 NeverUncounted        == \A p \in Persons : conf[p] # "uncounted"
 NeverSkipped == [][~(ProcessesDueEvent /\ picked # due)]_vars
+NeverReleasedAfterReport == ~(Released /\ reported)
+NeverReleasedAfterSilence == ~(Released /\ ~reported)
+NeverReportEnded == [][~(started = "REPORT" /\ state' = "ACTIVE" /\ ~oldKeys')]_vars
+NeverReportStopped == [][~(started = "REPORT" /\ state' = "NOT_ARMED")]_vars
 
 \* The second group describes limits of the code: an outage that ends before
 \* the event is late is not seen.
@@ -558,7 +625,7 @@ S4WithoutRecipient == (CanProgress /\ ~oldKeys) ~> Released
 \* What a printed counterexample shows.
 Short == [state |-> state, stage |-> stage, due |-> due, left |-> left,
           up |-> up, picked |-> picked, conf |-> conf, person |-> person,
-          paused |-> paused, endsIn |-> endsIn, oldKeys |-> oldKeys,
+          started |-> started, reported |-> reported, paused |-> paused, endsIn |-> endsIn, oldKeys |-> oldKeys,
           settled |-> settled, recipient |-> recipient, full |-> full, given |-> given,
           waited |-> waited, stopped |-> stopped, flaws |-> flaws]
 =============================================================================

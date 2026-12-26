@@ -1,11 +1,11 @@
 # TLA+ model of the activation process (DIP-30, M14)
 
-`Activation.tla` models the activation process of one owner as the backend implements it. TLC, the TLA+ model checker, visits every state of the model and checks the properties S1-S4. The definitions, results and findings are in the [report](../../../docs/verification/dip30/tla-activation.md).
+`Activation.tla` models the activation process of one owner as the backend implements it. TLC, the TLA+ model checker, visits every state of the model and checks the properties S1-S5. The definitions, results and findings are in the [report](../../../docs/verification/dip30/tla-activation.md).
 
 ## Run
 
 ```bash
-bash tests/formal/activation/run.sh            # every check, about 11 minutes on a laptop
+bash tests/formal/activation/run.sh            # every check, about 30 minutes with 2 workers
 bash tests/formal/activation/run.sh code-2-of-3 # only the checks whose name contains the text
 bash tests/formal/activation/run.sh --save     # also rewrites counterexamples/
 ```
@@ -31,20 +31,21 @@ All classes are in `src/backend/src/main/java/kz/dlp/activation/` unless a modul
 | `OwnerAnswers` | `ActivationEngine.checkIn`, `answerByLink`, `answerByTelegram`, `answer` |
 | `OwnerCancels` | `ActivationEngine.cancel`, `Confirmations.cancelled`, `ReleaseStore.deleteConfirmations`, `saveRekeyBaseline` |
 | `OwnerCommitsShares` | `Capsules.commit` (module `capsules`), `ActivationPhase.requireChangesAllowed`, `requireNoRekey`; before it `PersonKeys.replace` and `Persons.verifyKey` (module `trust`) |
+| `PersonReports` | `ActivationEngine.report`, `Confirmations.reporter`, `Readiness.canConfirm` (FR-ACT-17) |
 | `PersonConfirms` | `Confirmations.submit`, `task` (404 without a recipient who has a VERIFIED key), `Readiness.canConfirm`, `ReleaseStore.confirm`, `count`, `Release.startWaiting` |
 | `PersonSendsStaleConfirmation` | `Confirmations.submit`, the check `STALE_ACTIVATION` |
-| `PersonWithdraws` | `Confirmations.withdraw` |
+| `PersonWithdraws` | `Confirmations.withdraw`; the last withdrawal of a reported episode starts the 24 hours of the report again |
 | `PersonLosesKey`, `RecipientLosesKey` | `PersonKeys.reportLost` (module `trust`) |
 | `TrustChangedStops` | `ActivationEngine.trustChanged`, `stop` |
 | `PicksDueEvent` | `DueEvents.processDue`, `ActivationStore.nextDue`: the read before the owner lock |
-| `ProcessesDueEvent` | `ActivationEngine.process` under the owner lock, with `send`, `finalAtNextCheckInTime`, `awaitConfirmation`, `stop`, `Release.notice`, `Release.end`, `Release.release` |
+| `ProcessesDueEvent` | `ActivationEngine.process` under the owner lock, with `send`, `finalAtNextCheckInTime`, `awaitConfirmation`, `reportExpired`, `stop`, `Release.notice`, `Release.end`, `Release.release` |
 | `ServerStops`, `ServerStarts` | The process ends and starts; the rows stay (ADR 0006) |
 | `Tick` | One time unit passes |
 | `Settles` | Not code: the moment after which the premise of S4 holds |
 
 `StepAfter`, `NextStep` and `RetryAt` are `ActivationEngine.stepAfter`, `nextStep` and `retryAt`; `Notify` is `Release.notice`. The state CANCELLED is not a value of `state`: as in the code, it is only recorded, and the same transaction returns to ACTIVE.
 
-The variables `open`, `sinceSent`, `full`, `given`, `waited`, `sinceTold`, `stopped` and `flaws` belong to an observer. The rules never read them, so they cannot change the behaviour.
+The variables `open`, `sinceSent`, `full`, `reported`, `given`, `waited`, `sinceTold`, `stopped` and `flaws` belong to an observer. The rules never read them, so they cannot change the behaviour.
 
 ## What is left out, and why
 
@@ -65,10 +66,12 @@ The variables `open`, `sinceSent`, `full`, `given`, `waited`, `sinceTold`, `stop
 | Failures of the database or of one event | They look like a stopped server: the event stays and is tried again |
 | `/dev/clock`, the owner's test clock and the demo minimum window | Demo profile only |
 
+The check-in after an ended report is due at its old time, or at the next check-in time if that has passed. The model does not store the time of the last answer and allows every day of the interval instead, which includes the behaviour of the code.
+
 ## Time
 
 Time is discrete and timers are countdowns, so a behaviour may be infinitely long while the state space is finite. No state constraint and no symmetry reduction is used. A running server handles a due event before the next time unit begins (the job runs every second). A day has 2 or 3 units, so one hour is rounded up to one unit. An event that is overdue by a unit is late (`LateEvents`); a shorter delay is inside the tolerance and not visible in the model.
 
-The model follows the backend at commit 6e9a822 (pull request #87).
+The model follows the backend at commit 6e9a822 (pull request #87) and the report of a trusted person of DIP-54.
 
 When the backend rules change, change the model first in the same way, run the script, and only then trust the result: nothing compares the model with the Java code automatically.

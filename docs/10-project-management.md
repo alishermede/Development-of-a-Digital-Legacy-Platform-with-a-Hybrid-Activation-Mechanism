@@ -64,7 +64,6 @@ Every task has one responsible member and one reviewer, the other member (workin
 | DIP-25 | Tag `pre-defense-1` and submission summary | Alisher | Aibyn | M5 | Done: tag on the merge of #27, summary in `docs/submissions/pre-defense-1.md` | #27 |
 | DIP-26 | Legal analysis: Kazakhstan personal data law and inheritance law | Aibyn | Alisher | M5, 24.10.2026 18:00 UTC+5; expert follow-up 28.02.2027 | Document prepared; expert interview and deployment gates open (02.12.2026) | this follow-up to #27 |
 | DIP-27 | Notification reliability: specification and tests | Aibyn | Alisher | M5, 24.10.2026 18:00 UTC+5; live follow-up 31.01.2027 | Specification, protocol and analyser prepared; integration/live measurements pending (02.12.2026) | this follow-up to #27 |
-
 | DIP-28 | STRIDE threat model | Alisher | Aibyn | 05.12.2026 | Branch DIP-28-threat-model available; review pending | #32 |
 | DIP-29 | Client crypto core and mobile/laptop benchmarks | Alisher | Aibyn | 20.12.2026 | Branch DIP-29-crypto-core includes benchmark page; real-device results pending | #33 |
 | DIP-30 | TLA+/TLC activation properties P1-P3 | Alisher | Aibyn | 20.01.2027 | Planned; completion not verified | Pending |
@@ -72,6 +71,7 @@ Every task has one responsible member and one reviewer, the other member (workin
 | DIP-32 | Monte Carlo sensitivity and proposed H1 | Aibyn | Alisher | First result 05.12; full 20.12.2026 | Model/report prepared; H1 approval and review open | #35 |
 | DIP-33 | Mini App and SecureStorage device checks | Aibyn | Alisher | 10.02.2027 | Entry point and diagnostic prepared; device/auth integration pending | #34 |
 | DIP-34 | Threat-driven attack tests and OWASP ZAP | Alisher | Aibyn | 15.02.2027 | Planned; completion not verified | Pending |
+| DIP-54 | Start of the waiting period by the trusted persons' confirmation (FR-ACT-17) | Alisher | Aibyn | 26.12.2026 | In review | this change |
 
 The register distinguishes prepared design artefacts from implementation and live evidence. GitHub branches are evidence of work in progress, not proof of task completion. YouTrack DIP-28 through DIP-34 were created for this implementation stage on 2 December 2026; descriptions retain due dates, owners, acceptance criteria and evidence status.
 

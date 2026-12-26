@@ -111,12 +111,14 @@ echo "-- The code. The server may stop and restart, but runs when an event is du
 for size in 2-of-3 1-of-2 2-of-2 week; do
     check "code-$size-safety" $size code FALSE Safety pass "$SAFE" "$SAFE_EFFECTS"
     check "code-$size-progress" $size code FALSE Spec pass "" S4
+    check "code-$size-report-ends" $size code FALSE ServerSpec pass "" S5
 done
 
 echo "-- The code. The server may be down for any time"
 for size in 2-of-3 1-of-2 2-of-2 week; do
     check "late-$size-safety" $size code TRUE Safety pass "$SAFE" "$SAFE_EFFECTS"
     check "late-$size-progress" $size code TRUE Spec pass "" S4
+    check "late-$size-report-ends" $size code TRUE ServerSpec pass "" S5
 done
 
 echo "-- The code before the rules for late events (findings 1 to 3)"
@@ -145,23 +147,29 @@ SAVE_AS=limit-no-time-to-act           check limit-ChanceAtAll 1-of-2 observed T
 SAVE_AS=limit-week-no-time-to-cancel   check limit-ChanceToCancel week observed TRUE Safety fail ChanceToCancel ""
 SAVE_AS=limit-no-progress-without-keys check limit-S4WithoutNewKeys 2-of-3 code FALSE Spec fail "" S4WithoutNewKeys
 SAVE_AS=limit-no-recipient-key         check limit-S4WithoutRecipient 2-of-3 code FALSE Spec fail "" S4WithoutRecipient
+SAVE_AS=limit-report-every-day         check limit-S4LateConfirmations 2-of-3 code FALSE WeakSpec fail "" S4
 
 echo "-- Reachability: these false statements must be refuted"
-for statement in NeverReleased NeverPaused NeverReleasedAfterCancellation NeverUncounted; do
+for statement in NeverReleased NeverPaused NeverReleasedAfterCancellation NeverUncounted \
+        NeverReleasedAfterReport NeverReleasedAfterSilence; do
     check "reach-$statement" 2-of-3 code FALSE Safety fail $statement ""
 done
-for statement in NeverCancelledWaiting NeverReleasedAfterPause NeverStoppedForTooFew NeverSkipped; do
+for statement in NeverCancelledWaiting NeverReleasedAfterPause NeverStoppedForTooFew NeverSkipped \
+        NeverReportEnded NeverReportStopped; do
     check "reach-$statement" 2-of-3 code FALSE Safety fail "" $statement
 done
 
-# broken NUMBER VARIANT S1 S2 S3 S4: every property is checked on its own.
+# broken NUMBER VARIANT S1 S2 S3 S4 S5: every property is checked on its own.
 broken() {
     local number=$1 variant=$2 property expected
     shift 2
-    for property in S1 S2 S3 S4; do
+    for property in S1 S2 S3 S4 S5; do
         expected=$1
         shift
-        if [ $property = S4 ]; then
+        if [ $property = S5 ]; then
+            SAVE_AS="broken-$number-$variant-$property" \
+                check "broken-$number-$variant-$property" 2-of-3 "$variant" FALSE ServerSpec "$expected" "" S5
+        elif [ $property = S4 ]; then
             SAVE_AS="broken-$number-$variant-$property" \
                 check "broken-$number-$variant-$property" 2-of-3 "$variant" FALSE Spec "$expected" "" S4
         else
@@ -172,17 +180,20 @@ broken() {
 }
 
 echo "-- Broken variants: exactly the named properties must fail"
-#      variant       S1   S2   S3   S4
-broken 1 quorum      fail pass pass pass
-broken 2 kept        fail pass fail pass
-broken 3 undelivered pass fail pass pass
-broken 4 nopause     pass fail pass pass
-broken 5 stale-timer pass pass fail pass
-broken 6 lost-event  pass pass pass fail
-broken 7 baseline    fail fail pass pass
-broken 8 stale-id    fail pass fail pass
-broken 9 early       pass pass fail pass
-broken 10 no-cancel  pass pass fail pass
+#      variant         S1   S2   S3   S4   S5
+broken 1 quorum        fail pass pass pass pass
+broken 2 kept          fail pass fail pass pass
+broken 3 undelivered   pass fail pass pass pass
+broken 4 nopause       pass fail pass pass pass
+broken 5 stale-timer   fail fail fail pass pass
+broken 6 lost-event    pass pass pass fail fail
+broken 7 baseline      fail fail pass pass pass
+broken 8 stale-id      fail pass fail pass pass
+broken 9 early         pass pass fail pass pass
+broken 10 no-cancel    pass pass fail pass pass
+broken 11 report-counts fail pass fail pass pass
+broken 12 report-stays pass pass pass pass fail
+broken 13 report-rekey pass pass fail pass pass
 
 echo
 if [ $checks = 0 ]; then

@@ -1,6 +1,6 @@
 before-S2a: size 2-of-3, variant before-fix, late server TRUE; violated: S2a
 
-  1  Initial                    state = "NOT_ARMED", stage = "none", due = "none", left = 0, up = TRUE, picked = "none", conf = (p1 :> "none" @@ p2 :> "none" @@ p3 :> "none"), person = (p1 :> "able" @@ p2 :> "able" @@ p3 :> "partial"), paused = FALSE, endsIn = 0, oldKeys = FALSE, settled = FALSE, recipient = TRUE, full = 0, given = {}, waited = -1, stopped = FALSE, flaws = {}
+  1  Initial                    state = "NOT_ARMED", stage = "none", due = "none", left = 0, up = TRUE, picked = "none", conf = (p1 :> "none" @@ p2 :> "none" @@ p3 :> "none"), person = (p1 :> "able" @@ p2 :> "able" @@ p3 :> "partial"), started = "none", reported = FALSE, paused = FALSE, endsIn = 0, oldKeys = FALSE, settled = FALSE, recipient = TRUE, full = 0, given = {}, waited = -1, stopped = FALSE, flaws = {}
   2  OwnerArms                  state = "ACTIVE", due = "SEND_SCHEDULED", left = 1
   3  ServerStops                up = FALSE
   4  Tick                       left = 0
@@ -19,7 +19,7 @@ before-S2a: size 2-of-3, variant before-fix, late server TRUE; violated: S2a
  17  ProcessesDueEvent          stage = "FINAL", due = "FINAL_EXPIRED", left = 1, picked = "none", full = 2
  18  Tick                       left = 0
  19  PicksDueEvent              picked = "FINAL_EXPIRED"
- 20  ProcessesDueEvent          state = "AWAITING_CONFIRMATION", stage = "none", due = "none", picked = "none", full = 3
+ 20  ProcessesDueEvent          state = "AWAITING_CONFIRMATION", stage = "none", due = "none", picked = "none", started = "SILENCE", full = 3
  21  PersonConfirms             conf = (p1 :> "counted" @@ p2 :> "none" @@ p3 :> "none"), given = {p1}
  22  PersonConfirms             state = "WAITING_PERIOD", due = "WAITING_NOTICE", left = 2, conf = (p1 :> "counted" @@ p2 :> "counted" @@ p3 :> "none"), endsIn = 4, given = {p1, p2}, waited = 0
  23  Tick                       left = 1, endsIn = 3, waited = 1

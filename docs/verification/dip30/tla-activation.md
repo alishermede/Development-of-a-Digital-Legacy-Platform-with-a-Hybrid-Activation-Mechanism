@@ -1,35 +1,38 @@
-# DIP-30: TLA+ model of the activation process, properties S1-S4 (M14)
+# DIP-30: TLA+ model of the activation process, properties S1-S5 (M14)
 
-Checked on 24.12.2026 with TLC of the TLA+ tools 1.8.0 (the build before the release of 24.12.2026; CI repeats every check with the released file), JDK 25, Windows 10, 4 workers, 700 MB heap. The model follows the backend at commit 6e9a822 (pull request #87, the rules for late events of section 13.4). Model, script and the table "action - Java method": [`tests/formal/activation/`](../../../tests/formal/activation/README.md).
+**Update of 26.12.2026 (DIP-54).** A trusted person can report the event without unanswered check-ins (FR-ACT-17). The model has the new action `PersonReports`, the due event `REPORT_EXPIRED` and the restart of its time after the last withdrawal; S2 names the report as the second way to start; S5 and the broken variants 11 to 13 are new. All checks were run again on Linux with 2 workers: all 123 give the result listed in the script. In the first run two results differed from the list written before it: variant 5 now breaks S1 and S2 too, because a stale timer can release in a new episode that a report has begun. The list was corrected after the counterexamples were read. The section "What the model found" describes the state before the report existed.
 
-**Result.** All 85 checks gave the expected result.
-- The model of the code satisfies S1, S2, S3 and S4, also when the server may stop at any moment and be down for any time. **S2 is about messages that a channel accepted, not about whether the server was up to take an answer.** An outage that ends at most one hour after the next event is not noticed: the owner can lose the final hour, the last day and, in the extreme, every window (see "What is still not guaranteed").
+First checked on 24.12.2026 with TLC of the TLA+ tools 1.8.0 (the build before the release of 24.12.2026; CI repeats every check with the released file), JDK 25, Windows 10, 4 workers, 700 MB heap. The model follows the backend at commit 6e9a822 (pull request #87, the rules for late events of section 13.4). Model, script and the table "action - Java method": [`tests/formal/activation/`](../../../tests/formal/activation/README.md).
+
+**Result.** All 123 checks gave the expected result.
+- The model of the code satisfies S1 to S5, also when the server may stop at any moment and be down for any time. **S2 is about messages that a channel accepted, not about whether the server was up to take an answer.** An outage that ends at most one hour after the next event is not noticed: the owner can lose the final hour, the last day and, in the extreme, every window (see "What is still not guaranteed").
 - The first model followed `main` at 0ba42c6. There TLC found that an outage could end in a release without the required warnings: **S2 did not hold**. This was reproduced on the backend and fixed; the old rules are now a broken variant that fails on S2 (see "What the model found").
-- Each of the 10 variants with a broken rule of the process fails on exactly the properties it should break, and without any one of the 5 rules for late events one property fails.
+- Each of the 13 variants with a broken rule of the process fails on exactly the properties it should break, and without any one of the 5 rules for late events one property fails.
 - The review of the model found a second fault of the backend: one event that always failed stopped the events of all owners. It is fixed too.
 
 This is a check of a model of the rules, not a proof about the Java code. See "Limits".
 
 ## What was modelled
 
-One owner; the states of section 7.5 with the stored due event; an owner who answers, cancels or stays silent; messages that a channel accepts or not; the pause and the full restart of the waiting period; confirmations, withdrawals and an old confirmation of a cancelled episode; lost keys of trusted persons and of the recipients, persons with shares of only some capsules, new shares and new keys; the return to NOT_ARMED when too few persons can confirm; a server that stops at any moment. The due event is read before the owner lock and checked again after it, as in the code, so an answer or a cancellation can come in between.
+One owner; the states of section 7.5 with the stored due event; an owner who answers, cancels or stays silent; messages that a channel accepts or not; the pause and the full restart of the waiting period; confirmations, withdrawals and an old confirmation of a cancelled episode; reports of trusted persons and their end after 24 hours; lost keys of trusted persons and of the recipients, persons with shares of only some capsules, new shares and new keys; the return to NOT_ARMED when too few persons can confirm; a server that stops at any moment. The due event is read before the owner lock and checked again after it, as in the code, so an answer or a cancellation can come in between.
 
-An **episode** lasts from the first accepted check-in after the last answer or cancellation until the next answer, cancellation or release. The activation ID of the code changes only at a cancellation. That is enough: confirmations exist only after AWAITING_CONFIRMATION is reached, and from there only a cancellation leads back.
+An **episode** lasts from the first accepted check-in or the report of a trusted person after the last answer, cancellation or ended report until the next answer, cancellation, end of a report or release. The activation ID of the code changes only at a cancellation. That is enough: confirmations exist only after AWAITING_CONFIRMATION is reached, and from there only a cancellation leads back.
 
 ## Definitions
 
-Observer variables record what really happened: `given` (able persons whose confirmation in this episode was not withdrawn), `full` (accepted check-ins in a row whose window ended without an answer), `waited` (waiting time since the owner was told of a full period, reset by every notice that no channel accepted), `stopped` (the owner answered or cancelled and no new escalation began), `flaws` (what an outage took away; `"short"`: a window shorter than FR-ACT-03 states by an hour or more; `"gap"`: a required notice was missing).
+Observer variables record what really happened: `given` (able persons whose confirmation in this episode was not withdrawn), `full` (accepted check-ins in a row whose window ended without an answer), `waited` (waiting time since the owner was told of a full period, reset by every notice that no channel accepted), `reported` (a trusted person reported the event in this episode), `stopped` (the owner answered or cancelled, or a report ended, and no new escalation began), `flaws` (what an outage took away; `"short"`: a window shorter than FR-ACT-03 states by an hour or more; `"gap"`: a required notice was missing).
 
 | | In words | In TLA+ |
 |---|---|---|
 | **S1 Quorum** | The waiting period and the release are reached only if, in the same episode, at least k different trusted persons who were able to confirm did so and did not withdraw before the waiting period began | `state \in {"WAITING_PERIOD", "RELEASED"} => Cardinality(given) >= K` |
-| **S2 Warned waiting** | Release only after (a) three check-ins that a channel accepted stayed unanswered through their full windows (up to one hour less, see "Rounded time"), and (b) a full waiting period during which the owner was told at its start and at every required interval; time before a failed notice does not count. S2 does not promise that the server was up to take an answer | `S2a == Released => full = 3 /\ "short" \notin flaws`<br>`S2b == Released => waited >= Waiting /\ "gap" \notin flaws`<br>`S2 == S2a /\ S2b` |
+| **S2 Warned waiting** | Release only after (a) the report of a trusted person, or three check-ins that a channel accepted and that stayed unanswered through their full windows (up to one hour less, see "Rounded time"), and (b) a full waiting period during which the owner was told at its start and at every required interval; time before a failed notice does not count. S2 does not promise that the server was up to take an answer | `S2a == Released => reported \/ (full = 3 /\ "short" \notin flaws)`<br>`S2b == Released => waited >= Waiting /\ "gap" \notin flaws`<br>`S2 == S2a /\ S2b` |
 | **S3 Owner's stop** | In ACTIVE and CHECK_IN_PENDING an answer, and in AWAITING_CONFIRMATION and WAITING_PERIOD a cancellation, is always possible while the server runs, and returns the process to ACTIVE. The stopped episode asks nobody and never releases. Only confirmations of the current episode count. Nobody is asked before new keys | `up /\ ~settled /\ AnswerAllowed => ENABLED OwnerAnswers`<br>`up /\ ~settled /\ CancelAllowed => ENABLED OwnerCancels`<br>`Asked => ~stopped`<br>`state \in {"AWAITING_CONFIRMATION", "WAITING_PERIOD"} => {p : conf[p] = "counted"} \subseteq given`<br>`Asked => ~oldKeys`<br>and the action properties `S3Effect`, `Final` |
 | **S4 Progress** | If from some moment the owner is silent, channels accept messages, the server does not stop again, nobody loses a key or withdraws, and at that moment the process is armed, at least k persons are able to confirm, a recipient has a VERIFIED key and no new keys are owed, then the process reaches RELEASED | `(settled /\ state # "NOT_ARMED" /\ Enough /\ ~oldKeys /\ recipient) ~> Released` |
+| **S5 Report without support** | A report that nobody confirms does not stay: the process leaves AWAITING_CONFIRMATION, whatever the trusted persons do | `(settled /\ Unsupported) ~> ~Unsupported`, where `Unsupported` means AWAITING_CONFIRMATION, started by a report, without a stored confirmation |
 
-`Asked` means AWAITING_CONFIRMATION, WAITING_PERIOD or RELEASED. S1-S3 are safety properties, S4 is a liveness property.
+`Asked` means AWAITING_CONFIRMATION, WAITING_PERIOD or RELEASED. S1-S3 are safety properties, S4 and S5 are liveness properties.
 
-**Fairness assumed for S4** (weak fairness): time passes; a stopped server starts again; the job reads a due event and processes it; every person who is able confirms in the end. Nothing is assumed about the owner, about failures, or about whether the quiet moment (`settled`) ever comes. No state constraint and no symmetry reduction is used.
+**Fairness assumed for S4**: time passes; a stopped server starts again; the job reads a due event and processes it (weak fairness); every person who is able and is asked again and again confirms in the end (strong fairness, because a report that nobody confirms ends and the chance to confirm goes with it). S5 assumes nothing about the persons. Nothing is assumed about the owner, about failures, or about whether the quiet moment (`settled`) ever comes. No state constraint and no symmetry reduction is used.
 
 The last assumption hides one thing: the backend asks each trusted person only once. If neither Telegram nor SMS accepts that message, the person is not told, also when the channels work a minute later. The delivery retries of DIP-27 are to close this. The assumption that the job processes a due event also needs the events of other owners not to block it; commit 59d29d9 makes this true (see "What the model found").
 
@@ -49,22 +52,22 @@ Three more statements describe the rules for late events. `FinalAtCheckInTime`: 
 
 ## Results: the code
 
-"On time": the server may stop and restart, but runs when an event becomes due. "Any outage": it may be down for any time. In both cases S1, S2, S3, S4, `NoLateDecision`, `TimeToCancel` and `FinalAtCheckInTime` hold. Every run searched the whole state space (0 states left on the queue).
+"On time": the server may stop and restart, but runs when an event becomes due. "Any outage": it may be down for any time. In both cases S1 to S5, `NoLateDecision`, `TimeToCancel` and `FinalAtCheckInTime` hold. Every run searched the whole state space (0 states left on the queue).
 
-| Server | Size | States generated | Distinct states | Depth | S1-S3, `NoLateDecision`, `TimeToCancel`, `FinalAtCheckInTime` | S4 |
-|---|---|---|---|---|---|---|
-| On time | k = 2 of 3 | 677,660 | 190,424 | 57 | hold, 2 s | holds, 12 s |
-| On time | k = 1 of 2 | 136,645 | 42,036 | 51 | hold, 1 s | holds, 3 s |
-| On time | k = 2 of 2 | 243,465 | 76,576 | 79 | hold, 1 s | holds, 4 s |
-| On time | `week` | 1,896,784 | 523,788 | 101 | hold, 5 s | holds, 31 s |
-| Any outage | k = 2 of 3 | 1,692,719 | 446,900 | 62 | hold, 5 s | holds, 27 s |
-| Any outage | k = 1 of 2 | 353,321 | 101,816 | 56 | hold, 2 s | holds, 6 s |
-| Any outage | k = 2 of 2 | 610,527 | 183,848 | 82 | hold, 2 s | holds, 10 s |
-| Any outage | `week` | 4,062,751 | 1,091,544 | 106 | hold, 10 s | holds, 1 min 5 s |
+| Server | Size | States generated | Distinct states | Depth | S1-S3, `NoLateDecision`, `TimeToCancel`, `FinalAtCheckInTime` | S4 | S5 |
+|---|---|---|---|---|---|---|---|
+| On time | k = 2 of 3 | 951,820 | 248,224 | 42 | hold, 6 s | holds, 29 s | holds, 14 s |
+| On time | k = 1 of 2 | 186,944 | 54,388 | 36 | hold, 2 s | holds, 9 s | holds, 6 s |
+| On time | k = 2 of 2 | 340,279 | 101,028 | 57 | hold, 3 s | holds, 10 s | holds, 8 s |
+| On time | `week` | 2,700,313 | 701,740 | 78 | hold, 13 s | holds, 1 min | holds, 45 s |
+| Any outage | k = 2 of 3 | 2,343,254 | 571,528 | 48 | hold, 17 s | holds, 1 min | holds, 29 s |
+| Any outage | k = 1 of 2 | 470,045 | 127,508 | 42 | hold, 3 s | holds, 13 s | holds, 8 s |
+| Any outage | k = 2 of 2 | 831,379 | 234,672 | 63 | hold, 5 s | holds, 19 s | holds, 16 s |
+| Any outage | `week` | 5,829,899 | 1,474,156 | 85 | hold, 42 s | holds, 3 min | holds, 1 min |
 
 With several workers the reported depth can differ by one between runs.
 
-**Reachability.** TLC refutes each of these false statements, so the properties are not true only because nothing happens: never released; never paused; never resumed after a pause; never cancelled in the waiting period; never released in an episode after a cancellation; never stopped to NOT_ARMED for too few persons; never a stored confirmation that does not count; never a due event skipped because the state changed.
+**Reachability.** TLC refutes each of these false statements, so the properties are not true only because nothing happens: never released; never paused; never resumed after a pause; never cancelled in the waiting period; never released in an episode after a cancellation; never stopped to NOT_ARMED for too few persons; never a stored confirmation that does not count; never a due event skipped because the state changed; never released after a report; never released after silence; never a report that ended, in ACTIVE or in NOT_ARMED.
 
 ## What the model found
 
@@ -117,22 +120,27 @@ A possible remedy for the outages is a heartbeat: the job stores the time of its
 
 **Without a recipient who has a VERIFIED key there is no release** (`limit-no-recipient-key.txt`). `Confirmations.task` answers 404 when no recipient of the person's capsules has a VERIFIED key, so nobody can confirm. If the only recipient loses the key after the arming and the owner stays silent, the process stays in AWAITING_CONFIRMATION: only the owner can verify a new key, and not during an activation. This was found by reading the code and with the model; it was not run on the backend.
 
+**A report every day without a confirmation in time can hold up the release** (`limit-report-every-day.txt`). Each report interrupts the check-ins, and if nobody confirms within 24 hours, they start again. If a trusted person repeats this for ever and all others are always too late, a silent owner's data is not released. One confirmation in time, also of the person who reports, ends the loop, because a report with a confirmation does not expire. S4 excludes this case by its fairness assumption.
+
 ## Broken variants
 
 Each variant changes one rule of the process. Every property was checked on its own, size k = 2 of 3, server on time. The variants of the rules for late events are in the table above. "Fails" means that TLC found a counterexample.
 
-| # | Broken rule | S1 | S2 | S3 | S4 |
-|---|---|---|---|---|---|
-| 1 | The quorum is k - 1 | **fails** | holds | holds | holds |
-| 2 | Confirmations of the cancelled episode are kept and count | **fails** | holds | **fails** | holds |
-| 3 | A check-in that no channel accepted counts as sent | holds | **fails** | holds | holds |
-| 4 | The waiting period does not pause after a failed notice | holds | **fails** | holds | holds |
-| 5 | The release does not check that the event is still valid, so it ignores a cancellation that came in between | holds | holds | **fails** | holds |
-| 6 | A restart loses the due event | holds | holds | holds | **fails** |
-| 7 | Timer baseline of section 9.3: no confirmations, no waiting period | **fails** | **fails** | holds | holds |
-| 8 | A confirmation with an old activation ID is accepted | **fails** | holds | **fails** | holds |
-| 9 | The trusted persons are asked although new keys are owed after a cancellation | holds | holds | **fails** | holds |
-| 10 | The owner cannot cancel while the waiting period is paused | holds | holds | **fails** | holds |
+| # | Broken rule | S1 | S2 | S3 | S4 | S5 |
+|---|---|---|---|---|---|---|
+| 1 | The quorum is k - 1 | **fails** | holds | holds | holds | holds |
+| 2 | Confirmations of the cancelled episode are kept and count | **fails** | holds | **fails** | holds | holds |
+| 3 | A check-in that no channel accepted counts as sent | holds | **fails** | holds | holds | holds |
+| 4 | The waiting period does not pause after a failed notice | holds | **fails** | holds | holds | holds |
+| 5 | The release does not check that the event is still valid, so it ignores a cancellation that came in between | **fails** | **fails** | **fails** | holds | holds |
+| 6 | A restart loses the due event | holds | holds | holds | **fails** | **fails** |
+| 7 | Timer baseline of section 9.3: no confirmations, no waiting period | **fails** | **fails** | holds | holds | holds |
+| 8 | A confirmation with an old activation ID is accepted | **fails** | holds | **fails** | holds | holds |
+| 9 | The trusted persons are asked although new keys are owed after a cancellation | holds | holds | **fails** | holds | holds |
+| 10 | The owner cannot cancel while the waiting period is paused | holds | holds | **fails** | holds | holds |
+| 11 | The report counts as a confirmation | **fails** | holds | **fails** | holds | holds |
+| 12 | A report without a confirmation never ends | holds | holds | holds | holds | **fails** |
+| 13 | A report is accepted although new keys are owed after a cancellation | holds | holds | **fails** | holds | holds |
 
 Variant 5 in short (`broken-5-stale-timer-S3.txt`): the job reads WAITING_END; the owner cancels; the job releases. The code prevents it with the second check under the owner lock in `ActivationEngine.process`.
 

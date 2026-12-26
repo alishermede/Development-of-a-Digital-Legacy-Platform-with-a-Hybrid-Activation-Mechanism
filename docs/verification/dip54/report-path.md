@@ -17,7 +17,7 @@
 |---|---|---|
 | Backend: the report without missed check-ins, the *k*-th confirmation, the release, the refusals, the end after 24 hours, the withdrawal, the cancellation | `ConfirmationReleaseTests`, 7 new tests; `ConfirmationTextsTests`, 2 new tests | Passed in CI |
 | Mini App: the button, its explanation, the change to the confirmation, the refusal | `mini-pages.test.tsx`, `activation-view.test.ts` | Passed |
-| Formal model: S1–S4 with the new actions, the new property S5, three new broken variants | [DIP-30 report](../dip30/tla-activation.md) | See the report |
+| Formal model: S1–S5 with the new actions, three new broken variants | [DIP-30 report](../dip30/tla-activation.md) | All 123 checks give the expected result |
 | False releases and time to the release | [`report-path.cjs`](../../../tests/simulation/dip54/report-path.cjs), [results](results.md) | Below |
 
 Not checked: the message texts with a native speaker of Kazakh, the new screen with real users (the usability test of section 9.5 used the earlier prototype), and the button on a physical phone.
@@ -35,4 +35,4 @@ The model compares three rules on the same 100,000 synthetic owners per row: a t
 ## Security
 
 - **T-12 is more likely.** *k* persons who collude no longer need the owner to miss check-ins. The server still hands out sealed shares only in AWAITING CONFIRMATION, but the persons can bring the process there themselves. The owner's notices, the waiting period and the new keys after a cancellation remain (section 14, RR-6).
-- **T-33 is new.** One person can make false reports and force the owner to cancel or wait for a day. The limits are the rules 4 to 6 above; the owner can also remove the person.
+- **T-33 is new.** One person can make false reports and force the owner to cancel or wait for a day. If nobody ever confirms in time, reports repeated every day also hold up the check-ins; one confirmation in time ends this. The limits are the rules 4 to 6 above; the owner can also remove the person.
