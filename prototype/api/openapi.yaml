@@ -146,7 +146,8 @@ info:
       hour after the final one the process moves to AWAITING_CONFIRMATION (FR-ACT-03). In the demo every answer
       window lasts at least 15 seconds of real time. A check-in sent more than an hour after `checkInTime`
       moves the next one by a day. When the final one, or the end of its window, is more than an hour late, the final
-      one is sent at the next `checkInTime`; until then the previous check-in can still be answered.
+      one is sent at the next `checkInTime`; until then the previous check-in can still be answered. While
+      `rekeyRequired` is set, a late end of the window sends nothing and the process waits for an answer.
     - An answer in ACTIVE or CHECK_IN_PENDING returns the process to ACTIVE and schedules the next check-in from the
       time of the answer: the Telegram button, the SMS link with its "I'm OK" button, or `POST /activation/check-in`.
       In AWAITING_CONFIRMATION and WAITING_PERIOD only a cancellation stops the process.
@@ -1492,7 +1493,9 @@ paths:
         Localhost only; never routed through the public tunnel. Accepts only strictly positive durations. Due events
         are processed in the calling thread, not by the Quartz worker pool, in order of due time; events with the same
         due time are ordered by owner ID and then by event type, so the same run always gives the same sequence. The
-        clock stops at each event on the way, so an event is processed at its own time and not late.
+        clock stops at each event on the way, so an event is processed at its own time and not late. After 1,000 stops
+        it goes straight to the end of the move. An event that fails is tried again at every stop and does not hold
+        the events of other owners.
       security:
         - demoToken: []
       requestBody:

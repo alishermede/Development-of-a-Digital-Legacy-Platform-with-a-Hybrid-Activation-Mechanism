@@ -95,6 +95,17 @@ The tests are in [`OwnerChannelsTests`](../../../src/backend/src/test/java/kz/dl
 | The limit of codes and links back to 5 in 24 hours without the minute | `codesAndLinksAreLimitedToOneAMinuteAndTenADayBecauseEachCostsAMessage` (the second code at once is accepted) |
 | `findOrCreate` inserts the NOT_ARMED row on every read, without the owner lock (the first version of the fix) | `theFirstReadAndTheFirstArmAtOnceBothSucceedWithOneActivationId` (deadlock, arm or read gets 500), `aReadOfAStoredProcessDoesNotWaitForAnOwnerTransaction` (the read waits until the owner transaction ends) |
 | The bot uses the link before it takes the owner lock (the code before the fix) | `aNewLinkWhileTheBotUsesTheOldOneDoesNotDeadlock`, `aLinkOfAnAccountDeletedAtTheSameTimeIsInvalid` (deadlock in both) |
+| A late waiting-period notice keeps the old end (the code before the fix) | `anOutageOverTheWaitingPeriodStartsTheFullPeriodAgain`, `anOutageOverTheEndOnlyStartsTheFullPeriodAgainAndTheOwnerCanCancel` |
+| A late end of the waiting period releases (the code before the fix) | `anOutageOverTheEndOnlyStartsTheFullPeriodAgainAndTheOwnerCanCancel` (RELEASED) |
+| A late end of the final window asks the trusted persons (the code before the fix) | `anOutageInTheFinalWindowSendsTheFinalCheckInAgainAtTheNextCheckInTime`, `theOldButtonAnswersUntilTheFinalCheckInGoesOutAgain`, `theOldLinkAnswersUntilTheFinalCheckInGoesOutAgain`, `theRepeatedFinalWindowEndsInTheRequestToTrustedPersons`, `aFinalCheckInThatCannotBeSentAgainIsNotMissed` |
+| A late final check-in goes out at once | `aFinalCheckInDueWhileTheServerWasDownWaitsForTheNextCheckInTime` (a message at 03:00) |
+| The next step ignores how late the last check-in was sent (the code before the fix) | `aCheckInSentLateInTheDayKeepsItsFullWindow` |
+| The next step without the tolerance of one hour | `aCheckInSentAnHourLateKeepsTheSchedule`, `aChangeToSummerTimeKeepsTheSchedule` |
+| The next step measured in days of 24 hours | `aChangeToSummerTimeKeepsTheSchedule` |
+| The tolerance is one hour also at demo speeds | `theJobWalksThroughTheWaitingPeriodWithoutARestart` (two of three speeds) |
+| The fresh notice names the old end | `anOutageOverTheWaitingPeriodStartsTheFullPeriodAgain` |
+| `/dev/clock/advance` moves in one jump (the code before the fix) | `anAdvanceStopsAtEveryEventAndReleasesAfterOneWaitingPeriod`, `anAdvanceWalksThroughTheCheckIns`, `anAdvanceProcessesTheEventsOfOtherOwnersAtTheirTimesWhenOneAlwaysFails`, both tests of `DevControllerTests` |
+| A failed event ends the run (the code before the fix) | `anEventThatAlwaysFailsStopsOnlyItsOwnOwner`, `anAdvanceProcessesTheEventsOfOtherOwnersAtTheirTimesWhenOneAlwaysFails` |
 
 ## Found and fixed
 
