@@ -64,7 +64,6 @@ Every task has one responsible member and one reviewer, the other member (workin
 | DIP-25 | Tag `pre-defense-1` and submission summary | Alisher | Aibyn | M5 | Done: tag on the merge of #27, summary in `docs/submissions/pre-defense-1.md` | #27 |
 | DIP-26 | Legal analysis: Kazakhstan personal data law and inheritance law | Aibyn | Alisher | M5, 24.10.2026 18:00 UTC+5; expert follow-up 28.02.2027 | Document prepared; expert interview and deployment gates open (02.12.2026) | this follow-up to #27 |
 | DIP-27 | Notification reliability: specification and tests | Aibyn | Alisher | M5, 24.10.2026 18:00 UTC+5; live follow-up 31.01.2027 | Specification, protocol and analyser prepared; integration/live measurements pending (02.12.2026) | this follow-up to #27 |
-
 | DIP-28 | STRIDE threat model | Alisher | Aibyn | 05.12.2026 | Branch DIP-28-threat-model available; review pending | #32 |
 | DIP-29 | Client crypto core and mobile/laptop benchmarks | Alisher | Aibyn | 20.12.2026 | Branch DIP-29-crypto-core includes benchmark page; real-device results pending | #33 |
 | DIP-30 | TLA+/TLC activation properties P1-P3 | Alisher | Aibyn | 20.01.2027 | Planned; completion not verified | Pending |
@@ -72,6 +71,7 @@ Every task has one responsible member and one reviewer, the other member (workin
 | DIP-32 | Monte Carlo sensitivity and proposed H1 | Aibyn | Alisher | First result 05.12; full 20.12.2026 | Model/report prepared; H1 approval and review open | #35 |
 | DIP-33 | Mini App and SecureStorage device checks | Aibyn | Alisher | 10.02.2027 | Entry point and diagnostic prepared; device/auth integration pending | #34 |
 | DIP-34 | Threat-driven attack tests and OWASP ZAP | Alisher | Aibyn | 15.02.2027 | Planned; completion not verified | Pending |
+| DIP-54 | Start of the waiting period by the trusted persons' confirmation (FR-ACT-17) | Alisher | Aibyn | 26.12.2026 | In review | this change |
 
 The register distinguishes prepared design artefacts from implementation and live evidence. GitHub branches are evidence of work in progress, not proof of task completion. YouTrack DIP-28 through DIP-34 were created for this implementation stage on 2 December 2026; descriptions retain due dates, owners, acceptance criteria and evidence status.
 
@@ -91,8 +91,10 @@ The first block is fixed by the task plan. The second block lists the later mile
 | M8 | Working core | December 2026 | Client-side encryption, key splitting and the activation state machine running in `src/` with tests in `tests/` | Implementation |
 | M9 | Working system and test results | January 2027 | End-to-end flow with Telegram Mini App and notifications; results of the protocol and security tests; baseline comparison against a simple dead man's switch | Implementation, DIP-21 |
 | M10 | Usability test | February 2027 | Eight participants, SUS and task results, list of problems with severity | DIP-22 |
-| M11 | Pre-defense 2 | March 2027 | Updated report, demonstration of the working system | All |
-| M12 | Final defense | May 2027 | Final report, repository tag, presentation | All |
+| M11 | Readiness-assessment pre-defense | January 2027 (date set by the School) | Main system structure according to the architecture; documented FR and NFR; design diagrams (including deployment, sequence, ER and domain); core user scenarios through the API and the interface; demonstration of the intermediate version | All |
+| M12 | Final pre-defense and defense | By the academic calendar | Implemented requirements, test results, complete explanatory note in LaTeX, references, appendices, presentation, final repository tag | All |
+
+M11 and M12 were aligned on 19.12.2026 (DIP-52) with the three pre-defense stages of the methodological guidelines of the School of Software Engineering (Protocol No. 5 of 10.11.2026, table 4.1): approbation period (September–October, M5), readiness assessment (December–January, M11) and final pre-defense (by the academic calendar, M12). Previously M11 was "Pre-defense 2, March 2027" and M12 "Final defense, May 2027". The stage-by-stage schedule with tasks, deadlines and deliverables is in [weekly/week-01.md](weekly/week-01.md), section 4.
 
 ## 10.3 Risk register
 
@@ -104,7 +106,7 @@ Scales. Probability: Low (unlikely during the project), Medium (could happen), H
 | R-02 | Trusted persons depend on Telegram: a person without Telegram cannot take part, and SecureStorage support outside iOS and Android clients is unverified (CON-01 to CON-04) | Medium | High | Recommend *n* greater than *k*; keep SMS for invitations and notifications; verify Mini App and SecureStorage behavior on the prototype early; TelegramBots / Spring Boot 4 compatibility checked on 10.12.2026: the library works, its webhook starter is not used (ADR 0004) | Alisher |
 | R-03 | A malicious server could substitute a trusted person's public key, if safety codes are not compared or a previously verified key is replaced (literature review, section 3.2.3) | Medium | High | Define key authentication (via security code verification, FR-CRY-11) in the threat model (NFR-SEC-03); add a test case to the verification plan | Alisher |
 | R-04 | A lost or replaced phone destroys a trusted person's key, and fewer than *k* shares remain after the owner is gone (CON-02, FR-CRY-10) | Medium | High | Periodic key checks every 180 days; re-split by the owner (FR-CRY-08); *n* greater than *k*; explain the consequence in the interface | Alisher |
-| R-05 | False activation: the owner is alive but silent (travel, hospital) and data is released | Medium | High | Three check-ins, *k* confirmations, a waiting period with daily notifications and cancellation with the master password; measure the false activation rate against the baseline (M1, M1b and scenarios E1–E11 in the verification plan, DIP-21) | Alisher |
+| R-05 | False activation: the owner is alive but silent (travel, hospital) and data is released | Medium | High | Three check-ins, *k* confirmations, a waiting period with daily notifications and cancellation with the master password; measure the false activation rate against the baseline (M1, M1b and scenarios E1–E12 in the verification plan, DIP-21). Since 26.12.2026 *k* mistaken trusted persons can also start the process without missed check-ins (FR-ACT-17); the effect is measured in [DIP-54](verification/dip54/report-path.md) | Alisher |
 | R-06 | Legal uncertainty in Kazakhstan: Article 12 requires Kazakhstan personal-data storage; actual hosting and transfer compliance are not yet evidenced; consent of a trusted person whose phone number is entered by the owner (FR-INV-08); transfer of numbers to an SMS provider | Medium | High | Open, partially mitigated 24.10.2026: section 12 maps official articles; LD-01 selects Kazakhstan storage and NFR-LAW-01 is Must; initial invitation/transfer gates are NFR-LAW-02/04. Expert interview, provider assessment and implementation tests remain open; no claim of operational compliance | Aibyn |
 | R-07 | A custom or unaudited cryptographic implementation introduces a vulnerability | Low | High | Use only WebCrypto, libsodium and an audited Shamir library (NFR-SEC-02); test with known vectors; second reviewer for every cryptographic change | Alisher |
 | R-08 | Argon2id or encryption is too slow on mid-range phones (NFR-PERF-01, NFR-PERF-02) | Medium | Medium | Measure early on real devices; choose parameters by measurement and document them; lower the memory setting if the 2 s target fails | Alisher |

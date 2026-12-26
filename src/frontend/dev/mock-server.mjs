@@ -134,6 +134,7 @@ export class MockServer {
       to: state,
     });
     this.activation.state = state;
+    if (state !== "WAITING_PERIOD") delete this.activation.startedBy;
   }
   verifiedTrustees() {
     return this.persons.filter(
@@ -184,6 +185,17 @@ export class MockServer {
     return this.verifiedTrustees().filter((p) =>
       this.committed().every((c) => this.holdsShare(p, c)),
     );
+  }
+  /** A trusted person reports the event: missed check-ins are not needed (FR-ACT-17). */
+  report(personId) {
+    if (this.activation.state === "AWAITING_CONFIRMATION") return;
+    if (!["ACTIVE", "CHECK_IN_PENDING"].includes(this.activation.state))
+      throw new Error("Nothing to report now");
+    if (!this.canConfirm().some((p) => p.id === personId))
+      throw new Error("This person cannot confirm");
+    this.audit({ type: "REPORTED", personId });
+    this.moveTo("AWAITING_CONFIRMATION");
+    this.activation.startedBy = "REPORT";
   }
   confirmations() {
     return this.confirmed.size - this.uncounted.size;

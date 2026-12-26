@@ -8,7 +8,7 @@ HIDE_STEREOTYPE()
 title System Context — Digital Legacy Platform
 
 Person(owner, "Owner", "Registered user. Uses the web application: creates encrypted capsules, adds trusted persons and recipients, cancels the activation.")
-Person(trustee, "Trusted person", "No registration. Uses the Telegram bot and Mini App: accepts the invitation, keeps an encrypted key share on the phone, confirms the event.")
+Person(trustee, "Trusted person", "No registration. Uses the Telegram bot and Mini App: accepts the invitation, keeps an encrypted key share on the phone, reports and confirms the event.")
 Person(recipient, "Recipient", "No registration. Uses the Telegram bot and Mini App: accepts the invitation, opens the capsule after release.")
 
 System_Ext(email, "Email service", "Delivers owner registration and waiting-period emails.")

@@ -1,0 +1,75 @@
+@startuml 08-sequence-confirmation
+' DIP-53, DIP-54 — UC-17, UC-18, UC-22, UC-13, UC-19: start of the activation and confirmation by the trusted persons
+' Code: kz.dlp.activation.ActivationEngine (send, awaitConfirmation, report), Confirmations (ask, task, submit),
+' src/frontend/src/mini-api.ts (confirm)
+skinparam shadowing false
+skinparam sequenceMessageAlign left
+hide footbox
+title Start of the activation and confirmation by trusted persons
+
+actor Owner as owner
+actor "Trusted person" as person
+box "Phone (trusted)" #EAF5EA
+  participant "Mini App +\nCrypto Core" as mini
+end box
+participant "Telegram / SMS" as channel
+box "Server (sees only ciphertext)" #F3F3F3
+  participant "Backend" as api
+  database "PostgreSQL" as db
+end box
+
+== Start, way 1: silence. Check-ins: scheduled, repeated after 2 days, final after 1 more day ==
+loop each step, started by the periodic job when due_at is reached
+  api -> channel : "Are you OK?" (each call: 5 s timeout)
+  alt at least one chosen channel accepted the message
+    channel -> owner : check-in
+    api -> db : CHECK_IN_PENDING, next step
+  else no channel accepted it
+    api -> db : delivery_fault; same step again\nat the next check-in time
+    note right of api : the step is not counted as missed
+  end
+end
+opt the owner answers at any step
+  owner -> api : button in Telegram, SMS page or cabinet
+  api -> db : back to ACTIVE
+  note right of api : the scenario ends here
+end
+
+api -> db : one hour after the final check-in:\nAWAITING_CONFIRMATION, started_by = SILENCE
+
+== Start, way 2: a trusted person reports the event, no missed check-in is needed ==
+person -> mini : "Report the event", second tap
+mini -> api : POST /mini/owners/{ownerId}/report-event
+api -> db : AWAITING_CONFIRMATION, started_by = REPORT
+api -> channel : warn the owner on every channel, also by email
+note right of api : without a confirmation the report\nends after 24 h: back to ACTIVE
+
+== The same from here ==
+api -> channel : ask the trusted persons, except the one who reported\n(Telegram; SMS if Telegram fails)
+channel -> person : request with a button
+
+== Confirmation (each trusted person) ==
+person -> mini : opens the task, confirms twice
+mini -> api : GET /mini/confirmations/{ownerId}
+api --> mini : own sealed shares, activationId,\nVERIFIED keys of the recipients
+mini -> mini : private key from SecureStorage;\nopen own share, seal it to each recipient,\nsign with Ed25519
+mini -> api : POST /mini/confirmations/{ownerId}
+group one transaction, owner row locked
+  api -> api : state, activationId, exact items,\nissuedAt within 10 min, signature
+  alt a check fails
+    api --> mini : 409 or 422, nothing is stored
+  else valid
+    api -> db : store the confirmation and its shares
+    note right of api
+      It counts only if the person has a VERIFIED key and
+      a current share of every capsule. A repeated one
+      replaces the first.
+    end note
+    opt k confirmations count (silence is not a condition)
+      api -> db : WAITING_PERIOD, waiting_ends_at
+      api -> channel : first notice to the owner\n(also by email)
+    end
+    api --> mini : 202
+  end
+end
+@enduml

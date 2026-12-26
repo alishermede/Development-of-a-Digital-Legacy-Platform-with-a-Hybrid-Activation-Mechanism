@@ -81,10 +81,13 @@ class InvitationRetentionTests {
             "owner_telegram_link.token_hash", "owner_phone.phone", "owner_phone_code.phone",
             "owner_phone_code.code_hash", "owner_channel_request.kind", "activation_process.state",
             "activation_process.stage", "activation_process.check_in_token_hash", "activation_process.due_event",
+            "activation_process.started_by",
             "audit_event.type", "audit_event.from_state", "audit_event.to_state", "audit_event.channel",
             "audit_event.result", "confirmation.issued_at", "confirmation.signature",
             "confirmation_share.sealed_share", "share_answer.issued_at", "share_answer.signature",
-            "share_answer_item.sealed_share");
+            "share_answer_item.sealed_share", "activation_process.pending_token_hash", "delivery.kind",
+            "delivery.version", "delivery.channel", "delivery.status", "delivery.payload", "delivery_attempt.status",
+            "delivery_attempt.category", "delivery_attempt.provider_message_id");
 
     @LocalServerPort
     int port;
@@ -426,9 +429,9 @@ class InvitationRetentionTests {
 
     private Update update(String content) {
         return JSON.readValue("""
-                {"update_id":1,"message":{"message_id":1,"date":%d,"chat":{"id":%d,"type":"private"},
+                {"update_id":1,"message":{"message_id":1,"date":1,"chat":{"id":%d,"type":"private"},
                  "from":{"id":%d,"is_bot":false,"first_name":"A","language_code":"ru"},%s}}"""
-                .formatted(clock.now().getEpochSecond(), person, person, content), Update.class);
+                .formatted(person, person, content), Update.class);
     }
 
     private String url(String path) {

@@ -20,14 +20,15 @@ function stateChange(from?: string, to?: string): string {
     if (from === "CHECK_IN_PENDING")
       return "Вы на связи, проверки продолжаются";
     if (from === "CANCELLED") return "Проверки связи снова работают";
+    if (from === "AWAITING_CONFIRMATION")
+      return "Сообщение никто не подтвердил, проверки связи продолжаются";
   }
   return (
     {
       NOT_ARMED: "Проверки связи остановлены",
       ACTIVE: "Проверки связи работают",
       CHECK_IN_PENDING: "Началась проверка связи, ждём вашего ответа",
-      AWAITING_CONFIRMATION:
-        "Вы не ответили на проверки. Ждём подтверждений доверенных лиц",
+      AWAITING_CONFIRMATION: "Ждём подтверждений доверенных лиц",
       WAITING_PERIOD: "Подтверждений достаточно. Начался период ожидания",
       RELEASED: "Период ожидания закончился, данные переданы",
       CANCELLED: "Передача остановлена",
@@ -91,6 +92,13 @@ export function historyText(
       return {
         title: "Вы ответили, что с вами всё хорошо",
         note: note(channel),
+      };
+    case "REPORTED":
+      return {
+        title: person
+          ? `Доверенное лицо сообщило, что с вами что-то случилось. Кто: ${person}`
+          : "Доверенное лицо сообщило, что с вами что-то случилось",
+        note: "",
       };
     case "CONFIRMED":
       return {

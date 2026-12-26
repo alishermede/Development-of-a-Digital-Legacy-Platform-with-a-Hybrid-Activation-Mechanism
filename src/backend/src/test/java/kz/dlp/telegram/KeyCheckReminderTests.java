@@ -270,6 +270,31 @@ class KeyCheckReminderTests {
         assertThat(telegram.sent).isEmpty();
     }
 
+    /** A loss report and a new key lock the owners, then the contact; the notice to the owners does the same. */
+    @Test
+    void theNoticeToTheOwnersAndAChangeOfTheKeyDoNotBlockEachOther() throws Exception {
+        pass(180);
+        pass(7);
+        clear();
+        waitUntil(clock.now().plus(Duration.ofDays(7)), 12);
+        try (ExecutorService runs = Executors.newFixedThreadPool(2)) {
+            Future<?> run = transaction.execute(status -> {
+                jdbc.sql("select id from owner where id in (?, ?) order by id for update").params(alexei, dana)
+                        .query(UUID.class).list();
+                Future<?> started = runs.submit(reminders::send);
+                awaitBlocked(runs, 1);
+                jdbc.sql("select id from contact where telegram_user_id = ? for update").param(person)
+                        .query(UUID.class).single();
+                return started;
+            });
+            run.get(20, TimeUnit.SECONDS);
+        }
+        Settled.await(messages);
+        for (UUID owner : List.of(alexei, dana)) {
+            assertThat(emails.to("owner-" + owner + "@example.kz")).hasSize(1);
+        }
+    }
+
     private void runWhileTheRowIsLocked(int runs, Runnable change) throws Exception {
         try (ExecutorService pool = Executors.newFixedThreadPool(runs + 1)) {
             List<Future<?>> done = new ArrayList<>();
@@ -388,6 +413,10 @@ class KeyCheckReminderTests {
                     Thread.sleep(10);
                 }
                 assertThat(telegram.sent).as("both are being sent").hasSize(2);
+                // Other messages take a connection for milliseconds; one held by the slow sending stays until the gate opens.
+                for (int i = 0; i < 100 && pool.getHikariPoolMXBean().getActiveConnections() > 0; i++) {
+                    Thread.sleep(10);
+                }
                 assertThat(pool.getHikariPoolMXBean().getActiveConnections()).isZero();
             } finally {
                 gate.countDown();

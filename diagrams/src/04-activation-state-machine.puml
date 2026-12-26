@@ -12,7 +12,7 @@ title Activation state machine (one process per owner)
 state "NOT ARMED" as NOT_ARMED : configuration not ready\n(too few trusted persons can confirm\nor a recipient has not accepted)
 state "ACTIVE" as ACTIVE : scheduled check-ins\n(interval 1–180 days)
 state "CHECK-IN PENDING" as PENDING : repeated check-in at +2 days,\nfinal check-in at +1 day
-state "AWAITING CONFIRMATION" as AWAIT : trusted persons notified;\nconfirmations counted
+state "AWAITING CONFIRMATION" as AWAIT : trusted persons asked, owner notified\nof a report; confirmations counted
 state "WAITING PERIOD" as WAIT : 1–60 days (default 7);\nowner notified every 24 h
 state "CANCELLED" as CANCELLED : transient, recorded\nin the audit log
 state "RELEASED" as RELEASED {
@@ -29,8 +29,10 @@ NOT_ARMED --> ACTIVE : enough trusted persons can confirm\nand all recipients ac
 ACTIVE --> NOT_ARMED : too few trusted persons can confirm\n(declined, removed, key lost)
 ACTIVE --> PENDING : scheduled check-in missed
 PENDING --> ACTIVE : answer (Telegram button\nor SMS link + "I'm OK")
-PENDING --> AWAIT : final check-in missed
-AWAIT --> WAIT : enough counted\nconfirmations
+PENDING --> AWAIT : final check-in missed,\nor a trusted person reports the event
+ACTIVE --> AWAIT : a trusted person\nreports the event
+AWAIT --> ACTIVE : a report without a\nconfirmation for 24 h
+AWAIT --> WAIT : k counted confirmations
 AWAIT --> AWAIT : confirmation withdrawn
 AWAIT --> CANCELLED : owner cancels\n(master password)
 WAIT --> CANCELLED : owner cancels\n(master password)

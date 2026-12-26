@@ -102,7 +102,7 @@ Actor: trusted person, Mini App. Requirements: FR-NOT-04, FR-TRU-03, FR-TRU-04, 
 
 | Frame | Screen | What it shows |
 |---|---|---|
-| S7-1 | Telegram notification | The owner did not answer check-ins; the message has no capsule data (FR-NOT-07) |
+| S7-1 | Telegram notification | The owner did not answer check-ins, or another trusted person reported the event; the message has no capsule data (FR-NOT-07) |
 | S7-2 | Confirmation screen | Plain explanation of what is being confirmed and the button "Confirm the event" (FR-TRU-03) |
 | S7-3 | Are you sure | Second step that states the consequence: the data will be handed over after the waiting period unless the owner cancels (FR-TRU-04) |
 | S7-4 | Sent | The screen says the confirmation was sent and shows no count of other confirmations (design choice to avoid pressure on the other trusted persons) |
@@ -110,6 +110,8 @@ Actor: trusted person, Mini App. Requirements: FR-NOT-04, FR-TRU-03, FR-TRU-04, 
 | S7-6 | Key check | One-tap key check every 180 days: message with Open, Mini App checks and closes, short confirmation (FR-TRU-07) |
 
 Confirmation takes three steps at most: open, confirm, "Are you sure" (NFR-USE-05).
+
+The mockups were made before FR-ACT-17 and do not show the button "Report the event". It exists in the Mini App: it explains that missed check-ins are not needed, asks for a second tap and then opens the confirmation of S7-2.
 
 ### S8. Owner cancels during the waiting period, recipient opens the capsule
 
@@ -144,15 +146,15 @@ Recipient, Mini App. Requirements: FR-NOT-06, FR-TRU-08, FR-TRU-09, FR-CRY-07, F
 
 ## 8.2 API examples
 
-For external systems and for the Mini App the interaction is described by a REST API contract (version 0.9.0, the working contract for implementation; the pre-defense draft was version 0.1):
+For external systems and for the Mini App the interaction is described by a REST API contract (version 0.11.0, the working contract for implementation; the pre-defense draft was version 0.1):
 
-- Specification: [`prototype/api/openapi.yaml`](../prototype/api/openapi.yaml) — OpenAPI 3.0.3, 50 paths and 64 operations with security schemes, error format and examples (validated with `openapi-spec-validator` and Redocly CLI; can be opened in Swagger Editor).
+- Specification: [`prototype/api/openapi.yaml`](../prototype/api/openapi.yaml) — OpenAPI 3.0.3, 51 paths and 65 operations with security schemes, error format and examples (validated with `openapi-spec-validator` and Redocly CLI; can be opened in Swagger Editor).
 - Explanation and example flow: [`prototype/api/README.md`](../prototype/api/README.md).
 
 | Client | Authentication | Main endpoints | Requirements |
 |---|---|---|---|
-| Owner web application | Session after login with the authentication key derived from the master password | `/auth/*`, `/capsules`, `/capsules/{id}/content`, `/capsules/{id}/shares`, `/persons`, `/activation/*` | FR-CRY-12, FR-OWN-01…13, FR-ACT-01…16 |
-| Telegram Mini App | Telegram init data, no account | `/mini/me`, `/mini/invitations/{token}/*`, `/mini/key-check`, `/mini/key`, `/mini/confirmations/{ownerId}`, `/mini/capsules/*` | FR-INV-01…08, FR-CRY-03a, FR-CRY-06, FR-CRY-07, FR-CRY-10, FR-CRY-16, FR-TRU-01…10 |
+| Owner web application | Session after login with the authentication key derived from the master password | `/auth/*`, `/capsules`, `/capsules/{id}/content`, `/capsules/{id}/shares`, `/persons`, `/activation/*` | FR-CRY-12, FR-OWN-01…13, FR-ACT-01…17 |
+| Telegram Mini App | Telegram init data, no account | `/mini/me`, `/mini/invitations/{token}/*`, `/mini/key-check`, `/mini/key`, `/mini/owners/{ownerId}/report-event`, `/mini/confirmations/{ownerId}`, `/mini/capsules/*` | FR-ACT-17, FR-INV-01…08, FR-CRY-03a, FR-CRY-06, FR-CRY-07, FR-CRY-10, FR-CRY-16, FR-TRU-01…10 |
 | SMS check-in page | Single-use token in the link | `/checkins/{token}`, `/checkins/{token}/answer` | FR-ACT-16, FR-NOT-02, FR-NOT-03 |
 | Telegram bot | Long polling in development; webhook secret in deployment | `/telegram/webhook` | FR-INV-04, FR-INV-05 |
 
@@ -209,22 +211,25 @@ The person's key (DIP-42) is one for every owner who accepted the person:
 The activation engine (DIP-43, part 1) runs the owner's side of the process:
 
 - **The owner's channels.** The owner binds Telegram with a single-use bot link and verifies an SMS number with a code.
-- **Check-ins.** The scheduled check-in comes after the chosen interval, the repeated one 2 days later, the final one 1 day after that; one hour later trusted persons are to be asked (AWAITING_CONFIRMATION). The owner answers with the Telegram button, the SMS link or the dashboard. A check-in that no channel delivered is not counted as missed (FR-NOT-13).
+- **Check-ins.** The scheduled check-in comes after the chosen interval, the repeated one 2 days later, the final one 1 day after that; one hour later the trusted persons are asked (AWAITING_CONFIRMATION). The owner answers with the Telegram button, the SMS link or the dashboard. A check-in that no channel delivered is not counted as missed (FR-NOT-13).
 - **Cancellation and stops.** Cancellation needs the master password again and requires new capsule keys. When fewer trusted persons can still confirm every capsule than confirmations are needed, the process stops and the owner is told.
 
 The second part runs the trusted persons' and recipients' side:
 
+- **Report of the event.** A trusted person who knows that something happened does not wait for missed check-ins: the button "Сообщить о событии" in the Mini App asks the trusted persons at once and tells the owner (FR-ACT-17, DIP-54). A report that nobody confirms ends after 24 hours.
 - **Confirmations.** Trusted persons are asked in Telegram, or by SMS when Telegram does not take the message. A confirmation counts only when it is signed with the person's key, recent, and covers exactly the capsules and recipients of the task, and when the person holds a current share of every capsule. The waiting period starts with as many counted confirmations as the largest k needs. Until then the owner is told of every confirmation and withdrawal by email, Telegram and SMS, with the count and how to cancel; changes by one person are told at most once an hour.
 - **Waiting period and release.** The owner is told every day on every channel and can still cancel; without a confirmed notice the countdown pauses. Then each capsule is released to its recipients after its own delay, and they open it in the Mini App.
 - **Invalid shares.** When no *k* of the shares open a released capsule, the recipient's Mini App can report them. The trusted persons who can still send a good share are asked, and their new shares reach the recipient (FR-CRY-15). The recipient is told when too few such persons are left.
 
-The build runs 465 tests. What they check is listed in eight reports:
+The build runs 547 tests. What they check is listed in ten reports:
 - [`docs/verification/dip36/backend-skeleton.md`](verification/dip36/backend-skeleton.md);
+- [`docs/verification/dip54/report-path.md`](verification/dip54/report-path.md): the report of a trusted person, its price and its gain;
 - [`docs/verification/dip37/hashing.md`](verification/dip37/hashing.md): the crypto formats shared with the browser and the slow hash of the authentication key;
 - [`docs/verification/dip41/invitations.md`](verification/dip41/invitations.md): the bot, `initData` and acceptance in the Mini App;
 - [`docs/verification/dip42/person-key.md`](verification/dip42/person-key.md): key checks, a lost key, a new key and giving up a role;
 - [`docs/verification/dip42/sms-emulator.md`](verification/dip42/sms-emulator.md): the SMS emulator and the invitation SMS;
 - [`docs/verification/dip43/activation.md`](verification/dip43/activation.md): the owner's channels, check-ins, escalation, confirmations, the waiting period, the release and cancellation; [`invalid-shares.md`](verification/dip43/invalid-shares.md): new shares after the release;
+- [`docs/verification/dip27/delivery-attempts.md`](verification/dip27/delivery-attempts.md): stored messages, their attempts and retries;
 - [`docs/verification/dip39/capsules.md`](verification/dip39/capsules.md): capsules, persons, shares and settings;
 - [`docs/verification/dip38/owner-auth.md`](verification/dip38/owner-auth.md): registration, login and sessions. `docker compose up --build` in the repository root starts the backend with PostgreSQL and Mailpit, every port on `127.0.0.1` only ([backend README](../src/backend/README.md#run-with-docker)).
 

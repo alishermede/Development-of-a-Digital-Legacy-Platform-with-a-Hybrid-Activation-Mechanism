@@ -66,17 +66,17 @@ Deliberate faults, each caught by at least one of these tests:
 
 Decisions:
 - **A fixed window of hours.** The system does not know the person's time zone. Kazakhstan has one zone since 2024, and most users are there, so 10:00 to 18:00 of `Asia/Almaty` is used for all.
-- **At most two messages in 180 days**, and a refused one is not repeated before the next step. The step is claimed in the database before the message is sent, so a failure can lose one message but never sends it twice.
+- **At most two requests in 180 days**: the request and one reminder. The step is claimed and its message stored in one transaction before the sending, so no step is done twice. Each message has the retries of [section 13.3](../../13-notification-reliability.md); after them it is not repeated before the next step. A retry can repeat a message whose first copy arrived without a confirmation.
 - **The owner is told once, 14 days after the request**, not at the first silence: a person who is on holiday for a week is not a reason to worry the owner.
 - **People who had a key before this version** count from their last check or, without one, from the day the contact was created.
 
 ## Decisions made in the code
 
 - **A change locks every owner of the person first.** A loss report or a new key changes the key status for several owners. It locks their rows in the order of their IDs, then the contact row. So an owner's share commit never sees half of a change, and two such changes never wait for each other in a circle.
-- **A failed check is not one transaction.** The right to notify is taken in one SQL statement, which is kept although the answer is 422. Two failures at once notify once.
+- **A failed check is one transaction** that is kept although the answer is 422: the failure, the right to notify and the stored notices. It locks the owners before the contact, like the other changes, because a stored notice also locks the row of its owner. The right to notify is taken in one SQL statement, so two failures at once notify once.
 - **Challenges are kept in memory.** After a restart the Mini App asks for a new one. Only a user with a current key gets a challenge, so nobody can fill the memory from outside.
 - **The lost keys are kept** in `lost_key`, so a key reported lost is never accepted again, even after several replacements.
-- **Owners are notified by email, and by Telegram once they linked it** (since 23.12.2026 for every notice of this module). A failed check, a role given up and a declined invitation also go by SMS once the owner verified a number (FR-NOT-05, [section 13](../../13-notification-reliability.md)). The Telegram message and the SMS go through `MessageQueue` after the commit; a full queue or a restart can lose them, the email is sent separately. The texts are in `PersonNotices` until the templates of DIP-46.
+- **Owners are notified by email, and by Telegram once they linked it** (since 23.12.2026 for every notice of this module). A failed check, a role given up and a declined invitation also go by SMS once the owner verified a number (FR-NOT-05, [section 13](../../13-notification-reliability.md)). All channels go through the outbox ([`delivery-attempts.md`](../dip27/delivery-attempts.md)): the messages are stored in the transaction of the event and sent after it, so a full queue or a restart only delays them. The texts are in `PersonNotices` until the templates of DIP-46.
 
 ## Known limits
 

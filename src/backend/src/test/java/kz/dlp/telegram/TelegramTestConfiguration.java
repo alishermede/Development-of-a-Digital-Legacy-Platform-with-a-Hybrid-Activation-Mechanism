@@ -4,6 +4,7 @@ import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import kz.dlp.notifications.DeliveryResult;
 import kz.dlp.notifications.EmailMessage;
 import kz.dlp.notifications.EmailSender;
 import kz.dlp.notifications.MessageQueue;
@@ -64,14 +65,33 @@ class TelegramTestConfiguration {
         final List<SendMessage> sent = new CopyOnWriteArrayList<>();
         /** Every call fails with an exception. */
         volatile boolean failing;
+        /** What the emulator bot answers instead of accepting. */
+        volatile @Nullable DeliveryResult answer;
+        /** While set, every message waits for it, as when the network is slow. */
+        volatile @Nullable CountDownLatch gate;
+        /** The next call never returns a result, as when the server stops while it sends. */
+        volatile boolean stopping;
 
         @Override
-        public boolean send(SendMessage message) {
+        public DeliveryResult send(SendMessage message) {
+            DeliveryResult result = answer;
+            CountDownLatch slow = gate;
             sent.add(message);
+            if (stopping) {
+                stopping = false;
+                throw new Error("the server stopped");
+            }
+            if (slow != null) {
+                try {
+                    slow.await(20, TimeUnit.SECONDS);
+                } catch (InterruptedException interrupted) {
+                    throw new IllegalStateException(interrupted);
+                }
+            }
             if (failing) {
                 throw new IllegalStateException("a failure of the emulator bot");
             }
-            return true;
+            return result == null ? DeliveryResult.accepted("sms-" + sent.size()) : result;
         }
     }
 
@@ -82,13 +102,15 @@ class TelegramTestConfiguration {
         final List<AnswerCallbackQuery> answers = new CopyOnWriteArrayList<>();
         /** When false, Telegram refuses every message, as when the bot is blocked. */
         volatile boolean accepting = true;
+        /** What Telegram answers instead of accepting. */
+        volatile @Nullable DeliveryResult answer;
         /** While set, every message waits for it, as when Telegram is slow. */
         volatile @Nullable CountDownLatch gate;
         /** The call for this chat fails with an exception. */
         volatile @Nullable String failingChat;
 
         @Override
-        public boolean send(SendMessage message) {
+        public DeliveryResult send(SendMessage message) {
             sent.add(message);
             CountDownLatch slow = gate;
             if (slow != null) {
@@ -101,7 +123,9 @@ class TelegramTestConfiguration {
             if (message.getChatId().equals(failingChat)) {
                 throw new IllegalStateException("a failure of this chat");
             }
-            return accepting;
+            DeliveryResult other = answer;
+            return other != null ? other : accepting ? DeliveryResult.accepted("telegram-" + sent.size())
+                    : DeliveryResult.permanentFailure(DeliveryResult.Category.BLOCKED);
         }
 
         List<SendMessage> to(long telegramUserId) {
@@ -134,13 +158,17 @@ class TelegramTestConfiguration {
         }
 
         @Override
-        public boolean sendNow(EmailMessage message) {
+        public DeliveryResult sendNow(EmailMessage message) {
             sent.add(message);
-            return accepting;
+            DeliveryResult other = answer;
+            return other != null ? other : accepting ? DeliveryResult.accepted("email-" + sent.size())
+                    : DeliveryResult.permanentFailure(DeliveryResult.Category.REJECTED);
         }
 
         /** When false, the mail server refuses every email sent now. */
         volatile boolean accepting = true;
+        /** What the mail server answers instead of accepting. */
+        volatile @Nullable DeliveryResult answer;
 
         List<EmailMessage> to(String email) {
             return sent.stream().filter(message -> message.to().equals(email)).toList();

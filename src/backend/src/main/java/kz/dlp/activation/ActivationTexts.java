@@ -1,8 +1,8 @@
 package kz.dlp.activation;
 
 /**
- * Texts of the activation for the owner, in Russian and Kazakh: the check-ins (FR-NOT-02) and the notice that the
- * process stopped. Plain text; no capsule title or content (FR-NOT-07). The wording follows the DIP-46 copy review;
+ * Texts of the activation for the owner, in Russian and Kazakh: the check-ins (FR-NOT-02), the notice that the
+ * process stopped, and the warning that no check-in reaches the owner (FR-NOT-13). Plain text; no capsule title or content (FR-NOT-07). The wording follows the DIP-46 copy review;
  * the Kazakh texts still need a fluent reader on the stand.
  */
 enum ActivationTexts {
@@ -28,6 +28,23 @@ enum ActivationTexts {
                     запустите их в разделе «Передача».
 
                     MURA
+                    """,
+            "MURA: проверки связи до вас не доходят",
+            """
+                    Здравствуйте!
+
+                    Мы не смогли отправить вам проверку связи. Не сработало: %s.
+
+                    Пока проверки не доходят, процесс не идёт дальше: мы не считаем это вашим молчанием и не \
+                    спрашиваем доверенных лиц. Капсулы в это время никому не передаются.
+
+                    Войдите в кабинет и проверьте каналы связи в настройках:
+
+                    %s
+
+                    Мы пробуем снова каждый день. Пока сбой не устранён, напоминаем не чаще раза в неделю.
+
+                    MURA
                     """),
     KK("MURA: байланыстасыз ба? Бәрі жақсы екенін растаңыз.",
             "MURA: тексеру туралы еске саламыз. Әзірге жауап алынған жоқ.",
@@ -50,6 +67,23 @@ enum ActivationTexts {
                     Егер олар қосылмаса, «Передача» бөлімінде іске қосыңыз.
 
                     MURA
+                    """,
+            "MURA: байланыс тексерулері сізге жетпей жатыр",
+            """
+                    Сәлеметсіз бе!
+
+                    Сізге байланыс тексеруін жібере алмадық. Жұмыс істемеген арна: %s.
+
+                    Тексерулер жетпей тұрғанда, процесс әрі қарай жүрмейді: біз мұны сіздің үнсіздігіңіз деп \
+                    санамаймыз және сенімді адамдардан сұрамаймыз. Бұл уақытта капсулалар ешкімге берілмейді.
+
+                    Кабинетке кіріп, баптаулардағы байланыс арналарын тексеріңіз:
+
+                    %s
+
+                    Біз күн сайын қайта жіберіп көреміз. Ақау жойылмайынша, аптасына бір реттен жиі ескертпейміз.
+
+                    MURA
                     """);
 
     final String scheduled;
@@ -59,9 +93,13 @@ enum ActivationTexts {
     final String smsLink;
     final String stoppedSubject;
     final String stopped;
+    final String unreachableSubject;
+    final String unreachable;
 
     ActivationTexts(String scheduled, String repeated, String finalCheckIn, String button, String smsLink,
-            String stoppedSubject, String stopped) {
+            String stoppedSubject, String stopped, String unreachableSubject, String unreachable) {
+        this.unreachableSubject = unreachableSubject;
+        this.unreachable = unreachable;
         this.scheduled = scheduled;
         this.repeated = repeated;
         this.finalCheckIn = finalCheckIn;

@@ -75,6 +75,7 @@ export function MiniConnected({
   useEffect(() => {
     if (ownerToConfirm) confirmationPanel.current?.focus();
   }, [ownerToConfirm]);
+  const [reportPrompt, setReportPrompt] = useState<string>();
   const [lossPrompt, setLossPrompt] = useState(false);
   const [declinePrompt, setDeclinePrompt] = useState<string>();
   const [keyHelp, setKeyHelp] = useState(false);
@@ -113,6 +114,7 @@ export function MiniConnected({
       setOpened(undefined);
       setCode("");
       setOwnerToConfirm(undefined);
+      setReportPrompt(undefined);
     }
     function onVisibilityChange() {
       if (document.visibilityState === "hidden") hideSensitiveContent();
@@ -159,6 +161,28 @@ export function MiniConnected({
       setMessage(
         "Эта ссылка уже использована или устарела. Если вы приняли приглашение, ничего делать не нужно.",
       );
+  }
+  /** Opens the panel in which the person confirms, with the task of now. */
+  async function askToConfirm(ownerId: string) {
+    const task = await api.task(ownerId);
+    setBlockedCount(
+      new Set(task.blockedRecipients.map((r) => r.recipientId)).size,
+    );
+    setOwnerToConfirm(ownerId);
+  }
+  /** The report asks everybody; this person then confirms like the others (FR-ACT-17). */
+  async function reportEvent(ownerId: string) {
+    try {
+      await api.reportEvent(ownerId);
+    } catch (error) {
+      // Enough persons confirmed already: that is no error for this person.
+      if (error instanceof ApiError && error.code === "WAITING_PERIOD")
+        throw new MiniError("ENOUGH_CONFIRMATIONS");
+      throw error;
+    }
+    setReportPrompt(undefined);
+    await load();
+    await askToConfirm(ownerId);
   }
   async function run(action: () => Promise<void>, success?: string) {
     setBusy(true);
@@ -473,24 +497,14 @@ export function MiniConnected({
                     <>
                       <p>
                         {tr(
-                          "Владелец не ответил на проверки. Подтвердите событие, только если знаете, что оно произошло.",
+                          "Нужно ваше подтверждение: владелец не ответил на проверки, или другое доверенное лицо сообщило о событии. Подтвердите, только если знаете, что оно произошло.",
                         )}
                       </p>
                       <button
                         disabled={busy}
                         onClick={(event) => {
                           actionOrigin.current = event.currentTarget;
-                          void run(async () => {
-                            const task = await api.task(role.ownerId);
-                            setBlockedCount(
-                              new Set(
-                                task.blockedRecipients.map(
-                                  (r) => r.recipientId,
-                                ),
-                              ).size,
-                            );
-                            setOwnerToConfirm(role.ownerId);
-                          });
+                          void run(() => askToConfirm(role.ownerId));
                         }}
                       >
                         {tr("Подтвердить событие")}
@@ -539,7 +553,57 @@ export function MiniConnected({
                       </button>
                     </>
                   ) : (
-                    <p>{tr("Сейчас подтверждение не требуется.")}</p>
+                    <>
+                      <p>{tr("Сейчас подтверждение не требуется.")}</p>
+                      {role.roles.includes("TRUSTED_PERSON") &&
+                        role.status === "ACCEPTED" && (
+                          <button
+                            className="mini-secondary"
+                            disabled={busy}
+                            aria-expanded={reportPrompt === role.ownerId}
+                            onClick={() => setReportPrompt(role.ownerId)}
+                          >
+                            {tr("Сообщить о событии")}
+                          </button>
+                        )}
+                    </>
+                  )}
+                  {reportPrompt === role.ownerId && (
+                    <div
+                      className="mini-confirm"
+                      role="group"
+                      aria-label={tr("Сообщить о событии")}
+                    >
+                      <p>
+                        {tr(
+                          "Сообщайте, только если знаете, что с владельцем случилось что-то серьёзное. Ждать пропущенных проверок не нужно.",
+                        )}
+                      </p>
+                      <p>
+                        {tr(
+                          "Владелец сразу получит уведомление и сможет всё отменить. Остальных доверенных лиц мы попросим подтвердить событие. Когда подтверждений хватит, начнётся период ожидания.",
+                        )}
+                      </p>
+                      <button
+                        disabled={busy}
+                        onClick={(event) => {
+                          actionOrigin.current = event.currentTarget;
+                          void run(
+                            () => reportEvent(role.ownerId),
+                            "Доверенные лица получили запрос. Теперь подтвердите событие сами.",
+                          );
+                        }}
+                      >
+                        {tr("Да, сообщить")}
+                      </button>
+                      <button
+                        className="mini-secondary"
+                        disabled={busy}
+                        onClick={() => setReportPrompt(undefined)}
+                      >
+                        {tr("Назад")}
+                      </button>
+                    </div>
                   )}
                   {ownerToConfirm === role.ownerId && (
                     <div
