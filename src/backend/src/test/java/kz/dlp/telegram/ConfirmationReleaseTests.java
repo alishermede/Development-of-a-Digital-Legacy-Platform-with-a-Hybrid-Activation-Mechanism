@@ -1286,7 +1286,7 @@ class ConfirmationReleaseTests {
         escalate();
         confirmNow(trusted.get(0));
         confirmNow(trusted.get(1));
-        moveTo(instant(owner.expect(200, "GET", "/api/v1/activation", null), "waitingPeriodEndsAt"));
+        runTo(instant(owner.expect(200, "GET", "/api/v1/activation", null), "waitingPeriodEndsAt"));
         telegram.sent.clear();
         assertThat(report(shares())).isEqualTo("REQUESTED");
         assertThat(telegram.sent).extracting(SendMessage::getChatId).containsExactlyInAnyOrder(
@@ -1300,7 +1300,7 @@ class ConfirmationReleaseTests {
         ready(3, 0);
         armAndEscalate();
         trusted.forEach(this::confirmNow);
-        moveTo(instant(owner.expect(200, "GET", "/api/v1/activation", null), "waitingPeriodEndsAt"));
+        runTo(instant(owner.expect(200, "GET", "/api/v1/activation", null), "waitingPeriodEndsAt"));
         String first = shareOf(trusted.get(0));
         String second = shareOf(trusted.get(1));
         replaceKey(trusted.get(0));
@@ -1706,7 +1706,7 @@ class ConfirmationReleaseTests {
         ready(1, 30);
         armAndEscalate();
         confirmNow(trusted.get(0));
-        moveTo(instant(owner.expect(200, "GET", "/api/v1/activation", null), "waitingPeriodEndsAt"));
+        runTo(instant(owner.expect(200, "GET", "/api/v1/activation", null), "waitingPeriodEndsAt"));
         mini(recipient, "POST", reports(), body(List.of(b64(TestOwners.bytes(80)))), 403, "NOT_AVAILABLE");
     }
 
@@ -1720,7 +1720,7 @@ class ConfirmationReleaseTests {
         armAndEscalate();
         confirmNow(trusted.get(0));
         confirmNow(trusted.get(1));
-        moveTo(instant(owner.expect(200, "GET", "/api/v1/activation", null), "waitingPeriodEndsAt"));
+        runTo(instant(owner.expect(200, "GET", "/api/v1/activation", null), "waitingPeriodEndsAt"));
         assertThat(shares()).hasSize(2);
     }
 
@@ -1738,7 +1738,7 @@ class ConfirmationReleaseTests {
         armAndEscalate();
         confirmNow(trusted.get(0));
         confirmNow(trusted.get(1));
-        moveTo(instant(owner.expect(200, "GET", "/api/v1/activation", null), "waitingPeriodEndsAt"));
+        runTo(instant(owner.expect(200, "GET", "/api/v1/activation", null), "waitingPeriodEndsAt"));
         return capsules;
     }
 
