@@ -1,0 +1,108 @@
+/* Capsule type artwork and typography. Established MURA colors are retained. */
+:root { font-family: 'Golos Text Variable', Arial, sans-serif; --serif: 'Golos Text Variable', Arial, sans-serif; }
+body, button, input, textarea, select, .page-heading h1, .hero h2,
+.stats strong, .section-heading h2, .dialog-head h2, .capsule-card h3 {
+  font-family: 'Golos Text Variable', Arial, sans-serif;
+}
+.sidebar { padding-top: 30px; }
+.brand { letter-spacing: 3px; font-weight: 650; }
+.sidebar nav { gap: 5px; margin-top: 34px; }
+.sidebar nav button { min-height: 48px; font-size: 14px; border-radius: 10px; }
+.sidebar nav button.selected { box-shadow: none; }
+.page-heading { align-items: center; margin-bottom: 28px; }
+.page-heading h1 { font-size: 36px; letter-spacing: -1.5px; font-weight: 600; }
+.demo-banner { margin-bottom: 24px; }
+.button { border-radius: 12px; padding: 0 20px; min-height: 48px; font-weight: 550; }
+.hero {
+  display: block;
+  padding: 0; min-height: 0; overflow: hidden; border-radius: 18px;
+}
+.hero-copy { padding: 28px 34px; width: auto; min-width: 0; display: grid; grid-template-columns: 58px 1fr auto; column-gap: 22px; align-items: center; }
+.hero-copy h2, .hero-copy > p { grid-column: 2; }
+.hero-copy .checkin-emblem { grid-row: 1 / 3; }
+.hero-copy h2 { margin: 0 0 8px; font-size: 30px; }
+.hero-copy .checkin-action { grid-column: 3; grid-row: 1 / 3; margin: 0; }
+.hero-copy > .hero-label { display: none; }
+.hero h2 { font-size: clamp(28px, 2.7vw, 38px); line-height: 1.12; letter-spacing: -1.2px; margin: 18px 0 12px; }
+.hero p { font-size: 14px; line-height: 1.5; max-width: 340px; }
+.checkin-emblem {
+  width: 58px; height: 58px; display: grid; place-items: center;
+  color: var(--green); position: relative; border-radius: 18px; background: #ffffff80;
+}
+.confirm-ring { position: absolute; inset: -3px; width: 64px; height: 64px; fill: none; stroke: var(--green); stroke-width: 1.5; stroke-dasharray: 183; stroke-dashoffset: 183; }
+.checkin-complete .confirm-ring { animation: ring-draw 700ms var(--ease-out) forwards; }
+.checkin-complete .checkin-emblem > svg:first-child { animation: confirm-pulse 400ms var(--ease-out); }
+@keyframes ring-draw { to { stroke-dashoffset: 0; } }
+.checkin-action { display: flex; flex-direction: row; align-items: center; gap: 10px; margin-top: 24px; }
+.checkin-settings { min-width: 48px; width: 48px; height: 48px; border-radius: 12px; background: #ffffff90; border: 1px solid #214d4020; color: var(--green); }
+.checkin-settings:hover { background: white; }
+.checkin-complete .checkin-button:disabled { background: var(--green); color: white; }
+.section-heading h2 { font-size: 22px; letter-spacing: -.6px; }
+.section-heading h2 > span { vertical-align: middle; }
+.text-button { display: inline-flex; align-items: center; gap: 9px; border-radius: 9px; min-height: 40px; padding: 8px 12px; text-decoration: none; font-weight: 500; }
+.text-button:hover { background: #214d400a; }
+.text-button svg { flex-shrink: 0; }
+.capsule-grid { gap: 20px; }
+.capsule-card { position: relative; overflow: hidden; border-radius: 16px; padding: 0 20px 20px; min-height: 316px; background: white; }
+.capsule-cover { position: relative; height: 140px; flex-shrink: 0; margin: 0 -20px 20px; overflow: hidden; background: #dfe7d4; }
+.cover-open { position: absolute; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 10px; background: white; color: var(--green); }
+.cover-open { right: 14px; bottom: 14px; transform: translateY(9px); opacity: 0; transition: opacity 180ms ease, transform 300ms var(--ease-out); }
+.capsule-card .status { font-size: 11px; width: fit-content; padding: 5px 8px; border-radius: 6px; background: #edf1e4; color: #526347; }
+.capsule-card .status.draft { background: #f5eee2; color: #806643; }
+.capsule-card h3 { font-size: 18px; line-height: 1.35; letter-spacing: -.5px; margin: 12px 0 6px; font-weight: 550; }
+.capsule-card > p { margin-bottom: 18px; font-size: 12px; }
+.card-recipient { padding-top: 16px; border-top: 1px solid var(--line); }
+.card-recipient strong { font-size: 12px; font-weight: 450; }
+.card-rule { display: none; }
+.card-recipient { margin-top: auto; }
+.card-recipient .avatar { width: 28px; height: 28px; font-size: 10px; }
+@media (hover: hover) and (pointer: fine) {
+  .capsule-card:hover:not(:disabled) { transform: translateY(-5px) !important; box-shadow: 0 16px 28px -20px #173b3255; }
+  .capsule-card:hover .cover-open, .capsule-card:focus-visible .cover-open { opacity: 1; transform: translateY(0); }
+}
+.dialog { border-radius: 20px; animation: panel-arrive 420ms cubic-bezier(.16,1,.3,1) both; }
+@keyframes panel-arrive { from { opacity: 0; transform: translateY(24px) scale(.96); } to { opacity: 1; transform: none; } }
+.event-icon { border-radius: 12px; }
+.activity-panel { border-radius: 16px; }
+.detail-cover { height: 190px; border-radius: 12px; overflow: hidden; margin-bottom: 20px; background: #dfe7d4; }
+.dialog:has(.detail-cover) { animation: none; }
+::view-transition-group(*) { animation-duration: 520ms; animation-timing-function: cubic-bezier(.16,1,.3,1); }
+::view-transition-old(root), ::view-transition-new(root) { animation: none; }
+@media (max-width: 1000px) {
+  .hero-copy { grid-template-columns: 58px 1fr; }
+  .hero-copy .checkin-action { grid-column: 2; grid-row: 3; margin-top: 20px; }
+  .hero-copy { padding: 28px; }
+  .capsule-grid { gap: 14px; }
+}
+@media (max-width: 640px) {
+  .page-heading { align-items: flex-start; }
+  .page-heading h1 { font-size: 32px; }
+  .hero { display: block; }
+  .hero-copy { padding: 24px; width: 100%; display: block; }
+  .hero h2 { font-size: 30px; }
+  .checkin-emblem { display: none; }
+  .checkin-action { flex-direction: row; align-items: center; }
+  .checkin-button { flex: 1; }
+  .checkin-settings { flex-shrink: 0; }
+  .capsule-cover { height: 165px; }
+  .capsule-card { min-height: 310px; }
+  .cover-open { opacity: 1; transform: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none; }
+  .checkin-complete .confirm-ring { stroke-dashoffset: 0; }
+}
+
+.capsule-artwork { height: 100%; width: 100%; display: grid; place-items: center; position: relative; }
+.artwork-sheet { width: 96px; height: 110px; border-radius: 10px; position: absolute; border: 1px solid #214d4020; }
+.sheet-back { background: #ffffff70; transform: translate(-14px, 5px) rotate(-12deg); transition: transform 450ms var(--ease-out); }
+.sheet-front { background: white; color: var(--green); display: grid; place-items: center; transform: rotate(7deg); box-shadow: 0 10px 20px -12px #214d4040; transition: transform 450ms var(--ease-out); }
+.artwork-letter .artwork-sheet { height: 70px; width: 112px; }
+.artwork-access .artwork-sheet { height: 84px; width: 108px; border-radius: 16px; }
+.capsule-card:hover .sheet-front { transform: translateY(-5px) rotate(0); }
+.capsule-card:hover .sheet-back { transform: translate(-22px, 8px) rotate(-18deg); }
+@media (prefers-reduced-motion: reduce) {
+  .capsule-card:hover:not(:disabled) { transform: none !important; }
+  .capsule-card:hover .sheet-front { transform: rotate(7deg); }
+  .capsule-card:hover .sheet-back { transform: translate(-14px, 5px) rotate(-12deg); }
+}

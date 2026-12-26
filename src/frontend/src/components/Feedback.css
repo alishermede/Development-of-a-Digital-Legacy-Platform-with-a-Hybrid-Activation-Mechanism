@@ -1,0 +1,43 @@
+.feedback {
+  border: 1px solid #bdccbc;
+  border-left: 4px solid #436751;
+  border-radius: 8px;
+  padding: 14px 16px;
+  margin: 16px 0;
+  background: #edf2e9;
+  color: #214d40;
+  font-size: 14px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  scroll-margin: 20px;
+}
+.feedback--error {
+  background: #fff5f1;
+  color: #843c29;
+  border-color: #dfbbac;
+  border-left-color: #a65036;
+}
+.feedback:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 3px;
+}
+.feedback--closable,
+.key-update--done {
+  position: relative;
+  padding-right: 52px;
+}
+.close-note {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}

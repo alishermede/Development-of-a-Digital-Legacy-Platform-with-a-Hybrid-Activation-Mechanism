@@ -39,7 +39,8 @@ import org.springframework.transaction.annotation.Transactional;
  *
  * <p>The waiting period counts only while the owner is told: at its start and every 24 hours the owner gets a notice on
  * every channel (email, Telegram, SMS). When none of them confirms transport, the countdown pauses; the next confirmed
- * notice starts the full waiting period again (FR-NOT-14).
+ * notice starts the full waiting period again (FR-NOT-14). A notice or an end that comes late ({@link LateEvents})
+ * is handled in the same way: while the server was down, the owner was not told and could not cancel.
  */
 @Service
 public class Release {
@@ -115,7 +116,8 @@ public class Release {
         Instant now = business.now();
         ActivationStore.Owner owner = store.owner(ownerId);
         ReleaseTexts texts = ReleaseTexts.of(owner.language());
-        Instant endsAt = process.waitingPaused() ? now.plus(waitingPeriod(ownerId))
+        boolean interrupted = process.waitingPaused() || LateEvents.late(process.dueAt(), business);
+        Instant endsAt = interrupted ? now.plus(waitingPeriod(ownerId))
                 : Objects.requireNonNull(process.waitingEndsAt());
         String text = texts.waiting.formatted(format(ownerId, endsAt), cabinet());
         boolean confirmed = tellOwner(ownerId, texts.waitingSubject, text, now);
@@ -193,8 +195,15 @@ public class Release {
         return accepted;
     }
 
-    /** WAITING_END: the release, unless the countdown waits for a confirmed notice. */
+    /**
+     * WAITING_END: the release, unless the countdown waits for a confirmed notice. A late end is a notice instead,
+     * and that notice starts the full waiting period again.
+     */
     void end(ActivationStore.Process process) {
+        if (LateEvents.late(process.dueAt(), business)) {
+            notice(process);
+            return;
+        }
         if (process.waitingPaused()) {
             store.save(process.withDue("WAITING_NOTICE", business.now()), security.now());
             return;

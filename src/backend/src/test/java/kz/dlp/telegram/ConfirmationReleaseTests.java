@@ -15,6 +15,7 @@ import java.time.Instant;
 import java.time.LocalTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
@@ -737,7 +738,7 @@ class ConfirmationReleaseTests {
         confirmNow(trusted.get(2));
         state = owner.expect(200, "GET", "/api/v1/activation", null);
         assertThat(state.path("state").asString()).isEqualTo("WAITING_PERIOD");
-        moveTo(instant(state, "waitingPeriodEndsAt"));
+        runTo(instant(state, "waitingPeriodEndsAt"));
         assertThat(mini(recipient, "GET", "/api/v1/mini/capsules/" + capsule, null, 200, null).path("sealedShares"))
                 .as("enough shares to rebuild the key").hasSize(3);
     }
@@ -795,7 +796,7 @@ class ConfirmationReleaseTests {
         confirmNow(trusted.get(1));
         expectConfirmations(2, "WAITING_PERIOD");
 
-        moveTo(instant(owner.expect(200, "GET", "/api/v1/activation", null), "waitingPeriodEndsAt"));
+        runTo(instant(owner.expect(200, "GET", "/api/v1/activation", null), "waitingPeriodEndsAt"));
         assertThat(mini(recipient, "GET", "/api/v1/mini/capsules/" + resplit, null, 200, null).path("sealedShares"))
                 .as("the shares of the confirmation that did not count are stored").hasSize(3);
         assertThat(mini(recipient, "GET", "/api/v1/mini/capsules/" + other, null, 200, null).path("sealedShares"))
@@ -841,7 +842,7 @@ class ConfirmationReleaseTests {
         expectConfirmations(1, "AWAITING_CONFIRMATION");
         confirmNow(trusted.get(1));
         expectConfirmations(2, "WAITING_PERIOD");
-        moveTo(instant(owner.expect(200, "GET", "/api/v1/activation", null), "waitingPeriodEndsAt"));
+        runTo(instant(owner.expect(200, "GET", "/api/v1/activation", null), "waitingPeriodEndsAt"));
         assertThat(shares()).as("the share that counted is kept").hasSize(2).contains(sealed);
     }
 
@@ -868,7 +869,7 @@ class ConfirmationReleaseTests {
                 .path("activationId").asString();
         confirmNow(first);
         confirmNow(trusted.get(1));
-        moveTo(instant(owner.expect(200, "GET", "/api/v1/activation", null), "waitingPeriodEndsAt"));
+        runTo(instant(owner.expect(200, "GET", "/api/v1/activation", null), "waitingPeriodEndsAt"));
         assertThat(shares()).hasSize(2);
         mini(first, "DELETE", "/api/v1/mini/confirmations/" + id() + "?activationId=" + activationId, null, 409,
                 "WAITING_PERIOD");
@@ -901,7 +902,7 @@ class ConfirmationReleaseTests {
         Instant end = instant(owner.expect(200, "GET", "/api/v1/activation", null), "waitingPeriodEndsAt");
         assertThat(mini(recipient, "GET", "/api/v1/mini/capsules", null, 200, null)).isEmpty();
 
-        moveTo(end);
+        runTo(end);
         assertThat(owner.expect(200, "GET", "/api/v1/activation", null).path("state").asString()).isEqualTo("RELEASED");
         JsonNode listed = mini(recipient, "GET", "/api/v1/mini/capsules", null, 200, null).get(0);
         assertThat(listed.path("status").asString()).isEqualTo("SCHEDULED");
@@ -970,7 +971,7 @@ class ConfirmationReleaseTests {
         assertThat(task.path("blockedRecipients").get(0).path("recipientId").asString())
                 .isEqualTo(secondRecipient.personId().toString());
         confirm(second, task, clock.now().toString(), 202, null);
-        moveTo(instant(owner.expect(200, "GET", "/api/v1/activation", null), "waitingPeriodEndsAt"));
+        runTo(instant(owner.expect(200, "GET", "/api/v1/activation", null), "waitingPeriodEndsAt"));
         assertThat(owner.expect(200, "GET", "/api/v1/activation", null).path("state").asString()).isEqualTo("RELEASED");
 
         JsonNode keys = mini(recipient, "GET", "/api/v1/mini/capsules/" + capsule, null, 200, null);
@@ -989,7 +990,7 @@ class ConfirmationReleaseTests {
                 clock.now().toString(), 202, null);
         Instant end = instant(owner.expect(200, "GET", "/api/v1/activation", null), "waitingPeriodEndsAt");
         telegram.accepting = false;
-        moveTo(end);
+        runTo(end);
         assertThat(owner.expect(200, "GET", "/api/v1/activation", null).path("state").asString())
                 .as("the owner's email confirms the notices").isEqualTo("RELEASED");
         telegram.accepting = true;
@@ -1000,6 +1001,77 @@ class ConfirmationReleaseTests {
         moveTo(end.plus(Duration.ofHours(3)));
         assertThat(telegram.sent.stream().filter(message -> message.getChatId()
                 .equals(Long.toString(recipient.telegramUserId())))).as("told once").isEmpty();
+    }
+
+    // The server was down (section 13.4): that time does not count against the owner
+
+    @Test
+    void anOutageOverTheWaitingPeriodStartsTheFullPeriodAgain() {
+        Instant end = waiting();
+        emails.sent.clear();
+        moveTo(end.plus(Duration.ofDays(1)));
+        expectWaitingUntil(clock.now().plus(Duration.ofDays(7)));
+        assertThat(emails.to("owner-" + id() + "@example.kz")).as("one fresh notice with the new end")
+                .singleElement().satisfies(notice -> assertThat(notice.text()).contains(clock.now()
+                        .plus(Duration.ofDays(7)).atZone(ALMATY).format(DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm"))));
+
+        Instant secondEnd = clock.now().plus(Duration.ofDays(7));
+        runTo(secondEnd.minusSeconds(1));
+        expectWaitingUntil(secondEnd);
+        runTo(secondEnd);
+        assertThat(state()).isEqualTo("RELEASED");
+    }
+
+    @Test
+    void anOutageOverTheEndOnlyStartsTheFullPeriodAgainAndTheOwnerCanCancel() {
+        Instant end = waiting();
+        runTo(end.minusSeconds(1));
+        moveTo(end.plus(Duration.ofHours(1)).plusSeconds(1));
+        expectWaitingUntil(clock.now().plus(Duration.ofDays(7)));
+        owner.expect(200, "POST", "/api/v1/activation/cancel", "{\"authKey\":\"" + b64(authKey) + "\"}");
+        assertThat(state()).isEqualTo("ACTIVE");
+    }
+
+    @Test
+    void anOutageOfAnHourChangesNothing() {
+        Instant end = waiting();
+        moveTo(end.minus(Duration.ofDays(6)).plus(Duration.ofHours(1)));
+        expectWaitingUntil(end);
+        runTo(end.minusSeconds(1));
+        moveTo(end.plus(Duration.ofHours(1)));
+        assertThat(state()).isEqualTo("RELEASED");
+    }
+
+    @Test
+    void aLateNoticeThatNoChannelTakesPausesTheCountdown() {
+        Instant end = waiting();
+        telegram.accepting = false;
+        emails.accepting = false;
+        moveTo(end.plus(Duration.ofDays(1)));
+        JsonNode state = owner.expect(200, "GET", "/api/v1/activation", null);
+        assertThat(state.path("state").asString()).isEqualTo("WAITING_PERIOD");
+        assertThat(state.path("deliveryFault").asBoolean()).isTrue();
+        emails.accepting = true;
+        moveTo(clock.now().plus(Duration.ofHours(1)));
+        expectWaitingUntil(clock.now().plus(Duration.ofDays(7)));
+    }
+
+    /** One trusted person confirmed and the first notice was accepted; when the waiting period ends. */
+    private Instant waiting() {
+        ready(1, 0);
+        armAndEscalate();
+        confirmNow(trusted.get(0));
+        return clock.now().plus(Duration.ofDays(7));
+    }
+
+    private void expectWaitingUntil(Instant end) {
+        JsonNode state = owner.expect(200, "GET", "/api/v1/activation", null);
+        assertThat(state.path("state").asString()).isEqualTo("WAITING_PERIOD");
+        assertThat(instant(state, "waitingPeriodEndsAt")).isEqualTo(end);
+    }
+
+    private String state() {
+        return owner.expect(200, "GET", "/api/v1/activation", null).path("state").asString();
     }
 
     // Cancellation (FR-ACT-10, FR-CRY-18)
@@ -1024,7 +1096,7 @@ class ConfirmationReleaseTests {
 
         Instant scheduled = clock.now().atZone(ALMATY).toLocalDate().plusDays(1).atTime(LocalTime.of(10, 0))
                 .atZone(ALMATY).toInstant();
-        moveTo(scheduled.plus(Duration.ofDays(3)).plus(Duration.ofHours(1)));
+        runTo(scheduled.plus(Duration.ofDays(3)).plus(Duration.ofHours(1)));
         assertThat(owner.expect(200, "GET", "/api/v1/activation", null).path("state").asString())
                 .as("no new activation with the old capsule keys").isEqualTo("CHECK_IN_PENDING");
 
@@ -1048,7 +1120,7 @@ class ConfirmationReleaseTests {
         Holder holder = trusted.get(0);
         confirm(holder, mini(holder, "GET", "/api/v1/mini/confirmations/" + id(), null, 200, null),
                 clock.now().toString(), 202, null);
-        moveTo(instant(owner.expect(200, "GET", "/api/v1/activation", null), "waitingPeriodEndsAt"));
+        runTo(instant(owner.expect(200, "GET", "/api/v1/activation", null), "waitingPeriodEndsAt"));
         assertThat(owner.expect(200, "GET", "/api/v1/activation", null).path("state").asString()).isEqualTo("RELEASED");
         owner.expect(201, "POST", "/api/v1/account/telegram-link", null);
         owner.expect(202, "PUT", "/api/v1/account/phone", "{\"phone\":\"+77070000001\"}");
@@ -1788,7 +1860,7 @@ class ConfirmationReleaseTests {
         jdbc.sql("update contact set key_lost = true where id = (select contact_id from person where id = ?)")
                 .param(secondRecipient.personId()).update();
         confirmNow(trusted.get(2));
-        moveTo(instant(owner.expect(200, "GET", "/api/v1/activation", null), "waitingPeriodEndsAt"));
+        runTo(instant(owner.expect(200, "GET", "/api/v1/activation", null), "waitingPeriodEndsAt"));
         assertThat(owner.expect(200, "GET", "/api/v1/activation", null).path("state").asString()).isEqualTo("RELEASED");
         return mini(secondRecipient, "GET", "/api/v1/mini/capsules", null, 200, null);
     }
@@ -1987,6 +2059,17 @@ class ConfirmationReleaseTests {
                 .query(Long.class).single();
     }
 
+    /** Time passes while the server runs: every event on the way is processed at its own time. */
+    private void runTo(Instant time) {
+        dueEvents.processDue();
+        for (Instant next = dueEvents.nextDueAt().orElse(Instant.MAX); !next.isAfter(time);
+                next = dueEvents.nextDueAt().orElse(Instant.MAX)) {
+            moveTo(next);
+        }
+        moveTo(time);
+    }
+
+    /** One jump, then one run of the job: with an event on the way, as if the server was down until then. */
     private void moveTo(Instant time) {
         if (time.isAfter(clock.now())) {
             clock.tick(Duration.between(clock.now(), time));
