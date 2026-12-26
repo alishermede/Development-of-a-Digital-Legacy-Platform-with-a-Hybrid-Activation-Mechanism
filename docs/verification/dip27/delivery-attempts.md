@@ -1,6 +1,6 @@
 # DIP-27: verification of the delivery attempts and retries
 
-Checked on 24.12.2026, the one-hour rule for check-ins on 26.12.2026. Environment: Windows 10, JDK 25 building for Java 21, Spring Boot 4.2.0, PostgreSQL 18 in Testcontainers. No real provider was called: the tests record what Telegram, the SMS emulator and the mail server would get and choose their answers.
+Checked on 24.12.2026, the one-hour rule for check-ins and the end named in a repeated waiting notice on 26.12.2026. Environment: Windows 10, JDK 25 building for Java 21, Spring Boot 4.2.0, PostgreSQL 18 in Testcontainers. No real provider was called: the tests record what Telegram, the SMS emulator and the mail server would get and choose their answers.
 
 Requirements: FR-NOT-12, FR-NOT-13, FR-NOT-14, NFR-REL-02; sections 13.1 to 13.5 of [`13-notification-reliability.md`](../../13-notification-reliability.md). Contract v0.11.0. Migration `V15__deliveries.sql`. The code is `Outbox` with its neighbours in the `notifications` module, `ProcessDeliveries` in `activation` and `TrustDeliveries` in `trust`.
 
@@ -18,11 +18,12 @@ Requirements: FR-NOT-12, FR-NOT-13, FR-NOT-14, NFR-REL-02; sections 13.1 to 13.5
 
 - **A check-in step counts as sent from the moment the first channel accepts it**, also when that is a retry. The full answer window starts at that moment (FR-NOT-13). The result counts only if the process still waits for this message: its ID is in `activation_process.message_id`.
 - **When all attempts fail,** the process stays where it was, `deliveryFault` stays set, and the step is tried again at the next check-in time with a new link.
-- **A waiting notice that nobody accepted pauses the countdown.** A retry that is accepted starts the full waiting period from that moment (FR-NOT-14). Its text names the new end, not the old one.
+- **A waiting notice that nobody accepted pauses the countdown.** A retry that is accepted starts the full waiting period from the moment the attempt began (FR-NOT-14). The text is written for each attempt, and the end that it names is the end that counts, to the minute. The channels of this notice are tried one after the other: after the first success the others name the end that already counts.
 - **A late result of an old step or an old episode** is written into the history and changes nothing else.
 - **After an outage** (section 13.4) the retries of the message before a late event stop, also when the worker runs before the event. A late final check-in waits for the next check-in time, and until then no copy of the old one goes out. A retry that was already under way confirms nothing: neither the new check-in nor the new waiting period.
 - **A button or link that reached the owner works.** The token of a check-in without a confirmed transport is in `pending_token_hash`. It answers until a new check-in replaces it, because a message can arrive although its result was a timeout.
 - **A check-in that no channel took** is not late for the rule above, because its step waits for the next check-in time. So a retry of it does not start more than one hour after it was created. Before this rule, a server that came back at 03:00 sent the final check-in of the day before, and the trusted persons were asked at 04:00. Nothing could be released without the waiting period.
+- **After a restore from a backup** ([`after-restore.sql`](../../../deploy/backup/after-restore.sql)) check-ins and waiting notices that waited for a retry are dropped in the transaction of the restore, before a worker starts. The owner may have answered or cancelled after the backup. The process sends new ones at their time, the link of an old check-in still answers, and all other messages are kept.
 - **A retry never looks like an outage.** The end of a window that a retry started is counted from that retry, so it is on time.
 
 ## The fallback of 60 seconds
@@ -73,9 +74,10 @@ The tests are in [`DeliveryTests`](../../../src/backend/src/test/java/kz/dlp/tel
 | A final window that the last retry started ends on time, without a second final check-in; a retry on another channel moves nothing | NR-06, 13.4 | `theLastRetryOfAStepDoesNotLookLikeAnOutage`, `aLateRetryOnAnotherChannelLeavesTheFinalWindowAsItIs` |
 | After an outage the old final check-in is not repeated, and a retry of it that was under way does not start a window | NR-05, NR-09, 13.4 | `afterAnOutageTheOldFinalCheckInIsNotRepeated`, `aRetryOfAReplacedFinalCheckInDoesNotConfirmTheNewOne`, `aFinalCheckInWithoutConfirmationStartsNoWindowAfterAnOutageButAnswers` |
 | A check-in that no channel took does not go out at night after an outage, nor more than an hour after its time | NR-05, 13.4 | `afterAnOutageAnUnconfirmedFinalCheckInDoesNotGoOutAtNight`, `aCheckInIsNotSentMoreThanAnHourAfterItsTime` |
+| After a restore an old check-in or waiting notice is not sent, and its text is gone; the fresh one starts the full window or period | 13.4 | `afterARestoreTheOldFinalCheckInIsNotRepeated`, `afterARestoreTheOldWaitingNoticeIsNotRepeated`, `tests/docker/backup.sh` |
 | The link of a check-in without a confirmed transport answers until a new check-in replaces it | FR-ACT-16, 13.4 | `aCheckInThatArrivedWithoutConfirmationAnswersUntilItIsReplaced`, `aFinalCheckInWithoutConfirmationStartsNoWindowAfterAnOutageButAnswers` |
 | The same for a waiting notice: the countdown stays paused until a retry of the new notice | NR-05, NR-09, 13.4 | `aRetryOfAReplacedWaitingNoticeDoesNotStartTheCountdown` |
-| A retried waiting notice starts the full period once and names the new end | FR-NOT-14 | `aRetriedWaitingNoticeStartsTheFullPeriodAgain` |
+| A retried waiting notice starts the full period once and names the end that counts, on every channel and also after midnight | FR-NOT-14 | `aRetriedWaitingNoticeStartsTheFullPeriodAgain`, `aRetriedWaitingNoticeNamesTheEndThatCounts`, `theOtherChannelOfAWaitingNoticeNamesTheSameEnd` |
 | An answer, a cancellation, a deleted person, a used invitation: no more attempts, and the text is gone | 13.3 | `anAnswerStopsTheRetriesOfTheCheckIn`, `afterACancellationNeitherTheRequestNorTheWaitingNoticeIsRepeated`, `aDeletedPersonAndAUsedInvitationGetNoMoreSms` |
 | The first channel that reaches a person ends the other one, and the two are never tried at the same time | 13.1 | `theFirstChannelThatReachesAPersonEndsTheOther`, `theChannelsOfOnePersonAreNotTriedAtTheSameTime` |
 | No channel took the request to confirm: the person is asked again after 24 hours, every day until a channel takes it, and then no more; the state and the times of the process do not change | FR-NOT-04, 13.1 | `aRequestThatNoChannelTookGoesAgainAfterADay`, `theRequestIsRepeatedEveryDayUntilAChannelTakesIt` |

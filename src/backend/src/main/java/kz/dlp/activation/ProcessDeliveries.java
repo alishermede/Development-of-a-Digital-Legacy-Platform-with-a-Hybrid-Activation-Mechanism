@@ -1,6 +1,7 @@
 package kz.dlp.activation;
 
 import java.time.Duration;
+import java.time.Instant;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
@@ -109,6 +110,17 @@ class ProcessDeliveries implements DeliveryListener {
         return CHECK_IN.equals(message.kind()) ? LateEvents.TOLERANCE : null;
     }
 
+    /** A retry of the waiting notice names the end that counts when a channel takes it. */
+    @Override
+    public @Nullable Fresh fresh(Message message) {
+        return WAITING_NOTICE.equals(message.kind()) ? release.freshNotice(message) : null;
+    }
+
+    @Override
+    public void accepted(Message message, Instant named) {
+        release.noticeTaken(message, named);
+    }
+
     @Override
     public void attempted(Message message, Channel channel, int attempt, boolean accepted) {
         store.auditAttempt(Objects.requireNonNull(message.ownerId()), business.now(),
@@ -129,7 +141,6 @@ class ProcessDeliveries implements DeliveryListener {
     public void accepted(Message message) {
         switch (message.kind()) {
             case CHECK_IN -> engine.checkInTaken(message);
-            case WAITING_NOTICE -> release.noticeTaken(message);
             case CONFIRMATION_CHANGED -> confirmationNotices.taken(message);
             case CONFIRMATION_REQUEST -> releases.requestDone(message.personId());
             case SHARE_REQUEST, SHARES_REPORTED -> invalidShares.taken(message.ownerId(), message.personId());

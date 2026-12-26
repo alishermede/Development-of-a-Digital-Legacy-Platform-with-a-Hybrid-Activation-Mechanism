@@ -1,6 +1,8 @@
 package kz.dlp.notifications;
 
 import java.time.Duration;
+import java.time.Instant;
+import java.util.List;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -22,6 +24,18 @@ public interface DeliveryListener {
         return null;
     }
 
+    /** The texts of an attempt that starts now, and the time that they name. */
+    record Fresh(List<Content> contents, Instant named) {
+    }
+
+    /**
+     * New texts for a message that names a time which depends on the attempt; null when the stored text stays right.
+     * Without locks. The channels of such a message are tried one after the other, so that all name the same time.
+     */
+    default @Nullable Fresh fresh(Message message) {
+        return null;
+    }
+
     /** Every finished attempt, also one of a message that was dropped meanwhile; for the history. */
     default void attempted(Message message, Channel channel, int attempt, boolean accepted) {
     }
@@ -32,6 +46,11 @@ public interface DeliveryListener {
      * ({@link Outbox#sendNow}), whose caller gets the result itself.
      */
     default void accepted(Message message) {
+    }
+
+    /** The same for a message with {@link #fresh} texts: {@code named} is the time in the text that was taken. */
+    default void accepted(Message message, Instant named) {
+        accepted(message);
     }
 
     /**
