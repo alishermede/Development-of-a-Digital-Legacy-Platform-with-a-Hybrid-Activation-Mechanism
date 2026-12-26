@@ -100,6 +100,9 @@ done
 [[ $(header Content-Security-Policy $web/mini) == *"frame-ancestors https://web.telegram.org"* ]] \
   || fail "the Mini App may not be framed by Telegram Web"
 
+# Subresource Integrity (NFR-SEC-08): the hash in the page is the hash of the served file.
+node "$(dirname "${BASH_SOURCE[0]}")/integrity-check.mjs" $web || fail "a script or a style has no right hash"
+
 # HSTS (NFR-SEC-04) on every kind of answer behind the tunnel, which ends TLS, and never over plain HTTP.
 for path in / /mini /no/such/page /api/v1/health /api/v1/not-in-contract /api/v1/dev/clock; do
   [[ $(header Strict-Transport-Security -H "X-Forwarded-Proto: https" "$web$path") == "max-age=31536000" ]] \
