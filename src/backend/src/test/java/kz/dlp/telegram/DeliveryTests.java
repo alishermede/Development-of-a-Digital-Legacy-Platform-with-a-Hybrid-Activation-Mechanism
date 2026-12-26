@@ -28,6 +28,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
+import javax.sql.DataSource;
 import kz.dlp.ClockedTestConfiguration;
 import kz.dlp.OwnerClient;
 import kz.dlp.TestHttp;
@@ -89,6 +90,9 @@ class DeliveryTests {
 
     @Autowired
     JdbcClient jdbc;
+
+    @Autowired
+    DataSource dataSource;
 
     @Autowired
     DueEventProcessor dueEvents;
@@ -618,6 +622,60 @@ class DeliveryTests {
     }
 
     // The server was down (section 13.4) while a message waited for its retry
+
+    /**
+     * The backup was made while the final check-in waited for its retries, and the answer that came after it is lost. No
+     * old copy goes out, the link that the owner has still answers, and the step is sent again at its next time.
+     */
+    @Test
+    void afterARestoreTheOldFinalCheckInIsNotRepeated() throws IOException {
+        arm("TELEGRAM", "SMS");
+        Instant last = upToTheFinalCheckIn();
+        telegram.answer = TIMEOUT;
+        sms.answer = TIMEOUT;
+        moveTo(last);
+        SendMessage old = sms.sent.getFirst();
+        RestoredProcess.after(dataSource, id(), () -> assertThat(link(old, "POST", "/answer")).isEqualTo(200));
+        telegram.answer = null;
+        sms.answer = null;
+        workAt(last.plus(Duration.ofMinutes(20)));
+        assertThat(sms.sent).as("no old copy").hasSize(1);
+        assertThat(telegram.sent).hasSize(1);
+        assertThat(statuses("CHECK_IN")).contains("TELEGRAM DROPPED", "SMS DROPPED");
+        assertThat(activation().path("state").asString()).isEqualTo("CHECK_IN_PENDING");
+        assertThat(link(old, "GET", "")).as("the link that arrived after the timeout").isEqualTo(200);
+
+        moveTo(last.plus(Duration.ofDays(1)));
+        assertThat(sms.sent).as("the fresh final check-in").hasSize(2);
+        assertThat(dueAt()).isEqualTo(clock.now().plus(Duration.ofHours(1)));
+    }
+
+    /** The cancellation after the backup is lost: only a fresh notice starts the full period again. */
+    @Test
+    void afterARestoreTheOldWaitingNoticeIsNotRepeated() throws IOException {
+        arm("TELEGRAM");
+        telegram.answer = TIMEOUT;
+        emails.answer = TIMEOUT;
+        Instant start = waitingWithNoticeDue(Duration.ofDays(3));
+        moveTo(start);
+        int payloads = payloads();
+        RestoredProcess.after(dataSource, id(),
+                () -> owner.expect(200, "POST", "/api/v1/activation/cancel", reauth()));
+        assertThat(statuses("WAITING_NOTICE")).containsExactlyInAnyOrder("EMAIL DROPPED", "TELEGRAM DROPPED");
+        assertThat(payloads()).as("the texts are gone before a worker starts").isEqualTo(payloads - 2);
+        telegram.answer = null;
+        emails.answer = null;
+        emails.sent.clear();
+        workAt(start.plus(Duration.ofMinutes(20)));
+        assertThat(emails.sent).as("no old copy").isEmpty();
+        assertThat(activation().path("deliveryFault").asBoolean()).as("still paused").isTrue();
+
+        moveTo(clock.now());
+        assertThat(emails.sent).as("the fresh notice").hasSize(1);
+        Instant end = instant(activation(), "waitingPeriodEndsAt");
+        assertThat(end).isEqualTo(clock.now().plus(Duration.ofDays(7)));
+        assertThat(emails.sent.getFirst().text()).contains(minute(end));
+    }
 
     /** The final window counts from the retry, so its end is on time and not the sign of an outage. */
     @Test

@@ -72,7 +72,14 @@ sql "$name-old" <<< "
     select id, (array['ACTIVE', 'CHECK_IN_PENDING', 'WAITING_PERIOD', 'WAITING_PERIOD'])[i], case i when 2 then 'FINAL' end,
       gen_random_uuid(), case i when 2 then sha256('t') end, (array['SEND_SCHEDULED', 'FINAL_EXPIRED', 'WAITING_NOTICE', 'WAITING_END'])[i],
       now() + interval '10 minutes', case when i > 2 then now() + interval '10 minutes' end, now()
-    from (select id, row_number() over (order by id) as i from owner) o where i <= 4;"
+    from (select id, row_number() over (order by id) as i from owner) o where i <= 4;
+  insert into delivery (id, message_id, kind, owner_id, channel, one_is_enough, status, attempts, created_at,
+      first_attempt_at, next_attempt_at, sending, payload)
+    select gen_random_uuid(), gen_random_uuid(), kind, (select min(id::text)::uuid from owner), 'EMAIL', false, 'PENDING',
+      1, now(), now(), now() + interval '1 minute', kind = 'CHECK_IN', 'text'
+    from unnest(array['CHECK_IN', 'WAITING_NOTICE', 'CONFIRMATION_REQUEST']) kind;
+  insert into delivery_attempt (delivery_id, attempt, due_at, attempted_at, status)
+    select id, 1, now(), now(), case when sending then 'STARTED' else 'TRANSIENT' end from delivery;"
 before=$(contents "$name-old")
 [[ $(grep -c '|200|' <<< "$before") == 4 ]] || fail "the test data is not complete: $before"
 
@@ -92,12 +99,21 @@ echo "OK: another key and a damaged file leave the database empty"
 
 tool "$name-new" restore "$backup" <<< "$keys"
 after=$(contents "$name-new")
-[[ $(grep -v '^activation_process|' <<< "$after") == "$(grep -v '^activation_process|' <<< "$before")" ]] || fail "the restored rows differ"
+changed='^(activation_process|delivery|delivery_attempt)[|]'
+[[ $(grep -Ev "$changed" <<< "$after") == "$(grep -Ev "$changed" <<< "$before")" ]] || fail "the restored rows differ"
+[[ $(grep -Ec "$changed" <<< "$after") == 3 ]] || fail "a table is missing after the restore"
 [[ $(sql "$name-new" <<< "select string_agg(due_event || ' ' || waiting_paused || ' ' || (due_at < now() - interval '1 year'), ', ' order by due_event)
   from activation_process") == "FINAL_EXPIRED false true, SEND_SCHEDULED false false, WAITING_NOTICE true true, WAITING_NOTICE true true" ]] \
   || fail "an old deadline survived the restore"
+[[ $(sql "$name-new" <<< "select string_agg(concat_ws(' ', kind, d.status, a.status, payload is null), ', ' order by kind)
+  from delivery d join delivery_attempt a on a.delivery_id = d.id") \
+  == "CHECK_IN DROPPED UNKNOWN t, CONFIRMATION_REQUEST PENDING TRANSIENT f, WAITING_NOTICE DROPPED TRANSIENT t" ]] \
+  || fail "an old check-in or waiting notice would still be sent"
+# A backup from before V15 has no table for messages.
+sql "$name-new" <<< "begin; drop table delivery cascade; drop table delivery_attempt;
+  $(cat "$root/deploy/backup/after-restore.sql") rollback;" || fail "the script needs the tables of V15"
 sql "$name-new" <<< "insert into audit_event (owner_id, at, type) select id, now(), 'NEXT' from owner limit 1"
-echo "OK: every table has the same rows, old deadlines are stopped, and new rows can be added"
+echo "OK: every table has the same rows, old deadlines and messages are stopped, and new rows can be added"
 if tool "$name-new" restore "$backup" <<< "$keys" 2> /dev/null; then fail "a used database was overwritten"; fi
 echo "OK: a database with tables is refused"
 
