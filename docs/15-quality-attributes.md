@@ -74,7 +74,7 @@ The six scenarios cover six quality attributes: availability, reliability, secur
 | **Environment** | Normal operation at three moments: armed, waiting period, released; k = 2 of n = 3; random master password |
 | **Response** | The copy contains only ciphertext, sealed shares and hashes. Keys are neither stored nor logged |
 | **Response measure** | 0 of 6 ciphertexts and 0 of 5 sealed shares opened; 0 occurrences of the title, text, file, master password, recovery key and private keys in all copied files |
-| **Evidence** | **Tested on a branch.** 0 opened after 4.5 to 4.8 million decryptions at each moment; 0 occurrences in 29 files. With two phones or the recovery key added, the same program read the capsule, so the test can fail. The logs held no lines of the cycle, so the result for logs is weaker. |
+| **Evidence** | **Tested on a branch.** 0 opened after 5.6 to 5.9 million decryptions at each moment; 0 occurrences in 29 files. With two phones or the recovery key added, the same program read the capsule, so the test can fail. Before the theft the test stops the database and the backend, so the logs have errors of this cycle; no secret and no token was in them. |
 
 ![Sequence for QA-03: capsule creation and theft of the database](../diagrams/export/17-quality-stolen-database.png)
 
@@ -207,7 +207,7 @@ Scale: 5 = target met and confirmed in operation; 4 = target met in tests, known
 |---|---|---|---|---|---|
 | Performance | Key derivation 648 ms on the slowest phone; 1,000 concurrent users: p95 0.27 s, 0 errors (0.55 s right after a start) | ≤ 2.0 s; p95 ≤ 1 s | 15 | 4 | 0.60 |
 | Availability | Timers survive a crash, recovery in about 10 s; restore from an encrypted backup in 26 s, but backups are off by default; one host, no failover, uptime not measured | ≥ 99.5%; 0 lost timers | 25 | 3 | 0.75 |
-| Security | 0 ciphertexts opened, 0 canaries found, rate limits tested; external scan (OWASP ZAP) not run, residual risks AR-3 and QR-05 | 0 opened; 0 High/Critical | 30 | 4 | 1.20 |
+| Security | 0 ciphertexts opened, 0 canaries found, rate limits tested; OWASP ZAP reported nothing of low risk or higher. Open: trusted persons' Mini Apps do not check the recipients' keys (RR-9 in #96); residual risks AR-3 and QR-05 | 0 opened; 0 High/Critical | 30 | 4 | 1.20 |
 | Usability | Main cycle completed on three phones; no sessions with participants | ≥ 80% in 15 min; SUS ≥ 70 | 15 | 3 | 0.45 |
 | Maintainability | Module boundaries tested, API generated from a contract, 352 backend tests in CI; code coverage not measured | 0 violations; new SMS provider ≤ 2 days | 15 | 4 | 0.60 |
 | **Total** |  |  | **100** |  | **3.60 of 5.00** |
@@ -218,7 +218,7 @@ To raise availability further, the backups have to be switched on and stored in 
 
 ## 15.7 Evidence and its status
 
-State of the repository on 25.12.2026.
+State of the repository on 26.12.2026.
 
 | Evidence | Location | Status |
 |---|---|---|
@@ -227,9 +227,11 @@ State of the repository on 25.12.2026.
 | Rate limits, sessions (L-08) | [verification/dip38](verification/dip38/) | `main`, automated tests |
 | Module boundaries, two clocks, API contract (QA-05, NR-3) | [verification/dip36](verification/dip36/), [adr](adr/) | `main`, automated tests |
 | Main cycle on three phones | [verification/dip47](verification/dip47/) | `main`, manual session 21.12.2026 |
-| Work after an outage (QA-01) | Pull request #87 | In review |
-| Restart, channel outage, comparison with a timer (QA-01, QA-02, trade-off 2) | Branch `DIP-43-evaluation-scenarios` | Not published yet |
-| Retries, delivery records, email warning (QA-02) | Branch `DIP-27-delivery-attempts` | Not published yet |
-| Stolen database (QA-03) | Branch `DIP-34-stolen-database`, run of 23.12.2026 | Not published yet; the test is being extended after review |
-| Load with 1,000 users, killed processes, encrypted backup and restore | Branch `ops-backup-and-load`, `docs/verification/load-and-recovery.md` | Not published yet; measured on one laptop on 25.12.2026 |
-| Usability sessions, OWASP ZAP scan, uptime, code coverage | – | Not done |
+| Work after an outage (QA-01) | [#87](https://github.com/alishermede/Development-of-a-Digital-Legacy-Platform-with-a-Hybrid-Activation-Mechanism/pull/87), [13](13-notification-reliability.md), section 13.4 | `main`, automated tests |
+| Restart, channel outage, comparison with a timer (QA-01, QA-02, trade-off 2) | [#97](https://github.com/alishermede/Development-of-a-Digital-Legacy-Platform-with-a-Hybrid-Activation-Mechanism/pull/97), `docs/verification/dip43/evaluation-scenarios.md` | In review |
+| Retries, delivery records, email warning (QA-02) | [#95](https://github.com/alishermede/Development-of-a-Digital-Legacy-Platform-with-a-Hybrid-Activation-Mechanism/pull/95), `docs/verification/dip27/delivery-attempts.md` | In review |
+| Stolen database (QA-03) | [#98](https://github.com/alishermede/Development-of-a-Digital-Legacy-Platform-with-a-Hybrid-Activation-Mechanism/pull/98), `docs/verification/dip34/stolen-database.md` | In review; run of 26.12.2026 |
+| Load with 1,000 users, killed processes, encrypted backup and restore | [#93](https://github.com/alishermede/Development-of-a-Digital-Legacy-Platform-with-a-Hybrid-Activation-Mechanism/pull/93), `docs/verification/load-and-recovery.md` | In review; measured on one laptop on 25.12.2026 |
+| Attack tests and OWASP ZAP scan | [#96](https://github.com/alishermede/Development-of-a-Digital-Legacy-Platform-with-a-Hybrid-Activation-Mechanism/pull/96), `docs/verification/dip34/attack-tests.md` | In review |
+| Formal model of the activation process (QA-01) | [#94](https://github.com/alishermede/Development-of-a-Digital-Legacy-Platform-with-a-Hybrid-Activation-Mechanism/pull/94) | In review |
+| Usability sessions, uptime, code coverage | – | Not done |
