@@ -12,6 +12,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 import kz.dlp.shared.clock.SecurityClock;
 import kz.dlp.shared.data.OwnerLock;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
@@ -67,7 +68,8 @@ public class Outbox {
         FAILED
     }
 
-    private record Claimed(Delivery delivery, String address, Content content) {
+    /** {@code named}: the time in the text, for a message with {@link DeliveryListener#fresh} texts. */
+    private record Claimed(Delivery delivery, String address, Content content, @Nullable Instant named) {
     }
 
     private final DeliveryStore store;
@@ -129,17 +131,6 @@ public class Outbox {
             }
         }
         return new Sent(attempts, retrying);
-    }
-
-    /** New texts for the attempts that are left, when what the message says changed with its failure. */
-    @Transactional(propagation = Propagation.MANDATORY)
-    public void rewrite(Message message, List<Content> contents) {
-        for (Delivery delivery : store.ofMessage(message.id())) {
-            contents.stream().filter(content -> content.channel() == delivery.channel()
-                    && delivery.status() == Delivery.Status.PENDING).forEach(content -> store.update(
-                            delivery.with(delivery.status(), delivery.nextAttemptAt(),
-                                    cipher.encrypt(delivery.id(), content))));
-        }
     }
 
     /**
@@ -254,7 +245,7 @@ public class Outbox {
             return false;
         }
         DeliveryResult result = give(claimed.address(), claimed.content());
-        transaction.executeWithoutResult(status -> finish(claimed.delivery(), result));
+        transaction.executeWithoutResult(status -> finish(claimed.delivery(), result, claimed.named()));
         return result.accepted();
     }
 
@@ -307,6 +298,15 @@ public class Outbox {
             ended.set(message);
             return Optional.empty();
         }
+        DeliveryListener.Fresh fresh = listener(message).fresh(message);
+        if (fresh != null) {
+            if (store.ofMessage(message.id()).stream().anyMatch(other -> other.running(now))) {
+                // The result of the other channel decides which time this one names.
+                return Optional.empty();
+            }
+            content = fresh.contents().stream().filter(one -> one.channel() == delivery.channel()).findFirst()
+                    .orElse(content);
+        }
         Delivery running = new Delivery(deliveryId, message, delivery.channel(), Delivery.Status.PENDING,
                 delivery.attempts() + 1, delivery.createdAt(),
                 delivery.firstAttemptAt() == null ? now : delivery.firstAttemptAt(), now.plus(INTERRUPTED_AFTER), true,
@@ -314,11 +314,11 @@ public class Outbox {
         store.update(running);
         store.attempt(deliveryId, running.attempts(),
                 delivery.attempts() == 0 ? delivery.createdAt() : delivery.nextAttemptAt(), now, "STARTED", null);
-        return Optional.of(new Claimed(running, address, content));
+        return Optional.of(new Claimed(running, address, content, fresh == null ? null : fresh.named()));
     }
 
     // Under the owner lock, read again: the message may have been dropped, or its receiver deleted, during the sending.
-    private void finish(Delivery sent, DeliveryResult result) {
+    private void finish(Delivery sent, DeliveryResult result, @Nullable Instant named) {
         Message message = sent.message();
         lockOwner(message);
         Delivery delivery = store.lock(sent.id()).orElse(null);
@@ -338,7 +338,11 @@ public class Outbox {
             if (message.oneIsEnough()) {
                 store.dropOtherChannels(delivery);
             }
-            listener.accepted(message);
+            if (named == null) {
+                listener.accepted(message);
+            } else {
+                listener.accepted(message, named);
+            }
         } else if (next.status() == Delivery.Status.FAILED) {
             listener.failed(message);
         }

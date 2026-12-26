@@ -12,6 +12,7 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
@@ -50,6 +51,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.system.CapturedOutput;
@@ -570,6 +573,48 @@ class DeliveryTests {
         assertThat(telegram.sent).hasSize(3);
         assertThat(instant(activation(), "waitingPeriodEndsAt"))
                 .isEqualTo(start.plus(MINUTE).plus(Duration.ofDays(7)));
+    }
+
+    /** The notice at 23:50 fails, the retry after midnight is taken: it names the end that counts, to the minute. */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aRetriedWaitingNoticeNamesTheEndThatCounts(boolean pausedBefore) {
+        arm("TELEGRAM");
+        clock.tick(Duration.between(clock.now(), clock.now().atZone(ALMATY).with(LocalTime.of(23, 50)).toInstant()));
+        login();
+        telegram.answer = TIMEOUT;
+        emails.answer = TIMEOUT;
+        Instant start = waitingWithNoticeDue(Duration.ofDays(3));
+        jdbc.sql("update activation_process set waiting_paused = ? where owner_id = ?").params(pausedBefore, id())
+                .update();
+        moveTo(start);
+        workAt(start.plus(MINUTE));
+        workAt(start.plus(Duration.ofMinutes(5)));
+        emails.answer = null;
+        workAt(start.plus(Duration.ofMinutes(15)));
+
+        Instant end = instant(activation(), "waitingPeriodEndsAt");
+        assertThat(end).isEqualTo(start.plus(Duration.ofMinutes(15)).plus(Duration.ofDays(7)));
+        assertThat(emails.sent.getLast().text()).contains(minute(end));
+    }
+
+    /** Telegram takes the same notice four minutes after the email: it names the end that already counts. */
+    @Test
+    void theOtherChannelOfAWaitingNoticeNamesTheSameEnd() {
+        arm("TELEGRAM");
+        telegram.answer = TIMEOUT;
+        emails.answer = TIMEOUT;
+        Instant start = waitingWithNoticeDue(Duration.ofDays(3));
+        moveTo(start);
+        emails.answer = null;
+        workAt(start.plus(MINUTE));
+        telegram.answer = null;
+        workAt(start.plus(Duration.ofMinutes(5)));
+
+        Instant end = instant(activation(), "waitingPeriodEndsAt");
+        assertThat(end).isEqualTo(start.plus(MINUTE).plus(Duration.ofDays(7)));
+        assertThat(emails.sent.getLast().text()).contains(minute(end));
+        assertThat(telegram.sent.getLast().getText()).contains(minute(end));
     }
 
     // The server was down (section 13.4) while a message waited for its retry
@@ -1485,6 +1530,10 @@ class DeliveryTests {
 
     private String reauth() {
         return "{\"authKey\":\"" + Base64.getEncoder().encodeToString(authKey) + "\"}";
+    }
+
+    private static String minute(Instant time) {
+        return DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm").format(time.atZone(ALMATY));
     }
 
     private static String day(Instant time) {

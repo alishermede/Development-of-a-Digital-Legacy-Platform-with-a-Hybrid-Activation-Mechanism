@@ -16,6 +16,7 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 import kz.dlp.capsules.CapsuleCatalog;
 import kz.dlp.notifications.Content;
+import kz.dlp.notifications.DeliveryListener;
 import kz.dlp.notifications.Message;
 import kz.dlp.notifications.Outbox;
 import kz.dlp.shared.clock.BusinessClock;
@@ -128,22 +129,30 @@ public class Release {
         }
         store.save(told.withFault(true).waiting(process.waitingEndsAt(), true)
                 .withDue("WAITING_NOTICE", now.plus(NOTICE_RETRY)), security.now());
-        if (sent.retrying() && !interrupted) {
-            // A retry that succeeds starts the full period again, so it must not name the old end.
-            outbox.rewrite(message, waitingContents(ownerId, texts, now.plus(waitingPeriod(ownerId))));
-        }
+    }
+
+    /**
+     * The texts of a retry of the waiting notice. While the countdown is paused, the full waiting period counts from this
+     * attempt (FR-NOT-14); once a channel has taken the notice, the others name the end that already counts.
+     */
+    DeliveryListener.Fresh freshNotice(Message message) {
+        UUID ownerId = Objects.requireNonNull(message.ownerId());
+        ActivationStore.Process process = store.find(ownerId);
+        Instant endsAt = process.waitingPaused() ? business.now().plus(waitingPeriod(ownerId))
+                : Objects.requireNonNull(process.waitingEndsAt());
+        return new DeliveryListener.Fresh(
+                waitingContents(ownerId, ReleaseTexts.of(store.owner(ownerId).language()), endsAt), endsAt);
     }
 
     /**
      * A retry of the waiting notice was accepted. When the countdown is paused because no channel had taken this
-     * notice, the full waiting period starts now (FR-NOT-14). Runs under the owner lock.
+     * notice, it runs until the end that the notice names. Runs under the owner lock.
      */
-    void noticeTaken(Message message) {
+    void noticeTaken(Message message, Instant endsAt) {
         ActivationStore.Process process = store.find(Objects.requireNonNull(message.ownerId()));
         if (message.id().equals(process.messageId()) && "WAITING_PERIOD".equals(process.state())
                 && process.waitingPaused()) {
-            Instant now = business.now();
-            counting(process, now.plus(waitingPeriod(process.ownerId())), now);
+            counting(process, endsAt, endsAt.minus(waitingPeriod(process.ownerId())));
         }
     }
 
