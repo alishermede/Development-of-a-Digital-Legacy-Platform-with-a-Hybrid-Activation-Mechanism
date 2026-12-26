@@ -28,7 +28,7 @@ trap '"${compose[@]}" down --volumes > /dev/null 2>&1' EXIT
 "${compose[@]}" up --detach --build --wait --wait-timeout 300
 
 status() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
-header() { curl -s -o /dev/null -D - "$2" | tr -d '\r' | sed -n "s/^$1: //Ip"; }
+header() { local name=$1; shift; curl -s -o /dev/null -D - "$@" | tr -d '\r' | sed -n "s/^$name: //Ip"; }
 fail() { echo "FAIL: $*" >&2; "${compose[@]}" logs backend web | tail -50 >&2; exit 1; }
 
 # Backend
@@ -99,6 +99,16 @@ done
 [[ $(header Content-Security-Policy $web/) == *"frame-ancestors 'none'"* ]] || fail "the cabinet may be framed"
 [[ $(header Content-Security-Policy $web/mini) == *"frame-ancestors https://web.telegram.org"* ]] \
   || fail "the Mini App may not be framed by Telegram Web"
+
+# Subresource Integrity (NFR-SEC-08): the hash in the page is the hash of the served file.
+node "$(dirname "${BASH_SOURCE[0]}")/integrity-check.mjs" $web || fail "a script or a style has no right hash"
+
+# HSTS (NFR-SEC-04) on every kind of answer behind the tunnel, which ends TLS, and never over plain HTTP.
+for path in / /mini /no/such/page /api/v1/health /api/v1/not-in-contract /api/v1/dev/clock; do
+  [[ $(header Strict-Transport-Security -H "X-Forwarded-Proto: https" "$web$path") == "max-age=31536000" ]] \
+    || fail "$path has no HSTS behind the tunnel"
+  [[ -z $(header Strict-Transport-Security "$web$path") ]] || fail "$path has HSTS over plain HTTP"
+done
 
 # Owner login through the web server (DIP-38): the confirmation link of a registration arrives in Mailpit, the link
 # creates the account, and login sets the session cookies. Requests without a session need the web origin.
@@ -173,5 +183,11 @@ upload=$(openssl rand 5000000 | owner_curl -X PUT -H 'Content-Type: application/
 # Git Bash would turn the paths into Windows paths; elsewhere the variable means nothing.
 MSYS_NO_PATHCONV=1 node tests/docker/csp-check.mjs "$web" / /mini /clock \
   || fail "the pages do not work under their Content-Security-Policy"
+
+# Last, because it stops the backend: the 502 of the web server has HSTS too.
+"${compose[@]}" stop backend > /dev/null 2>&1
+[[ $(status $web/api/v1/health) == 502 ]] || fail "without the backend /api/v1 is not 502"
+[[ $(header Strict-Transport-Security -H "X-Forwarded-Proto: https" $web/api/v1/health) == "max-age=31536000" ]] \
+  || fail "the 502 has no HSTS behind the tunnel"
 
 echo "OK: backend $version, owner login, persons, capsules, the closed Mini App and the web server in Docker"
