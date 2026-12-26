@@ -22,6 +22,7 @@ const cookieValue = (cookies, name) =>
     ?.slice(name.length + 1);
 
 export class MockServer {
+  fileExports = new Map();
   miniPublicKey = "";
   miniKeyLost = false;
   miniAccepted = false;
@@ -371,6 +372,31 @@ export class MockServer {
     }
     if (path === "/health")
       return json({ status: "UP", version: "local-contract-fixture" });
+    if (path === "/mini/file-exports" && method === "POST") {
+      if (headers.get("X-Telegram-Init-Data") !== "fixture&start_param=inv_token")
+        return problem(401, "UNAUTHENTICATED");
+      if (!(body instanceof Uint8Array) || body.length < 29) return problem(422, "INVALID");
+      if (body.length > 50_000_029) return problem(413, "TOO_LARGE");
+      const token = Buffer.from(sodium.randombytes_buf(32)).toString("base64url");
+      const expiresAt = new Date(Date.now() + 300000).toISOString();
+      this.fileExports.clear();
+      this.fileExports.set(token, { bytes: body.slice(), expiresAt });
+      return json({ token, expiresAt }, 201);
+    }
+    if (path.startsWith("/mini/file-exports/")) {
+      const token = path.slice("/mini/file-exports/".length);
+      if (!/^[A-Za-z0-9_-]{43}$/.test(token)) return problem(422, "INVALID");
+      const entry = this.fileExports.get(token);
+      if (method === "DELETE") {
+        this.fileExports.delete(token); return new Response(null, { status: 204 });
+      }
+      if (!entry || Date.parse(entry.expiresAt) <= Date.now()) return problem(404, "NOT_FOUND");
+      if (method === "HEAD") return new Response(null, { headers: { "Content-Length": String(entry.bytes.length) } });
+      if (method === "GET") {
+        this.fileExports.delete(token);
+        return new Response(entry.bytes, { headers: { "Content-Type": "application/octet-stream", "Cache-Control": "no-store" } });
+      }
+    }
     if (path === "/auth/register" && method === "POST") {
       if (
         !body.email?.endsWith(".test") ||

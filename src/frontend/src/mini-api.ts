@@ -142,6 +142,24 @@ export class MiniApi {
     private initData: string,
     private transport: typeof fetch = (...args) => fetch(...args),
   ) {}
+  /** Uploads only a separately encrypted selected file; initData stays in the request header. */
+  async exportFile(ciphertext: Uint8Array, signal?: AbortSignal): Promise<import("./file-export").ExportTicket> {
+    this.assertActive();
+    if (!this.initData) throw new MiniError("OPEN_IN_TELEGRAM");
+    const response = await this.transport("/api/v1/mini/file-exports", {
+      method: "POST", credentials: "omit", cache: "no-store", redirect: "error",
+      signal: signal ? (typeof AbortSignal.any === "function"
+        ? AbortSignal.any([signal, AbortSignal.timeout(300000)]) : signal) : AbortSignal.timeout(300000),
+      headers: { "X-Telegram-Init-Data": this.initData, "Content-Type": "application/octet-stream" },
+      body: new Blob([ciphertext]),
+    });
+    if (!response.ok) {
+      if (response.status === 401) { this.expired = true; this.onExpired?.(); }
+      throw new ApiError(response.status, "EXPORT_FAILED");
+    }
+    this.assertActive();
+    return response.json();
+  }
   async raw(path: string, method = "GET", body?: unknown) {
     this.assertActive();
     if (!this.initData) throw new MiniError("OPEN_IN_TELEGRAM");
