@@ -1,0 +1,162 @@
+@startuml 11-er-accounts-capsules
+' DIP-53 — ER diagram, part 1: migrations V1-V6 (accounts, persons, capsules, shares)
+' * = not null. Columns of the wrapped keys and the KDF of the owner are summarised in one line each.
+hide circle
+hide methods
+skinparam shadowing false
+skinparam linetype ortho
+skinparam nodesep 45
+skinparam ranksep 55
+title ER diagram, part 1: accounts, persons, capsules and shares
+
+package "auth" #F7F7F7 {
+  entity owner {
+    * id : uuid <<PK>>
+    --
+    * email : text <<UQ>>
+    name : text
+    * public_key : bytea
+    * auth_key_hash : text
+    * recovery_auth_key_hash : text
+    * encrypted_account_key : bytea
+    * encrypted_account_key_by_recovery_key : bytea
+    * encrypted_private_key : bytea
+    * kdf_algorithm, kdf_ops_limit, kdf_mem_limit_bytes, kdf_salt
+    * language : text
+    time_zone : text
+    * created_at : timestamptz
+  }
+  entity owner_session {
+    * token_hash : bytea <<PK>>
+    --
+    * owner_id : uuid <<FK>>
+    * csrf_hash : bytea
+    * created_at : timestamptz
+    * expires_at : timestamptz
+  }
+  entity pending_registration {
+    * email : text <<PK>>
+    --
+    * owner_id : uuid
+    * token_hash : bytea <<UQ>>
+    * created_at : timestamptz
+    * expires_at : timestamptz
+    .. the same key columns as owner ..
+  }
+}
+
+package "trust" #F7F7F7 {
+  entity contact {
+    * id : uuid <<PK>>
+    --
+    * telegram_user_id : bigint <<UQ>>
+    public_key : bytea
+    * key_lost : boolean
+    language : text
+    key_checked_at : timestamptz
+    key_check_notified_at : timestamptz
+    * created_at : timestamptz
+  }
+  entity lost_key {
+    * contact_id : uuid <<PK, FK>>
+    * public_key : bytea <<PK>>
+    --
+    * lost_at : timestamptz
+  }
+  entity key_change {
+    * contact_id : uuid <<FK>>
+    * changed_at : timestamptz
+  }
+  entity person {
+    * id : uuid <<PK>>
+    --
+    * owner_id : uuid <<FK>>
+    contact_id : uuid <<FK>>
+    name : text
+    phone : text
+    * trusted_person : boolean
+    * recipient : boolean
+    * invitation : text
+    invitation_token_hash : bytea <<UQ>>
+    * invitation_expires_at : timestamptz
+    verified_public_key : bytea
+    * created_at : timestamptz
+  }
+  entity invitation_send {
+    * owner_id : uuid <<FK>>
+    * sent_at : timestamptz
+  }
+}
+
+package "capsules" #F7F7F7 {
+  entity capsule {
+    * id : uuid <<PK>>
+    --
+    * owner_id : uuid <<FK>>
+    * encrypted_title : bytea
+    * owner_wrapped_key : bytea
+    * key_version : integer
+    * release_delay_days : integer
+    * created_at : timestamptz
+    * updated_at : timestamptz
+  }
+  entity capsule_recipient {
+    * capsule_id : uuid <<PK, FK>>
+    * person_id : uuid <<PK, FK>>
+  }
+  entity capsule_content {
+    * id : uuid <<PK>>
+    --
+    * capsule_id : uuid <<FK>>
+    * key_version : integer
+    * content : bytea
+    * size_bytes : integer
+    * committed : boolean
+    * created_at : timestamptz
+    expires_at : timestamptz
+  }
+}
+
+package "shares" #F7F7F7 {
+  entity share_set {
+    * capsule_id : uuid <<PK, FK>>
+    --
+    * key_version : integer
+    * k : integer
+    * n : integer
+    * scheme : text
+    * created_at : timestamptz
+  }
+  entity sealed_share {
+    * capsule_id : uuid <<PK, FK>>
+    * person_id : uuid <<PK, FK>>
+    --
+    * sealed_to_key : bytea
+    * sealed_share : bytea
+  }
+}
+
+package "telegram (development only)" #F7F7F7 {
+  entity sms_emulator_number {
+    * phone : text <<PK>>
+    --
+    * telegram_user_id : bigint <<UQ>>
+    * subscribed_at : timestamptz
+  }
+}
+
+owner ||--o{ owner_session
+owner ||--o{ person
+owner ||--o{ invitation_send
+owner ||--o{ capsule
+contact |o--o{ person
+contact ||--o{ lost_key
+contact ||--o{ key_change
+capsule ||--o{ capsule_recipient
+person ||--o{ capsule_recipient
+capsule ||--o{ capsule_content
+capsule ||--o| share_set
+share_set ||--o{ sealed_share
+person ||--o{ sealed_share
+pending_registration -[hidden]- owner
+@enduml
