@@ -13,6 +13,7 @@ Unit and integration tests live next to the code they test; this folder holds th
 | [`notifications/`](notifications/) | Analyser of notification delivery measurements | DIP-27 |
 | [`simulation/`](simulation/) | Pre-defense design model; Monte Carlo sensitivity model and proposed H1 (`dip32/`) | DIP-32 |
 | [`e2e/`](e2e/) | The whole product in Docker with a fake Telegram, driven in Chrome: a full cycle with a release and with a cancellation; "stolen database" (E6, M2, M5), see the [report](../docs/verification/dip34/stolen-database.md). Run by hand | DIP-34 |
+| [`zap/`](zap/) | OWASP ZAP against a fresh end-to-end stand: the pages and every operation of the API, without a login and with a session; see the [report](../docs/verification/dip34/attack-tests.md#owasp-zap) | DIP-34 |
 
 ## Pre-defense design model
 
