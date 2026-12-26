@@ -54,6 +54,8 @@ jobs:
       - run: npm ci --prefix tests/docker
       - name: Test the page /clock with stubbed answers
         run: node --test tests/docker/clock-page.test.mjs
+      - name: Search the web server's log for secrets of failed requests
+        run: bash tests/docker/web-log.sh
       # Builds both images, starts the stand with the demo profile and checks it over HTTP and in Chrome.
       # Throwaway values: this run has no secrets.
       - run: DL_DB_PASSWORD=$(openssl rand -hex 16) DL_SERVER_SECRET=$(openssl rand -hex 32) DL_DEMO_TOKEN=$(openssl rand -hex 32) DL_TELEGRAM_BOT_USERNAME=smoke_test_bot bash tests/docker/smoke.sh

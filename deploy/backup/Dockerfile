@@ -4,6 +4,7 @@ FROM postgres:18-alpine
 RUN apk add --no-cache age
 COPY backup.sh /usr/local/bin/backup
 COPY restore.sh /usr/local/bin/restore
+COPY after-restore.sql /usr/local/share/after-restore.sql
 RUN sed -i 's/\r$//' /usr/local/bin/backup /usr/local/bin/restore \
     && chmod 755 /usr/local/bin/backup /usr/local/bin/restore
 # A new Docker volume takes this owner; a directory of the host must be writable for the user 70.

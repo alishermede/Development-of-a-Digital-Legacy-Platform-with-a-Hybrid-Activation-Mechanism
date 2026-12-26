@@ -47,7 +47,8 @@ docker compose $files up --detach
 ## What to know
 
 - **Up to one interval is lost.** Answers, cancellations, new capsules and new shares made after the last copy are gone. Owners must be told, and must check their capsules.
-- **Nobody's capsule is released at once after a restore.** An event that is more than one hour late starts a new notice and a full waiting period, so an owner whose cancellation was lost can cancel again. This is the rule for late events (DIP-43); without it, do not restore an old copy.
+- **A restore stops the old deadlines** ([`after-restore.sql`](after-restore.sql)), because a cancellation or an answer after the last copy is lost. Every waiting period starts again in full with a new notice, however short the outage was, and nothing is released before a channel took that notice. An unanswered final check-in is sent again at the next check-in time before anybody is asked. Restore only with `restore`: a plain `pg_restore` skips this step, and a capsule could be released although its owner had cancelled.
+- **Deletions after the last copy are undone too.** An account that its owner deleted comes back and has to be deleted again.
 - **Deleted data stay in the copies** until the last copy with them expires, 7 days by default.
 - **The server cannot read its own backups.** It has only the public key. The contents of capsules are encrypted a second time by their owners.
 - `DL_SERVER_SECRET` and the bot tokens are in `.env`, not in the backup. Keep a copy of `.env` with the private key.

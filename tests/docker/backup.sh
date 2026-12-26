@@ -67,7 +67,12 @@ sql "$name-old" <<< "
     select gen_random_uuid(), id, 1, content, octet_length(content), true, now()
     from (select id, decode(string_agg(md5(id::text || n), ''), 'hex') as content
       from capsule, generate_series(1, 2000) n group by id) c;
-  insert into audit_event (owner_id, at, type) select id, now(), 'TEST' from owner;"
+  insert into audit_event (owner_id, at, type) select id, now(), 'TEST' from owner;
+  insert into activation_process (owner_id, state, stage, activation_id, check_in_token_hash, due_event, due_at, waiting_ends_at, updated_at)
+    select id, (array['ACTIVE', 'CHECK_IN_PENDING', 'WAITING_PERIOD', 'WAITING_PERIOD'])[i], case i when 2 then 'FINAL' end,
+      gen_random_uuid(), case i when 2 then sha256('t') end, (array['SEND_SCHEDULED', 'FINAL_EXPIRED', 'WAITING_NOTICE', 'WAITING_END'])[i],
+      now() + interval '10 minutes', case when i > 2 then now() + interval '10 minutes' end, now()
+    from (select id, row_number() over (order by id) as i from owner) o where i <= 4;"
 before=$(contents "$name-old")
 [[ $(grep -c '|200|' <<< "$before") == 4 ]] || fail "the test data is not complete: $before"
 
@@ -86,9 +91,13 @@ if tool "$name-new" restore damaged.dump.age <<< "$keys" 2> /dev/null; then fail
 echo "OK: another key and a damaged file leave the database empty"
 
 tool "$name-new" restore "$backup" <<< "$keys"
-[[ $(contents "$name-new") == "$before" ]] || fail "the restored rows differ"
+after=$(contents "$name-new")
+[[ $(grep -v '^activation_process|' <<< "$after") == "$(grep -v '^activation_process|' <<< "$before")" ]] || fail "the restored rows differ"
+[[ $(sql "$name-new" <<< "select string_agg(due_event || ' ' || waiting_paused || ' ' || (due_at < now() - interval '1 year'), ', ' order by due_event)
+  from activation_process") == "FINAL_EXPIRED false true, SEND_SCHEDULED false false, WAITING_NOTICE true true, WAITING_NOTICE true true" ]] \
+  || fail "an old deadline survived the restore"
 sql "$name-new" <<< "insert into audit_event (owner_id, at, type) select id, now(), 'NEXT' from owner limit 1"
-echo "OK: every table has the same rows, and new rows can be added"
+echo "OK: every table has the same rows, old deadlines are stopped, and new rows can be added"
 if tool "$name-new" restore "$backup" <<< "$keys" 2> /dev/null; then fail "a used database was overwritten"; fi
 echo "OK: a database with tables is refused"
 

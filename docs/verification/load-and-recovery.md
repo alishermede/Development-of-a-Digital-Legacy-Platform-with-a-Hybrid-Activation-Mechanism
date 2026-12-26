@@ -49,6 +49,8 @@ The backups are **off by default** ([`deploy/backup`](../../deploy/backup/README
 
 `tests/docker/backup.sh` compares every table and also checks that the file is not readable, that another key, a cut file and a database with tables are refused, and that a failed backup keeps the last one.
 
+**Old deadlines after a restore.** A cancellation made after the backup is lost with the database. The first version of the restore left the old deadlines in place, so a capsule whose owner had cancelled could be released at once; the review found it. Now the restore pauses every waiting period and repeats an open final check-in, in the same transaction as the rows ([`after-restore.sql`](../../deploy/backup/after-restore.sql)). `ConfirmationReleaseTests` lose a cancellation or an answer, restore, and start 5 minutes before the old end, 5 minutes and an hour after it: the owner gets a fresh notice and the full period, and nobody is asked. Without the script all seven cases fail. The times in the table were measured before this change.
+
 **Not shown:**
 - a copy on another machine: the backup was on the same disk;
 - the loss of a real disk or machine;
