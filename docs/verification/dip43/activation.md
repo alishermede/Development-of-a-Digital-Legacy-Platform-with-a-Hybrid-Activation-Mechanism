@@ -114,6 +114,17 @@ The tests are in [`OwnerChannelsTests`](../../../src/backend/src/test/java/kz/dl
 | The state is not read again before each channel; the row of an earlier activation counts; the k of the settings is shown | `anOutdatedMessageIsNotGivenToTheNextChannel`, `theSamePersonIsToldAgainInTheNextActivation`, `theMessageSaysHowManyConfirmationsTheStoredSharesNeed` |
 | Telegram names the person; the job queues one kind of message before it reads the other | `onlyTheEmailNamesThePerson`, `bothListsAreReadBeforeAnythingIsQueued` |
 | An exception of Telegram or of the SMS emulator reaches the caller (the code before the fix) | `aThrowingChatNeitherStopsTheProcessNorRepeatsTheRequestToTheOthers`, `aCheckInWhoseChannelsThrowIsAFailedSendNotAnEndlessOne` |
+| A late waiting-period notice keeps the old end (the code before the fix) | `anOutageOverTheWaitingPeriodStartsTheFullPeriodAgain`, `anOutageOverTheEndOnlyStartsTheFullPeriodAgainAndTheOwnerCanCancel` |
+| A late end of the waiting period releases (the code before the fix) | `anOutageOverTheEndOnlyStartsTheFullPeriodAgainAndTheOwnerCanCancel` (RELEASED) |
+| A late end of the final window asks the trusted persons (the code before the fix) | `anOutageInTheFinalWindowSendsTheFinalCheckInAgainAtTheNextCheckInTime`, `theOldButtonAnswersUntilTheFinalCheckInGoesOutAgain`, `theOldLinkAnswersUntilTheFinalCheckInGoesOutAgain`, `theRepeatedFinalWindowEndsInTheRequestToTrustedPersons`, `aFinalCheckInThatCannotBeSentAgainIsNotMissed` |
+| A late final check-in goes out at once | `aFinalCheckInDueWhileTheServerWasDownWaitsForTheNextCheckInTime` (a message at 03:00) |
+| The next step ignores how late the last check-in was sent (the code before the fix) | `aCheckInSentLateInTheDayKeepsItsFullWindow` |
+| The next step without the tolerance of one hour | `aCheckInSentAnHourLateKeepsTheSchedule`, `aChangeToSummerTimeKeepsTheSchedule` |
+| The next step measured in days of 24 hours | `aChangeToSummerTimeKeepsTheSchedule` |
+| The tolerance is one hour also at demo speeds | `theJobWalksThroughTheWaitingPeriodWithoutARestart` (two of three speeds) |
+| The fresh notice names the old end | `anOutageOverTheWaitingPeriodStartsTheFullPeriodAgain` |
+| `/dev/clock/advance` moves in one jump (the code before the fix) | `anAdvanceStopsAtEveryEventAndReleasesAfterOneWaitingPeriod`, `anAdvanceWalksThroughTheCheckIns`, `anAdvanceProcessesTheEventsOfOtherOwnersAtTheirTimesWhenOneAlwaysFails`, both tests of `DevControllerTests` |
+| A failed event ends the run (the code before the fix) | `anEventThatAlwaysFailsStopsOnlyItsOwnOwner`, `anAdvanceProcessesTheEventsOfOtherOwnersAtTheirTimesWhenOneAlwaysFails` |
 
 ## Found and fixed
 

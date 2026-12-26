@@ -117,8 +117,10 @@ class InvitationRetentionTests {
 
     @BeforeEach
     void newOwnerAndPerson() {
-        // Invitations left by other tests end now, so that each test counts only its own.
-        jdbc.sql("update person set invitation_expires_at = created_at where invitation = 'SENT'").update();
+        // Invitations left by other tests end now, so that each test counts only its own. "Now" is the clock of these
+        // tests: other tests write to the same database by a clock of their own, which can be later.
+        jdbc.sql("update person set invitation_expires_at = ? where invitation = 'SENT'")
+                .param(clock.now().atOffset(ZoneOffset.UTC)).update();
         unanswered.erase();
         owner = new OwnerClient(port, TestOwners.create(jdbc, clock.now(), "Алексей"));
         person = ThreadLocalRandom.current().nextLong(1, Long.MAX_VALUE);
