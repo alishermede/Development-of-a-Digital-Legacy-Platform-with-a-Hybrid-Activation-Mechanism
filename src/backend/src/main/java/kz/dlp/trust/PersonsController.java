@@ -5,6 +5,7 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import kz.dlp.contract.api.PersonsApi;
@@ -15,6 +16,7 @@ import kz.dlp.contract.model.PersonCreate;
 import kz.dlp.contract.model.PersonUpdate;
 import kz.dlp.contract.model.PublicKeyRequest;
 import kz.dlp.contract.model.Role;
+import kz.dlp.notifications.Outbox;
 import kz.dlp.shared.clock.SecurityClock;
 import kz.dlp.shared.crypto.SafetyCodes;
 import kz.dlp.shared.security.CurrentOwner;
@@ -40,7 +42,9 @@ class PersonsController implements PersonsApi {
     @Override
     public ResponseEntity<List<Person>> listPersons() {
         Instant now = clock.now();
-        return ResponseEntity.ok(persons.list(CurrentOwner.id()).stream().map(person -> person(person, now)).toList());
+        Map<UUID, Outbox.Progress> progress = sms.progress(CurrentOwner.id());
+        return ResponseEntity.ok(persons.list(CurrentOwner.id()).stream()
+                .map(person -> person(person, now, progress.get(person.id()))).toList());
     }
 
     @Override
@@ -56,7 +60,8 @@ class PersonsController implements PersonsApi {
         PersonRepository.PersonRow person = persons.update(CurrentOwner.id(), personId, body.getName(),
                 roles == null ? null : roles.contains(Role.TRUSTED_PERSON),
                 roles == null ? null : roles.contains(Role.RECIPIENT));
-        return ResponseEntity.ok(person(person, clock.now()));
+        return ResponseEntity.ok(person(person, clock.now(),
+                sms.progress(CurrentOwner.id()).get(person.id())));
     }
 
     @Override
@@ -83,7 +88,7 @@ class PersonsController implements PersonsApi {
                 OffsetDateTime.ofInstant(invitation.expiresAt(), ZoneOffset.UTC));
     }
 
-    static Person person(PersonRepository.PersonRow row, Instant now) {
+    static Person person(PersonRepository.PersonRow row, Instant now, Outbox.@Nullable Progress invitationSms) {
         List<Role> roles = new ArrayList<>();
         if (row.trustedPerson()) {
             roles.add(Role.TRUSTED_PERSON);
@@ -94,6 +99,9 @@ class PersonsController implements PersonsApi {
         Person person = new Person(row.id(), roles, Person.InvitationEnum.fromValue(row.invitationStatus(now)),
                 KeyStatus.fromValue(row.keyStatus()));
         person.setName(row.name());
+        if (invitationSms != null && person.getInvitation() == Person.InvitationEnum.SENT) {
+            person.setInvitationSms(Person.InvitationSmsEnum.fromValue(invitationSms.name()));
+        }
         if (row.phone() != null) {
             person.setPhoneMasked(masked(row.phone()));
         }

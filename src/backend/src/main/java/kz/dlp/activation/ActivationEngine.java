@@ -5,16 +5,17 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.ZoneId;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
-import kz.dlp.notifications.EmailMessage;
-import kz.dlp.notifications.EmailSender;
-import kz.dlp.notifications.SmsGateway;
-import kz.dlp.notifications.TelegramMessenger;
+import kz.dlp.notifications.Content;
+import kz.dlp.notifications.Message;
+import kz.dlp.notifications.Outbox;
 import kz.dlp.shared.clock.BusinessClock;
 import kz.dlp.shared.clock.SecurityClock;
 import kz.dlp.shared.crypto.Tokens;
@@ -40,10 +41,11 @@ import org.springframework.transaction.event.TransactionalEventListener;
  * the real clock.
  *
  * <p>A check-in step counts as sent only when a chosen channel confirmed transport (FR-NOT-13): otherwise the process
- * keeps its state, shows {@code deliveryFault}, and tries the same step again at the next check-in time. The answer
- * window of a step starts at its confirmed sending. Time in which the server was down does not count against the owner
- * ({@link LateEvents}). A step's message is sent inside its transaction; the bot and
- * the SMS emulator give up after 5 seconds.
+ * keeps its state, shows {@code deliveryFault}, and tries the same step again: first with the retries of
+ * {@link Outbox}, then at the next check-in time. The answer window of a step starts at its first confirmed sending,
+ * also when that is a retry ({@link #checkInTaken}). Time in which the server was down does not count
+ * against the owner ({@link LateEvents}). The first attempt is made inside the transaction of the step; the
+ * bot and the SMS emulator give up after 5 seconds.
  */
 @Service
 public class ActivationEngine {
@@ -53,6 +55,8 @@ public class ActivationEngine {
 
     /** FR-ACT-03: the answer window of the final check-in. */
     static final Duration FINAL_WINDOW = Duration.ofHours(1);
+    /** The warning that no check-in reaches the owner is repeated at most this often while that lasts. */
+    static final Duration FAULT_REMINDER = Duration.ofDays(7);
 
     static final String NOT_READY = "NOT_READY";
     static final String NOT_ARMED = "NOT_ARMED";
@@ -83,9 +87,7 @@ public class ActivationEngine {
     private final Readiness readiness;
     private final ActivationSettingsService settings;
     private final OwnerChannels channels;
-    private final TelegramMessenger telegram;
-    private final SmsGateway sms;
-    private final EmailSender email;
+    private final Outbox outbox;
     private final WebOrigins origins;
     private final OwnerLock ownerLock;
     private final OwnerKeyCheck keys;
@@ -94,8 +96,8 @@ public class ActivationEngine {
 
     ActivationEngine(ActivationStore store, ActivationPhase phase, Confirmations confirmations, Release release,
             Readiness readiness, ActivationSettingsService settings, OwnerChannels channels,
-            TelegramMessenger telegram, SmsGateway sms, EmailSender email, WebOrigins origins, OwnerLock ownerLock,
-            OwnerKeyCheck keys, BusinessClock business, SecurityClock security) {
+            Outbox outbox, WebOrigins origins, OwnerLock ownerLock, OwnerKeyCheck keys, BusinessClock business,
+            SecurityClock security) {
         this.store = store;
         this.phase = phase;
         this.confirmations = confirmations;
@@ -103,9 +105,7 @@ public class ActivationEngine {
         this.readiness = readiness;
         this.settings = settings;
         this.channels = channels;
-        this.telegram = telegram;
-        this.sms = sms;
-        this.email = email;
+        this.outbox = outbox;
         this.origins = origins;
         this.ownerLock = ownerLock;
         this.keys = keys;
@@ -141,6 +141,7 @@ public class ActivationEngine {
         ActivationStore.Process armed = process.answered(now).withRekey(false)
                 .withDue("SEND_SCHEDULED", scheduledAfter(ownerId, now));
         store.save(armed, security.now());
+        outbox.drop(ownerId, ProcessDeliveries.CHECKS_STOPPED);
         store.audit(ownerId, now, "STATE_CHANGED", "NOT_ARMED", "ACTIVE", null, null);
         return view(armed);
     }
@@ -163,9 +164,13 @@ public class ActivationEngine {
     /** {@code GET /checkins/{token}}: opening the page changes nothing (FR-ACT-16). */
     @Transactional(readOnly = true)
     Page checkInPage(String token) {
-        ActivationStore.Process process = byToken(token).orElseThrow(ApiException::gone);
+        // Without a next event the last window is over, and the process waits for an answer before new capsule keys.
+        ActivationStore.Process process = byToken(token).filter(found -> found.dueAt() != null)
+                .orElseThrow(ApiException::gone);
         ActivationStore.Owner owner = store.owner(process.ownerId());
-        return new Page(owner.name() == null ? "" : owner.name(), String.valueOf(process.stage()),
+        String stage = unconfirmed(process, Tokens.hash(token))
+                ? Objects.requireNonNull(process.dueEvent()).substring("SEND_".length()) : String.valueOf(process.stage());
+        return new Page(owner.name() == null ? "" : owner.name(), stage,
                 Objects.requireNonNull(process.dueAt()));
     }
 
@@ -214,6 +219,7 @@ public class ActivationEngine {
         ActivationStore.Process cancelled = process.cancelled(now)
                 .withDue("SEND_SCHEDULED", scheduledAfter(ownerId, now));
         store.save(cancelled, security.now());
+        outbox.drop(ownerId, ProcessDeliveries.WAITING_NOTICE, ProcessDeliveries.CONFIRMATION_CHANGED);
         store.audit(ownerId, now, "STATE_CHANGED", process.state(), "CANCELLED", "WEB", null);
         store.audit(ownerId, now, "CANCELLED", null, null, "WEB", null);
         store.audit(ownerId, now, "STATE_CHANGED", "CANCELLED", "ACTIVE", null, null);
@@ -232,7 +238,11 @@ public class ActivationEngine {
     void process(ActivationStore.Due due) {
         ownerLock.lock(due.ownerId());
         if ("CAPSULE_AVAILABLE".equals(due.event())) {
-            release.available(due.ownerId(), Objects.requireNonNull(due.capsuleId()));
+            release.available(due.ownerId(), Objects.requireNonNull(due.subjectId()));
+            return;
+        }
+        if (ActivationStore.ASK_AGAIN.equals(due.event())) {
+            confirmations.askAgain(due.ownerId(), Objects.requireNonNull(due.subjectId()));
             return;
         }
         ActivationStore.Process process = store.find(due.ownerId());
@@ -290,6 +300,7 @@ public class ActivationEngine {
         ActivationStore.Process answered = process.answered(now)
                 .withDue("SEND_SCHEDULED", scheduledAfter(process.ownerId(), now));
         store.save(answered, security.now());
+        outbox.drop(process.ownerId(), ProcessDeliveries.CHECK_IN, ProcessDeliveries.CHECK_INS_FAILING);
         store.audit(process.ownerId(), now, "CHECK_IN_ANSWERED", null, null, channel, null);
         if (!"ACTIVE".equals(process.state())) {
             store.audit(process.ownerId(), now, "STATE_CHANGED", process.state(), "ACTIVE", null, null);
@@ -303,49 +314,104 @@ public class ActivationEngine {
         ActivationSettingsStore.Settings saved = settings.settings(ownerId);
         ActivationTexts texts = ActivationTexts.of(store.owner(ownerId).language());
         Tokens.Issued token = Tokens.issue();
-        boolean confirmed = false;
+        Message message = Message.toOwner(ProcessDeliveries.CHECK_IN, ownerId)
+                .about(process.activationId(), stage, null);
+        List<Content> contents = new ArrayList<>();
         if (saved.telegram()) {
-            Long telegramUser = channels.telegramUser(ownerId);
-            boolean accepted = telegramUser != null && telegram.sendWithButton(telegramUser, texts.checkIn(stage),
-                    texts.button, CALLBACK_PREFIX + token.value());
-            store.audit(ownerId, now, "CHECK_IN_SENT", null, null, "TELEGRAM", accepted ? "ACCEPTED" : "FAILED");
-            confirmed |= accepted;
+            contents.add(Content.telegramButton(texts.checkIn(stage), texts.button, CALLBACK_PREFIX + token.value()));
         }
         if (saved.sms()) {
-            String phone = channels.phone(ownerId);
-            boolean accepted = phone != null && sms.send(phone,
-                    texts.checkIn(stage) + texts.smsLink.formatted(origins.primary() + "/checkin#" + token.value()));
-            store.audit(ownerId, now, "CHECK_IN_SENT", null, null, "SMS", accepted ? "ACCEPTED" : "FAILED");
-            confirmed |= accepted;
+            contents.add(Content.sms(
+                    texts.checkIn(stage) + texts.smsLink.formatted(origins.primary() + "/checkin#" + token.value())));
         }
-        if (!confirmed) {
-            store.save(process.withFault(true).withDue(process.dueEvent(), retryAt(ownerId, now)), security.now());
+        Outbox.Sent sent = outbox.sendNow(message, contents);
+        sent.attempts().forEach(attempt -> store.auditAttempt(ownerId, now, "CHECK_IN_SENT", attempt.channel(), 1,
+                attempt.accepted(), null, null));
+        if (!sent.accepted()) {
+            store.save(process.withMessage(message.id(), sent.retrying() ? token.hash() : null).withFault(true)
+                    .withDue(process.dueEvent(), retryAt(ownerId, now)), security.now());
+            // The round is over when every channel refused for good. A second failed round does not wait for its retries:
+            // those of the first one may have been cut short by a stop of the server or by the speed of the demo.
+            if (!sent.retrying() || process.deliveryFault()) {
+                warnOfFault(ownerId, saved, now);
+            }
             return;
         }
-        ActivationStore.Process sent = process.withState("CHECK_IN_PENDING", stage).withToken(token.hash())
-                .withFault(false);
+        checkInSent(process, message.id(), stage, token.hash(), now);
+    }
+
+    /**
+     * A retry of a check-in was accepted. If it is the first channel that took the current step, the step counts as sent
+     * from now, with the full answer window (FR-NOT-13, NR-06). Runs under the owner lock.
+     */
+    void checkInTaken(Message message) {
+        ActivationStore.Process process = store.find(Objects.requireNonNull(message.ownerId()));
+        String stage = Objects.requireNonNull(message.version());
+        if (message.id().equals(process.messageId()) && process.pendingTokenHash() != null
+                && ("SEND_" + stage).equals(process.dueEvent())) {
+            checkInSent(process, message.id(), stage, process.pendingTokenHash(), business.now());
+        }
+    }
+
+    /** A channel gave up the current check-in. When no channel is left, the owner gets an email. Under the owner lock. */
+    void checkInFailed(Message message) {
+        UUID ownerId = Objects.requireNonNull(message.ownerId());
+        ActivationStore.Process process = store.find(ownerId);
+        if (message.id().equals(process.messageId()) && process.deliveryFault() && outbox.over(message.id())) {
+            warnOfFault(ownerId, settings.settings(ownerId), business.now());
+        }
+    }
+
+    // Email is no check-in channel: this message has no token, and its transport confirms nothing (FR-NOT-13).
+    private void warnOfFault(UUID ownerId, ActivationSettingsStore.Settings saved, Instant now) {
+        if (!store.takeFaultWarning(ownerId, now, FAULT_REMINDER)) {
+            return;
+        }
+        ActivationTexts texts = ActivationTexts.of(store.owner(ownerId).language());
+        List<String> failed = new ArrayList<>();
+        if (saved.telegram()) {
+            failed.add("Telegram");
+        }
+        if (saved.sms()) {
+            failed.add("SMS");
+        }
+        outbox.enqueue(Message.toOwner(ProcessDeliveries.CHECK_INS_FAILING, ownerId),
+                List.of(Content.email(texts.unreachableSubject,
+                        texts.unreachable.formatted(String.join(", ", failed), origins.primary() + "/"))));
+    }
+
+    private void checkInSent(ActivationStore.Process process, UUID messageId, String stage, byte[] tokenHash,
+            Instant now) {
+        UUID ownerId = process.ownerId();
+        ActivationStore.Process sent = process.withState("CHECK_IN_PENDING", stage).withToken(tokenHash)
+                .withMessage(messageId, null).withFault(false);
         sent = switch (stage) {
             case "SCHEDULED" -> sent.withDue("SEND_REPEATED", nextStep(ownerId, now, 2));
             case "REPEATED" -> sent.withDue("SEND_FINAL", nextStep(ownerId, now, 1));
             default -> sent.withDue("FINAL_EXPIRED", now.plus(atLeastMinimum(FINAL_WINDOW)));
         };
         store.save(sent, security.now());
+        outbox.drop(ownerId, ProcessDeliveries.CHECK_INS_FAILING);
         if (!"CHECK_IN_PENDING".equals(process.state())) {
             store.audit(ownerId, now, "STATE_CHANGED", process.state(), "CHECK_IN_PENDING", null, null);
         }
     }
 
     // The final check-in goes out at the next check-in time, not at once, which could be at night (FR-NOT-09). The
-    // token stays, so until then the button and the link that the owner already has still answer.
+    // tokens stay, so until then the button and the link that the owner already has still answer. The old message gets
+    // no more retries, and the result of one that is under way starts no window (section 13.4).
     private void finalAtNextCheckInTime(ActivationStore.Process process) {
-        store.save(process.withDue("SEND_FINAL", retryAt(process.ownerId(), business.now())), security.now());
+        store.save(process.withMessage(null, process.pendingTokenHash())
+                .withDue("SEND_FINAL", retryAt(process.ownerId(), business.now())), security.now());
+        outbox.drop(process.ownerId(), ProcessDeliveries.CHECK_IN);
     }
 
     // The final check-in went unanswered: every trusted person is asked to confirm (FR-ACT-07, FR-NOT-04).
     private void awaitConfirmation(ActivationStore.Process process) {
         Instant now = business.now();
-        store.save(process.withState("AWAITING_CONFIRMATION", null).withToken(null).withDue(null, null),
-                security.now());
+        store.save(process.withState("AWAITING_CONFIRMATION", null).withToken(null).withMessage(null, null)
+                .withDue(null, null), security.now());
+        outbox.drop(process.ownerId(), ProcessDeliveries.CHECK_IN, ProcessDeliveries.CANCELLED);
         store.audit(process.ownerId(), now, "STATE_CHANGED", process.state(), "AWAITING_CONFIRMATION", null, null);
         confirmations.ask(process.ownerId());
     }
@@ -354,20 +420,25 @@ public class ActivationEngine {
     private void stop(ActivationStore.Process process) {
         UUID ownerId = process.ownerId();
         Instant now = business.now();
-        store.save(process.withState("NOT_ARMED", null).withToken(null).withFault(false).withDue(null, null),
-                security.now());
+        store.save(process.withState("NOT_ARMED", null).withToken(null).withMessage(null, null).withFault(false)
+                .withDue(null, null), security.now());
+        outbox.drop(ownerId, ProcessDeliveries.CHECK_IN, ProcessDeliveries.CHECK_INS_FAILING);
         store.audit(ownerId, now, "STATE_CHANGED", process.state(), "NOT_ARMED", null, null);
         ActivationStore.Owner owner = store.owner(ownerId);
         ActivationTexts texts = ActivationTexts.of(owner.language());
         String text = texts.stopped.formatted(origins.primary() + "/");
-        email.sendAfterCommit(new EmailMessage(owner.email(), texts.stoppedSubject, text));
-        // The SMTP answer comes after the commit, so the history shows the attempt without a result.
-        store.audit(ownerId, now, "NOTICE_SENT", null, null, "EMAIL", null);
-        Long telegramUser = channels.telegramUser(ownerId);
-        if (telegramUser != null) {
-            boolean accepted = telegram.send(telegramUser, texts.stoppedSubject + "\n\n" + text);
-            store.audit(ownerId, now, "NOTICE_SENT", null, null, "TELEGRAM", accepted ? "ACCEPTED" : "FAILED");
+        List<Content> contents = new ArrayList<>();
+        contents.add(Content.email(texts.stoppedSubject, text));
+        if (channels.telegramUser(ownerId) != null) {
+            contents.add(Content.telegram(texts.stoppedSubject + "\n\n" + text));
         }
+        outbox.enqueue(Message.toOwner(ProcessDeliveries.CHECKS_STOPPED, ownerId)
+                .about(process.activationId(), null, null), contents);
+    }
+
+    // The token of a step that no channel confirmed: the message may have arrived all the same (section 13.4).
+    private static boolean unconfirmed(ActivationStore.Process process, byte @Nullable [] tokenHash) {
+        return process.pendingTokenHash() != null && Arrays.equals(process.pendingTokenHash(), tokenHash);
     }
 
     private Optional<ActivationStore.Process> byToken(String token) {
@@ -375,7 +446,8 @@ public class ActivationEngine {
         if (hash == null) {
             return Optional.empty();
         }
-        return store.findByToken(hash).filter(process -> "CHECK_IN_PENDING".equals(process.state()));
+        return store.findByToken(hash).filter(process -> "CHECK_IN_PENDING".equals(process.state())
+                || ("ACTIVE".equals(process.state()) && unconfirmed(process, hash)));
     }
 
     private View view(ActivationStore.Process process) {

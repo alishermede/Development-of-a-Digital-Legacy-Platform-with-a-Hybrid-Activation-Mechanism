@@ -473,6 +473,25 @@ class PersonRepository {
                 .param("now", utc(now)).param("id", contactId).update() == 1;
     }
 
+    /** Whether the person still has not reacted to the regular request, so that a retry of it makes sense. */
+    boolean keyCheckOpen(UUID contactId) {
+        return jdbc.sql("select exists (select 1 from contact where id = ? and public_key is not null and not key_lost"
+                + " and " + NO_REACTION + ")").param(contactId).query(Boolean.class).single();
+    }
+
+    /** Whether the invitation can still be used and nobody opened its link yet. */
+    boolean invitationOpen(UUID personId, Instant now) {
+        return jdbc.sql("""
+                select exists (select 1 from person where id = ? and invitation = 'SENT' and contact_id is null
+                                                      and invitation_expires_at > ?)""")
+                .params(personId, utc(now)).query(Boolean.class).single();
+    }
+
+    boolean exists(UUID personId) {
+        return jdbc.sql("select exists (select 1 from person where id = ?)").param(personId).query(Boolean.class)
+                .single();
+    }
+
     /** The key is lost: it stays for the record but is not current, and it is never accepted again. */
     void markLost(UUID contactId, byte[] publicKey, Instant now) {
         jdbc.sql("update contact set key_lost = true where id = ?").param(contactId).update();

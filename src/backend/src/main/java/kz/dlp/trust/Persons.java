@@ -36,27 +36,29 @@ class Persons {
     static final Duration INVITATION_LIFETIME = Duration.ofDays(14);
 
     /**
-     * An invitation as the owner gets it, the link with the token shown once, and what its SMS needs: the number,
-     * the roles, and the owner's name and language.
+     * An invitation as the owner gets it, the link with the token shown once, and what its SMS needs: the ID of
+     * the message, the roles, and the owner's name and language.
      */
-    record Invitation(UUID personId, String botLink, Instant expiresAt, String phone, boolean trustedPerson,
+    record Invitation(UUID personId, UUID smsId, String botLink, Instant expiresAt, boolean trustedPerson,
             boolean recipient, String ownerName, String ownerLanguage) {
     }
 
     private final PersonRepository persons;
     private final InvitationLinks links;
+    private final InvitationSms sms;
     private final ShareVault shares;
     private final OwnerLock ownerLock;
     private final ActivationPhase phase;
     private final ApplicationEventPublisher events;
     private final SecurityClock clock;
 
-    Persons(PersonRepository persons, InvitationLinks links, ShareVault shares, OwnerLock ownerLock,
-            ActivationPhase phase, SecurityClock clock, ApplicationEventPublisher events) {
+    Persons(PersonRepository persons, InvitationLinks links, InvitationSms sms, ShareVault shares,
+            OwnerLock ownerLock, ActivationPhase phase, SecurityClock clock, ApplicationEventPublisher events) {
         this.phase = phase;
         this.events = events;
         this.persons = persons;
         this.links = links;
+        this.sms = sms;
         this.shares = shares;
         this.ownerLock = ownerLock;
         this.clock = clock;
@@ -90,8 +92,10 @@ class Persons {
         UUID id = UUID.randomUUID();
         Instant expiresAt = now.plus(INVITATION_LIFETIME);
         persons.insert(id, ownerId, cleanName, phone, trustedPerson, recipient, token.hash(), expiresAt, now);
-        return new Invitation(id, links.link(token.value()), expiresAt, phone, trustedPerson, recipient, ownerName,
-                persons.ownerLanguage(ownerId));
+        Invitation invitation = new Invitation(id, UUID.randomUUID(), links.link(token.value()), expiresAt,
+                trustedPerson, recipient, ownerName, persons.ownerLanguage(ownerId));
+        sms.store(ownerId, invitation);
+        return invitation;
     }
 
     /** New name and roles; {@code null} keeps the current value. */
@@ -153,8 +157,10 @@ class Persons {
         Tokens.Issued token = Tokens.issue();
         Instant expiresAt = now.plus(INVITATION_LIFETIME);
         persons.replaceInvitation(personId, token.hash(), expiresAt);
-        return new Invitation(personId, links.link(token.value()), expiresAt, person.phone(), person.trustedPerson(),
-                person.recipient(), ownerName, persons.ownerLanguage(ownerId));
+        Invitation invitation = new Invitation(personId, UUID.randomUUID(), links.link(token.value()), expiresAt,
+                person.trustedPerson(), person.recipient(), ownerName, persons.ownerLanguage(ownerId));
+        sms.store(ownerId, invitation);
+        return invitation;
     }
 
     /** Marks the key whose safety code the owner compared, if it is still the person's current key (FR-CRY-11). */
