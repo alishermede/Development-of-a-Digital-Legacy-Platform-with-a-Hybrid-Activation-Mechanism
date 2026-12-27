@@ -24,7 +24,6 @@ import {
 import { Dialog } from "./components/Dialog";
 import { DecryptedFile } from "./components/DecryptedFile";
 import { BrandMark } from "./components/BrandMark";
-import { ArchiveScene } from "./components/ArchiveScene";
 import { ActivationJourney } from "./components/ActivationJourney";
 import { Feedback } from "./components/Feedback";
 import { CopyField } from "./components/CopyField";
@@ -387,7 +386,7 @@ export function ConnectedCabinet({
             </div>
             <div className="workspace-actions">
               <button
-                className="icon-button"
+                className="button secondary workspace-refresh"
                 aria-label="Обновить данные"
                 onClick={() => {
                   setMessage("");
@@ -395,7 +394,8 @@ export function ConnectedCabinet({
                 }}
                 disabled={loading || busy}
               >
-                <RefreshCw size={19} />
+                <RefreshCw size={19} aria-hidden="true" />
+                <span>Обновить данные</span>
               </button>
               <span className="workspace-sync" role="status">
                 {loading
@@ -507,9 +507,10 @@ export function ConnectedCabinet({
           {data && (
             <>
               {page === "capsules" && (
-                <section className="workspace-story">
+                <section
+                  className={`workspace-story ${!data.capsules.length ? "workspace-story--empty" : ""}`}
+                >
                   <div className="workspace-story__copy">
-                    <span className="workspace-eyebrow">Письма и файлы</span>
                     <h2>
                       {data.capsules.length
                         ? "Ваши письма и документы"
@@ -535,15 +536,11 @@ export function ConnectedCabinet({
                       </span>
                     )}
                   </div>
-                  <div className="workspace-story__art">
-                    <ArchiveScene />
-                  </div>
                 </section>
               )}
               {page === "people" && (
                 <section className="workspace-story workspace-story--people">
                   <div className="workspace-story__copy">
-                    <span className="workspace-eyebrow">Люди рядом</span>
                     <h2>Доверенные лица и получатели</h2>
                     <p>
                       Доверенные лица подтверждают событие. Получатели открывают
@@ -552,9 +549,6 @@ export function ConnectedCabinet({
                     <span className="workspace-story__count">
                       Добавлено людей <strong>{data.persons.length}</strong>
                     </span>
-                  </div>
-                  <div className="workspace-story__art">
-                    <ArchiveScene kind="people" />
                   </div>
                 </section>
               )}

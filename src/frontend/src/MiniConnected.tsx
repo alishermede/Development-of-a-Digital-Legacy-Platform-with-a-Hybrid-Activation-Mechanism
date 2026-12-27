@@ -198,6 +198,7 @@ export function MiniConnected({
           onClick={() => run(load)}
         >
           <RefreshCw size={20} aria-hidden="true" />
+          <span>{tr("Обновить")}</span>
         </button>
       </div>
       <div
