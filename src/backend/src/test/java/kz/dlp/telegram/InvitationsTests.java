@@ -23,6 +23,7 @@ import kz.dlp.TestHttp;
 import kz.dlp.TestInitData;
 import kz.dlp.TestOwners;
 import kz.dlp.TestcontainersConfiguration;
+import kz.dlp.notifications.MessageQueue;
 import kz.dlp.shared.clock.MutableSecurityClock;
 import kz.dlp.shared.crypto.SafetyCodes;
 import kz.dlp.shared.error.ProblemCodes;
@@ -72,6 +73,15 @@ class InvitationsTests {
     @Autowired
     TelegramTestConfiguration.RecordingGateway telegram;
 
+    @Autowired
+    TelegramTestConfiguration.RecordingEmailSender emails;
+
+    @Autowired
+    TelegramTestConfiguration.RecordingSmsTransport sms;
+
+    @Autowired
+    MessageQueue messages;
+
     OwnerClient owner;
     long person;
     String phone;
@@ -94,7 +104,7 @@ class InvitationsTests {
         assertThat(welcome.getChatId()).isEqualTo(Long.toString(person));
         assertThat(welcome.getText()).startsWith("Здравствуйте! Алексей приглашает вас в MURA")
                 .contains("доверенное лицо", "получатель", "добровольное", "Если вы откажетесь, они будут удалены.",
-                        "14 дней", "пока владелец не удалит приглашение").doesNotContain(phone);
+                        "14 дней", "имя и номер будут удалены в течение следующих 24 часов").doesNotContain(phone);
         KeyboardButton share = ((ReplyKeyboardMarkup) welcome.getReplyMarkup()).getKeyboard().getFirst().getFirst();
         assertThat(share.getRequestContact()).isTrue();
         assertThat(share.getWebApp()).as("never a Mini App from a reply keyboard").isNull();
@@ -103,7 +113,8 @@ class InvitationsTests {
     @Test
     void aKazakhTelegramGetsKazakhTexts() {
         bot.handle(update(person, "kk", "\"text\":\"/start inv_" + invite("RECIPIENT") + "\""));
-        assertThat(only().getText()).startsWith("Сәлеметсіз бе! Алексей сізді").contains("алушы");
+        assertThat(only().getText()).startsWith("Сәлеметсіз бе! Алексей сізді").contains("алушы", "14 күн",
+                "келесі 24 сағат ішінде жойылады");
     }
 
     @Test
@@ -222,6 +233,29 @@ class InvitationsTests {
                 .isEmpty();
         owner.problem(409, "INVITATION_CLOSED", "POST", "/api/v1/persons/" + personId + "/resend", null);
         mini(person, "GET", "/api/v1/mini/invitations/" + token, null, 410, ProblemCodes.GONE);
+    }
+
+    /** FR-NOT-05: the owner learns at once, by name in the email and in Telegram, without it in an SMS. */
+    @Test
+    void aDeclinedInvitationIsToldToTheOwnerOnEveryChannel() {
+        String token = invite("RECIPIENT");
+        String name = jdbc.sql("select name from person where id = ?").param(personId()).query(String.class).single();
+        OwnerChannels.link(jdbc, owner.owner().id());
+        long sentTo = OwnerChannels.phone(jdbc, owner.owner().id());
+        emails.sent.clear();
+        telegram.sent.clear();
+        sms.sent.clear();
+        mini(person, "POST", "/api/v1/mini/invitations/" + token + "/decline", null, 204, null);
+        mini(person, "POST", "/api/v1/mini/invitations/" + token + "/decline", null, 410, ProblemCodes.GONE);
+        Settled.await(messages);
+        assertThat(emails.sent).hasSize(1);
+        assertThat(emails.sent.getFirst().subject()).isEqualTo("MURA: приглашение отклонено");
+        assertThat(emails.sent.getFirst().text()).contains("«" + name + "»: приглашение отклонено",
+                "https://stand.example.kz/");
+        assertThat(telegram.to(OwnerChannels.telegramOf(jdbc, owner.owner().id()))).hasSize(1);
+        assertThat(OwnerChannels.texts(sms, sentTo)).hasSize(1);
+        assertThat(OwnerChannels.texts(sms, sentTo).getFirst()).contains("отказался от участия")
+                .doesNotContain(name);
     }
 
     @Test

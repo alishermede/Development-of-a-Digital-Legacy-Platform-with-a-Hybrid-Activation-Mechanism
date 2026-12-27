@@ -41,7 +41,8 @@ import org.springframework.transaction.event.TransactionalEventListener;
  *
  * <p>A check-in step counts as sent only when a chosen channel confirmed transport (FR-NOT-13): otherwise the process
  * keeps its state, shows {@code deliveryFault}, and tries the same step again at the next check-in time. The answer
- * window of a step starts at its confirmed sending. A step's message is sent inside its transaction; the bot and
+ * window of a step starts at its confirmed sending. Time in which the server was down does not count against the owner
+ * ({@link LateEvents}). A step's message is sent inside its transaction; the bot and
  * the SMS emulator give up after 5 seconds.
  */
 @Service
@@ -248,12 +249,21 @@ public class ActivationEngine {
                 }
             }
             case "SEND_REPEATED" -> send(process, "REPEATED");
-            case "SEND_FINAL" -> send(process, "FINAL");
+            case "SEND_FINAL" -> {
+                if (LateEvents.late(process.dueAt(), business)) {
+                    finalAtNextCheckInTime(process);
+                } else {
+                    send(process, "FINAL");
+                }
+            }
             case "FINAL_EXPIRED" -> {
                 if (rekeyRequired(process)) {
                     // After a cancellation the old shares may be open: no new activation before new capsule keys
                     // (contract, cancelActivation). Only an answer ends this wait: new keys are refused until then.
                     store.save(process.withDue(null, null), security.now());
+                } else if (LateEvents.late(process.dueAt(), business)) {
+                    // The server was down in the final window, so the owner could not answer.
+                    finalAtNextCheckInTime(process);
                 } else {
                     awaitConfirmation(process);
                 }
@@ -315,14 +325,20 @@ public class ActivationEngine {
         ActivationStore.Process sent = process.withState("CHECK_IN_PENDING", stage).withToken(token.hash())
                 .withFault(false);
         sent = switch (stage) {
-            case "SCHEDULED" -> sent.withDue("SEND_REPEATED", stepAfter(ownerId, now, 2));
-            case "REPEATED" -> sent.withDue("SEND_FINAL", stepAfter(ownerId, now, 1));
+            case "SCHEDULED" -> sent.withDue("SEND_REPEATED", nextStep(ownerId, now, 2));
+            case "REPEATED" -> sent.withDue("SEND_FINAL", nextStep(ownerId, now, 1));
             default -> sent.withDue("FINAL_EXPIRED", now.plus(atLeastMinimum(FINAL_WINDOW)));
         };
         store.save(sent, security.now());
         if (!"CHECK_IN_PENDING".equals(process.state())) {
             store.audit(ownerId, now, "STATE_CHANGED", process.state(), "CHECK_IN_PENDING", null, null);
         }
+    }
+
+    // The final check-in goes out at the next check-in time, not at once, which could be at night (FR-NOT-09). The
+    // token stays, so until then the button and the link that the owner already has still answer.
+    private void finalAtNextCheckInTime(ActivationStore.Process process) {
+        store.save(process.withDue("SEND_FINAL", retryAt(process.ownerId(), business.now())), security.now());
     }
 
     // The final check-in went unanswered: every trusted person is asked to confirm (FR-ACT-07, FR-NOT-04).
@@ -384,7 +400,18 @@ public class ActivationEngine {
         return stepAfter(ownerId, answeredAt, settings.settings(ownerId).checkInIntervalDays());
     }
 
-    // The next step: that many days after the date of the last one, at the same time of day (FR-NOT-09).
+    // The repeated or final check-in: that many days after the date of the last one, but not earlier than that many
+    // calendar days after its sending, less the tolerance. A check-in sent late in the day would otherwise get a
+    // shorter answer window; the next step then moves to the next day. Calendar days, because the day of a change to
+    // summer time has 23 hours. Only a check-in time inside the skipped hour still moves a day then (section 13.3).
+    private Instant nextStep(UUID ownerId, Instant sentAt, int days) {
+        Instant due = stepAfter(ownerId, sentAt, days);
+        ZoneId zone = ZoneId.of(settings.settings(ownerId).timeZone());
+        Instant earliest = sentAt.atZone(zone).plusDays(days).toInstant().minus(LateEvents.tolerance(business));
+        return due.isBefore(earliest) ? stepAfter(ownerId, sentAt, days + 1) : due;
+    }
+
+    // That many days after a date, at the check-in time in the owner's time zone (FR-NOT-09).
     private Instant stepAfter(UUID ownerId, Instant from, int days) {
         ActivationSettingsStore.Settings saved = settings.settings(ownerId);
         ZoneId zone = ZoneId.of(saved.timeZone());

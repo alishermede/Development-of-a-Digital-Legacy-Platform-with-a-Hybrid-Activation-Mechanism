@@ -71,6 +71,7 @@ public class PersonKeys {
             persons.keyChecked(contact.id(), now);
             return;
         }
+        persons.keyCheckFailed(contact.id(), now);
         if (persons.claimCheckNotice(contact.id(), now, now.minus(CHECK_NOTICE_INTERVAL))) {
             persons.links(contact.id()).forEach(notices::keyCheckFailed);
         }
@@ -84,7 +85,8 @@ public class PersonKeys {
                 .filter(contact -> contact.publicKey() != null)
                 .orElseThrow(() -> ApiException.conflict(TrustCodes.NO_KEY, null));
         List<PersonRepository.Link> links = lockOwners(found.id());
-        PersonRepository.ContactRow contact = persons.lockContact(found.id());
+        PersonRepository.ContactRow contact = persons.lockContact(found.id())
+                .orElseThrow(() -> ApiException.conflict(TrustCodes.NO_KEY, null));
         if (contact.keyLost() || contact.publicKey() == null) {
             return;
         }
@@ -110,7 +112,8 @@ public class PersonKeys {
                 .filter(PersonRepository.ContactRow::keyLost)
                 .orElseThrow(() -> ApiException.conflict(TrustCodes.KEY_NOT_LOST, null));
         List<PersonRepository.Link> links = lockOwners(found.id());
-        PersonRepository.ContactRow contact = persons.lockContact(found.id());
+        PersonRepository.ContactRow contact = persons.lockContact(found.id())
+                .orElseThrow(() -> ApiException.conflict(TrustCodes.KEY_NOT_LOST, null));
         if (!contact.keyLost()) {
             throw ApiException.conflict(TrustCodes.KEY_NOT_LOST, null);
         }

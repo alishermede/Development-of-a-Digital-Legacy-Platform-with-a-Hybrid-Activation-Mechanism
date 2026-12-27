@@ -1,6 +1,11 @@
 package kz.dlp.activation;
 
+import java.time.Instant;
+import java.util.HashSet;
 import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 import kz.dlp.shared.clock.BusinessClock;
 import kz.dlp.shared.clock.DueEventProcessor;
 import org.slf4j.Logger;
@@ -13,6 +18,9 @@ import org.springframework.transaction.support.TransactionTemplate;
  * PostgreSQL advisory lock of due events, always the first in the order of the contract (due time, owner ID, event
  * type). The periodic job and {@code /dev/clock/advance} may call it at the same time; the lock lets only one process
  * an event at a time, so the order is the same from run to run.
+ *
+ * <p>An event that fails stays due. Its owner is left out for the rest of the run, so the events of one owner keep
+ * their order and the other owners do not wait; the next run tries the owner again.
  */
 @Component
 class DueEvents implements DueEventProcessor {
@@ -35,21 +43,35 @@ class DueEvents implements DueEventProcessor {
     }
 
     @Override
+    public Optional<Instant> nextDueAt() {
+        return store.nextDueTimeAfter(clock.now());
+    }
+
+    @Override
     public int processDue() {
         int processed = 0;
-        while (processed < MAX_PER_RUN) {
+        Set<UUID> failedOwners = new HashSet<>();
+        AtomicReference<UUID> current = new AtomicReference<>();
+        while (processed + failedOwners.size() < MAX_PER_RUN) {
             boolean more;
+            current.set(null);
             try {
                 more = Boolean.TRUE.equals(transaction.execute(status -> {
                     store.lockDueEvents();
-                    Optional<ActivationStore.Due> next = store.nextDue(clock.now());
+                    Optional<ActivationStore.Due> next = store.nextDue(clock.now(), failedOwners);
+                    next.ifPresent(due -> current.set(due.ownerId()));
                     next.ifPresent(engine::process);
                     return next.isPresent();
                 }));
             } catch (RuntimeException failed) {
                 // Values of the event stay out of the log (NFR-SEC-07); the next run tries again.
                 LOG.error("A due event failed: {}", failed.getClass().getName());
-                return processed;
+                if (current.get() == null) {
+                    // Not an event but the read of the queue failed, for example without a database.
+                    return processed;
+                }
+                failedOwners.add(current.get());
+                continue;
             }
             if (!more) {
                 return processed;

@@ -7,7 +7,9 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import kz.dlp.shared.data.OwnerLock;
 import org.jspecify.annotations.Nullable;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -149,8 +151,11 @@ class ActivationStore {
                 .update();
     }
 
-    /** The first due event in the order of the contract: due time, then owner ID, then event type. */
-    Optional<Due> nextDue(Instant businessNow) {
+    /**
+     * The first due event in the order of the contract: due time, then owner ID, then event type. Events of the
+     * owners in {@code without} are left out.
+     */
+    Optional<Due> nextDue(Instant businessNow, Set<UUID> without) {
         return jdbc.sql("""
                 select owner_id, event, due_at, capsule_id from (
                     select owner_id, due_event as event, due_at, cast(null as uuid) as capsule_id
@@ -158,12 +163,26 @@ class ActivationStore {
                     union all
                     select owner_id, 'CAPSULE_AVAILABLE', coalesce(next_notice_at, available_at), capsule_id
                       from released_capsule where not notified and coalesce(next_notice_at, available_at) <= ?) due
+                 where owner_id <> all(cast(? as uuid[]))
                  order by due_at, owner_id, event, capsule_id limit 1""")
-                .params(utc(businessNow), utc(businessNow))
+                .params(utc(businessNow), utc(businessNow),
+                        without.stream().map(UUID::toString).collect(Collectors.joining(",", "{", "}")))
                 .query((rs, row) -> new Due(rs.getObject("owner_id", UUID.class), rs.getString("event"),
                         rs.getObject("due_at", OffsetDateTime.class).toInstant(),
                         rs.getObject("capsule_id", UUID.class)))
                 .optional();
+    }
+
+    /** The first due time after this one, of any owner. */
+    Optional<Instant> nextDueTimeAfter(Instant time) {
+        return jdbc.sql("""
+                select due_at from (
+                    select due_at from activation_process where due_at > ?
+                    union all
+                    select coalesce(next_notice_at, available_at)
+                      from released_capsule where not notified and coalesce(next_notice_at, available_at) > ?) due
+                 order by due_at limit 1""")
+                .params(utc(time), utc(time)).query(OffsetDateTime.class).optional().map(OffsetDateTime::toInstant);
     }
 
     /** The next event of one owner, due or not, in the same order as {@link #nextDue} (the owner's clock). */

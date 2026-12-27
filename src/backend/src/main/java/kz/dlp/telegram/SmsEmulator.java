@@ -56,6 +56,16 @@ class SmsEmulator implements SmsGateway {
 
     @Override
     public boolean send(String phone, String text) {
+        try {
+            return deliver(phone, text);
+        } catch (RuntimeException failed) {
+            // Neither the number nor the text goes into the log (NFR-SEC-07).
+            LOG.error("An emulated SMS was not sent: {}", failed.getClass().getName());
+            return false;
+        }
+    }
+
+    private boolean deliver(String phone, String text) {
         Long telegramUserId = numbers.userOf(phone).orElse(null);
         if (telegramUserId == null) {
             return false;

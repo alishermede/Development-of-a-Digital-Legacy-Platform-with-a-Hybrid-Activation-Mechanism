@@ -23,6 +23,7 @@ import kz.dlp.TestInitData;
 import kz.dlp.TestOwners;
 import kz.dlp.TestcontainersConfiguration;
 import kz.dlp.notifications.EmailMessage;
+import kz.dlp.notifications.MessageQueue;
 import kz.dlp.shared.clock.MutableSecurityClock;
 import kz.dlp.shared.error.ProblemCodes;
 import org.bouncycastle.crypto.params.Ed25519PrivateKeyParameters;
@@ -69,6 +70,12 @@ class PersonKeyTests {
 
     @Autowired
     TelegramTestConfiguration.RecordingEmailSender emails;
+
+    @Autowired
+    TelegramTestConfiguration.RecordingSmsTransport sms;
+
+    @Autowired
+    MessageQueue messages;
 
     OwnerClient alexei;
     OwnerClient dana;
@@ -134,6 +141,53 @@ class PersonKeyTests {
         byte[] nextDay = challenge();
         mini("POST", "/api/v1/mini/key-check", answer(nextDay, sign(other, nextDay)), 422, "KEY_CHECK_FAILED");
         assertThat(emails.sent).hasSize(4);
+    }
+
+    /** FR-NOT-05: every channel of the owner; an SMS names nobody and leaves room for a longer address. */
+    @Test
+    void aFailedKeyCheckAndARoleGivenUpAlsoGoByTelegramAndSms() {
+        join(alexei, "TRUSTED_PERSON", publicKey(key));
+        join(dana, "RECIPIENT", publicKey(key));
+        OwnerChannels.link(jdbc, alexei.owner().id());
+        long sentTo = OwnerChannels.phone(jdbc, alexei.owner().id());
+        OwnerChannels.phone(jdbc, dana.owner().id());
+        jdbc.sql("update owner set language = 'kk' where id = ?").param(dana.owner().id()).update();
+        sms.sent.clear();
+        telegram.sent.clear();
+        byte[] challenge = challenge();
+        mini("POST", "/api/v1/mini/key-check", answer(challenge, new byte[64]), 422, "KEY_CHECK_FAILED");
+        Settled.await(messages);
+        assertThat(OwnerChannels.texts(sms, sentTo)).hasSize(1);
+        assertThat(OwnerChannels.texts(sms, sentTo).getFirst()).contains(
+                "MURA: ключ одного из ваших людей не прошёл проверку. Откройте кабинет: https://stand.example.kz/");
+        assertThat(telegram.to(OwnerChannels.telegramOf(jdbc, alexei.owner().id()))).hasSize(1);
+        assertThat(sms.sent).hasSize(2);
+
+        mini("POST", "/api/v1/mini/owners/" + alexei.owner().id() + "/decline-role", null, 204, null);
+        mini("POST", "/api/v1/mini/owners/" + dana.owner().id() + "/decline-role", null, 204, null);
+        Settled.await(messages);
+        assertThat(OwnerChannels.texts(sms, sentTo).getLast()).contains(
+                "MURA: человек из вашего списка отказался от участия. Откройте кабинет: https://stand.example.kz/");
+        assertThat(sms.sent).hasSize(4).allSatisfy(message -> assertThat(message.getText())
+                .doesNotContain("Айгерим", phone));
+    }
+
+    /** Only the events of FR-NOT-05 go by SMS, and only to a verified number. */
+    @Test
+    void aNewKeySendsNoSmsAndAnUnverifiedNumberGetsNone() {
+        join(alexei, "TRUSTED_PERSON", publicKey(key));
+        join(dana, "RECIPIENT", publicKey(key));
+        OwnerChannels.phone(jdbc, alexei.owner().id());
+        jdbc.sql("insert into owner_phone_code (owner_id, phone, code_hash, expires_at) values (?, ?, ?, now())")
+                .params(dana.owner().id(), "+77081234567", new byte[32]).update();
+        sms.sent.clear();
+        mini("POST", "/api/v1/mini/key/lost", null, 204, null);
+        Settled.await(messages);
+        assertThat(emails.to(email(alexei))).hasSize(1);
+        mini("POST", "/api/v1/mini/owners/" + dana.owner().id() + "/decline-role", null, 204, null);
+        Settled.await(messages);
+        assertThat(emails.to(email(dana))).hasSize(2);
+        assertThat(sms.sent).isEmpty();
     }
 
     @Test

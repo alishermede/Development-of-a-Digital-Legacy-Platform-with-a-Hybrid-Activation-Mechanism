@@ -146,7 +146,7 @@ Recipient, Mini App. Requirements: FR-NOT-06, FR-TRU-08, FR-TRU-09, FR-CRY-07, F
 
 For external systems and for the Mini App the interaction is described by a REST API contract (version 0.9.0, the working contract for implementation; the pre-defense draft was version 0.1):
 
-- Specification: [`prototype/api/openapi.yaml`](../prototype/api/openapi.yaml) — OpenAPI 3.0.3, 49 paths and 63 operations with security schemes, error format and examples (validated with `openapi-spec-validator` and Redocly CLI; can be opened in Swagger Editor).
+- Specification: [`prototype/api/openapi.yaml`](../prototype/api/openapi.yaml) — OpenAPI 3.0.3, 50 paths and 64 operations with security schemes, error format and examples (validated with `openapi-spec-validator` and Redocly CLI; can be opened in Swagger Editor).
 - Explanation and example flow: [`prototype/api/README.md`](../prototype/api/README.md).
 
 | Client | Authentication | Main endpoints | Requirements |
@@ -197,7 +197,7 @@ Invitations (DIP-41) connect the owner's list with the bot and the Mini App:
 
 - **The owner's name.** The owner sets a name with `PATCH /account`; invited persons see it, and without it there is no invitation. Letters only, no digits or links, because it goes into messages to people who do not know the service.
 - **The bot.** The backend polls the stand's test bot. After Start with the invitation link the bot sends the welcome message with the consent notice and asks for the phone number with a button. It counts only the sender's own contact with the invited number; then the invitation is bound to that Telegram user, and an inline button opens the Mini App with the invitation.
-- **The Mini App.** Its requests carry Telegram's signed `initData`, which the backend checks and accepts for 1 hour. The person accepts with the public key generated on the phone, or declines; a decline deletes the name and phone. The owner sees the key only after acceptance and then compares its safety code.
+- **The Mini App.** Its requests carry Telegram's signed `initData`, which the backend checks and accepts for 1 hour. The person accepts with the public key generated on the phone, or declines. A decline deletes the name and phone; an invitation without an answer loses them within 24 hours after its 14 days. The owner sees the key only after acceptance and then compares its safety code.
 
 The person's key (DIP-42) is one for every owner who accepted the person:
 
@@ -210,20 +210,21 @@ The activation engine (DIP-43, part 1) runs the owner's side of the process:
 
 - **The owner's channels.** The owner binds Telegram with a single-use bot link and verifies an SMS number with a code.
 - **Check-ins.** The scheduled check-in comes after the chosen interval, the repeated one 2 days later, the final one 1 day after that; one hour later trusted persons are to be asked (AWAITING_CONFIRMATION). The owner answers with the Telegram button, the SMS link or the dashboard. A check-in that no channel delivered is not counted as missed (FR-NOT-13).
-- **Cancellation and stops.** Cancellation needs the master password again and requires new capsule keys. With fewer than k trusted persons whose keys are verified, the process stops and the owner is told.
+- **Cancellation and stops.** Cancellation needs the master password again and requires new capsule keys. When fewer trusted persons can still confirm every capsule than confirmations are needed, the process stops and the owner is told.
 
 The second part runs the trusted persons' and recipients' side:
 
-- **Confirmations.** Trusted persons are asked in Telegram, or by SMS when Telegram does not take the message. A confirmation counts only when it is signed with the person's key, recent, and covers exactly the capsules and recipients of the task. The k-th one starts the waiting period.
+- **Confirmations.** Trusted persons are asked in Telegram, or by SMS when Telegram does not take the message. A confirmation counts only when it is signed with the person's key, recent, and covers exactly the capsules and recipients of the task, and when the person holds a current share of every capsule. The waiting period starts with as many counted confirmations as the largest k needs. Until then the owner is told of every confirmation and withdrawal by email, Telegram and SMS, with the count and how to cancel; changes by one person are told at most once an hour.
 - **Waiting period and release.** The owner is told every day on every channel and can still cancel; without a confirmed notice the countdown pauses. Then each capsule is released to its recipients after its own delay, and they open it in the Mini App.
+- **Invalid shares.** When no *k* of the shares open a released capsule, the recipient's Mini App can report them. The trusted persons who can still send a good share are asked, and their new shares reach the recipient (FR-CRY-15). The recipient is told when too few such persons are left.
 
-The build runs 352 tests. What they check is listed in eight reports:
+The build runs 465 tests. What they check is listed in eight reports:
 - [`docs/verification/dip36/backend-skeleton.md`](verification/dip36/backend-skeleton.md);
 - [`docs/verification/dip37/hashing.md`](verification/dip37/hashing.md): the crypto formats shared with the browser and the slow hash of the authentication key;
 - [`docs/verification/dip41/invitations.md`](verification/dip41/invitations.md): the bot, `initData` and acceptance in the Mini App;
 - [`docs/verification/dip42/person-key.md`](verification/dip42/person-key.md): key checks, a lost key, a new key and giving up a role;
 - [`docs/verification/dip42/sms-emulator.md`](verification/dip42/sms-emulator.md): the SMS emulator and the invitation SMS;
-- [`docs/verification/dip43/activation.md`](verification/dip43/activation.md): the owner's channels, check-ins, escalation, confirmations, the waiting period, the release and cancellation;
+- [`docs/verification/dip43/activation.md`](verification/dip43/activation.md): the owner's channels, check-ins, escalation, confirmations, the waiting period, the release and cancellation; [`invalid-shares.md`](verification/dip43/invalid-shares.md): new shares after the release;
 - [`docs/verification/dip39/capsules.md`](verification/dip39/capsules.md): capsules, persons, shares and settings;
 - [`docs/verification/dip38/owner-auth.md`](verification/dip38/owner-auth.md): registration, login and sessions. `docker compose up --build` in the repository root starts the backend with PostgreSQL and Mailpit, every port on `127.0.0.1` only ([backend README](../src/backend/README.md#run-with-docker)).
 

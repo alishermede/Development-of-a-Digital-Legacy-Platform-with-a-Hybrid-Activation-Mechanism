@@ -3,6 +3,7 @@ package kz.dlp.telegram;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
+import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
@@ -64,48 +65,78 @@ class FileExports implements DisposableBean {
         cleanup.scheduleWithFixedDelay(this::expire, 30, 30, TimeUnit.SECONDS);
     }
 
-    Created create(long user, InputStream input, long length) throws IOException {
-        synchronized (this) {
-            expire();
-            if (length > maxBytes) throw tooLarge();
-            if (uploading.contains(user) || entries.size() + uploading.size() >= maxSlots) {
-                throw ApiException.rateLimited(Duration.ofSeconds(30));
-            }
-            uploading.add(user);
+    /** Reserve before reading any bytes. The servlet reads only while its nonblocking stream is ready. */
+    synchronized Upload begin(long user, long length) throws IOException {
+        if (closed) throw ApiException.notFound();
+        expire();
+        if (length > maxBytes) throw tooLarge();
+        if (uploading.contains(user)) throw ApiException.rateLimited(Duration.ofSeconds(30));
+        // A replacement reuses this user's slot, also when all slots are occupied.
+        boolean replacing = entries.values().stream().anyMatch(entry -> entry.user() == user);
+        if (!replacing && entries.size() + uploading.size() >= maxSlots) {
+            throw ApiException.rateLimited(Duration.ofSeconds(30));
         }
-        Path temporary = null;
-        boolean stored = false;
+        entries.values().removeIf(entry -> {
+            if (entry.user() != user) return false;
+            delete(entry.path()); return true;
+        });
+        Path temporary = Files.createTempFile(directory, "cipher-", ".bin");
         try {
-            // Never use @RequestBody byte[]: its allocation would precede our size/capacity checks.
-            temporary = Files.createTempFile(directory, "cipher-", ".bin");
-            int size = 0;
-            byte[] buffer = new byte[64 * 1024];
-            try (var output = Files.newOutputStream(temporary)) {
-                for (int count; (count = input.read(buffer)) != -1;) {
-                    if (count > maxBytes - size) throw tooLarge();
-                    output.write(buffer, 0, count);
-                    size += count;
-                }
-            }
+            Upload upload = new Upload(user, temporary, Files.newOutputStream(temporary));
+            uploading.add(user);
+            return upload;
+        } catch (IOException error) { delete(temporary); throw error; }
+    }
+
+    /** One bounded upload; timeout, disconnect and completion share the same idempotent cleanup. */
+    final class Upload implements AutoCloseable {
+        private final long user;
+        private final Path path;
+        private final OutputStream output;
+        private int size;
+        private boolean done;
+
+        private Upload(long user, Path path, OutputStream output) {
+            this.user = user; this.path = path; this.output = output;
+        }
+
+        synchronized void write(byte[] bytes, int count) throws IOException {
+            if (done) throw new IOException("Upload ended");
+            if (count > maxBytes - size) throw tooLarge();
+            output.write(bytes, 0, count);
+            size += count;
+        }
+
+        synchronized Created finish() throws IOException {
+            if (done) throw new IOException("Upload ended");
             if (size < 29) throw ApiException.invalid("Encrypted export is too short.");
-            synchronized (this) {
+            output.close();
+            synchronized (FileExports.this) {
                 if (closed) throw ApiException.notFound();
-                expire();
-                // Only the latest prepared export of one Telegram user stays live.
-                entries.values().removeIf(entry -> {
-                    if (entry.user() != user) return false;
-                    delete(entry.path()); return true;
-                });
                 Tokens.Issued token = Tokens.issue();
                 Instant expiresAt = clock.now().plus(LIFETIME);
                 entries.put(Base64.getEncoder().encodeToString(token.hash()),
-                        new Entry(user, temporary, size, expiresAt));
-                stored = true;
+                        new Entry(user, path, size, expiresAt));
+                uploading.remove(user);
+                done = true;
                 return new Created(token.value(), expiresAt);
             }
-        } finally {
-            if (!stored && temporary != null) delete(temporary);
-            synchronized (this) { uploading.remove(user); }
+        }
+
+        @Override public synchronized void close() {
+            if (done) return;
+            done = true;
+            try { output.close(); } catch (IOException ignored) { }
+            delete(path);
+            synchronized (FileExports.this) { uploading.remove(user); }
+        }
+    }
+
+    Created create(long user, InputStream input, long length) throws IOException {
+        try (Upload upload = begin(user, length)) {
+            byte[] buffer = new byte[64 * 1024];
+            for (int count; (count = input.read(buffer)) != -1;) upload.write(buffer, count);
+            return upload.finish();
         }
     }
 

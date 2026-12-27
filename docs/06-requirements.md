@@ -163,7 +163,7 @@ A check-in that never reaches the owner looks the same as a check-in the owner i
 - Every attempt is logged, and "delivered" has a defined meaning (FR-NOT-12).
 - A check-in that was not delivered on any channel is **not** counted as missed (FR-NOT-13). This is a deliberate trade-off: a long failure of all channels delays the start of the process instead of starting it by mistake. The availability trade-off is evaluated in E10/E11; E9 is the separate limitation of an attacker who answers the owner's check-ins.
 
-The complete specification is [13-notification-reliability.md](13-notification-reliability.md), prepared for DIP-27 on 24.10.2026: event/channel/fallback matrix, transport semantics, retry intervals, persistence, monitoring and NR-01 to NR-08. M6, M8, M12 and E10/E11 define integration checks; live execution is pending. FR-NOT-14 also guards waiting-period release during an outage.
+The complete specification is [13-notification-reliability.md](13-notification-reliability.md), prepared for DIP-27 on 24.10.2026: event/channel/fallback matrix, transport semantics, retry intervals, persistence, monitoring and NR-01 to NR-09. M6, M8, M12 and E10/E11 define integration checks; live execution is pending. FR-NOT-14 also guards waiting-period release during an outage.
 
 Notification catalogue (FR-NOT-01):
 

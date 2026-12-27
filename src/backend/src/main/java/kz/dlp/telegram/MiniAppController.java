@@ -9,6 +9,8 @@ import java.util.UUID;
 import kz.dlp.contract.api.MiniAppApi;
 import kz.dlp.contract.model.Confirmation;
 import kz.dlp.contract.model.ConfirmationTask;
+import kz.dlp.contract.model.InvalidShares;
+import kz.dlp.contract.model.InvalidSharesResult;
 import kz.dlp.contract.model.InvitationAccept;
 import kz.dlp.contract.model.InvitationDetails;
 import kz.dlp.contract.model.KeyCheckChallenge;
@@ -48,12 +50,15 @@ class MiniAppController implements MiniAppApi {
     private final PersonKeys keys;
     private final Confirmations confirmations;
     private final Release release;
+    private final kz.dlp.activation.InvalidShares invalidShares;
 
-    MiniAppController(Invitations invitations, PersonKeys keys, Confirmations confirmations, Release release) {
+    MiniAppController(Invitations invitations, PersonKeys keys, Confirmations confirmations, Release release,
+            kz.dlp.activation.InvalidShares invalidShares) {
         this.invitations = invitations;
         this.keys = keys;
         this.confirmations = confirmations;
         this.release = release;
+        this.invalidShares = invalidShares;
     }
 
     @Override
@@ -113,7 +118,7 @@ class MiniAppController implements MiniAppApi {
     @Override
     public ResponseEntity<ConfirmationTask> miniGetConfirmationTask(UUID ownerId) {
         Confirmations.Task task = confirmations.task(ownerId, CurrentTelegramUser.get().getPrincipal());
-        return ResponseEntity.ok(new ConfirmationTask(task.ownerId(), task.activationId(), task.trustedPersonId(),
+        ConfirmationTask json = new ConfirmationTask(task.ownerId(), task.activationId(), task.trustedPersonId(),
                 new ArrayList<>(task.capsules().stream().map(capsule -> new ConfirmationTaskCapsulesInner(
                         capsule.capsuleId(), capsule.keyVersion(), capsule.sealedShare(),
                         new ArrayList<>(capsule.recipients().stream()
@@ -124,7 +129,11 @@ class MiniAppController implements MiniAppApi {
                 new ArrayList<>(task.blocked().stream()
                         .map(blocked -> new ConfirmationTaskBlockedRecipientsInner(blocked.capsuleId(),
                                 blocked.recipientId()))
-                        .toList())));
+                        .toList()));
+        if (task.afterRelease()) {
+            json.setAfterRelease(true);
+        }
+        return ResponseEntity.ok(json);
     }
 
     @Override
@@ -152,6 +161,13 @@ class MiniAppController implements MiniAppApi {
     public ResponseEntity<MiniMe> miniReplaceKey(PublicKeyRequest publicKeyRequest) {
         return ResponseEntity.ok(miniMe(keys.replace(CurrentTelegramUser.get().getPrincipal(),
                 publicKeyRequest.getPublicKey())));
+    }
+
+    @Override
+    public ResponseEntity<InvalidSharesResult> miniReportInvalidShares(UUID capsuleId, InvalidShares body) {
+        return ResponseEntity.ok(new InvalidSharesResult(InvalidSharesResult.OutcomeEnum.fromValue(
+                invalidShares.report(CurrentTelegramUser.get().getPrincipal(), capsuleId, body.getSealedShares())
+                        .name())));
     }
 
     @Override
