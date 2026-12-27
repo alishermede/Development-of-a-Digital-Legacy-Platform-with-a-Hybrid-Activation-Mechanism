@@ -1,0 +1,31 @@
+# Encrypted backups of the database every 6 hours, on top of the other files:
+#   docker compose -f compose.yaml -f compose.backup.yaml up --detach --build
+# Restore and the key: deploy/backup/README.md.
+services:
+  backup:
+    build: deploy/backup
+    environment:
+      PGHOST: postgres
+      PGDATABASE: dl
+      PGUSER: dl
+      PGPASSWORD: ${DL_DB_PASSWORD:?set DL_DB_PASSWORD in .env}
+      # The public key only (age1...). The private key stays off this machine.
+      DL_BACKUP_RECIPIENT: ${DL_BACKUP_RECIPIENT:?set DL_BACKUP_RECIPIENT in .env, see deploy/backup/README.md}
+      DL_BACKUP_INTERVAL: ${DL_BACKUP_INTERVAL:-21600}
+      DL_BACKUP_KEEP_DAYS: ${DL_BACKUP_KEEP_DAYS:-7}
+    volumes:
+      # Another disk or machine, in Kazakhstan (NFR-LAW-01): a copy on the disk of the database is lost with it.
+      - ${DL_BACKUP_DIR:?set DL_BACKUP_DIR in .env to a directory on another disk}:/backups
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "backup", "healthy"]
+      interval: 5m
+      timeout: 10s
+      start_period: 5m
+      retries: 1

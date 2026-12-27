@@ -1,0 +1,12 @@
+broken-6-lost-event-S4: size 2-of-3, variant lost-event, late server FALSE; violated: S4
+
+  1  Initial                    state = "NOT_ARMED", stage = "none", due = "none", left = 0, up = TRUE, picked = "none", conf = (p1 :> "none" @@ p2 :> "none" @@ p3 :> "none"), person = (p1 :> "able" @@ p2 :> "able" @@ p3 :> "partial"), started = "none", reported = FALSE, paused = FALSE, endsIn = 0, oldKeys = FALSE, settled = FALSE, recipient = TRUE, full = 0, given = {}, waited = -1, stopped = FALSE, flaws = {}
+  2  OwnerArms                  state = "ACTIVE", due = "SEND_SCHEDULED", left = 2
+  3  OwnerAnswers               stopped = TRUE
+  4  PersonLosesKey             person = (p1 :> "able" @@ p2 :> "lost" @@ p3 :> "partial")
+  5  OwnerCommitsShares         person = (p1 :> "able" @@ p2 :> "lost" @@ p3 :> "able")
+  6  ServerStops                due = "none", left = 0, up = FALSE
+  7  Settles                    settled = TRUE
+  8  ServerStarts               up = TRUE
+  9  Tick                       
+    then from step 8 again, for ever

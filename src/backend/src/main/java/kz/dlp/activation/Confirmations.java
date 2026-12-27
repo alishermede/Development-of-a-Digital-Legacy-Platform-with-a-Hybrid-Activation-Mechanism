@@ -14,6 +14,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import kz.dlp.capsules.CapsuleCatalog;
+import kz.dlp.notifications.Message;
+import kz.dlp.notifications.Outbox;
 import kz.dlp.shared.clock.BusinessClock;
 import kz.dlp.shared.clock.SecurityClock;
 import kz.dlp.shared.crypto.Confirmation;
@@ -23,12 +25,13 @@ import kz.dlp.shared.error.ApiException;
 import kz.dlp.shared.security.RateLimiter;
 import kz.dlp.shares.ShareVault;
 import kz.dlp.trust.TrustNetwork;
+import org.jspecify.annotations.Nullable;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * The trusted persons' side of AWAITING_CONFIRMATION (contract, "Activation" and {@code Confirmation}; FR-ACT-08,
+ * The trusted persons' side of AWAITING_CONFIRMATION, whatever started it (contract, "Activation" and {@code Confirmation}; FR-ACT-08,
  * FR-ACT-12, FR-CRY-06, FR-CRY-16, FR-NOT-04). A confirmation is accepted only if it is signed with the person's
  * current key in the format {@code dl/v2/confirmation}, its {@code issuedAt} is within 10 minutes of the real clock,
  * and its items are exactly the pairs of the current task. It counts only if the person can confirm every capsule at
@@ -41,7 +44,14 @@ public class Confirmations {
 
     /** FR-CRY-16: how far {@code issuedAt} may be from the real clock. */
     static final Duration ISSUED_AT_TOLERANCE = Duration.ofMinutes(10);
+    /** A trusted person whom no channel reached is asked again this long after the last request, in business time. */
+    static final Duration REQUEST_INTERVAL = Duration.ofHours(24);
+    /** Each report writes to the owner and to every other trusted person, so there are few of them. */
+    static final RateLimiter.Limit REPORTS = new RateLimiter.Limit("event-reports", 5, Duration.ofHours(1));
     static final RateLimiter.Limit SUBMISSIONS = new RateLimiter.Limit("confirmations", 20, Duration.ofHours(1));
+
+    /** FR-ACT-17: a report without any confirmation ends after this time. */
+    static final Duration REPORT_WINDOW = Duration.ofHours(24);
 
     static final String NOT_AWAITING_CONFIRMATION = "NOT_AWAITING_CONFIRMATION";
     static final String STALE_ACTIVATION = "STALE_ACTIVATION";
@@ -78,6 +88,7 @@ public class Confirmations {
     private final CapsuleCatalog capsules;
     private final InvalidShares invalidShares;
     private final ConfirmationNotices notices;
+    private final Outbox outbox;
     private final OwnerLock ownerLock;
     private final RateLimiter limiter;
     private final BusinessClock business;
@@ -85,8 +96,8 @@ public class Confirmations {
 
     Confirmations(ActivationStore store, ReleaseStore releases, Release release, Readiness readiness,
             TrustNetwork trust, ShareVault shares, CapsuleCatalog capsules,
-            InvalidShares invalidShares, ConfirmationNotices notices, OwnerLock ownerLock, RateLimiter limiter,
-            BusinessClock business, SecurityClock security) {
+            InvalidShares invalidShares, ConfirmationNotices notices, Outbox outbox, OwnerLock ownerLock,
+            RateLimiter limiter, BusinessClock business, SecurityClock security) {
         this.store = store;
         this.releases = releases;
         this.release = release;
@@ -96,26 +107,98 @@ public class Confirmations {
         this.capsules = capsules;
         this.invalidShares = invalidShares;
         this.notices = notices;
+        this.outbox = outbox;
         this.ownerLock = ownerLock;
         this.limiter = limiter;
         this.business = business;
         this.security = security;
     }
 
-    /** The process reached AWAITING_CONFIRMATION: every trusted person who accepted is asked (FR-NOT-04). */
-    void ask(UUID ownerId) {
+    /**
+     * The process reached AWAITING_CONFIRMATION: every trusted person who accepted is asked (FR-NOT-04), except the one
+     * whose report started it, who is in the Mini App already.
+     */
+    void ask(UUID ownerId, @Nullable UUID reporter) {
+        ActivationStore.Process process = store.find(ownerId);
+        trust.contacts(ownerId).stream().filter(TrustNetwork.Contact::trustedPerson)
+                .filter(contact -> !contact.personId().equals(reporter)).forEach(contact -> ask(contact, process));
+    }
+
+    /**
+     * The trusted person who reports the event (FR-ACT-17), with the owner lock taken. 404 for everybody else, 409 for a
+     * lost key.
+     */
+    TrustNetwork.Contact reporter(UUID ownerId, long telegramUserId) {
+        limiter.acquire(REPORTS, Long.toString(telegramUserId));
+        lockOwner(ownerId);
+        TrustNetwork.Contact me = trustedContact(ownerId, telegramUserId);
+        if ("LOST".equals(me.keyStatus())) {
+            throw ApiException.conflict(KEY_LOST, null);
+        }
+        return me;
+    }
+
+    /** Whether anybody confirmed the current episode, also when the confirmation does not count. */
+    boolean any(ActivationStore.Process process) {
+        return releases.anyConfirmation(process.ownerId(), process.activationId());
+    }
+
+    /** A report ended without a confirmation: nobody is asked any more. */
+    void reportEnded(UUID ownerId) {
+        outbox.drop(ownerId, ProcessDeliveries.CONFIRMATION_REQUEST, ProcessDeliveries.CONFIRMATION_CHANGED);
+        releases.requestsDone(ownerId);
+    }
+
+    /**
+     * The request to this person reached nobody for a day: they are asked again, under the owner lock, without any
+     * change of the process. A person who was reached, who confirmed, or whose episode is over is not asked.
+     */
+    void askAgain(UUID ownerId, UUID personId) {
+        ReleaseStore.UnansweredRequest last = releases.requestNotTaken(personId).orElse(null);
+        Instant now = business.now();
+        if (last == null || last.againAt().isAfter(now)) {
+            return;
+        }
+        ActivationStore.Process process = store.find(ownerId);
+        TrustNetwork.Contact contact = trust.contacts(ownerId).stream()
+                .filter(person -> person.personId().equals(personId) && person.trustedPerson()).findFirst()
+                .orElse(null);
+        if (contact == null || !"AWAITING_CONFIRMATION".equals(process.state())
+                || !process.activationId().equals(last.activationId())
+                || releases.confirmed(ownerId, process.activationId(), personId)) {
+            releases.requestDone(personId);
+        } else if (!outbox.over(last.messageId())) {
+            // A retry is still open, for example because Telegram asked to wait: no second copy beside it.
+            releases.requestNotTaken(ownerId, last.activationId(), personId, last.messageId(),
+                    now.plus(REQUEST_INTERVAL));
+        } else {
+            ask(contact, process);
+        }
+    }
+
+    private void ask(TrustNetwork.Contact contact, ActivationStore.Process process) {
+        UUID ownerId = contact.ownerId();
+        UUID activationId = process.activationId();
         Instant now = business.now();
         String ownerName = store.owner(ownerId).name();
-        for (TrustNetwork.Contact contact : trust.contacts(ownerId)) {
-            if (contact.trustedPerson()) {
-                ReleaseTexts texts = ReleaseTexts.of(String.valueOf(contact.language()));
-                release.tell(contact, texts.askTrusted.formatted(ownerName == null ? "" : ownerName), null, now);
-            }
+        Message message = Message.toPerson(ProcessDeliveries.CONFIRMATION_REQUEST, ownerId, contact.personId())
+                .about(activationId, null, null);
+        ReleaseTexts texts = ReleaseTexts.of(String.valueOf(contact.language()));
+        String text = (process.reported() ? texts.askReported : texts.askTrusted)
+                .formatted(ownerName == null ? "" : ownerName);
+        if (release.tell(contact, message, text, null, now)) {
+            releases.requestDone(contact.personId());
+        } else {
+            // Also while retries follow: if one of them is accepted, ProcessDeliveries removes this again.
+            releases.requestNotTaken(ownerId, activationId, contact.personId(), message.id(),
+                    now.plus(REQUEST_INTERVAL));
         }
     }
 
     /** A cancellation: the confirmations of the episode are deleted and the trusted persons told (FR-ACT-10). */
     void cancelled(UUID ownerId, UUID activationId) {
+        outbox.drop(ownerId, ProcessDeliveries.CONFIRMATION_REQUEST);
+        releases.requestsDone(ownerId);
         releases.deleteConfirmations(ownerId, activationId);
         releases.saveRekeyBaseline(ownerId);
         Instant now = business.now();
@@ -123,7 +206,10 @@ public class Confirmations {
         for (TrustNetwork.Contact contact : trust.contacts(ownerId)) {
             if (contact.trustedPerson()) {
                 ReleaseTexts texts = ReleaseTexts.of(String.valueOf(contact.language()));
-                release.tell(contact, texts.cancelled.formatted(ownerName == null ? "" : ownerName), null, now);
+                Message message = Message.toPerson(ProcessDeliveries.CANCELLED, ownerId, contact.personId())
+                        .about(activationId, null, null);
+                release.tell(contact, message, texts.cancelled.formatted(ownerName == null ? "" : ownerName), null,
+                        now);
             }
         }
     }
@@ -193,9 +279,20 @@ public class Confirmations {
             return;
         }
         if (releases.withdraw(ownerId, activationId, me.personId())) {
-            store.auditAbout(ownerId, business.now(), "WITHDRAWN", null, null, me.personId(), null);
+            Instant now = business.now();
+            store.auditAbout(ownerId, now, "WITHDRAWN", null, null, me.personId(), null);
+            if (process.reported() && !any(process)) {
+                // Nobody stands behind the report any more, so it ends unless somebody confirms in time (FR-ACT-17).
+                store.save(process.withDue(ActivationEngine.REPORT_EXPIRED, now.plus(reportWindow())), security.now());
+            }
             notices.changed(ownerId, me.personId());
         }
+    }
+
+    /** How long a report waits for the first confirmation. */
+    Duration reportWindow() {
+        Duration minimum = business.minimumWindow();
+        return minimum.compareTo(REPORT_WINDOW) > 0 ? minimum : REPORT_WINDOW;
     }
 
     /** The number of confirmations of the current episode that count, for the dashboard. */

@@ -7,6 +7,7 @@ const EVENTS = {
   REPEATED_CHECK_IN: "повторная проверка",
   FINAL_CHECK_IN: "последняя проверка",
   CHECK_INS_EXPIRED: "запрос подтверждений у доверенных лиц",
+  REPORT_EXPIRED: "сообщение доверенного лица истекает без подтверждений",
   WAITING_NOTICE: "уведомление о периоде ожидания",
   WAITING_END: "конец периода ожидания",
   CAPSULE_AVAILABLE: "выдача капсулы получателю",

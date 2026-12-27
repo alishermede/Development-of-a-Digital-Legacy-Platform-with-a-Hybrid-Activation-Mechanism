@@ -68,6 +68,11 @@
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-mail</artifactId>
         </dependency>
+        <dependency>
+            <!-- Already there at run time through the starter; the code reads the SMTP answer codes of its exceptions. -->
+            <groupId>org.eclipse.angus</groupId>
+            <artifactId>angus-mail</artifactId>
+        </dependency>
         <!-- Bot API types, the sending client and long polling in development (ADR 0004). -->
         <dependency>
             <groupId>org.telegram</groupId>
