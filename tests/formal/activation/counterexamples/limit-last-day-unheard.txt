@@ -1,0 +1,32 @@
+limit-LastDayHeard: size 2-of-3, variant code, late server TRUE; violated: LastDayHeard
+
+  1  Initial                    state = "NOT_ARMED", stage = "none", due = "none", left = 0, up = TRUE, picked = "none", conf = (p1 :> "none" @@ p2 :> "none" @@ p3 :> "none"), person = (p1 :> "able" @@ p2 :> "able" @@ p3 :> "partial"), paused = FALSE, endsIn = 0, oldKeys = FALSE, settled = FALSE, recipient = TRUE, full = 0, given = {}, waited = -1, stopped = FALSE, flaws = {}
+  2  OwnerArms                  state = "ACTIVE", due = "SEND_SCHEDULED", left = 1
+  3  Tick                       left = 0
+  4  PicksDueEvent              picked = "SEND_SCHEDULED"
+  5  ProcessesDueEvent          state = "CHECK_IN_PENDING", stage = "SCHEDULED", due = "SEND_REPEATED", left = 4, picked = "none"
+  6  Tick                       left = 3
+  7  Tick                       left = 2
+  8  Tick                       left = 1
+  9  Tick                       left = 0
+ 10  PicksDueEvent              picked = "SEND_REPEATED"
+ 11  ProcessesDueEvent          stage = "REPEATED", due = "SEND_FINAL", left = 2, picked = "none", full = 1
+ 12  Tick                       left = 1
+ 13  Tick                       left = 0
+ 14  PicksDueEvent              picked = "SEND_FINAL"
+ 15  ProcessesDueEvent          stage = "FINAL", due = "FINAL_EXPIRED", left = 1, picked = "none", full = 2
+ 16  Tick                       left = 0
+ 17  PicksDueEvent              picked = "FINAL_EXPIRED"
+ 18  ProcessesDueEvent          state = "AWAITING_CONFIRMATION", stage = "none", due = "none", picked = "none", full = 3
+ 19  PersonConfirms             conf = (p1 :> "counted" @@ p2 :> "none" @@ p3 :> "none"), given = {p1}
+ 20  PersonConfirms             state = "WAITING_PERIOD", due = "WAITING_NOTICE", left = 2, conf = (p1 :> "counted" @@ p2 :> "counted" @@ p3 :> "none"), endsIn = 4, given = {p1, p2}, waited = 0
+ 21  Tick                       left = 1, endsIn = 3, waited = 1
+ 22  Tick                       left = 0, endsIn = 2, waited = 2
+ 23  PicksDueEvent              picked = "WAITING_NOTICE"
+ 24  ProcessesDueEvent          due = "WAITING_END", left = 2, picked = "none"
+ 25  ServerStops                up = FALSE
+ 26  Tick                       left = 1, endsIn = 1, waited = 3, flaws = {"unheard-end"}
+ 27  Tick                       left = 0, endsIn = 0, waited = 4
+ 28  ServerStarts               up = TRUE
+ 29  PicksDueEvent              picked = "WAITING_END"
+ 30  ProcessesDueEvent          state = "RELEASED", due = "none", picked = "none"
