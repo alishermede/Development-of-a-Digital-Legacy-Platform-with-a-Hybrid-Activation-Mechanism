@@ -2,6 +2,7 @@ package kz.dlp.telegram;
 
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.regex.Pattern;
+import kz.dlp.notifications.DeliveryResult;
 import kz.dlp.notifications.SmsGateway;
 import kz.dlp.shared.clock.SecurityClock;
 import org.jspecify.annotations.Nullable;
@@ -23,7 +24,7 @@ import org.telegram.telegrambots.meta.api.objects.replykeyboard.buttons.Keyboard
  * The SMS emulator (stage plan, 3.2): {@link SmsGateway} through a second test bot. A test phone starts the emulator
  * bot once and shares its own contact; from then on, what the system would send to that number by SMS comes from the
  * emulator bot, marked "SMS". A number that never subscribed gets nothing, like a phone that is off, and the gateway
- * answers {@code false}. {@code dl.sms.emulator.drop-rate} drops that share of messages on purpose for the tests of
+ * answers {@code NO_ADDRESS}. {@code dl.sms.emulator.drop-rate} drops that share of messages on purpose for the tests of
  * FR-NOT-13. Telegram accepting a message is not delivery, and both bots fail together with Telegram.
  */
 @Component
@@ -55,24 +56,24 @@ class SmsEmulator implements SmsGateway {
     }
 
     @Override
-    public boolean send(String phone, String text) {
+    public DeliveryResult send(String phone, String text) {
         try {
             return deliver(phone, text);
         } catch (RuntimeException failed) {
             // Neither the number nor the text goes into the log (NFR-SEC-07).
             LOG.error("An emulated SMS was not sent: {}", failed.getClass().getName());
-            return false;
+            return DeliveryResult.transientFailure(DeliveryResult.Category.INTERNAL);
         }
     }
 
-    private boolean deliver(String phone, String text) {
+    private DeliveryResult deliver(String phone, String text) {
         Long telegramUserId = numbers.userOf(phone).orElse(null);
         if (telegramUserId == null) {
-            return false;
+            return DeliveryResult.permanentFailure(DeliveryResult.Category.NO_ADDRESS);
         }
         if (dropRate > 0 && ThreadLocalRandom.current().nextDouble() < dropRate) {
             LOG.info("The SMS emulator dropped a message on purpose (drop rate {})", dropRate);
-            return false;
+            return DeliveryResult.transientFailure(DeliveryResult.Category.DROPPED);
         }
         return transport.send(SendMessage.builder().chatId(telegramUserId).text("SMS\n\n" + text).build());
     }

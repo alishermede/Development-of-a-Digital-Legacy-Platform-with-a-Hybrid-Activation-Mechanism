@@ -36,6 +36,7 @@ import kz.dlp.TestOwners;
 import kz.dlp.TestcontainersConfiguration;
 import kz.dlp.auth.AuthKeyHasher;
 import kz.dlp.notifications.EmailMessage;
+import kz.dlp.notifications.MessageQueue;
 import kz.dlp.shared.clock.DueEventProcessor;
 import kz.dlp.shared.clock.MutableSecurityClock;
 import kz.dlp.shared.error.ProblemCodes;
@@ -97,6 +98,9 @@ class ActivationProcessTests {
     PersonKeys personKeys;
 
     @Autowired
+    MessageQueue messages;
+
+    @Autowired
     TelegramTestConfiguration.RecordingGateway telegram;
 
     @Autowired
@@ -114,6 +118,7 @@ class ActivationProcessTests {
     void anOwner() {
         // Processes of earlier tests stay where they are: the clock moves on, and their check-ins would arrive here.
         jdbc.sql("update activation_process set due_event = null, due_at = null").update();
+        jdbc.sql("delete from confirmation_request").update();
         owner = new OwnerClient(port, TestOwners.create(jdbc, clock.now(), "Алексей"));
         ownerTelegram = ThreadLocalRandom.current().nextLong(1, Long.MAX_VALUE);
         authKey = TestOwners.bytes(32);
@@ -343,8 +348,15 @@ class ActivationProcessTests {
         assertThat(state.path("state").asString()).isEqualTo("ACTIVE");
         assertThat(state.path("deliveryFault").asBoolean()).isTrue();
         assertThat(instant(state, "nextCheckInAt")).isEqualTo(scheduled.plus(Duration.ofDays(1)));
-        assertThat(owner.expect(200, "GET", "/api/v1/activation/history", null).get(0).path("result").asString())
-                .isEqualTo("FAILED");
+        // The email about the fault may be a newer line of the history.
+        JsonNode newestCheckIn = null;
+        for (JsonNode event : owner.expect(200, "GET", "/api/v1/activation/history", null)) {
+            if (newestCheckIn == null && "CHECK_IN_SENT".equals(event.path("type").asString())) {
+                newestCheckIn = event;
+            }
+        }
+        assertThat(newestCheckIn).isNotNull();
+        assertThat(newestCheckIn.path("result").asString()).isEqualTo("FAILED");
 
         moveTo(scheduled.plus(Duration.ofDays(10)));
         telegram.sent.clear();
@@ -616,11 +628,13 @@ class ActivationProcessTests {
         JsonNode state = owner.expect(200, "GET", "/api/v1/activation", null);
         assertThat(state.path("state").asString()).as("k = 2 with one trusted person").isEqualTo("NOT_ARMED");
         assertThat(codes(state.path("readinessIssues"))).contains("NOT_ENOUGH_TRUSTED_PERSONS");
+        Settled.await(messages);
         EmailMessage notice = only(emails.to("owner-" + id() + "@example.kz"));
         assertThat(notice.subject()).isEqualTo("MURA: проверки остановлены");
         // What to do is true in every case: comparing codes, or first inviting somebody.
         assertThat(notice.text()).contains("Откройте кабинет", "сверить коды", "пригласить", "сам обновит ключи капсул")
                 .doesNotContain("запустите проверки снова");
+        Settled.await(messages);
         assertThat(onlyTelegram().getText()).startsWith("MURA: проверки остановлены");
     }
 
@@ -655,6 +669,7 @@ class ActivationProcessTests {
         JsonNode state = owner.expect(200, "GET", "/api/v1/activation", null);
         assertThat(state.path("state").asString()).as("two persons hold shares that need three").isEqualTo("NOT_ARMED");
         assertThat(codes(state.path("readinessIssues"))).contains("NOT_ENOUGH_TRUSTED_PERSONS", "SHARES_OUTDATED");
+        Settled.await(messages);
         assertThat(onlyTelegram().getText()).startsWith("MURA: проверки остановлены");
 
         resplit(capsuleIds().getFirst(), 2, holders.subList(0, 2));
@@ -944,8 +959,8 @@ class ActivationProcessTests {
 
     private Update update(long user, String content) {
         return JSON.readValue("""
-                {"update_id":1,"message":{"message_id":1,"date":%d,"chat":{"id":%d,"type":"private"},
+                {"update_id":1,"message":{"message_id":1,"date":1,"chat":{"id":%d,"type":"private"},
                  "from":{"id":%d,"is_bot":false,"first_name":"A","language_code":"ru"},%s}}"""
-                .formatted(clock.now().getEpochSecond(), user, user, content), Update.class);
+                .formatted(user, user, content), Update.class);
     }
 }

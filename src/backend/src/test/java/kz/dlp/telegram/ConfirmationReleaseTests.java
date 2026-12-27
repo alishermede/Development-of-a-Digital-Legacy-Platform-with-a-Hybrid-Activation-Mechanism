@@ -9,8 +9,6 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.security.SecureRandom;
 import java.time.Duration;
 import java.time.Instant;
@@ -62,7 +60,6 @@ import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.context.ApplicationContext;
 import org.springframework.context.SmartLifecycle;
 import org.springframework.context.annotation.Import;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.telegram.telegrambots.meta.api.methods.send.SendMessage;
@@ -149,6 +146,7 @@ class ConfirmationReleaseTests {
     @BeforeEach
     void anOwner() {
         jdbc.sql("update activation_process set due_event = null, due_at = null").update();
+        jdbc.sql("delete from confirmation_request").update();
         jdbc.sql("update released_capsule set notified = true").update();
         jdbc.sql("delete from share_request").update();
         jdbc.sql("delete from share_report").update();
@@ -232,6 +230,147 @@ class ConfirmationReleaseTests {
         confirm(holder, task, clock.now().minus(Duration.ofMinutes(9)).toString(), 202, null);
         assertThat(owner.expect(200, "GET", "/api/v1/activation", null).path("state").asString())
                 .isEqualTo("WAITING_PERIOD");
+    }
+
+    // A trusted person reports the event (FR-ACT-17)
+
+    /** Without a missed check-in: the report asks the others, k confirmations start the waiting period, then release. */
+    @Test
+    void trustedPersonsStartTheWaitingPeriodWithoutMissedCheckIns() {
+        ready(2, 0);
+        owner.expect(200, "POST", "/api/v1/activation/arm", null);
+        emails.sent.clear();
+        telegram.sent.clear();
+        Holder first = trusted.get(0);
+        Holder second = trusted.get(1);
+
+        report(first, 204, null);
+        JsonNode state = owner.expect(200, "GET", "/api/v1/activation", null);
+        assertThat(state.path("state").asString()).isEqualTo("AWAITING_CONFIRMATION");
+        assertThat(state.path("startedBy").asString()).isEqualTo("REPORT");
+        assertThat(state.path("confirmations").asInt()).as("the report is no confirmation").isZero();
+        assertThat(emails.to(email()).getLast().subject())
+                .isEqualTo("MURA: доверенное лицо сообщило, что с вами что-то случилось");
+        assertThat(lastTo(ownerTelegram()).getText()).contains("отмените процесс").doesNotContain(nameOf(first));
+        assertThat(lastTo(second.telegramUserId()).getText())
+                .startsWith("MURA: доверенное лицо сообщило, что с человеком по имени Алексей что-то случилось.");
+        assertThat(telegram.to(first.telegramUserId())).as("the person who reported is not asked").isEmpty();
+
+        confirmNow(first);
+        assertThat(emails.to(email()).getLast().text()).contains("сообщило одно из ваших доверенных лиц")
+                .doesNotContain("Вы не ответили");
+        assertThat(state()).as("k - 1").isEqualTo("AWAITING_CONFIRMATION");
+        confirmNow(second);
+        expectWaitingUntil(clock.now().plus(Duration.ofDays(7)));
+        report(first, 409, "WAITING_PERIOD");
+        runTo(clock.now().plus(Duration.ofDays(7)));
+        assertThat(state()).isEqualTo("RELEASED");
+        assertThat(shares()).hasSize(2);
+        report(first, 409, "RELEASED");
+        assertThat(jdbc.sql("select count(*) from audit_event where owner_id = ? and type = 'CHECK_IN_SENT'")
+                .param(id()).query(Integer.class).single()).as("no check-in was needed").isZero();
+        assertThat(jdbc.sql("select person_id from audit_event where owner_id = ? and type = 'REPORTED'")
+                .param(id()).query(UUID.class).list()).containsExactly(first.personId());
+    }
+
+    @Test
+    void theOwnerCancelsAReportedProcess() {
+        ready(2, 0);
+        owner.expect(200, "POST", "/api/v1/activation/arm", null);
+        report(trusted.get(0), 204, null);
+        confirmNow(trusted.get(0));
+        confirmNow(trusted.get(1));
+        owner.problem(409, "CANCEL_REQUIRED", "POST", "/api/v1/activation/check-in", null);
+        owner.expect(200, "POST", "/api/v1/activation/cancel", "{\"authKey\":\"" + b64(authKey) + "\"}");
+        assertThat(state()).isEqualTo("ACTIVE");
+        assertThat(jdbc.sql("select count(*) from confirmation where owner_id = ?").param(id())
+                .query(Integer.class).single()).isZero();
+        report(trusted.get(0), 409, "REKEY_REQUIRED");
+        commit(2);
+        report(trusted.get(0), 204, null);
+        assertThat(state()).isEqualTo("AWAITING_CONFIRMATION");
+    }
+
+    /** One person cannot start the waiting period alone, nor keep the check-ins from going on. */
+    @Test
+    void aReportThatNobodyConfirmsEndsAfterADayAndTheCheckInsGoOn() {
+        ready(2, 0);
+        owner.expect(200, "POST", "/api/v1/activation/arm", null);
+        Instant scheduled = instant(owner.expect(200, "GET", "/api/v1/activation", null), "nextCheckInAt");
+        Instant reported = clock.now();
+        report(trusted.get(0), 204, null);
+        report(trusted.get(1), 204, null);
+        assertThat(jdbc.sql("select due_event from activation_process where owner_id = ?").param(id())
+                .query(String.class).single()).isEqualTo("REPORT_EXPIRED");
+        assertThat(jdbc.sql("select count(*) from audit_event where owner_id = ? and type = 'REPORTED'").param(id())
+                .query(Integer.class).single()).as("a second report changes nothing").isEqualTo(1);
+        emails.sent.clear();
+        runTo(reported.plus(Duration.ofHours(24)));
+        JsonNode state = owner.expect(200, "GET", "/api/v1/activation", null);
+        assertThat(state.path("state").asString()).isEqualTo("ACTIVE");
+        assertThat(state.has("startedBy")).isFalse();
+        assertThat(state.path("rekeyRequired").asBoolean()).isFalse();
+        assertThat(instant(state, "nextCheckInAt")).as("at the next check-in time at the latest")
+                .isBeforeOrEqualTo(scheduled.isAfter(clock.now()) ? scheduled : clock.now().plus(Duration.ofDays(1)));
+        assertThat(emails.to(email()).getLast().subject()).isEqualTo("MURA: сообщение никто не подтвердил");
+        mini(trusted.get(0), "GET", "/api/v1/mini/confirmations/" + id(), null, 409, "NOT_AWAITING_CONFIRMATION");
+    }
+
+    @Test
+    void aReportWithAConfirmationWaitsAndEndsADayAfterTheLastWithdrawal() {
+        ready(2, 0);
+        owner.expect(200, "POST", "/api/v1/activation/arm", null);
+        report(trusted.get(0), 204, null);
+        confirmNow(trusted.get(0));
+        runTo(clock.now().plus(Duration.ofDays(5)));
+        assertThat(state()).as("somebody stands behind the report").isEqualTo("AWAITING_CONFIRMATION");
+        withdraw(trusted.get(0));
+        runTo(clock.now().plus(Duration.ofHours(23)));
+        assertThat(state()).isEqualTo("AWAITING_CONFIRMATION");
+        runTo(clock.now().plus(Duration.ofHours(1)));
+        assertThat(state()).isEqualTo("ACTIVE");
+    }
+
+    @Test
+    void aReportDuringACheckInDoesNotWaitForItsEnd() {
+        ready(1, 0);
+        owner.expect(200, "POST", "/api/v1/activation/arm", null);
+        moveTo(clock.now().atZone(ALMATY).toLocalDate().plusDays(1).atTime(LocalTime.of(10, 0)).atZone(ALMATY)
+                .toInstant());
+        assertThat(state()).isEqualTo("CHECK_IN_PENDING");
+        report(trusted.get(0), 204, null);
+        confirmNow(trusted.get(0));
+        expectWaitingUntil(clock.now().plus(Duration.ofDays(7)));
+    }
+
+    @Test
+    void onlyAPersonWhoseConfirmationWouldCountCanReportAndOnlyWhileTheChecksRun() {
+        ready(1, 0);
+        report(trusted.get(0), 409, "NOT_ARMED");
+        owner.expect(200, "POST", "/api/v1/activation/arm", null);
+        report(recipient, 404, "NOT_FOUND");
+        trusted.add(person("TRUSTED_PERSON"));
+        report(trusted.get(1), 409, "CANNOT_CONFIRM");
+        assertThat(state()).isEqualTo("ACTIVE");
+        for (int i = 0; i < 4; i++) {
+            report(trusted.get(1), 409, "CANNOT_CONFIRM");
+        }
+        report(trusted.get(1), 429, "RATE_LIMITED");
+    }
+
+    /** Missed check-ins still ask the trusted persons, and still release nothing by themselves (FR-ACT-07). */
+    @Test
+    void silenceAsksTheTrustedPersonsButReleasesNothing() {
+        ready(2, 0);
+        armAndEscalate();
+        assertThat(owner.expect(200, "GET", "/api/v1/activation", null).path("startedBy").asString())
+                .isEqualTo("SILENCE");
+        runTo(clock.now().plus(Duration.ofDays(60)));
+        assertThat(state()).isEqualTo("AWAITING_CONFIRMATION");
+    }
+
+    private void report(Holder holder, int status, @Nullable String code) {
+        mini(holder, "POST", "/api/v1/mini/owners/" + id() + "/report-event", null, status, code);
     }
 
     // The owner's messages about confirmations (FR-NOT-05)
@@ -1105,29 +1244,8 @@ class ConfirmationReleaseTests {
         assertThat(instant(state, "nextCheckInAt")).isEqualTo(sent.plus(Duration.ofDays(1)));
     }
 
-    /**
-     * The process of this owner is copied, the action happens, and the copy comes back with the real script of a
-     * restore. Views limit the script to this owner, because other test classes use the same database.
-     */
     private void restoreAfter(Runnable lost) throws IOException {
-        String script = Files.readString(Path.of("../../deploy/backup/after-restore.sql"));
-        JdbcTemplate database = new JdbcTemplate(dataSource);
-        List<String> tables = List.of("activation_process", "confirmation", "confirmation_share");
-        String mine = " where owner_id = '" + id() + "'";
-        database.execute("create schema restored");
-        try {
-            tables.forEach(table -> database.execute(
-                    "create table restored.copy_" + table + " as select * from " + table + mine));
-            lost.run();
-            StringBuilder restore = new StringBuilder("begin;");
-            tables.reversed().forEach(table -> restore.append("delete from " + table + mine + ";"));
-            tables.forEach(table -> restore.append(
-                    "insert into " + table + " select * from restored.copy_" + table + ";"));
-            database.execute(restore + "create view restored.activation_process as select * from public.activation_process"
-                    + mine + "; set local search_path = restored, public;" + script + "commit;");
-        } finally {
-            database.execute("drop schema restored cascade");
-        }
+        RestoredProcess.after(dataSource, id(), lost);
     }
 
     @Test
@@ -1234,6 +1352,9 @@ class ConfirmationReleaseTests {
 
         jdbc.sql("insert into confirmation_notice (owner_id, person_id, activation_id, told, sent_at) "
                 + "values (?, ?, ?, 'CONFIRMED', now())").params(id(), holder.personId(), UUID.randomUUID()).update();
+        jdbc.sql("insert into confirmation_request (person_id, owner_id, activation_id, message_id, again_at) "
+                + "values (?, ?, ?, ?, now())")
+                .params(holder.personId(), id(), UUID.randomUUID(), UUID.randomUUID()).update();
 
         UUID ownerId = id();
         List<UUID> persons = jdbc.sql("select id from person where owner_id = ?").param(ownerId).query(UUID.class)

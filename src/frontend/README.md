@@ -26,7 +26,7 @@ Normal development proxies /api to http://127.0.0.1:8080. Production must serve 
 
 ## Current contract and behavior
 
-The code follows contract v0.9.0. The generated types were made from v0.8.0; v0.9.0 adds only the owner clock of the demo stand and more documented error answers, which the cabinet does not need. Regenerate with openapi-typescript 7.13.0 from the contract version that the code targets.
+The generated types were made from contract v0.12.0. The Mini App uses its new operation: a trusted person can report the event without waiting for missed check-ins (FR-ACT-17). Regenerate with openapi-typescript 7.13.0 from the contract version that the code targets.
 
 The owner UI includes registration/login/logout, email confirmation/resend, name before invitations, owner-wide people (new invitation link, rename, roles, removal), encrypted capsule creation/upload/share commit, Telegram linking, SMS verification, readiness/arming, history, check-in, password-authenticated cancellation, master password change, recovery with the recovery key and account deletion. TOTP controls are deferred. A wrong reauthentication key does not by itself end a valid session.
 

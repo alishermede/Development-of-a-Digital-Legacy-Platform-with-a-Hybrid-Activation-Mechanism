@@ -1,5 +1,6 @@
 package kz.dlp.telegram;
 
+import kz.dlp.notifications.DeliveryResult;
 import kz.dlp.notifications.TelegramMessenger;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -26,12 +27,12 @@ class BotMessenger implements TelegramMessenger {
     }
 
     @Override
-    public boolean send(long telegramUserId, String text) {
+    public DeliveryResult send(long telegramUserId, String text) {
         return deliver(SendMessage.builder().chatId(telegramUserId).text(text).build());
     }
 
     @Override
-    public boolean sendWithAppButton(long telegramUserId, String text, String buttonText, String url) {
+    public DeliveryResult sendWithAppButton(long telegramUserId, String text, String buttonText, String url) {
         InlineKeyboardButton button = InlineKeyboardButton.builder().text(buttonText).webApp(new WebAppInfo(url)).build();
         return deliver(SendMessage.builder().chatId(telegramUserId).text(text)
                 .replyMarkup(InlineKeyboardMarkup.builder().keyboardRow(new InlineKeyboardRow(button)).build())
@@ -39,20 +40,20 @@ class BotMessenger implements TelegramMessenger {
     }
 
     @Override
-    public boolean sendWithButton(long telegramUserId, String text, String buttonText, String callbackData) {
+    public DeliveryResult sendWithButton(long telegramUserId, String text, String buttonText, String callbackData) {
         InlineKeyboardButton button = InlineKeyboardButton.builder().text(buttonText).callbackData(callbackData).build();
         return deliver(SendMessage.builder().chatId(telegramUserId).text(text)
                 .replyMarkup(InlineKeyboardMarkup.builder().keyboardRow(new InlineKeyboardRow(button)).build())
                 .build());
     }
 
-    private boolean deliver(SendMessage message) {
+    private DeliveryResult deliver(SendMessage message) {
         try {
             return telegram.send(message);
         } catch (RuntimeException failed) {
             // Neither the chat nor the text goes into the log (NFR-SEC-07).
             LOG.error("A Telegram message was not sent: {}", failed.getClass().getName());
-            return false;
+            return DeliveryResult.transientFailure(DeliveryResult.Category.INTERNAL);
         }
     }
 }

@@ -1,0 +1,67 @@
+@startuml 10-sequence-release
+' DIP-53 — UC-20, UC-15, UC-16: release after the waiting period and opening of a capsule by the recipient
+' Code: kz.dlp.activation.DueEvents, Release (end, release, available, keys, content), src/frontend/src/mini-api.ts (open)
+skinparam shadowing false
+skinparam sequenceMessageAlign left
+hide footbox
+title Release and opening of a capsule by the recipient
+
+actor Recipient as person
+box "Phone (trusted)" #EAF5EA
+  participant "Mini App +\nCrypto Core" as mini
+end box
+participant "Telegram / SMS" as channel
+box "Server (sees only ciphertext)" #F3F3F3
+  participant "Backend" as api
+  database "PostgreSQL" as db
+end box
+
+== The waiting period ends ==
+api -> db : periodic job: WAITING_END is due
+group one transaction, advisory lock and owner row locked
+  loop every capsule
+    api -> db : recipients with at least k shares sealed to them
+    api -> db : released_capsule: available_at = now + release delay;\nreleased_recipient: only these recipients
+  end
+  api -> db : state RELEASED
+end
+note right of api
+  After a restart the event is still in the table
+  and is processed by the next run.
+end note
+
+== The release delay of the capsule ends (0-365 days) ==
+loop every hour until accepted, at most 7 days
+  api -> channel : a capsule is available\n(Telegram; SMS if Telegram fails)
+end
+channel -> person : message without title or content
+
+== Opening ==
+person -> mini : opens the capsule
+mini -> api : GET /mini/capsules/{id}
+alt not released to this person
+  api --> mini : 404
+else the release delay is still running
+  api --> mini : 403 NOT_AVAILABLE
+else available
+  api --> mini : encrypted title, shares sealed to the recipient
+  mini -> mini : private key from SecureStorage;\nopen the shares
+  opt no share opens: the recipient's key was replaced after the confirmations
+    mini --> person : cannot be opened, the shares are\nsealed to the old key (known limit)
+    note right of mini : the scenario ends here
+  end
+  mini -> api : GET /mini/capsules/{id}/content
+  api --> mini : ciphertext
+  mini -> mini : rebuild the key from k shares;\nAES-GCM check of the title
+  alt the key is correct
+    mini -> mini : decrypt the content
+    mini --> person : message and files
+  else a share is damaged
+    mini -> mini : try other sets of k shares
+    note right of mini
+      Opens if k good shares are left;
+      otherwise an error is shown.
+    end note
+  end
+end
+@enduml

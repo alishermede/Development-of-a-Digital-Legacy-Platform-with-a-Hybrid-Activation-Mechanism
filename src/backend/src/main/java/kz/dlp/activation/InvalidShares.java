@@ -12,7 +12,9 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import kz.dlp.capsules.CapsuleCatalog;
+import kz.dlp.notifications.Message;
 import kz.dlp.notifications.MessageQueue;
+import kz.dlp.notifications.Outbox;
 import kz.dlp.shared.clock.BusinessClock;
 import kz.dlp.shared.clock.SecurityClock;
 import kz.dlp.shared.data.OwnerLock;
@@ -64,6 +66,7 @@ public class InvalidShares {
     private final ShareVault shares;
     private final CapsuleCatalog capsules;
     private final MessageQueue messages;
+    private final Outbox outbox;
     private final TransactionTemplate transaction;
     private final OwnerLock ownerLock;
     private final RateLimiter limiter;
@@ -71,8 +74,8 @@ public class InvalidShares {
     private final SecurityClock security;
 
     InvalidShares(ActivationStore store, ReleaseStore releases, Release release, TrustNetwork trust, ShareVault shares,
-            CapsuleCatalog capsules, MessageQueue messages, TransactionTemplate transaction, OwnerLock ownerLock,
-            RateLimiter limiter, BusinessClock business, SecurityClock security) {
+            CapsuleCatalog capsules, MessageQueue messages, Outbox outbox, TransactionTemplate transaction,
+            OwnerLock ownerLock, RateLimiter limiter, BusinessClock business, SecurityClock security) {
         this.store = store;
         this.releases = releases;
         this.release = release;
@@ -80,6 +83,7 @@ public class InvalidShares {
         this.shares = shares;
         this.capsules = capsules;
         this.messages = messages;
+        this.outbox = outbox;
         this.transaction = transaction;
         this.ownerLock = ownerLock;
         this.limiter = limiter;
@@ -119,7 +123,6 @@ public class InvalidShares {
 
     /**
      * A valid answer to the requests of this person: the shares are stored, and their recipients told after the commit.
-     * A recipient who is not told, because the queue is full or stops, finds the share with the next try to open.
      */
     void answered(UUID ownerId, UUID activationId, UUID personId, String issuedAt, byte[] signature,
             List<ReleaseStore.Item> items) {
@@ -129,7 +132,8 @@ public class InvalidShares {
         for (TrustNetwork.Contact contact : trust.contacts(ownerId)) {
             if (recipients.contains(contact.personId())) {
                 String text = InvalidShareTexts.of(String.valueOf(contact.language())).newShare;
-                messages.sendAfterCommit(() -> release.tell(contact, text, null, business.now()));
+                outbox.enqueue(Message.toPerson(ProcessDeliveries.SHARE_ARRIVED, ownerId, contact.personId())
+                        .about(activationId, null, personId), release.personContents(contact, text));
             }
         }
     }
@@ -208,27 +212,50 @@ public class InvalidShares {
         messages.sendAfterCommit(() -> send(new ReleaseStore.ShareNotice(ownerId, null)));
     }
 
-    // The right to send is taken in a short transaction; the message goes after it, with no lock and no connection.
+    // The right to send is taken, and the message stored, in a short transaction; it goes after it, with no lock and no
+    // connection.
     private void send(ReleaseStore.ShareNotice notice) {
-        if (notice.personId() == null) {
-            if (Boolean.TRUE.equals(transaction.execute(status -> claim(notice)))) {
-                InvalidShareTexts texts = InvalidShareTexts.of(store.owner(notice.ownerId()).language());
-                if (release.tellOwner(notice.ownerId(), texts.ownerSubject, texts.owner.formatted(release.cabinet()),
-                        business.now())) {
-                    releases.noticeAccepted(notice);
-                }
-            }
-            return;
+        UUID message = transaction.execute(status -> notice.personId() == null ? takeForOwner(notice)
+                : takeForPerson(notice));
+        if (message != null) {
+            outbox.send(message);
         }
-        TrustNetwork.Contact person = transaction.execute(status -> claimFor(notice));
-        if (person != null) {
-            String ownerName = store.owner(notice.ownerId()).name();
-            String text = InvalidShareTexts.of(String.valueOf(person.language())).askTrusted
-                    .formatted(ownerName == null ? "" : ownerName);
-            if (release.tell(person, text, null, business.now())) {
-                releases.noticeAccepted(notice);
-            }
+    }
+
+    private @Nullable UUID takeForOwner(ReleaseStore.ShareNotice notice) {
+        UUID ownerId = notice.ownerId();
+        if (!claim(notice)) {
+            return null;
         }
+        InvalidShareTexts texts = InvalidShareTexts.of(store.owner(ownerId).language());
+        Message message = Message.toOwner(ProcessDeliveries.SHARES_REPORTED, ownerId);
+        outbox.store(message, release.ownerContents(ownerId,
+                release.message(texts.ownerSubject, texts.owner.formatted(release.cabinet()))));
+        return message.id();
+    }
+
+    private @Nullable UUID takeForPerson(ReleaseStore.ShareNotice notice) {
+        TrustNetwork.Contact person = claimFor(notice);
+        if (person == null) {
+            return null;
+        }
+        String ownerName = store.owner(notice.ownerId()).name();
+        String text = InvalidShareTexts.of(String.valueOf(person.language())).askTrusted
+                .formatted(ownerName == null ? "" : ownerName);
+        Message message = Message.toPerson(ProcessDeliveries.SHARE_REQUEST, notice.ownerId(), person.personId());
+        outbox.store(message, release.personContents(person, text));
+        return message.id();
+    }
+
+    /** A channel took the message to a trusted person, or to the owner when {@code personId} is null. */
+    void taken(UUID ownerId, @Nullable UUID personId) {
+        releases.noticeAccepted(new ReleaseStore.ShareNotice(ownerId, personId));
+    }
+
+    /** Whether this trusted person still has a share to send. */
+    boolean requestOpen(UUID ownerId, UUID personId) {
+        return trust.contacts(ownerId).stream().filter(contact -> contact.personId().equals(personId))
+                .anyMatch(contact -> !release.shareRequests(contact).isEmpty());
     }
 
     private boolean claim(ReleaseStore.ShareNotice notice) {

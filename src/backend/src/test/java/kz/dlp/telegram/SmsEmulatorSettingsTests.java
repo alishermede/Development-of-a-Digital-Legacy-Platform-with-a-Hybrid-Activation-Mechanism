@@ -7,6 +7,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CopyOnWriteArrayList;
+import kz.dlp.notifications.DeliveryResult;
 import kz.dlp.shared.clock.MutableSecurityClock;
 import org.junit.jupiter.api.Test;
 import org.telegram.telegrambots.meta.api.methods.send.SendMessage;
@@ -17,7 +18,10 @@ class SmsEmulatorSettingsTests {
     private static final String TOKEN = "123456:test-only-bot-token";
 
     private final List<SendMessage> sent = new CopyOnWriteArrayList<>();
-    private final SmsEmulatorTransport transport = message -> sent.add(message);
+    private final SmsEmulatorTransport transport = message -> {
+        sent.add(message);
+        return DeliveryResult.accepted(null);
+    };
     private final SmsEmulatorNumbers numbers = new SmsEmulatorNumbers(null) {
         @Override
         Optional<Long> userOf(String phone) {
@@ -30,12 +34,12 @@ class SmsEmulatorSettingsTests {
     void aDropRateOfOneDropsEveryMessageAndZeroNone() {
         SmsEmulator dropping = new SmsEmulator(transport, numbers, clock, 1, "", TOKEN);
         for (int i = 0; i < 20; i++) {
-            assertThat(dropping.send("+77051234567", "text")).isFalse();
+            assertThat(dropping.send("+77051234567", "text").accepted()).isFalse();
         }
         assertThat(sent).as("a dropped message is never sent").isEmpty();
 
         SmsEmulator delivering = new SmsEmulator(transport, numbers, clock, 0, "", TOKEN);
-        assertThat(delivering.send("+77051234567", "text")).isTrue();
+        assertThat(delivering.send("+77051234567", "text").accepted()).isTrue();
         assertThat(sent).hasSize(1);
     }
 
