@@ -590,7 +590,7 @@ export function MiniConnected({
                           actionOrigin.current = event.currentTarget;
                           void run(
                             () => reportEvent(role.ownerId),
-                            "Доверенные лица получили запрос. Теперь подтвердите событие сами.",
+                            "Сообщение создано, запросы доверенным лицам отправляются. Теперь подтвердите событие сами.",
                           );
                         }}
                       >
