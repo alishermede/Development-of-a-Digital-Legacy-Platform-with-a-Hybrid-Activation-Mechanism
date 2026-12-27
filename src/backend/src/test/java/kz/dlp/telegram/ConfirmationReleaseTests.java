@@ -9,8 +9,6 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.security.SecureRandom;
 import java.time.Duration;
 import java.time.Instant;
@@ -62,7 +60,6 @@ import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.context.ApplicationContext;
 import org.springframework.context.SmartLifecycle;
 import org.springframework.context.annotation.Import;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.telegram.telegrambots.meta.api.methods.send.SendMessage;
@@ -149,6 +146,7 @@ class ConfirmationReleaseTests {
     @BeforeEach
     void anOwner() {
         jdbc.sql("update activation_process set due_event = null, due_at = null").update();
+        jdbc.sql("delete from confirmation_request").update();
         jdbc.sql("update released_capsule set notified = true").update();
         jdbc.sql("delete from share_request").update();
         jdbc.sql("delete from share_report").update();
@@ -1105,29 +1103,8 @@ class ConfirmationReleaseTests {
         assertThat(instant(state, "nextCheckInAt")).isEqualTo(sent.plus(Duration.ofDays(1)));
     }
 
-    /**
-     * The process of this owner is copied, the action happens, and the copy comes back with the real script of a
-     * restore. Views limit the script to this owner, because other test classes use the same database.
-     */
     private void restoreAfter(Runnable lost) throws IOException {
-        String script = Files.readString(Path.of("../../deploy/backup/after-restore.sql"));
-        JdbcTemplate database = new JdbcTemplate(dataSource);
-        List<String> tables = List.of("activation_process", "confirmation", "confirmation_share");
-        String mine = " where owner_id = '" + id() + "'";
-        database.execute("create schema restored");
-        try {
-            tables.forEach(table -> database.execute(
-                    "create table restored.copy_" + table + " as select * from " + table + mine));
-            lost.run();
-            StringBuilder restore = new StringBuilder("begin;");
-            tables.reversed().forEach(table -> restore.append("delete from " + table + mine + ";"));
-            tables.forEach(table -> restore.append(
-                    "insert into " + table + " select * from restored.copy_" + table + ";"));
-            database.execute(restore + "create view restored.activation_process as select * from public.activation_process"
-                    + mine + "; set local search_path = restored, public;" + script + "commit;");
-        } finally {
-            database.execute("drop schema restored cascade");
-        }
+        RestoredProcess.after(dataSource, id(), lost);
     }
 
     @Test
@@ -1234,6 +1211,9 @@ class ConfirmationReleaseTests {
 
         jdbc.sql("insert into confirmation_notice (owner_id, person_id, activation_id, told, sent_at) "
                 + "values (?, ?, ?, 'CONFIRMED', now())").params(id(), holder.personId(), UUID.randomUUID()).update();
+        jdbc.sql("insert into confirmation_request (person_id, owner_id, activation_id, message_id, again_at) "
+                + "values (?, ?, ?, ?, now())")
+                .params(holder.personId(), id(), UUID.randomUUID(), UUID.randomUUID()).update();
 
         UUID ownerId = id();
         List<UUID> persons = jdbc.sql("select id from person where owner_id = ?").param(ownerId).query(UUID.class)

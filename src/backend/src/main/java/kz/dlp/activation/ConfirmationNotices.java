@@ -8,8 +8,9 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.UUID;
+import kz.dlp.notifications.Message;
 import kz.dlp.notifications.MessageQueue;
-import kz.dlp.shared.clock.BusinessClock;
+import kz.dlp.notifications.Outbox;
 import kz.dlp.shared.clock.SecurityClock;
 import kz.dlp.shared.data.OwnerLock;
 import kz.dlp.trust.TrustNetwork;
@@ -22,8 +23,9 @@ import org.springframework.transaction.support.TransactionTemplate;
  * Tells the owner on every channel that a trusted person confirmed or withdrew (FR-NOT-05; contract, "Activation"), so
  * that a living owner can cancel in time. What is due is the difference between table {@code confirmation} and what
  * the owner was told last ({@code confirmation_notice}), so the message always has the state of now. A message counts as
- * told only after a channel took it, so nothing is lost when the queue is full or the server stops in the middle: the
- * periodic job calls {@link #sendWaiting}. After a crash the owner may get the same message once more.
+ * told only after a channel took it ({@link #taken}). The retries of {@link Outbox} say the same thing, so they stop
+ * when the state changes. When no channel took it in the end, or the queue was full, the periodic job calls
+ * {@link #sendWaiting}. After a crash the owner may get the same message once more.
  *
  * <p>Only in AWAITING_CONFIRMATION. The confirmation that starts the waiting period is told by the notice of the
  * waiting period ({@link Release#notice}), and after a cancellation or the release there is nothing to stop.
@@ -72,14 +74,14 @@ public class ConfirmationNotices {
     private final Release release;
     private final TrustNetwork trust;
     private final MessageQueue messages;
+    private final Outbox outbox;
     private final TransactionTemplate transaction;
     private final OwnerLock ownerLock;
-    private final BusinessClock business;
     private final SecurityClock security;
 
     ConfirmationNotices(JdbcClient jdbc, ActivationStore store, ReleaseStore releases, Readiness readiness,
-            Release release, TrustNetwork trust, MessageQueue messages, TransactionTemplate transaction,
-            OwnerLock ownerLock, BusinessClock business, SecurityClock security) {
+            Release release, TrustNetwork trust, MessageQueue messages, Outbox outbox,
+            TransactionTemplate transaction, OwnerLock ownerLock, SecurityClock security) {
         this.jdbc = jdbc;
         this.store = store;
         this.releases = releases;
@@ -87,9 +89,9 @@ public class ConfirmationNotices {
         this.release = release;
         this.trust = trust;
         this.messages = messages;
+        this.outbox = outbox;
         this.transaction = transaction;
         this.ownerLock = ownerLock;
-        this.business = business;
         this.security = security;
     }
 
@@ -112,34 +114,41 @@ public class ConfirmationNotices {
         return () -> found.forEach(due -> changed(due.ownerId(), due.personId()));
     }
 
-    // The message is taken in a short transaction and goes after it, with no lock and no connection.
+    // The message is stored in a short transaction and goes after it, with no lock and no connection.
     private void send(UUID ownerId, UUID personId) {
-        Taken taken = transaction.execute(status -> take(ownerId, personId));
-        if (taken == null) {
-            return;
-        }
-        if (release.tellOwner(ownerId, taken.message(), business.now(), () -> isOpen(ownerId, taken.activationId()))) {
-            jdbc.sql("""
-                    update confirmation_notice set accepted = true, messages = messages + 1
-                     where owner_id = ? and person_id = ? and activation_id = ?""")
-                    .params(ownerId, personId, taken.activationId()).update();
+        UUID message = transaction.execute(status -> take(ownerId, personId));
+        if (message != null) {
+            outbox.send(message);
         }
     }
 
-    private record Taken(UUID activationId, Release.OwnerMessage message) {
-    }
-
-    // Without a lock: a cancellation or the waiting period can still start while one channel is sending.
-    private boolean isOpen(UUID ownerId, UUID activationId) {
+    /**
+     * Whether a message still says what is true: the owner can still cancel this activation, and the person did not
+     * confirm or withdraw since. Without a lock, asked before each channel.
+     */
+    boolean wanted(Message message) {
         return jdbc.sql("""
-                select exists (select 1 from activation_process
-                                where owner_id = ? and activation_id = ? and state = 'AWAITING_CONFIRMATION')""")
-                .params(ownerId, activationId).query(Boolean.class).single();
+                select exists (select 1 from activation_process p
+                                 left join confirmation c on c.owner_id = p.owner_id
+                                       and c.activation_id = p.activation_id and c.person_id = ?
+                                where p.owner_id = ? and p.activation_id = ? and p.state = 'AWAITING_CONFIRMATION'
+                                  and ? = case when c.person_id is null then 'WITHDRAWN' when c.counted then 'CONFIRMED'
+                                               else 'NOT_COUNTED' end)""")
+                .params(message.subjectId(), message.ownerId(), message.activationId(), message.version())
+                .query(Boolean.class).single();
+    }
+
+    /** A channel took the message; a second channel of the same message changes nothing. */
+    void taken(Message message) {
+        jdbc.sql("""
+                update confirmation_notice set accepted = true, messages = messages + 1
+                 where owner_id = ? and person_id = ? and activation_id = ? and told = ? and not accepted""")
+                .params(message.ownerId(), message.subjectId(), message.activationId(), message.version()).update();
     }
 
     // Read again under the owner lock: the owner may have cancelled, or the waiting period may have started. The
     // time of the attempt is stored first, so nobody else sends the same message meanwhile.
-    private @Nullable Taken take(UUID ownerId, UUID personId) {
+    private @Nullable UUID take(UUID ownerId, UUID personId) {
         ownerLock.lockAll(List.of(ownerId));
         Instant now = security.now();
         List<Due> found = due(now, ownerId, personId);
@@ -156,9 +165,12 @@ public class ConfirmationNotices {
                                        then confirmation_notice.messages else 0 end,
                        activation_id = excluded.activation_id""")
                 .params(ownerId, personId, due.activationId(), due.state(), utc(now)).update();
-        return new Taken(due.activationId(), ConfirmationTexts.of(store.owner(ownerId).language())
+        Message message = Message.toOwner(ProcessDeliveries.CONFIRMATION_CHANGED, ownerId)
+                .about(due.activationId(), due.state(), personId);
+        outbox.store(message, release.ownerContents(ownerId, ConfirmationTexts.of(store.owner(ownerId).language())
                 .message(due.state(), trust.name(ownerId, personId), releases.count(ownerId, due.activationId()),
-                        readiness.confirmationsNeeded(ownerId), release.cabinet()));
+                        readiness.confirmationsNeeded(ownerId), release.cabinet())));
+        return message.id();
     }
 
     private List<Due> due(Instant now, @Nullable UUID ownerId, @Nullable UUID personId) {

@@ -10,3 +10,18 @@ update activation_process
 update activation_process
    set due_at = timestamptz '2000-01-01 00:00:00Z'
  where due_event = 'FINAL_EXPIRED';
+-- Check-ins and waiting notices that were still to be sent are dropped before a worker starts: the owner may have
+-- answered or cancelled since, and an old final check-in would open its answer window at once. The process sends new
+-- ones at their time. The link of an old check-in still answers, because its token stays. All other messages are kept:
+-- each is checked again before it is sent. A backup from before V15 has no such tables.
+do $$
+begin
+  if to_regclass('delivery') is not null then
+    update delivery_attempt set status = 'UNKNOWN'
+     where status = 'STARTED'
+       and delivery_id in (select id from delivery
+                            where status = 'PENDING' and kind in ('CHECK_IN', 'WAITING_NOTICE'));
+    update delivery set status = 'DROPPED', next_attempt_at = null, sending = false, payload = null
+     where status = 'PENDING' and kind in ('CHECK_IN', 'WAITING_NOTICE');
+  end if;
+end $$;

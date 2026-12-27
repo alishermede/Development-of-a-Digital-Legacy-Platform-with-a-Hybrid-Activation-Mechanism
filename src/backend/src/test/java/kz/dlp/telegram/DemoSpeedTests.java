@@ -64,6 +64,7 @@ class DemoSpeedTests {
     @BeforeEach
     void anOwner() {
         jdbc.sql("update activation_process set due_event = null, due_at = null").update();
+        jdbc.sql("delete from confirmation_request").update();
         business.setSpeed(BigDecimal.valueOf(8640));
         owner = TestOwners.create(jdbc, real.now(), "Алексей").id();
         jdbc.sql("insert into owner_telegram (owner_id, telegram_user_id, linked_at) values (?, ?, now())")

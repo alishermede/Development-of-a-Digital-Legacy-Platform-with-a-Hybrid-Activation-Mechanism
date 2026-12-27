@@ -15,8 +15,8 @@ Real SMS cost money and need a registered sender name in Kazakhstan, so the prot
 
 1. A test phone starts the emulator bot once and shares its own contact with the button. The number is subscribed: one number per Telegram user, and a new contact replaces the old one. `/stop` removes it.
 2. When the system sends an SMS to a number, the message goes from the emulator bot to the Telegram user who subscribed that number. It is marked "SMS", and its text is the one a real SMS would have.
-3. A number that never subscribed gets nothing, as a phone that is off, and the gateway answers `false`. `SMS_EMULATOR_DROP_RATE` drops that share of messages on purpose, for the tests of FR-NOT-13 in the activation.
-4. The invitation SMS (FR-INV-02) is in the owner's language, because the person's language is known only after they start the bot. It says who invites and in which roles, that taking part is voluntary, and has the bot link. It names no capsule (FR-NOT-07). It is sent after the transaction that created the link, and `smsSent` in the answer says whether the gateway accepted it.
+3. A number that never subscribed gets nothing, as a phone that is off, and the gateway answers with a permanent failure. `SMS_EMULATOR_DROP_RATE` drops that share of messages on purpose, as a transient failure, for the tests of FR-NOT-13 in the activation. Since DIP-27 every attempt is recorded and a transient failure is repeated ([`delivery-attempts.md`](../dip27/delivery-attempts.md)).
+4. The invitation SMS (FR-INV-02) is in the owner's language, because the person's language is known only after they start the bot. It says who invites and in which roles, that taking part is voluntary, and has the bot link. It names no capsule (FR-NOT-07). It is sent after the transaction that created the link, and `smsSent` in the answer says whether the gateway accepted the first attempt; `invitationSms` of the person shows how the retries went.
 
 ## Rules and their tests
 
@@ -48,7 +48,6 @@ The tests are in [`SmsEmulatorTests`](../../../src/backend/src/test/java/kz/dlp/
 
 - **Not an independent channel.** Both bots go through Telegram. When Telegram fails, both fail, so the emulator proves nothing about SMS as a backup channel.
 - **No delivery report.** "Accepted" is Telegram's acknowledgement, not the delivery report a real provider gives (section 13.2). Real SMS, their reports and cost are checked only when there is a budget.
-- **Attempts are not logged yet.** FR-NOT-12 asks to record every notification attempt; the log comes with the activation (DIP-43), which needs it for FR-NOT-13.
 - **Kazakh texts** are written by the developer and need a native speaker's reading.
 
 ## Not checked yet

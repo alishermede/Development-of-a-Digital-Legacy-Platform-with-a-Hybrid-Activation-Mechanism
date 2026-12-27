@@ -1,5 +1,6 @@
 package kz.dlp.telegram;
 
+import kz.dlp.notifications.DeliveryResult;
 import org.telegram.telegrambots.meta.api.methods.AnswerCallbackQuery;
 import org.telegram.telegrambots.meta.api.methods.send.SendMessage;
 
@@ -9,8 +10,7 @@ import org.telegram.telegrambots.meta.api.methods.send.SendMessage;
  */
 interface TelegramGateway {
 
-    /** Whether Telegram accepted the message. */
-    boolean send(SendMessage message);
+    DeliveryResult send(SendMessage message);
 
     /** The short answer Telegram shows after a button is pressed. */
     void answer(AnswerCallbackQuery answer);

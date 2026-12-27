@@ -131,7 +131,7 @@ class OwnerClocks {
                 return new Step.MovedToLimit();
             }
             moves.move(ownerId, until);
-            engine.process(new ActivationStore.Due(ownerId, due.event(), due.dueAt().minus(until), due.capsuleId()));
+            engine.process(new ActivationStore.Due(ownerId, due.event(), due.dueAt().minus(until), due.subjectId()));
             return new Step.Processed(until);
         });
     }

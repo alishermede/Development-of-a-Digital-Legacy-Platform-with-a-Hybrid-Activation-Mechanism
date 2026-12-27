@@ -1,8 +1,8 @@
-# API contract (v0.10.0)
+# API contract (v0.11.0)
 
 Specification: [`openapi.yaml`](openapi.yaml) (OpenAPI 3.0.3, 50 paths, 64 operations, each with an `operationId`; validated with `openapi-spec-validator` and Redocly CLI; TypeScript types generated with `openapi-typescript` without errors). Open it in [Swagger Editor](https://editor.swagger.io) to browse the endpoints, schemas and examples.
 
-Version 0.10.0 (retention, key checks and invalid shares, 23.12.2026, on top of v0.9.0 for the owner's clock on a test stand, v0.8.0 for activation rules and the owner's channels, v0.7.0 for the person's key, v0.6.0 for invitations, v0.5.0 for capsules and persons, v0.4.0 for owner authentication and v0.3.1 after Aibyn's review of 10.12.2026) replaces the pre-defense draft (DIP-20) and is the **working contract** between the backend (DIP-31) and both clients (owner web application, Telegram Mini App). Any change to the API starts with a pull request that edits `openapi.yaml`; the backend and the generated TypeScript client follow it.
+Version 0.11.0 (delivery attempts, 23.12.2026, on top of v0.10.0 for retention, key checks and invalid shares, v0.9.0 for the owner's clock on a test stand, v0.8.0 for activation rules and the owner's channels, v0.7.0 for the person's key, v0.6.0 for invitations, v0.5.0 for capsules and persons, v0.4.0 for owner authentication and v0.3.1 after Aibyn's review of 10.12.2026) replaces the pre-defense draft (DIP-20) and is the **working contract** between the backend (DIP-31) and both clients (owner web application, Telegram Mini App). Any change to the API starts with a pull request that edits `openapi.yaml`; the backend and the generated TypeScript client follow it.
 
 The server receives only ciphertext, sealed shares, public keys, signatures and the authentication key (NFR-SEC-01). Byte formats (ciphertext, share packages, safety codes, signatures) are defined in [`src/crypto-core/README.md`](../../src/crypto-core/README.md).
 
@@ -47,6 +47,14 @@ The server receives only ciphertext, sealed shares, public keys, signatures and 
 | Telegram | `POST /telegram/webhook` | FR-INV-04, FR-INV-05 |
 | System | `GET /health` | — |
 | Dev (demo profile only) | `GET/PUT /dev/clock`, `POST /dev/clock/advance` (localhost); `GET /dev/owner-clock`, `POST /dev/owner-clock/advance`, `POST /dev/owner-clock/next-event` (owner session) | — |
+
+## Changes in v0.11.0 (delivery attempts, 23.12.2026)
+
+| # | Problem | Decision |
+|---|---|---|
+| 1 | A message that a channel did not take was not repeated, and the history did not show attempts (FR-NOT-12, NFR-REL-02) | Section "Delivery": three retries 1, 5 and 15 minutes after the first attempt, for each channel on its own; a final refusal is not repeated. `AuditEvent.attempt` is the number of the attempt |
+| 2 | A check-in whose channels all failed waited for the next day | A retry that succeeds starts the full answer window at that moment; `deliveryFault` is true until then |
+| 3 | After a reload the owner did not see that the SMS of an invitation had failed (13.1) | `Person.invitationSms`: `ACCEPTED`, `RETRYING` or `FAILED`, only while `invitation` is `SENT` |
 
 ## Changes in v0.10.0 (retention, key checks and invalid shares, 23.12.2026)
 

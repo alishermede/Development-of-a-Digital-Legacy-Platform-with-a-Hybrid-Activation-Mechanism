@@ -14,6 +14,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import kz.dlp.capsules.CapsuleCatalog;
+import kz.dlp.notifications.Message;
+import kz.dlp.notifications.Outbox;
 import kz.dlp.shared.clock.BusinessClock;
 import kz.dlp.shared.clock.SecurityClock;
 import kz.dlp.shared.crypto.Confirmation;
@@ -41,6 +43,8 @@ public class Confirmations {
 
     /** FR-CRY-16: how far {@code issuedAt} may be from the real clock. */
     static final Duration ISSUED_AT_TOLERANCE = Duration.ofMinutes(10);
+    /** A trusted person whom no channel reached is asked again this long after the last request, in business time. */
+    static final Duration REQUEST_INTERVAL = Duration.ofHours(24);
     static final RateLimiter.Limit SUBMISSIONS = new RateLimiter.Limit("confirmations", 20, Duration.ofHours(1));
 
     static final String NOT_AWAITING_CONFIRMATION = "NOT_AWAITING_CONFIRMATION";
@@ -78,6 +82,7 @@ public class Confirmations {
     private final CapsuleCatalog capsules;
     private final InvalidShares invalidShares;
     private final ConfirmationNotices notices;
+    private final Outbox outbox;
     private final OwnerLock ownerLock;
     private final RateLimiter limiter;
     private final BusinessClock business;
@@ -85,8 +90,8 @@ public class Confirmations {
 
     Confirmations(ActivationStore store, ReleaseStore releases, Release release, Readiness readiness,
             TrustNetwork trust, ShareVault shares, CapsuleCatalog capsules,
-            InvalidShares invalidShares, ConfirmationNotices notices, OwnerLock ownerLock, RateLimiter limiter,
-            BusinessClock business, SecurityClock security) {
+            InvalidShares invalidShares, ConfirmationNotices notices, Outbox outbox, OwnerLock ownerLock,
+            RateLimiter limiter, BusinessClock business, SecurityClock security) {
         this.store = store;
         this.releases = releases;
         this.release = release;
@@ -96,6 +101,7 @@ public class Confirmations {
         this.capsules = capsules;
         this.invalidShares = invalidShares;
         this.notices = notices;
+        this.outbox = outbox;
         this.ownerLock = ownerLock;
         this.limiter = limiter;
         this.business = business;
@@ -104,18 +110,59 @@ public class Confirmations {
 
     /** The process reached AWAITING_CONFIRMATION: every trusted person who accepted is asked (FR-NOT-04). */
     void ask(UUID ownerId) {
+        UUID activationId = store.find(ownerId).activationId();
+        trust.contacts(ownerId).stream().filter(TrustNetwork.Contact::trustedPerson)
+                .forEach(contact -> ask(contact, activationId));
+    }
+
+    /**
+     * The request to this person reached nobody for a day: they are asked again, under the owner lock, without any
+     * change of the process. A person who was reached, who confirmed, or whose episode is over is not asked.
+     */
+    void askAgain(UUID ownerId, UUID personId) {
+        ReleaseStore.UnansweredRequest last = releases.requestNotTaken(personId).orElse(null);
+        Instant now = business.now();
+        if (last == null || last.againAt().isAfter(now)) {
+            return;
+        }
+        ActivationStore.Process process = store.find(ownerId);
+        TrustNetwork.Contact contact = trust.contacts(ownerId).stream()
+                .filter(person -> person.personId().equals(personId) && person.trustedPerson()).findFirst()
+                .orElse(null);
+        if (contact == null || !"AWAITING_CONFIRMATION".equals(process.state())
+                || !process.activationId().equals(last.activationId())
+                || releases.confirmed(ownerId, process.activationId(), personId)) {
+            releases.requestDone(personId);
+        } else if (!outbox.over(last.messageId())) {
+            // A retry is still open, for example because Telegram asked to wait: no second copy beside it.
+            releases.requestNotTaken(ownerId, last.activationId(), personId, last.messageId(),
+                    now.plus(REQUEST_INTERVAL));
+        } else {
+            ask(contact, process.activationId());
+        }
+    }
+
+    private void ask(TrustNetwork.Contact contact, UUID activationId) {
+        UUID ownerId = contact.ownerId();
         Instant now = business.now();
         String ownerName = store.owner(ownerId).name();
-        for (TrustNetwork.Contact contact : trust.contacts(ownerId)) {
-            if (contact.trustedPerson()) {
-                ReleaseTexts texts = ReleaseTexts.of(String.valueOf(contact.language()));
-                release.tell(contact, texts.askTrusted.formatted(ownerName == null ? "" : ownerName), null, now);
-            }
+        Message message = Message.toPerson(ProcessDeliveries.CONFIRMATION_REQUEST, ownerId, contact.personId())
+                .about(activationId, null, null);
+        String text = ReleaseTexts.of(String.valueOf(contact.language())).askTrusted
+                .formatted(ownerName == null ? "" : ownerName);
+        if (release.tell(contact, message, text, null, now)) {
+            releases.requestDone(contact.personId());
+        } else {
+            // Also while retries follow: if one of them is accepted, ProcessDeliveries removes this again.
+            releases.requestNotTaken(ownerId, activationId, contact.personId(), message.id(),
+                    now.plus(REQUEST_INTERVAL));
         }
     }
 
     /** A cancellation: the confirmations of the episode are deleted and the trusted persons told (FR-ACT-10). */
     void cancelled(UUID ownerId, UUID activationId) {
+        outbox.drop(ownerId, ProcessDeliveries.CONFIRMATION_REQUEST);
+        releases.requestsDone(ownerId);
         releases.deleteConfirmations(ownerId, activationId);
         releases.saveRekeyBaseline(ownerId);
         Instant now = business.now();
@@ -123,7 +170,10 @@ public class Confirmations {
         for (TrustNetwork.Contact contact : trust.contacts(ownerId)) {
             if (contact.trustedPerson()) {
                 ReleaseTexts texts = ReleaseTexts.of(String.valueOf(contact.language()));
-                release.tell(contact, texts.cancelled.formatted(ownerName == null ? "" : ownerName), null, now);
+                Message message = Message.toPerson(ProcessDeliveries.CANCELLED, ownerId, contact.personId())
+                        .about(activationId, null, null);
+                release.tell(contact, message, texts.cancelled.formatted(ownerName == null ? "" : ownerName), null,
+                        now);
             }
         }
     }

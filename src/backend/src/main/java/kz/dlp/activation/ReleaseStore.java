@@ -234,6 +234,38 @@ class ReleaseStore {
         }
     }
 
+    /** A request to confirm that no channel has taken: when the person is asked again. */
+    record UnansweredRequest(UUID activationId, UUID messageId, Instant againAt) {
+    }
+
+    void requestNotTaken(UUID ownerId, UUID activationId, UUID personId, UUID messageId, Instant againAt) {
+        jdbc.sql("""
+                insert into confirmation_request (person_id, owner_id, activation_id, message_id, again_at)
+                values (?, ?, ?, ?, ?) on conflict (person_id) do update
+                   set activation_id = excluded.activation_id, message_id = excluded.message_id,
+                       again_at = excluded.again_at""")
+                .params(personId, ownerId, activationId, messageId, utc(againAt)).update();
+    }
+
+    Optional<UnansweredRequest> requestNotTaken(UUID personId) {
+        return jdbc.sql("select activation_id, message_id, again_at from confirmation_request where person_id = ?")
+                .param(personId)
+                .query((rs, row) -> new UnansweredRequest(rs.getObject("activation_id", UUID.class),
+                        rs.getObject("message_id", UUID.class),
+                        rs.getObject("again_at", OffsetDateTime.class).toInstant()))
+                .optional();
+    }
+
+    /** This person is not asked again. */
+    void requestDone(UUID personId) {
+        jdbc.sql("delete from confirmation_request where person_id = ?").param(personId).update();
+    }
+
+    /** Nobody of this owner is asked again: the process does not wait for confirmations any more. */
+    void requestsDone(UUID ownerId) {
+        jdbc.sql("delete from confirmation_request where owner_id = ?").param(ownerId).update();
+    }
+
     /** Whether the capsule was released to this recipient. */
     boolean releasedTo(UUID capsuleId, UUID personId) {
         return jdbc.sql("select exists (select 1 from released_recipient where capsule_id = ? and person_id = ?)")
