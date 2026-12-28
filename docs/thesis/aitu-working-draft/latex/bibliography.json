@@ -220,5 +220,17 @@
     "text": "S. Schechter, S. Egelman and R. W. Reeder, \"It's Not What You Know, But Who You Know: A Social Approach to Last-Resort Authentication,\" CHI 2009, pp. 1983-1992.",
     "url": "https://robreeder.com/pubs/whoYouKnow_CHI09.pdf",
     "kind": "academic"
+  },
+  {
+    "key": "tlock",
+    "text": "N. Gailly, K. Melissaris and Y. Romailler, \"tlock: Practical timelock encryption from threshold BLS,\" Cryptology ePrint Archive, 2023/189, preprint.",
+    "url": "https://eprint.iacr.org/2023/189",
+    "kind": "academic"
+  },
+  {
+    "key": "dranddocs",
+    "text": "drand, \"Timelock encryption,\" documentation.",
+    "url": "https://docs.drand.love/docs/timelock-encryption/",
+    "kind": "documentation"
   }
 ]

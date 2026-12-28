@@ -419,6 +419,22 @@ RR-8 & A person holding the owner's unlocked phone can read in the owner's email
 \end{longtable}
 }
 
+\subsection{Time-lock encryption as a way to reduce RR-1}\label{sec:timelock}
+
+RR-1 exists because the server alone keeps the time. After \emph{k} confirmations it holds shares sealed for the recipient and is trusted not to hand them over early. Time-lock encryption could remove part of this trust. In the scheme of Gailly et al.~\cite{tlock}, a message is encrypted for a future round of a public randomness beacon, and it can be decrypted only with the signature that a threshold of independent beacon nodes publishes in that round.
+
+In MURA the phone of a trusted person would add this layer when it seals its share again for a recipient. The round would follow from the time of the confirmation, the waiting period and the delay of the capsule. The owner would put both durations inside the sealed share, so the server could neither read nor change them. Because \emph{k} shares are needed, the capsule could not be opened before the full period after the \emph{k}-th confirmation has passed, even if the server gave all shares to the recipient at once.
+
+The layer would not solve everything:
+
+\begin{itemize}
+\item \textbf{Cancellation.} A compromised server could keep the locked shares after the owner cancels. They would open on the original date.
+\item \textbf{Pauses.} The lock could not follow a waiting period that is paused or started again after an outage.
+\item \textbf{New trust.} Enough beacon nodes acting together could open the shares early. If the network closed, shares locked for later rounds could not be opened, and the scheme is not resistant to quantum computers~\cite{dranddocs}.
+\end{itemize}
+
+A short trial with random data showed that the approach is technically possible in JavaScript. It was made outside the product, and the project has not implemented or evaluated the layer. It would need a fallback for a closed network and an answer to the case of cancellation, so it is left as further work.
+
 \clearpage
 \section{Coverage of NFR-SEC-03}\label{src-14-8}
 
