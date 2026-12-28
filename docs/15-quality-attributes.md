@@ -162,7 +162,7 @@ The three (H, H) scenarios and QA-04 (H, M) were analysed against the architectu
 
 **Sensitivity points**
 
-- **SP-1. Tolerance for late events (1 hour) and job period (1 s) → QA-01.** With a larger tolerance the owner can lose the time to answer without a new notice. With a smaller one, every short restart begins the waiting period again.
+- **SP-1. Tolerance for late events (1 hour) and job period (1 s) → QA-01.** With a larger tolerance the owner can lose the time to answer without a new notice. With a smaller one, every short restart begins the waiting period again. Shorter outages are therefore handled by the heartbeat: they make the open windows longer by their own length.
 - **SP-2. Retry schedule (0, 1, 5, 15 min) → QA-02.** Outages shorter than 15 minutes do not move the process. A longer one costs a full day, until the next check-in time.
 - **SP-3. Memory and iterations of Argon2id → QA-04.** Going from 64 to 128 MiB doubles the time on Redmi 10C (648 to 1,280 ms).
 
@@ -177,7 +177,7 @@ The three (H, H) scenarios and QA-04 (H, M) were analysed against the architectu
 - **AR-1. One host, one database, backups off by default.** Encrypted backups and the restore are built and tested, but nobody has switched them on yet. Until then a disk failure loses all capsules and timers.
 - **AR-2. The SMS emulator works through Telegram.** The two check-in channels fail together, so the redundancy in QA-02 does not exist until a real SMS provider is connected.
 - **AR-3. The server delivers the web application and controls the time.** An attacker who controls the server can change the JavaScript or skip the waiting period after k confirmations.
-- **AR-4. An outage shorter than one hour is not noticed.** If it covers the final answer window, the owner loses the last chance to answer before the trusted persons are asked.
+- **AR-4. An outage shorter than one hour was not noticed (closed on 29.12.2026).** If it covered the final answer window, the owner lost the last chance to answer. The job now stores a heartbeat, and the time of an outage longer than 60 seconds is given back to the open windows (section 13.4). What remains: a server that runs but cannot be reached from outside.
 - **AR-5. Server load was measured only on one laptop.** Five of six runs with 1,000 users met the target; the run right after a restore did not (p95 2.95 s). The load generator ran on the same machine, uptime (99.5%) has no evidence, and encrypted files share the database.
 
 **Non-risks**
@@ -198,7 +198,7 @@ Probability and impact are the team's estimates from 1 (low) to 5 (high). The re
 | QR-04 | A server controlled by an attacker delivers changed JavaScript or releases early after k confirmations (AR-3) | 2 | 5 | 10 | Strict Content Security Policy, a separate static server, published hashes of each build; study of time-lock encryption.<br>Owner: A. Medebaev |
 | QR-05 | A weak master password is guessed offline from a stolen database | 2 | 5 | 10 | At least 12 characters, a strength hint in the form, Argon2id with 64 MiB; review the parameters every year.<br>Owner: A. Medebaev, A. Samat (form) |
 | QR-06 | The setup is too difficult for owners without a technical background; not tested with people yet | 3 | 3 | 9 | Sessions with 5 owners and 3 helpers; correct every critical and major problem.<br>Owner: A. Samat |
-| QR-07 | A short outage over the final answer window is not noticed (AR-4) | 2 | 4 | 8 | Store a heartbeat of the job and repeat the final check-in after any gap; do not allow a waiting period of 1 day.<br>Owner: A. Medebaev |
+| QR-07 | The server runs but cannot be reached from outside, so the owner cannot answer or cancel in time (rest of AR-4) | 2 | 4 | 8 | Outages of the server itself are covered by the heartbeat (section 13.4). Add a check from outside that alerts the operator.<br>Owner: A. Medebaev |
 | QR-08 | The server becomes slow under load; large files share the database with the process state (AR-5) | 1 | 3 | 3 | Repeat the load test with 1,000 users on the server of the pilot; move files behind the FileStorage interface if p95 exceeds 1 s.<br>Owner: A. Medebaev |
 
 Scale: 5 = target met and confirmed in operation; 4 = target met in tests, known limits remain; 3 = only partly verified; 2 = an important part is missing; 1 = no solution. Security and availability have the largest weights, because they carry the business drivers from section 15.1.

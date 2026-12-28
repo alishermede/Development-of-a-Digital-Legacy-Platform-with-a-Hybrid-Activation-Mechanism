@@ -13,7 +13,7 @@ With that, Quartz stores nothing but one static trigger. Everything that must su
 ## Decision
 
 1. The process of an owner has one timer at a time: `activation_process.due_event` and `due_at` (business time). It changes in the same transaction as the state and the history line.
-2. One periodic Quartz job (`DueEventsJob`) runs every `dl.activation.tick` of real time, 1 second by default, so the demo at 1 day = 10 seconds stays on time. `/dev/clock/advance` runs the same processing in the calling thread.
+2. One periodic Quartz job (`DueEventsJob`) runs every `dl.activation.tick` of real time, 1 second by default, so the demo at 1 day = 10 seconds stays on time. `/dev/clock/advance` runs the same processing in the calling thread. Since 29.12.2026 the job also stores the time of its last run and gives the time of an outage back to the open windows (section 13.4).
 3. Quartz keeps its job in memory (`spring.quartz.job-store-type: memory`). After a restart the trigger is created again from the configuration; the events are rows and are not lost.
 4. Each event is processed in its own transaction that first takes one PostgreSQL advisory lock (`pg_advisory_xact_lock`) and then picks the first due event in the order of the contract: due time, owner ID, event type. The job and `advance` can run at the same time, but only one of them processes an event at any moment, so the order is the same from run to run (ADR 0005, point 5).
 5. An event that changed meanwhile (an answer, a cancellation) is skipped: the transaction reads the process again under the owner lock and compares the event and its time.

@@ -53,4 +53,32 @@ class DueEventsJobTests {
         }
         assertThat(state).isEqualTo("AWAITING_CONFIRMATION");
     }
+
+    @Test
+    void theJobNoticesThatItDidNotRun() throws InterruptedException {
+        for (int attempt = 0; attempt < 100 && heartbeats() == 0; attempt++) {
+            Thread.sleep(100);
+        }
+        assertThat(heartbeats()).as("the job leaves a heartbeat").isEqualTo(1);
+        UUID ownerId = TestOwners.create(jdbc, clock.now()).id();
+        Instant ends = clock.now().plus(Duration.ofHours(1));
+        jdbc.sql("""
+                insert into activation_process (owner_id, state, stage, activation_id, check_in_token_hash,
+                                                due_event, due_at, updated_at)
+                values (?, 'CHECK_IN_PENDING', 'FINAL', ?, ?, 'FINAL_EXPIRED', ?, now())""")
+                .params(ownerId, UUID.randomUUID(), TestOwners.bytes(32),
+                        OffsetDateTime.ofInstant(ends, ZoneOffset.UTC)).update();
+        clock.tick(Duration.ofMinutes(20));
+        Instant dueAt = ends;
+        for (int attempt = 0; attempt < 100 && dueAt.equals(ends); attempt++) {
+            Thread.sleep(100);
+            dueAt = jdbc.sql("select due_at from activation_process where owner_id = ?").param(ownerId)
+                    .query(OffsetDateTime.class).single().toInstant();
+        }
+        assertThat(dueAt).isEqualTo(ends.plus(Duration.ofMinutes(20)));
+    }
+
+    private int heartbeats() {
+        return jdbc.sql("select count(*) from job_heartbeat").query(Integer.class).single();
+    }
 }

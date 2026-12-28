@@ -44,7 +44,9 @@ class OwnerClockStoreTests {
             "share_request.requested_at", "share_notice.sent_at", "confirmation_notice.sent_at",
             "contact.key_check_failed_at", "person.accepted_at",
             "delivery.created_at", "delivery.first_attempt_at", "delivery.next_attempt_at", "delivery_attempt.due_at",
-            "delivery_attempt.attempted_at");
+            "delivery_attempt.attempted_at",
+            // Of the whole server, not of one owner.
+            "job_heartbeat.real_at", "job_heartbeat.business_at");
 
     @Autowired
     JdbcClient jdbc;
