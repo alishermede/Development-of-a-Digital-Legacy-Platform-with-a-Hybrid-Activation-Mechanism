@@ -439,6 +439,65 @@ class CapsulesTests {
     }
 
     @Test
+    void sharesNameExactlyTheRecipientsWithVerifiedKeys() {
+        Setup setup = readyOwner(1, 1);
+        UUID id = capsule(setup.recipient());
+        byte[] key = TestOwners.bytes(32);
+        TestOwners.accept(jdbc, setup.recipient(), key, clock.now());
+        String uploadId = TestHttp.json(expect(201, upload(owner, id, 1, BodyPublishers.ofByteArray(
+                TestOwners.bytes(100))))).path("uploadId").asString();
+        String path = "/api/v1/capsules/" + id + "/shares";
+        byte[] title = TestOwners.bytes(50);
+        String named = TestOwners.recipientKey(setup.recipient(), key);
+        owner.problem(409, "SHARES_MISMATCH", "PUT", path, shares(1, uploadId, 1, title, setup.trusted(), named));
+
+        verify(setup.recipient(), key);
+        owner.problem(409, "SHARES_MISMATCH", "PUT", path, shares(1, uploadId, 1, title, setup.trusted()));
+        owner.problem(409, "SHARES_MISMATCH", "PUT", path, shares(1, uploadId, 1, title, setup.trusted(),
+                TestOwners.recipientKey(setup.recipient(), TestOwners.bytes(32))));
+        UUID other = person("RECIPIENT");
+        byte[] otherKey = TestOwners.bytes(32);
+        TestOwners.accept(jdbc, other, otherKey, clock.now());
+        verify(other, otherKey);
+        owner.problem(409, "SHARES_MISMATCH", "PUT", path, shares(1, uploadId, 1, title, setup.trusted(),
+                named + "," + TestOwners.recipientKey(other, otherKey)));
+        owner.problem(422, ProblemCodes.INVALID, "PUT", path,
+                shares(1, uploadId, 1, title, setup.trusted(), named + "," + named));
+        owner.expect(204, "PUT", path, shares(1, uploadId, 1, title, setup.trusted(), named));
+        assertThat(ready(id)).isTrue();
+    }
+
+    @Test
+    void sharesAreOutOfDateWhenARecipientOrTheirVerifiedKeyChanges() {
+        Setup setup = readyOwner(1, 1);
+        UUID id = capsule(setup.recipient());
+        firstCommit(id, 1, setup.trusted());
+        assertThat(ready(id)).as("nobody can be named yet").isTrue();
+        String path = "/api/v1/capsules/" + id;
+        byte[] title = TestOwners.bytes(50);
+
+        byte[] key = TestOwners.bytes(32);
+        TestOwners.accept(jdbc, setup.recipient(), key, clock.now());
+        assertThat(ready(id)).as("accepted, not compared").isTrue();
+        verify(setup.recipient(), key);
+        assertThat(ready(id)).as("a recipient whom the shares do not name").isFalse();
+        owner.expect(204, "PUT", path + "/shares", shares(1, null, 1, title, setup.trusted(),
+                TestOwners.recipientKey(setup.recipient(), key)));
+        assertThat(ready(id)).isTrue();
+
+        byte[] newKey = TestOwners.bytes(32);
+        TestOwners.changeKey(jdbc, setup.recipient(), newKey);
+        verify(setup.recipient(), newKey);
+        assertThat(ready(id)).as("named with an earlier key").isFalse();
+        owner.expect(204, "PUT", path + "/shares", shares(1, null, 1, title, setup.trusted(),
+                TestOwners.recipientKey(setup.recipient(), newKey)));
+        assertThat(ready(id)).isTrue();
+
+        owner.expect(200, "PATCH", path, "{\"recipientIds\":[\"" + person("RECIPIENT") + "\"]}");
+        assertThat(ready(id)).as("names somebody who is no recipient any more").isFalse();
+    }
+
+    @Test
     void concurrentCommitsNeverMixTwoShareSets() {
         Setup setup = readyOwner(3, 2);
         UUID id = capsule(setup.recipient());
@@ -571,7 +630,8 @@ class CapsulesTests {
         owner.expect(204, "DELETE", "/api/v1/capsules/" + id, null);
         owner.problem(404, ProblemCodes.NOT_FOUND, "GET", "/api/v1/capsules/" + id, null);
         owner.problem(404, ProblemCodes.NOT_FOUND, "DELETE", "/api/v1/capsules/" + id, null);
-        for (String table : List.of("capsule_content", "capsule_recipient", "share_set", "sealed_share")) {
+        for (String table : List.of("capsule_content", "capsule_recipient", "share_set", "sealed_share",
+                "share_recipient")) {
             assertThat(jdbc.sql("select count(*) from " + table + " where capsule_id = ?").param(id)
                     .query(Integer.class).single()).as(table).isZero();
         }
@@ -754,6 +814,12 @@ class CapsulesTests {
     }
 
     private static String shares(int keyVersion, String uploadId, int k, byte[] title, List<UUID> holders) {
+        return shares(keyVersion, uploadId, k, title, holders, "");
+    }
+
+    /** Shares that name these recipients ({@link TestOwners#recipientKey}). */
+    private static String shares(int keyVersion, String uploadId, int k, byte[] title, List<UUID> holders,
+            String recipients) {
         StringBuilder shares = new StringBuilder();
         for (UUID holder : holders) {
             shares.append(shares.isEmpty() ? "" : ",").append("{\"trustedPersonId\":\"").append(holder)
@@ -762,7 +828,7 @@ class CapsulesTests {
         return "{\"keyVersion\":" + keyVersion + (uploadId == null ? "" : ",\"uploadId\":\"" + uploadId + "\"")
                 + ",\"k\":" + k + ",\"n\":" + holders.size() + ",\"scheme\":\"" + (k == 1 ? "copy" : "shamir")
                 + "\",\"encryptedTitle\":\"" + b64(title) + "\",\"ownerWrappedKey\":\"" + b64(TestOwners.bytes(61))
-                + "\",\"shares\":[" + shares + "]}";
+                + "\",\"recipients\":[" + recipients + "],\"shares\":[" + shares + "]}";
     }
 
     private static String b64(byte[] bytes) {

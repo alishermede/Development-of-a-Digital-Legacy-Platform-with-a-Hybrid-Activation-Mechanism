@@ -231,7 +231,7 @@ Four sequence diagrams show the scenarios where keys and shares move between dev
 
 UML sequence diagrams were chosen because the order of the messages and the place of each cryptographic step matter here. The state machine (section 7.5) shows the same process as states, but not who does what.
 
-The diagrams follow contract v0.12.0, the backend and the client code. The automatic key update after a cancellation, the retry of an unfinished save and the message about a replaced key are in PR #80.
+The diagrams follow contract v0.13.0, the backend and the client code. The automatic key update after a cancellation, the retry of an unfinished save and the message about a replaced key are in PR #80.
 
 ### 7.7.1 Capsule creation and distribution of key shares
 
@@ -328,7 +328,7 @@ Source: [`diagrams/src/12-er-activation.puml`](../diagrams/src/12-er-activation.
 | `auth` | `owner`, `owner_session`, `pending_registration` | Accounts, wrapped keys, slow hashes; sessions and tokens only as SHA-256 |
 | `trust` | `person`, `contact`, `invitation_send`, `lost_key`, `key_change` | `person` is one owner's entry; `contact` is the Telegram user with one key, shared by all owners who invited them |
 | `capsules` | `capsule`, `capsule_recipient`, `capsule_content` | Encrypted title and content; at most one committed and one pending version of the content |
-| `shares` | `share_set`, `sealed_share` | Shares of the current key version with the key each was sealed to |
+| `shares` | `share_set`, `sealed_share`, `share_recipient` | Shares of the current key version with the key each was sealed to, and the recipients whom the shares name |
 | `activation` | `activation_settings`, `owner_telegram`, `owner_telegram_link`, `owner_phone`, `owner_phone_code`, `owner_channel_request`, `activation_process`, `audit_event`, `confirmation`, `confirmation_share`, `released_capsule`, `released_recipient`, `rekey_baseline`, `owner_clock` | Settings, channels, the state with its only timer, history, confirmations, release |
 | `telegram` | `sms_emulator_number` | Numbers of the SMS emulator, development only |
 
@@ -340,7 +340,7 @@ Source: [`diagrams/src/12-er-activation.puml`](../diagrams/src/12-er-activation.
 | The timer is a pair of columns of `activation_process` | Quartz JDBC JobStore | It changes in the same transaction as the state, without 11 more tables | ADR 0006 |
 | Content in `bytea`, stored outside the row | Files, object storage | One transaction with the shares | section 5.2, ADR 0005 |
 
-**Limits.** The tables of migrations V11–V15 (invalid shares, notices about confirmations, deliveries and their attempts) are not drawn; the column `started_by` of V16 is. `audit_event.person_id` and `capsule_id` have no foreign key. `confirmation.activation_id` is not a foreign key to `activation_process` either: it names one episode of the process and changes after a cancellation. Rules that need several rows, such as the limits per owner, are checked in the code under the lock of the owner's row, not by the schema.
+**Limits.** The tables of migrations V11–V15 (invalid shares, notices about confirmations, deliveries and their attempts) and V17 (recipients named by the shares) are not drawn; the column `started_by` of V16 is. `audit_event.person_id` and `capsule_id` have no foreign key. `confirmation.activation_id` is not a foreign key to `activation_process` either: it names one episode of the process and changes after a cancellation. Rules that need several rows, such as the limits per owner, are checked in the code under the lock of the owner's row, not by the schema.
 
 **In the code:** [`db/migration`](../src/backend/src/main/resources/db/migration). The diagrams were compared with the schema that the ten migrations create in PostgreSQL: tables, columns, types, null constraints, keys and all 33 relations match.
 
@@ -358,7 +358,7 @@ Source: [`diagrams/src/13-domain-model.puml`](../diagrams/src/13-domain-model.pu
 | Person | One owner's entry for an invited person: trusted person, recipient or both | `person` |
 | Contact | The Telegram user behind the entry, with one key for all owners | `contact` |
 | Capsule, Capsule content | Data for certain recipients; the title and the content are encrypted | `capsule`, `capsule_recipient`, `capsule_content` |
-| Share set, Sealed share | The capsule key split *k* of *n*, one share per trusted person | `share_set`, `sealed_share` |
+| Share set, Sealed share | The capsule key split *k* of *n*, one share per trusted person; each share names the recipients it may be sealed to | `share_set`, `sealed_share`, `share_recipient` |
 | Activation settings, Activation process | Rules chosen by the owner; the state machine of section 7.5 | `activation_settings`, `activation_process` |
 | Confirmation, Recipient share | Signed statement of a trusted person with shares sealed to the recipients | `confirmation`, `confirmation_share` |
 | Released capsule | Which recipients may open a capsule, and from when | `released_capsule`, `released_recipient` |

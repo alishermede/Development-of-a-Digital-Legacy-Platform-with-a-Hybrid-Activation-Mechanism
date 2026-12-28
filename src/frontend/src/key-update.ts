@@ -11,6 +11,7 @@ import {
   CabinetError,
   capsulePath,
   holderNames,
+  namedRecipients,
   shareHolders,
   splitOf,
   splitToken,
@@ -158,7 +159,8 @@ export function planKeyUpdate(
   // The contract refuses every change of a capsule until the owner answers the check-in.
   if (activation.state === "CHECK_IN_PENDING")
     return { kind: "wait", ...why, reason: "check-in" };
-  // The server accepts shares only for exactly these persons, so all of them must be compared.
+  // The server accepts shares only for exactly these persons, so all of them must be compared,
+  // and so must the recipients whom the shares name (FR-CRY-19).
   const holders = shareHolders(persons);
   if (holders.length < settings.k)
     return {
@@ -175,7 +177,14 @@ export function planKeyUpdate(
           !!p.publicKey,
       ),
     };
-  const people = holders.filter((p) => !checks.isCompared(p));
+  const recipients = namedRecipients(
+    persons,
+    pending.flatMap((c) => c.recipientIds),
+  );
+  const people = persons.filter(
+    (p) =>
+      (holders.includes(p) || recipients.includes(p)) && !checks.isCompared(p),
+  );
   const approved = checks.isApproved(persons, settings.k);
   if (people.length || !approved)
     return {
@@ -215,11 +224,15 @@ export function stoppedBySystem(history: S["AuditEvent"][]) {
   return history.find((e) => e.type === "STATE_CHANGED")?.to === "NOT_ARMED";
 }
 
-/** Persons and k that a split depends on: a second attempt needs another value. */
-const splitInputs = ({ persons, settings }: KeySnapshot) =>
+/** Persons, recipients and k that shares depend on: a second attempt needs another value. */
+const splitInputs = ({ capsules, persons, settings }: KeySnapshot) =>
   JSON.stringify([
     settings.k,
     shareHolders(persons).map((p) => [p.id, p.publicKey]),
+    capsules.map((c) => [
+      c.id,
+      namedRecipients(persons, c.recipientIds).map((p) => [p.id, p.publicKey]),
+    ]),
   ]);
 
 const splitView = ({ persons, settings }: KeySnapshot): SplitView => ({
@@ -666,7 +679,7 @@ export class KeyUpdater {
           fromBase64(meta.encryptedTitle),
         ),
       );
-      const { set, split } = await sealShares(this.work, key, {
+      const { set, split } = await sealShares(this.work, key, meta, {
         resplitOf: meta,
       });
       this.sealed = { capsuleId: meta.id, ...split };

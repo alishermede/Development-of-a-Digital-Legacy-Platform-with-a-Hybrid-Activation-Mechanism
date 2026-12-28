@@ -11,7 +11,7 @@ Every saved capsule has the button "Изменить" next to "Удалить", 
 | Change | Requests |
 | --- | --- |
 | None | None. The page says that nothing changed |
-| Recipients or delay | One `PATCH` with the changed fields. No new key, so no compared codes and no approval of k are needed |
+| Recipients or delay | One `PATCH` with the changed fields. No new key, so no compared codes and no approval of k are needed. Changed recipients need new shares afterwards, which the automatic key update makes (FR-CRY-19) |
 | Title, message or files | New key: `PUT /content` with the next version, then `PUT /shares`. The old version stays valid until the commit |
 | Both, at least one present recipient stays | 1. `PATCH`: removed recipients and a longer delay. 2. The new version. 3. `PATCH`: added recipients and a shorter delay |
 | Both, no present recipient stays | A new capsule is saved, then the old one is deleted |
@@ -46,7 +46,7 @@ Commit 783451a (before review round 1) passed five scenarios on a local stand wi
 
 ## Limits
 
-- `PATCH` and `DELETE` have no version in the contract. A change from another device in the moment between the last read and the write is not noticed, and new content could reach a recipient whom another device added back in that moment. Only a precondition in the contract could prevent it. After a `PATCH` or a commit the cabinet notices it and tells the owner.
+- `PATCH` and `DELETE` have no version in the contract. A change from another device in the moment between the last read and the write is not noticed. New content cannot reach a recipient whom another device added back in that moment: the shares do not name them, so the server refuses the commit (FR-CRY-19). Only a precondition in the contract could prevent the rest. After a `PATCH` or a commit the cabinet notices it and tells the owner.
 - After a `PATCH` the record of the shares in this browser no longer matches `updatedAt`, so the next change of the trusted persons makes a new key instead of new shares. This is safe, only slower.
 - A failed edit can leave an unfinished upload. It changes nothing for recipients; the key update replaces it when it blocks the start of the checks.
 - The automatic update of another tab can replace a version that is being edited here. The edit is then refused as changed elsewhere.

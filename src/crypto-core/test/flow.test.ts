@@ -17,7 +17,8 @@ import {
 } from "../src/capsule.js";
 import { generateAccountKey } from "../src/account.js";
 import { concat, fromUtf8, toHex, utf8 } from "../src/encoding.js";
-import { generateIdentity, signConfirmation, verifyConfirmation, type Confirmation } from "../src/identity.js";
+import { generateIdentity, sealTo, signConfirmation, verifyConfirmation, type Confirmation } from "../src/identity.js";
+import { splitKey } from "../src/sharing.js";
 
 const CANARY = "CANARY-7f3a9c-do-not-leak";
 
@@ -33,7 +34,11 @@ describe("protocol flow (FR-CRY-01…08, FR-CRY-15, FR-CRY-16)", () => {
     const title = await encryptField(capsuleKey, capsuleId, "title", utf8(`Title ${CANARY}`));
     const content = await encryptField(capsuleKey, capsuleId, "content", utf8(`Passwords ${CANARY}`));
     const ownerCopy = await wrapCapsuleKey(capsuleKey, accountKey, capsuleId);
-    const sealed = await splitAndSeal(capsuleKey, 2, trusted.map((t) => t.publicKey));
+    const sealed = await splitAndSeal(capsuleKey, 2, trusted.map((t) => t.publicKey), {
+      capsuleId,
+      keyVersion: 1,
+      recipients: [{ recipientId: "r1", publicKey: recipient.publicKey }],
+    });
 
     // What the server stores: no canary, no capsule key, no plain share
     const dump = concat(title, content, ownerCopy, ...sealed.map((s) => s.sealedShare));
@@ -46,7 +51,11 @@ describe("protocol flow (FR-CRY-01…08, FR-CRY-15, FR-CRY-16)", () => {
     // Two trusted persons confirm: re-seal for the recipient and sign
     const confirmations = await Promise.all(
       [0, 2].map(async (i) => {
-        const [resealed] = await reseal(trusted[i], sealed[i].sealedShare, [recipient.publicKey]);
+        const [resealed] = await reseal(trusted[i], sealed[i].sealedShare, {
+          capsuleId,
+          keyVersion: 1,
+          recipients: [{ recipientId: "r1", publicKey: recipient.publicKey }],
+        });
         const c: Confirmation = {
           ownerId: "o1",
           trustedPersonId: `p${i}`,
@@ -70,14 +79,13 @@ describe("protocol flow (FR-CRY-01…08, FR-CRY-15, FR-CRY-16)", () => {
 
   it("a share sealed to another person is reported as invalid, the rest still opens", async () => {
     const capsuleId = "c-2";
-    const trusted = await Promise.all([generateIdentity(), generateIdentity(), generateIdentity()]);
     const recipient = await generateIdentity();
     const outsider = await generateIdentity();
     const capsuleKey = generateCapsuleKey();
     const title = await encryptField(capsuleKey, capsuleId, "title", utf8("t"));
-    const sealed = await splitAndSeal(capsuleKey, 2, trusted.map((t) => t.publicKey));
+    const shares = await splitKey(capsuleKey, 2, 3);
     const forRecipient = await Promise.all(
-      trusted.map(async (t, i) => (await reseal(t, sealed[i].sealedShare, [i === 1 ? outsider.publicKey : recipient.publicKey]))[0]),
+      shares.map((share, i) => sealTo(i === 1 ? outsider.publicKey : recipient.publicKey, share)),
     );
     const result = await openShares(recipient, forRecipient, capsuleId, title);
     expect(result.key).toEqual(capsuleKey);
@@ -86,7 +94,12 @@ describe("protocol flow (FR-CRY-01…08, FR-CRY-15, FR-CRY-16)", () => {
 
   it("a trusted person cannot open a share sealed to someone else", async () => {
     const [a, b] = await Promise.all([generateIdentity(), generateIdentity()]);
-    const sealed = await splitAndSeal(generateCapsuleKey(), 2, [a.publicKey, b.publicKey]);
-    await expect(reseal(a, sealed[1].sealedShare, [a.publicKey])).rejects.toThrow();
+    const scope = {
+      capsuleId: "c-3",
+      keyVersion: 1,
+      recipients: [{ recipientId: "r1", publicKey: a.publicKey }],
+    };
+    const sealed = await splitAndSeal(generateCapsuleKey(), 2, [a.publicKey, b.publicKey], scope);
+    await expect(reseal(a, sealed[1].sealedShare, scope)).rejects.toThrow();
   });
 });

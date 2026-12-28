@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Digital Legacy Platform API
-  version: 0.12.0
+  version: 0.13.0
   description: |
     Contract between the owner web application, the Telegram Mini App and the backend (DIP-35).
     This is the working contract for implementation: the backend (DIP-31) and both clients
@@ -877,10 +877,18 @@ paths:
 
         Validation: 1 ≤ k ≤ n ≤ 5; `shares` has exactly n items with distinct `trustedPersonId`; `scheme` is `copy`
         exactly when k = 1 (otherwise `422`). The shares go exactly to the owner's trusted persons whose keys are
-        VERIFIED, and k equals the owner's activation setting; otherwise `409` `SHARES_MISMATCH`: the client reloads
-        persons and settings and splits again. A share for a trusted person whose key is not VERIFIED gives
+        VERIFIED, k equals the owner's activation setting, and `recipients` names exactly the capsule's recipients whose
+        keys are VERIFIED, each with that key; otherwise `409` `SHARES_MISMATCH`: the client reloads the persons, the
+        settings and the capsule and splits again. A share for a trusted person whose key is not VERIFIED gives
         `KEY_NOT_VERIFIED` (FR-CRY-17). Trusted persons who have not accepted yet get no share. The server records
-        the key each share was sealed to. Repeating a commit that already succeeded returns `409` with code
+        the key each share was sealed to.
+
+        The same recipients and keys are inside every sealed share, where the server cannot change them, and the Mini
+        App of a trusted person seals the share only to these keys (FR-CRY-19). The server needs the list to see that
+        shares are out of date, and to ask a trusted person only for recipients whom their share names. It may be empty:
+        recipients can accept later, and `sharesReady` is then false until the shares are made again.
+
+        Repeating a commit that already succeeded returns `409` with code
         `STALE_VERSION`.
       requestBody:
         required: true
@@ -895,6 +903,8 @@ paths:
               scheme: shamir
               encryptedTitle: "AZt8qLAA"
               ownerWrappedKey: "APk7wQAA"
+              recipients:
+                - { recipientId: "0b7e5f3a-2c1d-4e8f-9a6b-5c4d3e2f1a0b", publicKey: "11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=" }
               shares:
                 - { trustedPersonId: "1a2b3c4d-0000-4000-8000-000000000001", sealedShare: "Wc0F9kAA" }
                 - { trustedPersonId: "1a2b3c4d-0000-4000-8000-000000000002", sealedShare: "p9QeT2AA" }
@@ -904,7 +914,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/CsrfRefused' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '409': { description: "Key not verified (KEY_NOT_VERIFIED), shares do not match the trusted persons or k (SHARES_MISMATCH), unknown or replaced upload (STALE_UPLOAD), version mismatch (STALE_VERSION), rekey required (REKEY_REQUIRED), ACTIVATION_IN_PROGRESS or RELEASED", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '409': { description: "Key not verified (KEY_NOT_VERIFIED), shares do not match the trusted persons, k or the recipients (SHARES_MISMATCH), unknown or replaced upload (STALE_UPLOAD), version mismatch (STALE_VERSION), rekey required (REKEY_REQUIRED), ACTIVATION_IN_PROGRESS or RELEASED", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
         '422': { $ref: '#/components/responses/Invalid' }
 
   /persons:
@@ -1879,7 +1889,7 @@ components:
         sizeBytes: { type: integer, description: "Ciphertext size of the current version" }
         releaseDelayDays: { type: integer, minimum: 0, maximum: 365 }
         recipientIds: { type: array, items: { type: string, format: uuid } }
-        sharesReady: { type: boolean, description: "Shares of the current key version exist, use the current k and go exactly to the trusted persons whose keys are VERIFIED, each to the key it was verified with" }
+        sharesReady: { type: boolean, description: "Shares of the current key version exist, use the current k and go exactly to the trusted persons whose keys are VERIFIED, each to the key it was verified with, and name exactly the recipients of the capsule whose keys are VERIFIED, each with that key" }
         uploadPending: { type: boolean }
         updatedAt: { type: string, format: date-time }
     CapsuleCreate:
@@ -1908,7 +1918,7 @@ components:
         expiresAt: { type: string, format: date-time, description: "Real clock; 24 hours after upload" }
     ShareSet:
       type: object
-      required: [keyVersion, k, n, scheme, encryptedTitle, ownerWrappedKey, shares]
+      required: [keyVersion, k, n, scheme, encryptedTitle, ownerWrappedKey, recipients, shares]
       properties:
         keyVersion: { type: integer, minimum: 1 }
         uploadId: { type: string, format: uuid, description: "Required for a new key version; absent for a re-split of the current key" }
@@ -1917,6 +1927,16 @@ components:
         scheme: { type: string, enum: [shamir, copy], description: "copy exactly when k = 1 (FR-CRY-04)" }
         encryptedTitle: { type: string, format: byte, description: "Title encrypted with the key of keyVersion; committed in the same transaction" }
         ownerWrappedKey: { type: string, format: byte }
+        recipients:
+          type: array
+          maxItems: 20
+          description: The recipients named inside every sealed share, with the VERIFIED keys the owner compared (FR-CRY-19)
+          items:
+            type: object
+            required: [recipientId, publicKey]
+            properties:
+              recipientId: { type: string, format: uuid }
+              publicKey: { type: string, format: byte }
         shares:
           type: array
           minItems: 1
@@ -2150,7 +2170,7 @@ components:
                     publicKey: { type: string, format: byte, description: "VERIFIED key only" }
         blockedRecipients:
           type: array
-          description: Recipients left out because their key is not VERIFIED
+          description: Recipients left out because their key is not VERIFIED, or because the shares do not name them with this key (FR-CRY-19)
           items:
             type: object
             required: [capsuleId, recipientId]

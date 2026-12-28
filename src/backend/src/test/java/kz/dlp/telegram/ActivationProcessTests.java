@@ -760,7 +760,7 @@ class ActivationProcessTests {
         String uploadId = upload(capsule);
         owner.expect(204, "PUT", "/api/v1/capsules/" + capsule + "/shares", "{\"keyVersion\":1,\"uploadId\":\""
                 + uploadId + "\",\"k\":1,\"n\":1,\"scheme\":\"copy\",\"encryptedTitle\":\"" + b64(TestOwners.bytes(45))
-                + "\",\"ownerWrappedKey\":\"" + b64(TestOwners.bytes(61)) + "\",\"shares\":[{\"trustedPersonId\":\""
+                + "\",\"ownerWrappedKey\":\"" + b64(TestOwners.bytes(61)) + "\",\"recipients\":" + TestOwners.recipientKeys(jdbc, capsule) + ",\"shares\":[{\"trustedPersonId\":\""
                 + trusted + "\",\"sealedShare\":\"" + b64(TestOwners.bytes(85)) + "\"}]}");
     }
 
@@ -803,7 +803,7 @@ class ActivationProcessTests {
                 + (uploadId == null ? "" : "\"uploadId\":\"" + uploadId + "\",") + "\"k\":" + k + ",\"n\":"
                 + holders.size() + ",\"scheme\":\"" + (k == 1 ? "copy" : "shamir") + "\",\"encryptedTitle\":\""
                 + b64(TestOwners.bytes(45)) + "\",\"ownerWrappedKey\":\"" + b64(TestOwners.bytes(61))
-                + "\",\"shares\":[" + shares + "]}");
+                + "\",\"recipients\":" + TestOwners.recipientKeys(jdbc, capsule) + ",\"shares\":[" + shares + "]}");
     }
 
     private List<UUID> capsuleIds() {

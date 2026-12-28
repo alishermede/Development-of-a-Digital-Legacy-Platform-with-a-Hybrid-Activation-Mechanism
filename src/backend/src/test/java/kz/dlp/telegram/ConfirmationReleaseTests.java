@@ -1131,6 +1131,28 @@ class ConfirmationReleaseTests {
     }
 
     @Test
+    void aRecipientWhomTheSharesDoNotNameBlocksNobodyElse() {
+        ready(1, 0, true);
+        owner.expect(200, "POST", "/api/v1/activation/arm", null);
+        // The owner compared the new key, but the cabinet has not made new shares since.
+        secondRecipient = replaceKey(secondRecipient);
+        verify(secondRecipient);
+        escalate();
+        Holder holder = trusted.getFirst();
+        JsonNode task = mini(holder, "GET", "/api/v1/mini/confirmations/" + id(), null, 200, null);
+        assertThat(task.path("capsules").get(0).path("recipients")).singleElement()
+                .satisfies(only -> assertThat(only.path("recipientId").asString())
+                        .isEqualTo(recipient.personId().toString()));
+        assertThat(task.path("blockedRecipients")).singleElement()
+                .satisfies(left -> assertThat(left.path("recipientId").asString())
+                        .isEqualTo(secondRecipient.personId().toString()));
+        confirm(holder, task, clock.now().toString(), 202, null);
+        runTo(instant(owner.expect(200, "GET", "/api/v1/activation", null), "waitingPeriodEndsAt"));
+        assertThat(mini(recipient, "GET", "/api/v1/mini/capsules", null, 200, null)).hasSize(1);
+        assertThat(mini(secondRecipient, "GET", "/api/v1/mini/capsules", null, 200, null)).isEmpty();
+    }
+
+    @Test
     void aRecipientsNoticeIsTriedAgainUntilAChannelTakesIt() {
         ready(1, 0);
         armAndEscalate();
@@ -2170,7 +2192,7 @@ class ConfirmationReleaseTests {
         return "{\"keyVersion\":" + keyVersion + (uploadId == null ? "" : ",\"uploadId\":\"" + uploadId + "\"")
                 + ",\"k\":" + k + ",\"n\":" + trusted.size() + ",\"scheme\":\""
                 + (k == 1 ? "copy" : "shamir") + "\",\"encryptedTitle\":\"" + b64(TestOwners.bytes(45))
-                + "\",\"ownerWrappedKey\":\"" + b64(TestOwners.bytes(61)) + "\",\"shares\":[" + shares + "]}";
+                + "\",\"ownerWrappedKey\":\"" + b64(TestOwners.bytes(61)) + "\",\"recipients\":" + TestOwners.recipientKeys(jdbc, capsule) + ",\"shares\":[" + shares + "]}";
     }
 
     private Holder person(String role) {

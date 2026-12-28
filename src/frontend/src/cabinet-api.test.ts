@@ -10,6 +10,7 @@ import {
 } from "./owner-api";
 import { CabinetApi, IncompleteSave } from "./cabinet-api";
 import {
+  decodeEnvelope,
   generateIdentity,
   openSealed,
   reconstructKey,
@@ -120,10 +121,11 @@ it("saves encrypted bytes atomically, reads back locally and gives actual truste
   const shares = await Promise.all(
     stored.shares.shares.map(async (s: any) => {
       const keys = mock.identities.get(s.trustedPersonId)!;
-      return openSealed(
+      const opened = await openSealed(
         { publicKey: keys.publicKey, secretKey: keys.privateKey },
         fromBase64(s.sealedShare),
       );
+      return decodeEnvelope(opened).share;
     }),
   );
   // The same crypto core reconstructs the key from the committed trustee packages.
@@ -171,6 +173,17 @@ it("does not trust server VERIFIED without an owner-side code comparison", async
   await expect(
     client.comparePerson(mock.persons[0], "0000 0000 0000"),
   ).rejects.toMatchObject({ code: "CODE_MISMATCH" });
+});
+
+it("does not name a recipient whom only the server calls verified", async () => {
+  const codes = mock.fixtures();
+  for (const p of mock.persons.slice(1))
+    await client.comparePerson(p, codes[p.id]);
+  mock.persons[0].keyStatus = "VERIFIED";
+  await expect(client.create(draft())).rejects.toMatchObject({
+    code: "KEY_NOT_COMPARED",
+  });
+  expect(mock.capsules.size).toBe(0);
 });
 
 it("rejects a public key replaced after comparison before sending a share", async () => {

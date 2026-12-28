@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act } from "react";
 import { MockServer } from "../dev/mock-server.mjs";
 import {
+  encodeEnvelope,
   generateIdentity,
   openSealed,
   type Identity,
@@ -369,7 +370,12 @@ describe("a request for a new share", () => {
   const recipientId = crypto.randomUUID();
   async function asked(state: "RELEASED" | "AWAITING_CONFIRMATION") {
     const recipient = await generateIdentity();
-    const { capsule, sealed, shares } = await sealedCapsule(mine.publicKey);
+    const { capsule, seal, shares } = await sealedCapsule(mine.publicKey);
+    const envelope = await encodeEnvelope(shares[0], {
+      capsuleId: capsule.id,
+      keyVersion: 1,
+      recipients: [{ recipientId, publicKey: recipient.publicKey }],
+    });
     mock.miniSetup({
       trusted: {
         personId: crypto.randomUUID(),
@@ -379,7 +385,7 @@ describe("a request for a new share", () => {
           {
             capsuleId: capsule.id,
             keyVersion: 1,
-            sealedShare: sealed[0],
+            sealedShare: await seal(envelope),
             recipients: [
               { recipientId, publicKey: toBase64(recipient.publicKey) },
             ],

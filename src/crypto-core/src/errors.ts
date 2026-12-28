@@ -19,6 +19,12 @@ export class WeakKdfParametersError extends CryptoCoreError {}
 /** Invalid k, n or share set (FR-CRY-04). */
 export class SharingError extends CryptoCoreError {}
 
+/** A sealed share from before the approved recipients travelled with it; the owner has to make new ones (FR-CRY-19). */
+export class OutdatedShareError extends SharingError {}
+
+/** The server gave a recipient or a key that the owner did not approve for this share (FR-CRY-19, T-04). */
+export class RecipientNotApprovedError extends CryptoCoreError {}
+
 /** No combination of the available shares rebuilds a key that passes the AES-GCM check (FR-CRY-15). */
 export class ReconstructionError extends CryptoCoreError {
   constructor(

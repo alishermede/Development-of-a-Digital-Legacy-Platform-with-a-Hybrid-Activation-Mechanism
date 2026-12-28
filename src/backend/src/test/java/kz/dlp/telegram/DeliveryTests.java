@@ -1484,7 +1484,7 @@ class DeliveryTests {
                 + "\"]}");
         owner.expect(204, "PUT", "/api/v1/capsules/" + capsule + "/shares", "{\"keyVersion\":1,\"uploadId\":\""
                 + upload(capsule) + "\",\"k\":1,\"n\":1,\"scheme\":\"copy\",\"encryptedTitle\":\"" + random(45)
-                + "\",\"ownerWrappedKey\":\"" + random(61) + "\",\"shares\":[{\"trustedPersonId\":\"" + trusted
+                + "\",\"ownerWrappedKey\":\"" + random(61) + "\",\"recipients\":" + TestOwners.recipientKeys(jdbc, capsule) + ",\"shares\":[{\"trustedPersonId\":\"" + trusted
                 + "\",\"sealedShare\":\"" + random(85) + "\"}]}");
         owner.expect(200, "POST", "/api/v1/activation/arm", null);
         jdbc.sql("delete from delivery").update();

@@ -178,7 +178,7 @@ class OwnerClockTests {
                 + b64(45) + "\",\"ownerWrappedKey\":\"" + b64(61) + "\",\"recipientIds\":[\"" + recipient + "\"]}");
         owner.expect(204, "PUT", "/api/v1/capsules/" + capsule + "/shares", "{\"keyVersion\":1,\"uploadId\":\""
                 + upload(owner, capsule) + "\",\"k\":1,\"n\":1,\"scheme\":\"copy\",\"encryptedTitle\":\"" + b64(45)
-                + "\",\"ownerWrappedKey\":\"" + b64(61) + "\",\"shares\":[{\"trustedPersonId\":\"" + trusted
+                + "\",\"ownerWrappedKey\":\"" + b64(61) + "\",\"recipients\":" + TestOwners.recipientKeys(jdbc, capsule) + ",\"shares\":[{\"trustedPersonId\":\"" + trusted
                 + "\",\"sealedShare\":\"" + b64(85) + "\"}]}");
         owner.expect(200, "POST", "/api/v1/activation/arm", null);
         return new Armed(owner, telegramUser);

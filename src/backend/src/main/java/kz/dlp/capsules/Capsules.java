@@ -10,11 +10,14 @@ import java.security.MessageDigest;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 import kz.dlp.shared.clock.SecurityClock;
 import kz.dlp.shared.data.ActivationPhase;
 import kz.dlp.shared.data.OwnerLock;
@@ -55,6 +58,10 @@ class Capsules {
 
     /** A share of a commit: the trusted person and the sealed bytes. */
     record Share(UUID personId, byte[] sealedShare) {
+    }
+
+    /** A recipient whom the shares of a commit name, with the key inside the shares. */
+    record NamedRecipient(UUID personId, byte[] publicKey) {
     }
 
     /** What a download sends: the key version and a stream of {@code size} bytes. */
@@ -225,11 +232,12 @@ class Capsules {
     /**
      * Commits shares (PUT /capsules/{id}/shares): with {@code uploadId} a new key version with its content, title and
      * wrapped key; without it a re-split of the current key. The shares go exactly to the trusted persons whose keys
-     * are VERIFIED, with the owner's k (contract v0.5.0).
+     * are VERIFIED, with the owner's k (contract v0.5.0), and name exactly the recipients of the capsule whose keys
+     * are VERIFIED (contract v0.13.0).
      */
     @Transactional
     void commit(UUID ownerId, UUID capsuleId, int keyVersion, @Nullable UUID uploadId, int k, int n, String scheme,
-            byte[] encryptedTitle, byte[] ownerWrappedKey, List<Share> shareList) {
+            byte[] encryptedTitle, byte[] ownerWrappedKey, List<NamedRecipient> named, List<Share> shareList) {
         requireSize("encryptedTitle", encryptedTitle, MIN_CIPHERTEXT_BYTES, MAX_TITLE_BYTES);
         requireSize("ownerWrappedKey", ownerWrappedKey, MIN_CIPHERTEXT_BYTES, MAX_WRAPPED_KEY_BYTES);
         Set<UUID> holders = new HashSet<>();
@@ -239,6 +247,13 @@ class Capsules {
         }
         if (n != shareList.size() || holders.size() != n || k > n || ("copy".equals(scheme) != (k == 1))) {
             throw ApiException.invalid("Invalid value: k, n, scheme, shares.");
+        }
+        Map<UUID, byte[]> recipients = new HashMap<>();
+        for (NamedRecipient recipient : named) {
+            if (recipient.publicKey().length != 32
+                    || recipients.put(recipient.personId(), recipient.publicKey()) != null) {
+                throw ApiException.invalid("Invalid value: recipients.");
+            }
         }
         ownerLock.lock(ownerId);
         phase.requireChangesAllowed(ownerId);
@@ -264,6 +279,9 @@ class Capsules {
             phase.requireNoRekey(ownerId);
             requireShares(ownerId, k, holders);
         }
+        if (!sameKeys(recipients, recipientsOf(capsule, trust.verifiedRecipients(ownerId)))) {
+            throw ApiException.conflict(CapsuleCodes.SHARES_MISMATCH, null);
+        }
         Map<UUID, byte[]> verified = trust.verifiedTrustedPersons(ownerId);
         List<ShareVault.SealedShare> sealed = new ArrayList<>();
         for (Share share : shareList) {
@@ -271,7 +289,7 @@ class Capsules {
                     share.sealedShare()));
         }
         capsules.commit(capsuleId, keyVersion, encryptedTitle, ownerWrappedKey, now);
-        shares.replace(capsuleId, keyVersion, k, scheme, sealed, now);
+        shares.replace(capsuleId, keyVersion, k, scheme, sealed, recipients, now);
         events.publishEvent(new SharesCommitted(ownerId));
     }
 
@@ -301,20 +319,32 @@ class Capsules {
         }
         int k = trust.k(ownerId);
         Map<UUID, byte[]> verified = trust.verifiedTrustedPersons(ownerId);
+        Map<UUID, byte[]> recipients = trust.verifiedRecipients(ownerId);
         Map<UUID, ShareVault.ShareSetState> sets = shares.find(rows.stream().map(CapsuleRepository.CapsuleRow::id)
                 .toList());
-        return rows.stream().map(row -> new CapsuleView(row, ready(row, sets.get(row.id()), k, verified))).toList();
+        return rows.stream().map(row -> new CapsuleView(row, ready(row, sets.get(row.id()), k, verified,
+                recipientsOf(row, recipients)))).toList();
     }
 
-    /** Ready when the shares of the current version use k and go exactly to the VERIFIED keys of today. */
+    /**
+     * Ready when the shares of the current version use k, go exactly to the VERIFIED keys of today and name exactly the
+     * recipients of the capsule with theirs.
+     */
     static boolean ready(CapsuleRepository.CapsuleRow capsule, ShareVault.@Nullable ShareSetState set, int k,
-            Map<UUID, byte[]> verified) {
-        if (capsule.keyVersion() < 1 || set == null || set.keyVersion() != capsule.keyVersion() || set.k() != k
-                || set.n() != set.sealedTo().size() || !set.sealedTo().keySet().equals(verified.keySet())) {
-            return false;
-        }
-        return set.sealedTo().entrySet().stream()
-                .allMatch(e -> MessageDigest.isEqual(e.getValue(), verified.get(e.getKey())));
+            Map<UUID, byte[]> verified, Map<UUID, byte[]> recipients) {
+        return capsule.keyVersion() >= 1 && set != null && set.keyVersion() == capsule.keyVersion() && set.k() == k
+                && set.n() == set.sealedTo().size() && sameKeys(set.sealedTo(), verified)
+                && sameKeys(set.recipients(), recipients);
+    }
+
+    private static boolean sameKeys(Map<UUID, byte[]> some, Map<UUID, byte[]> others) {
+        return some.keySet().equals(others.keySet()) && some.entrySet().stream()
+                .allMatch(e -> MessageDigest.isEqual(e.getValue(), others.get(e.getKey())));
+    }
+
+    private static Map<UUID, byte[]> recipientsOf(CapsuleRepository.CapsuleRow capsule, Map<UUID, byte[]> verified) {
+        return capsule.recipientIds().stream().filter(verified::containsKey)
+                .collect(Collectors.toMap(Function.identity(), verified::get));
     }
 
     private CapsuleRepository.CapsuleRow find(UUID ownerId, UUID capsuleId) {

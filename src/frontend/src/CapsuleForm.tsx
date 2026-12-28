@@ -167,7 +167,9 @@ export function CapsuleForm({
       attempt && { capsuleId: attempt.capsuleId, split: attempt.draft.split },
     );
   const isCompared = (p: Person) => client.isCompared(p);
-  const versionBlockers = edit ? shareBlockers(persons, k, isCompared) : [];
+  const versionBlockers = edit
+    ? shareBlockers(persons, k, isCompared, draft.recipientIds)
+    : [];
   const blockers = !edit
     ? capsuleSaveBlockers(persons, k, draft.recipientIds, isCompared)
     : outdated

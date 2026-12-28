@@ -313,6 +313,8 @@ public class Confirmations {
         List<Blocked> blocked = new ArrayList<>();
         List<CapsuleCatalog.Committed> committed = new ArrayList<>(capsules.committedOf(ownerId));
         committed.sort(Comparator.comparing(CapsuleCatalog.Committed::id));
+        Map<UUID, ShareVault.ShareSetState> sets = shares.find(committed.stream().map(CapsuleCatalog.Committed::id)
+                .toList());
         for (CapsuleCatalog.Committed capsule : committed) {
             ShareVault.Held share = held.get(capsule.id());
             // A share sealed to an earlier key of this person cannot be opened on the phone any more.
@@ -323,7 +325,11 @@ public class Confirmations {
             List<TaskRecipient> listed = new ArrayList<>();
             for (UUID recipientId : capsule.recipientIds().stream().sorted().toList()) {
                 TrustNetwork.Contact recipient = recipients.get(recipientId);
-                if (recipient != null && "VERIFIED".equals(recipient.keyStatus()) && recipient.currentKey() != null) {
+                // The Mini App refuses the whole task when the share does not name a recipient with this key
+                // (FR-CRY-19), so nobody else may wait for them.
+                if (recipient != null && "VERIFIED".equals(recipient.keyStatus()) && recipient.currentKey() != null
+                        && Arrays.equals(sets.get(capsule.id()).recipients().get(recipientId),
+                                recipient.currentKey())) {
                     listed.add(new TaskRecipient(recipientId, recipient.currentKey()));
                 } else {
                     blocked.add(new Blocked(capsule.id(), recipientId));
@@ -334,8 +340,8 @@ public class Confirmations {
             }
         }
         if (tasks.isEmpty()) {
-            // Nothing this person could re-seal: no current share sealed to their key for a recipient
-            // with a VERIFIED key.
+            // Nothing this person could re-seal: no current share sealed to their key that names a
+            // recipient with a VERIFIED key.
             throw ApiException.notFound();
         }
         return new Task(ownerId, process.activationId(), me.personId(), tasks, blocked, false);

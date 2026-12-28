@@ -480,6 +480,7 @@ export class CapsuleEdit {
       client.api.request<Settings>("/activation/settings"),
     ]);
     client.trusteesForShares(persons, settings.k);
+    client.recipientsForShares(persons, base.recipientIds);
     // Saving approves the holders and k, so they must be the ones on the screen.
     if (draft.split && draft.split !== splitToken(persons, settings.k))
       throw new CabinetError("SPLIT_CHANGED");

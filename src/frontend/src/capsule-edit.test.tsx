@@ -201,7 +201,11 @@ async function keyOfRecipient(capsule: any, recipientId: string) {
             await reseal(
               identity(s.trustedPersonId),
               fromBase64(s.sealedShare),
-              [publicKey],
+              {
+                capsuleId: capsule.meta.id,
+                keyVersion: capsule.meta.keyVersion,
+                recipients: [{ recipientId, publicKey }],
+              },
             )
           )[0],
       ),
@@ -817,6 +821,10 @@ describe("new content for new recipients only", () => {
       expect(message).toContain("Новую капсулу, которую сохранила");
       expect(message).not.toContain("Изменения не сохранены.");
       expect(writes()).toEqual([]);
+      // The other device compared the recipients, and a comparison counts only where it was made.
+      const codes = mock.fixtures();
+      for (const p of mock.persons)
+        if (!client.isCompared(p)) await client.comparePerson(p, codes[p.id]);
       // The owner knows now; the next press saves here and leaves that capsule alone.
       await saved();
       expect(stored(newId).meta).toEqual(theirs.meta);
@@ -1216,7 +1224,7 @@ describe("another tab or device", () => {
     ["with an answer", true],
     ["without an answer", false],
   ])(
-    "tells that a removed recipient came back right before the commit, %s",
+    "stores no new content when a removed recipient came back right before the commit, %s",
     async (_, answered) => {
       id = await create([r1, r2]);
       await open();
@@ -1232,14 +1240,19 @@ describe("another tab or device", () => {
           throw new TypeError("offline");
       };
       const message = await fails();
+      // The shares name only the recipient who stayed, so the server refused them.
       expect(stored().meta).toMatchObject({
-        keyVersion: 2,
+        keyVersion: 1,
         recipientIds: [r1, r2],
       });
-      together(
-        message,
-        "название, сообщение и файлы; удаление получателей (Получатель 1)",
+      expect(message).toContain("удаление получателей (Получатель 1).");
+      expect(message).toContain(
+        answered
+          ? "Не сохранено: название, сообщение и файлы."
+          : "Неизвестно, сохранилось ли: название, сообщение и файлы.",
       );
+      expect(message).toContain("Капсулу изменили в другой вкладке");
+      expect(saveButton().disabled).toBe(true);
     },
     30000,
   );

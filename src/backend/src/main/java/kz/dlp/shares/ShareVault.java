@@ -15,7 +15,8 @@ import org.springframework.stereotype.Component;
 /**
  * Sealed shares of capsule keys (FR-CRY-05): one share set per capsule, for its current key version, with one
  * sealed share per trusted person. The server cannot open a share; it keeps the key each share was sealed to, so a
- * later key change shows that the set is out of date (FR-CRY-17). Callers hold the owner lock.
+ * later key change shows that the set is out of date (FR-CRY-17), and the recipients the shares name with their keys
+ * (FR-CRY-19). Callers hold the owner lock.
  */
 @Component
 public class ShareVault {
@@ -24,8 +25,12 @@ public class ShareVault {
     public record SealedShare(UUID personId, byte[] sealedToKey, byte[] sealedShare) {
     }
 
-    /** A stored share set without the share bytes: version, k, n and the key each holder's share was sealed to. */
-    public record ShareSetState(int keyVersion, int k, int n, Map<UUID, byte[]> sealedTo) {
+    /**
+     * A stored share set without the share bytes: version, k, n, the key each holder's share was sealed to and the key
+     * of each recipient whom the shares name.
+     */
+    public record ShareSetState(int keyVersion, int k, int n, Map<UUID, byte[]> sealedTo,
+            Map<UUID, byte[]> recipients) {
     }
 
     private final JdbcClient jdbc;
@@ -35,7 +40,8 @@ public class ShareVault {
     }
 
     /** Replaces the share set of a capsule in the caller's transaction. */
-    public void replace(UUID capsuleId, int keyVersion, int k, String scheme, List<SealedShare> shares, Instant now) {
+    public void replace(UUID capsuleId, int keyVersion, int k, String scheme, List<SealedShare> shares,
+            Map<UUID, byte[]> recipients, Instant now) {
         jdbc.sql("delete from share_set where capsule_id = ?").param(capsuleId).update();
         jdbc.sql("insert into share_set (capsule_id, key_version, k, n, scheme, created_at) values (?, ?, ?, ?, ?, ?)")
                 .params(capsuleId, keyVersion, k, shares.size(), scheme, OffsetDateTime.ofInstant(now, ZoneOffset.UTC))
@@ -46,6 +52,9 @@ public class ShareVault {
                     values (?, ?, ?, ?)""")
                     .params(capsuleId, share.personId(), share.sealedToKey(), share.sealedShare()).update();
         }
+        recipients.forEach((personId, publicKey) -> jdbc.sql("""
+                insert into share_recipient (capsule_id, person_id, public_key) values (?, ?, ?)""")
+                .params(capsuleId, personId, publicKey).update());
     }
 
     /** The share a trusted person holds for a capsule: its key version, the share and the key it was sealed to. */
@@ -78,13 +87,20 @@ public class ShareVault {
         jdbc.sql("select capsule_id, key_version, k, n from share_set where capsule_id = any(?)").param(ids)
                 .query((ResultSet rs) -> {
                     sets.put(rs.getObject("capsule_id", UUID.class), new ShareSetState(rs.getInt("key_version"),
-                            rs.getInt("k"), rs.getInt("n"), new HashMap<>()));
+                            rs.getInt("k"), rs.getInt("n"), new HashMap<>(), new HashMap<>()));
                 });
         jdbc.sql("select capsule_id, person_id, sealed_to_key from sealed_share where capsule_id = any(?)").param(ids)
                 .query((ResultSet rs) -> {
                     ShareSetState set = sets.get(rs.getObject("capsule_id", UUID.class));
                     if (set != null) {
                         set.sealedTo().put(rs.getObject("person_id", UUID.class), rs.getBytes("sealed_to_key"));
+                    }
+                });
+        jdbc.sql("select capsule_id, person_id, public_key from share_recipient where capsule_id = any(?)").param(ids)
+                .query((ResultSet rs) -> {
+                    ShareSetState set = sets.get(rs.getObject("capsule_id", UUID.class));
+                    if (set != null) {
+                        set.recipients().put(rs.getObject("person_id", UUID.class), rs.getBytes("public_key"));
                     }
                 });
         return sets;
