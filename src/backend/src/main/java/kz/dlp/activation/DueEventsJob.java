@@ -6,7 +6,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.quartz.QuartzJobBean;
 
 /**
- * The one periodic Quartz job (section 5.4b, ADR 0003): processes the events whose business time has come. Quartz
+ * The Quartz job of the activation (section 5.4b, ADR 0003): processes the events whose business time has come. Quartz
  * creates it and Spring sets {@link #setDueEvents}; it is public for Quartz only.
  */
 @DisallowConcurrentExecution

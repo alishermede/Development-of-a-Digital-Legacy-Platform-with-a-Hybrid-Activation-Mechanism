@@ -11,7 +11,7 @@
  * and other k-subsets are tried when the check fails (threat T-18).
  */
 import { combine, split } from "shamir-secret-sharing";
-import { concat, constantTimeEqual } from "./encoding.js";
+import { concat, constantTimeEqual, wipe } from "./encoding.js";
 import { ReconstructionError, SharingError } from "./errors.js";
 
 export const SHARE_FORMAT_VERSION = 1;
@@ -56,11 +56,15 @@ export async function splitKey(key: Uint8Array, k: number, n: number): Promise<U
   if (key.length !== 32) throw new SharingError("Capsule key must be 32 bytes");
   if (k === 1) {
     return Array.from({ length: n }, () =>
-      encodeShare({ version: SHARE_FORMAT_VERSION, scheme: Scheme.Copy, k, n, data: key.slice() }),
+      encodeShare({ version: SHARE_FORMAT_VERSION, scheme: Scheme.Copy, k, n, data: key }),
     );
   }
   const shares = await split(key, n, k);
-  return shares.map((data) => encodeShare({ version: SHARE_FORMAT_VERSION, scheme: Scheme.Shamir, k, n, data }));
+  try {
+    return shares.map((data) => encodeShare({ version: SHARE_FORMAT_VERSION, scheme: Scheme.Shamir, k, n, data }));
+  } finally {
+    shares.forEach(wipe);
+  }
 }
 
 /** Checks whether a candidate key is correct, normally by decrypting a known ciphertext of the capsule. */

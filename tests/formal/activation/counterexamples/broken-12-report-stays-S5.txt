@@ -1,0 +1,13 @@
+broken-12-report-stays-S5: size 2-of-3, variant report-stays, late server FALSE; violated: S5
+
+  1  Initial                    state = "NOT_ARMED", stage = "none", due = "none", left = 0, up = TRUE, picked = "none", conf = (p1 :> "none" @@ p2 :> "none" @@ p3 :> "none"), person = (p1 :> "able" @@ p2 :> "able" @@ p3 :> "partial"), started = "none", reported = FALSE, paused = FALSE, endsIn = 0, oldKeys = FALSE, settled = FALSE, recipient = TRUE, full = 0, given = {}, waited = -1, stopped = FALSE, flaws = {}
+  2  OwnerArms                  state = "ACTIVE", due = "SEND_SCHEDULED", left = 2
+  3  PersonReports              state = "AWAITING_CONFIRMATION", due = "REPORT_EXPIRED", started = "REPORT", reported = TRUE
+  4  Tick                       left = 1
+  5  Tick                       left = 0
+  6  PersonLosesKey             person = (p1 :> "able" @@ p2 :> "able" @@ p3 :> "lost")
+  7  PicksDueEvent              picked = "REPORT_EXPIRED"
+  8  Settles                    settled = TRUE
+  9  ProcessesDueEvent          due = "none", picked = "none"
+ 10  Tick                       
+    then from step 9 again, for ever

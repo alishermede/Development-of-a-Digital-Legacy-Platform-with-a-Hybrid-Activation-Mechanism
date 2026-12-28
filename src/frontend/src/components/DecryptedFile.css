@@ -1,0 +1,39 @@
+.decrypted-file {
+  padding: 18px 0;
+  border-top: 1px solid #dce2d9;
+  overflow-wrap: anywhere;
+}
+.decrypted-file > strong {
+  display: block;
+  margin-bottom: 14px;
+  font-size: 14px;
+  font-weight: 500;
+}
+.decrypted-file__actions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.decrypted-file__actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 10px 14px;
+  border: 1px solid #c6d0c0;
+  background: white;
+  color: #214d40;
+  border-radius: 8px;
+  font: inherit;
+}
+.decrypted-file img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin-top: 18px;
+  border-radius: 8px;
+}
+.decrypted-file p {
+  font-size: 13px;
+  line-height: 1.5;
+}

@@ -1,6 +1,8 @@
 package kz.dlp.shared.web;
 
+import java.nio.ByteBuffer;
 import java.util.Collection;
+import java.util.HashSet;
 import java.util.Set;
 import org.springframework.boot.jackson.autoconfigure.JsonMapperBuilderCustomizer;
 import org.springframework.context.annotation.Bean;
@@ -19,10 +21,10 @@ import tools.jackson.databind.util.TokenBuffer;
 
 /**
  * An array with {@code uniqueItems} that holds a value twice is 422 {@code INVALID}, never merged (contract,
- * "Conventions"). The generator turns exactly these arrays ({@code roles}, {@code recipientIds}) into a {@link Set},
+ * "Conventions"). The generator turns exactly these arrays (for example {@code roles}) into a {@link Set},
  * which would drop the repeated value without a word. So every JSON array read into a {@code Set} is counted first,
  * and a set with fewer elements than the array is refused. The values are compared as the server reads them: the same
- * UUID in upper and lower case is the same value.
+ * UUID in upper and lower case is the same value, and base64 strings are compared as bytes.
  *
  * <p>This applies to every {@code Set} the application's mapper reads, not only to the models of the contract. A
  * webhook controller would need its own mapper, as {@link StrictJson} says.
@@ -76,11 +78,18 @@ class UniqueItems {
             try (JsonParser copy = array.asParserOnFirstToken(context)) {
                 set = super.deserialize(copy, context);
             }
-            if (set instanceof Collection<?> collection && collection.size() != items) {
+            if (set instanceof Collection<?> collection && different(collection) != items) {
                 // Not the value or the index: the message could reach a log.
                 return context.reportInputMismatch(this, "An array with unique items holds a value twice");
             }
             return set;
+        }
+
+        // Java compares two byte arrays by identity, so a set keeps both of two equal ones.
+        private static int different(Collection<?> set) {
+            Set<Object> values = new HashSet<>();
+            set.forEach(value -> values.add(value instanceof byte[] bytes ? ByteBuffer.wrap(bytes) : value));
+            return values.size();
         }
     }
 }

@@ -1,0 +1,53 @@
+@startuml 06-deployment
+' DIP-53 — Deployment of the development stand (compose.yaml, compose.stand.yaml, compose.demo.yaml, deploy/web/Caddyfile)
+!include <C4/C4_Deployment>
+
+HIDE_STEREOTYPE()
+LAYOUT_TOP_DOWN()
+
+title Deployment — development stand
+
+Deployment_Node(ownerDevice, "Owner's phone or laptop", "Current browser") {
+  Container(webapp, "Owner Web App + Crypto Core", "React, TypeScript, WebAssembly", "Encrypts and decrypts; the master password stays here")
+}
+Deployment_Node(personPhone, "Phone of a trusted person / recipient", "Telegram for Android or iOS") {
+  Container(miniapp, "Mini App + Crypto Core", "React, TypeScript, WebAssembly", "Private key in Telegram SecureStorage")
+}
+
+Deployment_Node(tunnelNet, "Tunnel provider", "Tailscale Funnel; fallback: Cloudflare quick tunnel") {
+  Container(entry, "Public HTTPS address", "TLS", "The only address reachable from the internet")
+}
+
+Deployment_Node(laptop, "Developer's laptop", "Docker Engine, Docker Compose") {
+  Deployment_Node(composeNet, "Compose project digital-legacy", "All published ports are bound to 127.0.0.1") {
+    Deployment_Node(webNode, "web", "caddy:2.11.9-alpine, user nobody, read-only file system") {
+      Container(caddy, "Caddy", "HTTP :8088", "Static files of the cabinet and the Mini App, CSP headers; passes /api/v1; /api/v1/dev is 404 except the owner's clock")
+    }
+    Deployment_Node(backendNode, "backend", "eclipse-temurin:21-jre, user app") {
+      Container(backend, "Backend", "Java 21, Spring Boot 4.2, HTTP :8080", "Modular monolith; one Quartz job every second processes due events. Demo profile: clock on :8081")
+    }
+    Deployment_Node(dbNode, "postgres", "postgres:18-alpine, volume postgres-data") {
+      ContainerDb(db, "PostgreSQL", ":5432, not published", "Ciphertext, sealed shares, public keys, activation state")
+    }
+    Deployment_Node(mailNode, "mailpit", "axllent/mailpit:v1.35.1") {
+      Container(mailpit, "Mailpit", "SMTP :1025, web :8025", "Catches emails on the machine when no SMTP server is set")
+    }
+  }
+}
+
+Deployment_Node(external, "External services", "Internet") {
+  System_Ext(tg, "Telegram Bot API", "Main bot; second bot = SMS emulator")
+  System_Ext(smtp, "SMTP server", "Optional, for a stand with testers")
+}
+
+Rel(webapp, entry, "Cabinet, /api/v1", "HTTPS")
+Rel(miniapp, entry, "/mini, /api/v1", "HTTPS")
+Rel(entry, caddy, "Tunnel to port 8088 only", "HTTP")
+Rel(caddy, backend, "/api/v1/*", "HTTP")
+Rel(backend, db, "JdbcClient, Flyway", "JDBC")
+Rel(backend, mailpit, "Emails by default", "SMTP")
+Rel(backend, tg, "Long polling, messages", "HTTPS")
+Rel(backend, smtp, "Emails", "SMTP, STARTTLS")
+
+SHOW_LEGEND()
+@enduml

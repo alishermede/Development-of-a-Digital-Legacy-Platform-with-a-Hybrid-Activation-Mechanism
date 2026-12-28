@@ -5,18 +5,20 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import kz.dlp.capsules.CapsuleCatalog;
-import kz.dlp.notifications.EmailMessage;
-import kz.dlp.notifications.EmailSender;
-import kz.dlp.notifications.SmsGateway;
-import kz.dlp.notifications.TelegramMessenger;
+import kz.dlp.notifications.Content;
+import kz.dlp.notifications.DeliveryListener;
+import kz.dlp.notifications.Message;
+import kz.dlp.notifications.Outbox;
 import kz.dlp.shared.clock.BusinessClock;
 import kz.dlp.shared.clock.SecurityClock;
 import kz.dlp.shared.error.ApiException;
@@ -36,7 +38,9 @@ import org.springframework.transaction.annotation.Transactional;
  *
  * <p>The waiting period counts only while the owner is told: at its start and every 24 hours the owner gets a notice on
  * every channel (email, Telegram, SMS). When none of them confirms transport, the countdown pauses; the next confirmed
- * notice starts the full waiting period again (FR-NOT-14).
+ * notice, also a retry of the same one ({@link #noticeTaken}), starts the full waiting period again (FR-NOT-14).
+ * A notice or an end that comes late ({@link LateEvents}) is handled in the same way: while the server was down, the
+ * owner was not told and could not cancel.
  */
 @Service
 public class Release {
@@ -69,17 +73,15 @@ public class Release {
     private final CapsuleCatalog capsules;
     private final ShareVault shares;
     private final TrustNetwork trust;
-    private final TelegramMessenger telegram;
-    private final SmsGateway sms;
-    private final EmailSender email;
+    private final Outbox outbox;
     private final WebOrigins origins;
     private final BusinessClock business;
     private final SecurityClock security;
     private final String botUsername;
 
     Release(ActivationStore store, ReleaseStore releases, ActivationSettingsService settings, OwnerChannels channels,
-            CapsuleCatalog capsules, ShareVault shares, TrustNetwork trust, TelegramMessenger telegram,
-            SmsGateway sms, EmailSender email, WebOrigins origins, BusinessClock business, SecurityClock security,
+            CapsuleCatalog capsules, ShareVault shares, TrustNetwork trust, Outbox outbox,
+            WebOrigins origins, BusinessClock business, SecurityClock security,
             @Value("${dl.telegram.bot-username}") String botUsername) {
         this.store = store;
         this.releases = releases;
@@ -88,9 +90,7 @@ public class Release {
         this.capsules = capsules;
         this.shares = shares;
         this.trust = trust;
-        this.telegram = telegram;
-        this.sms = sms;
-        this.email = email;
+        this.outbox = outbox;
         this.origins = origins;
         this.business = business;
         this.security = security;
@@ -100,9 +100,11 @@ public class Release {
     /** Enough confirmations: the waiting period starts with its first notice to the owner. */
     void startWaiting(ActivationStore.Process process) {
         Instant now = business.now();
-        ActivationStore.Process waiting = process.withState("WAITING_PERIOD", null)
+        ActivationStore.Process waiting = process.withState("WAITING_PERIOD", null).withDue(null, null)
                 .waiting(now.plus(waitingPeriod(process.ownerId())), false);
         store.audit(process.ownerId(), now, "STATE_CHANGED", process.state(), "WAITING_PERIOD", null, null);
+        outbox.drop(process.ownerId(), ProcessDeliveries.CONFIRMATION_REQUEST, ProcessDeliveries.CONFIRMATION_CHANGED);
+        releases.requestsDone(process.ownerId());
         notice(waiting);
     }
 
@@ -112,40 +114,114 @@ public class Release {
         Instant now = business.now();
         ActivationStore.Owner owner = store.owner(ownerId);
         ReleaseTexts texts = ReleaseTexts.of(owner.language());
-        Instant endsAt = process.waitingPaused() ? now.plus(waitingPeriod(ownerId))
+        boolean interrupted = process.waitingPaused() || LateEvents.late(process.dueAt(), business);
+        Instant endsAt = interrupted ? now.plus(waitingPeriod(ownerId))
                 : Objects.requireNonNull(process.waitingEndsAt());
-        String text = texts.waiting.formatted(format(ownerId, endsAt), origins.primary() + "/");
-        boolean confirmed = false;
-        boolean mailed = email.sendNow(new EmailMessage(owner.email(), texts.waitingSubject, text));
-        store.auditAbout(ownerId, now, "NOTICE_SENT", "EMAIL", result(mailed), null, null);
-        confirmed |= mailed;
-        Long telegramUser = channels.telegramUser(ownerId);
-        if (telegramUser != null) {
-            boolean accepted = telegram.send(telegramUser, texts.waitingSubject + "\n\n" + text);
-            store.auditAbout(ownerId, now, "NOTICE_SENT", "TELEGRAM", result(accepted), null, null);
-            confirmed |= accepted;
+        Message message = Message.toOwner(ProcessDeliveries.WAITING_NOTICE, ownerId)
+                .about(process.activationId(), null, null);
+        Outbox.Sent sent = outbox.sendNow(message, waitingContents(ownerId, texts, endsAt));
+        sent.attempts().forEach(attempt -> store.auditAttempt(ownerId, now, "NOTICE_SENT", attempt.channel(), 1,
+                attempt.accepted(), null, null));
+        ActivationStore.Process told = process.withMessage(message.id(), null);
+        if (sent.accepted()) {
+            counting(told, endsAt, now);
+            return;
         }
-        String phone = channels.phone(ownerId);
-        if (phone != null) {
-            boolean accepted = sms.send(phone, texts.waitingSubject + ". " + origins.primary() + "/");
-            store.auditAbout(ownerId, now, "NOTICE_SENT", "SMS", result(accepted), null, null);
-            confirmed |= accepted;
-        }
-        ActivationStore.Process next;
-        if (!confirmed) {
-            next = process.withFault(true).waiting(process.waitingEndsAt(), true)
-                    .withDue("WAITING_NOTICE", now.plus(NOTICE_RETRY));
-        } else {
-            next = process.withFault(false).waiting(endsAt, false);
-            Instant nextNotice = now.plus(NOTICE_INTERVAL);
-            next = nextNotice.isBefore(endsAt) ? next.withDue("WAITING_NOTICE", nextNotice)
-                    : next.withDue("WAITING_END", endsAt);
-        }
-        store.save(next, security.now());
+        store.save(told.withFault(true).waiting(process.waitingEndsAt(), true)
+                .withDue("WAITING_NOTICE", now.plus(NOTICE_RETRY)), security.now());
     }
 
-    /** WAITING_END: the release, unless the countdown waits for a confirmed notice. */
+    /**
+     * The texts of a retry of the waiting notice. While the countdown is paused, the full waiting period counts from this
+     * attempt (FR-NOT-14); once a channel has taken the notice, the others name the end that already counts.
+     */
+    DeliveryListener.Fresh freshNotice(Message message) {
+        UUID ownerId = Objects.requireNonNull(message.ownerId());
+        ActivationStore.Process process = store.find(ownerId);
+        Instant endsAt = process.waitingPaused() ? business.now().plus(waitingPeriod(ownerId))
+                : Objects.requireNonNull(process.waitingEndsAt());
+        return new DeliveryListener.Fresh(
+                waitingContents(ownerId, ReleaseTexts.of(store.owner(ownerId).language()), endsAt), endsAt);
+    }
+
+    /**
+     * A retry of the waiting notice was accepted. When the countdown is paused because no channel had taken this
+     * notice, it runs until the end that the notice names. Runs under the owner lock.
+     */
+    void noticeTaken(Message message, Instant endsAt) {
+        ActivationStore.Process process = store.find(Objects.requireNonNull(message.ownerId()));
+        if (message.id().equals(process.messageId()) && "WAITING_PERIOD".equals(process.state())
+                && process.waitingPaused()) {
+            counting(process, endsAt, endsAt.minus(waitingPeriod(process.ownerId())));
+        }
+    }
+
+    // The owner is told: the countdown runs until endsAt, with the next notice on the way.
+    private void counting(ActivationStore.Process process, Instant endsAt, Instant now) {
+        ActivationStore.Process next = process.withFault(false).waiting(endsAt, false);
+        Instant nextNotice = now.plus(NOTICE_INTERVAL);
+        store.save(nextNotice.isBefore(endsAt) ? next.withDue("WAITING_NOTICE", nextNotice)
+                : next.withDue("WAITING_END", endsAt), security.now());
+    }
+
+    private List<Content> waitingContents(UUID ownerId, ReleaseTexts texts, Instant endsAt) {
+        return ownerContents(ownerId, message(texts.waitingSubject,
+                texts.waiting.formatted(format(ownerId, endsAt), cabinet())));
+    }
+
+    /** One message to the owner in the words of each channel; the Telegram message starts with the subject. */
+    record OwnerMessage(String subject, String email, String telegram, String sms) {
+    }
+
+    /** The same text by email and Telegram; by SMS the subject and the address of the cabinet. */
+    OwnerMessage message(String subject, String text) {
+        return new OwnerMessage(subject, text, text, subject + ". " + cabinet());
+    }
+
+    /** The message for every channel the owner has: email, Telegram, SMS. */
+    List<Content> ownerContents(UUID ownerId, OwnerMessage message) {
+        List<Content> contents = new ArrayList<>();
+        contents.add(Content.email(message.subject(), message.email()));
+        if (channels.telegramUser(ownerId) != null) {
+            contents.add(Content.telegram(message.subject() + "\n\n" + message.telegram()));
+        }
+        if (channels.phone(ownerId) != null) {
+            contents.add(Content.sms(message.sms()));
+        }
+        return contents;
+    }
+
+    /**
+     * Tells a person inside the transaction of the step, with a button to the Mini App; by SMS with the bot link when
+     * Telegram does not take the message (FR-NOT-04). False when neither did; what failed for a while is tried again.
+     */
+    boolean tell(TrustNetwork.Contact contact, Message message, String text, @Nullable UUID capsuleId, Instant now) {
+        Outbox.Sent sent = outbox.sendNow(message, personContents(contact, text));
+        sent.attempts().forEach(attempt -> store.auditAttempt(contact.ownerId(), now, "NOTICE_SENT",
+                attempt.channel(), 1, attempt.accepted(), contact.personId(), capsuleId));
+        return sent.accepted();
+    }
+
+    /** The message to a person: Telegram first, and an SMS with the bot link in its place. */
+    List<Content> personContents(TrustNetwork.Contact contact, String text) {
+        ReleaseTexts texts = ReleaseTexts.of(String.valueOf(contact.language()));
+        List<Content> contents = new ArrayList<>();
+        contents.add(Content.telegramApp(text, texts.openButton, origins.primary() + "/mini"));
+        if (contact.phone() != null) {
+            contents.add(Content.sms(text + texts.smsBot.formatted("https://t.me/" + botUsername)));
+        }
+        return contents;
+    }
+
+    /**
+     * WAITING_END: the release, unless the countdown waits for a confirmed notice. A late end is a notice instead,
+     * and that notice starts the full waiting period again.
+     */
     void end(ActivationStore.Process process) {
+        if (LateEvents.late(process.dueAt(), business)) {
+            notice(process);
+            return;
+        }
         if (process.waitingPaused()) {
             store.save(process.withDue("WAITING_NOTICE", business.now()), security.now());
             return;
@@ -171,8 +247,9 @@ public class Release {
                         now.plus(Duration.ofDays(capsule.releaseDelayDays())), eligible);
             }
         }
-        store.save(process.withState("RELEASED", null).waiting(process.waitingEndsAt(), false).withDue(null, null),
-                security.now());
+        store.save(process.withState("RELEASED", null).waiting(process.waitingEndsAt(), false)
+                .withMessage(null, null).withDue(null, null), security.now());
+        outbox.drop(ownerId, ProcessDeliveries.WAITING_NOTICE);
         store.audit(ownerId, now, "STATE_CHANGED", "WAITING_PERIOD", "RELEASED", null, null);
     }
 
@@ -200,15 +277,9 @@ public class Release {
                 continue;
             }
             ReleaseTexts texts = ReleaseTexts.of(String.valueOf(recipient.language()));
-            String text = texts.capsuleAvailable.formatted(ownerName);
-            boolean accepted = telegram.sendWithAppButton(recipient.telegramUserId(), text, texts.openButton,
-                    origins.primary() + "/mini");
-            store.auditAbout(ownerId, now, "NOTICE_SENT", "TELEGRAM", result(accepted), personId, capsuleId);
-            if (!accepted && recipient.phone() != null) {
-                accepted = sms.send(recipient.phone(), text + texts.smsBot.formatted(botLink()));
-                store.auditAbout(ownerId, now, "NOTICE_SENT", "SMS", result(accepted), personId, capsuleId);
-            }
-            if (accepted) {
+            Message message = Message.toPerson(ProcessDeliveries.CAPSULE_AVAILABLE, ownerId, personId)
+                    .about(released.activationId(), null, capsuleId);
+            if (tell(recipient, message, texts.capsuleAvailable.formatted(ownerName), capsuleId, now)) {
                 releases.told(capsuleId, personId, now);
             }
         }
@@ -248,8 +319,31 @@ public class Release {
     public Keys keys(long telegramUserId, UUID capsuleId) {
         Access access = access(telegramUserId, capsuleId);
         return new Keys(capsuleId, access.capsule().keyVersion(), access.capsule().encryptedTitle(),
-                releases.sharesFor(access.contact().ownerId(), access.released().activationId(), capsuleId,
-                        access.capsule().keyVersion(), access.contact().personId()));
+                List.copyOf(sharesOf(access).values()));
+    }
+
+    /** The shares this recipient has now, by the trusted person who sent each. */
+    Map<UUID, byte[]> sharesOf(Access access) {
+        return releases.sharesFor(access.contact().ownerId(), access.released().activationId(), access.capsule().id(),
+                access.capsule().keyVersion(), access.contact().personId());
+    }
+
+    /**
+     * The new shares this trusted person was asked for after the release and can still send (FR-CRY-15): their own
+     * share is sealed to the key they have, and the recipient's key is VERIFIED.
+     */
+    Set<ReleaseStore.ShareRequest> shareRequests(TrustNetwork.Contact me) {
+        Set<ReleaseStore.ShareRequest> open = me.trustedPerson() ? releases.openRequestsOf(me.personId()) : Set.of();
+        if (open.isEmpty()) {
+            return open;
+        }
+        Map<UUID, ShareVault.Held> held = shares.heldBy(me.personId());
+        Set<UUID> verified = trust.contacts(me.ownerId()).stream()
+                .filter(contact -> contact.recipient() && "VERIFIED".equals(contact.keyStatus()))
+                .map(TrustNetwork.Contact::personId).collect(Collectors.toSet());
+        return open.stream().filter(request -> held.containsKey(request.capsuleId())
+                && Arrays.equals(held.get(request.capsuleId()).sealedToKey(), me.currentKey())
+                && verified.contains(request.recipientId())).collect(Collectors.toSet());
     }
 
     /** {@code GET /mini/capsules/{id}/content}: the same checks, then the ciphertext. */
@@ -277,6 +371,9 @@ public class Release {
             return releases.confirmed(contact.ownerId(), process.activationId(), contact.personId()) ? "CONFIRMED"
                     : "AWAITING_CONFIRMATION".equals(process.state()) ? "CONFIRMATION_REQUESTED" : "ACCEPTED";
         }
+        if ("RELEASED".equals(process.state()) && !shareRequests(contact).isEmpty()) {
+            return "SHARE_REQUESTED";
+        }
         if (contact.recipient() && "RELEASED".equals(process.state())) {
             boolean any = capsules.committedOf(contact.ownerId()).stream()
                     .anyMatch(capsule -> released(contact, capsule)
@@ -288,11 +385,11 @@ public class Release {
         return "ACCEPTED";
     }
 
-    private record Access(TrustNetwork.Contact contact, CapsuleCatalog.Committed capsule,
+    record Access(TrustNetwork.Contact contact, CapsuleCatalog.Committed capsule,
             ReleaseStore.Released released) {
     }
 
-    private Access access(long telegramUserId, UUID capsuleId) {
+    Access access(long telegramUserId, UUID capsuleId) {
         CapsuleCatalog.Committed capsule = capsules.byId(capsuleId).orElseThrow(ApiException::notFound);
         TrustNetwork.Contact contact = trust.contactsOf(telegramUserId).stream()
                 .filter(candidate -> candidate.ownerId().equals(capsule.ownerId()) && candidate.recipient())
@@ -329,12 +426,8 @@ public class Release {
         return DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm").format(at.atZone(zone));
     }
 
-    String botLink() {
-        return "https://t.me/" + botUsername;
-    }
-
-    static String result(boolean accepted) {
-        return accepted ? "ACCEPTED" : "FAILED";
+    String cabinet() {
+        return origins.primary() + "/";
     }
 
 }

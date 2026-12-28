@@ -3,7 +3,9 @@ import type { Store, TelegramApp } from "./telegram";
 /** Promise-based SDK methods; injected so the callback boundary can be tested. */
 export interface SdkStorage {
   setItem(key: string, value: string): Promise<void>;
-  getItem(key: string): Promise<{ value: string | null }>;
+  getItem(
+    key: string,
+  ): Promise<{ value?: string | null; canRestore?: boolean }>;
   deleteItem(key: string): Promise<void>;
 }
 

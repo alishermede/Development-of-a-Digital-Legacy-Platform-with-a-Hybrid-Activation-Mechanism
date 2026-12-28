@@ -1,0 +1,50 @@
+.key-update {
+  border: 1px solid #bdccbc;
+  border-left: 4px solid #436751;
+  border-radius: 8px;
+  padding: 14px 16px;
+  margin: 16px 0 24px;
+  background: #edf2e9;
+  color: #214d40;
+  font-size: 14px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.key-update strong {
+  font-weight: 600;
+}
+.key-update p {
+  margin: 6px 0 0;
+}
+.key-update progress {
+  display: block;
+  width: 100%;
+  height: 6px;
+  margin: 10px 0 0;
+  accent-color: #436751;
+}
+.key-update--waiting {
+  background: #fbf7e8;
+  border-color: #ddd2a8;
+  border-left-color: #a68a36;
+  color: #594a16;
+}
+.key-update--failed {
+  background: #fff5f1;
+  color: #843c29;
+  border-color: #dfbbac;
+  border-left-color: #a65036;
+}
+.key-update__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 12px;
+}
+.key-update__actions .button {
+  max-width: 100%;
+  height: auto;
+  min-height: 44px;
+  white-space: normal;
+  text-align: left;
+}

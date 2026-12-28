@@ -1,0 +1,38 @@
+name: Formal model
+
+on:
+  pull_request:
+    paths:
+      - "tests/formal/**"
+      - "src/backend/src/main/java/kz/dlp/activation/**"
+      - "src/backend/src/main/java/kz/dlp/shared/data/ActivationPhase.java"
+      - "src/backend/src/main/java/kz/dlp/trust/PersonKeys.java"
+      - "src/backend/src/main/java/kz/dlp/capsules/Capsules.java"
+      - ".github/workflows/formal.yml"
+  push:
+    branches: [main]
+    paths:
+      - "tests/formal/**"
+      - "src/backend/src/main/java/kz/dlp/activation/**"
+      - "src/backend/src/main/java/kz/dlp/shared/data/ActivationPhase.java"
+      - "src/backend/src/main/java/kz/dlp/trust/PersonKeys.java"
+      - "src/backend/src/main/java/kz/dlp/capsules/Capsules.java"
+      - ".github/workflows/formal.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tlc:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      # Downloads the TLA+ tools, checks their hash, and checks the model and its broken variants.
+      # A change of the activation package also starts it, as a reminder to compare the model with the code.
+      - run: bash tests/formal/activation/run.sh

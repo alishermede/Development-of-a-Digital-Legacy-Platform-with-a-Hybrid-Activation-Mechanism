@@ -6,8 +6,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import org.jspecify.annotations.Nullable;
 import java.util.stream.Collectors;
+import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Component;
 
 /** What other modules may ask about an owner's trusted persons and recipients. */
@@ -77,6 +77,11 @@ public class TrustNetwork {
      */
     public record Contact(UUID ownerId, UUID personId, boolean trustedPerson, boolean recipient, long telegramUserId,
             @Nullable String phone, @Nullable String language, String keyStatus, byte @Nullable [] currentKey) {
+    }
+
+    /** The name the owner typed; null when it was deleted, or when the owner has no such person. */
+    public @Nullable String name(UUID ownerId, UUID personId) {
+        return persons.find(ownerId, personId).map(PersonRepository.PersonRow::name).orElse(null);
     }
 
     /** The owner's persons who accepted. */

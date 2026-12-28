@@ -18,7 +18,7 @@ The build generates the Spring interfaces and models from [`prototype/api/openap
 
 The Java extension of VS Code compiles into the same `target/classes`. If a test fails with `NoClassDefFoundError` or a class looks out of date, run `./mvnw clean verify`.
 
-What the 354 tests check: [`docs/verification/dip36/backend-skeleton.md`](../../docs/verification/dip36/backend-skeleton.md); for the crypto formats and the hash of the authentication key [`docs/verification/dip37/hashing.md`](../../docs/verification/dip37/hashing.md); for registration, login and sessions [`docs/verification/dip38/owner-auth.md`](../../docs/verification/dip38/owner-auth.md); for capsules, persons and shares [`docs/verification/dip39/capsules.md`](../../docs/verification/dip39/capsules.md); for invitations through the bot and the Mini App [`docs/verification/dip41/invitations.md`](../../docs/verification/dip41/invitations.md); for key checks, a lost key and giving up a role [`docs/verification/dip42/person-key.md`](../../docs/verification/dip42/person-key.md); for the SMS emulator [`docs/verification/dip42/sms-emulator.md`](../../docs/verification/dip42/sms-emulator.md); for the activation engine [`docs/verification/dip43/activation.md`](../../docs/verification/dip43/activation.md). The compatibility check of TelegramBots is a separate project: [`tests/telegram-compat`](../../tests/telegram-compat/).
+What the 549 tests check: [`docs/verification/dip36/backend-skeleton.md`](../../docs/verification/dip36/backend-skeleton.md); for the crypto formats and the hash of the authentication key [`docs/verification/dip37/hashing.md`](../../docs/verification/dip37/hashing.md); for registration, login and sessions [`docs/verification/dip38/owner-auth.md`](../../docs/verification/dip38/owner-auth.md); for capsules, persons and shares [`docs/verification/dip39/capsules.md`](../../docs/verification/dip39/capsules.md); for invitations through the bot and the Mini App [`docs/verification/dip41/invitations.md`](../../docs/verification/dip41/invitations.md); for key checks, a lost key and giving up a role [`docs/verification/dip42/person-key.md`](../../docs/verification/dip42/person-key.md); for the SMS emulator [`docs/verification/dip42/sms-emulator.md`](../../docs/verification/dip42/sms-emulator.md); for the activation engine [`docs/verification/dip43/activation.md`](../../docs/verification/dip43/activation.md); for stored messages and their retries [`docs/verification/dip27/delivery-attempts.md`](../../docs/verification/dip27/delivery-attempts.md). The compatibility check of TelegramBots is a separate project: [`tests/telegram-compat`](../../tests/telegram-compat/).
 
 ## Run with Docker
 
@@ -96,7 +96,7 @@ Every error is `application/problem+json` with a `code` (contract, "Conventions"
 ### Owner login (DIP-38)
 
 - Settings, from `.env` through `compose.yaml`:
-  - `DL_SERVER_SECRET`: at least 32 random characters; the application does not start without it. It is the key of the answers for addresses without an account (`prelogin`, `recovery/start`), so it is kept as long as the database is.
+  - `DL_SERVER_SECRET`: at least 32 random characters; the application does not start without it. It is the key of the answers for addresses without an account (`prelogin`, `recovery/start`) and of the texts of messages that wait for a retry (`delivery.payload`), so it is kept as long as the database is. After a change the waiting messages end as `FAILED`.
   - `DL_WEB_ORIGINS`: the origins of the web application, separated by commas, default `http://127.0.0.1:8088`. Requests without a session accept only these `Origin` values, and emails link to the first one. The stand scripts set the public address first.
   - `DL_SMTP_HOST`, `DL_SMTP_PORT`: Mailpit in Compose.
 - The registration link is `<first origin>/#confirm-email=<token>`. On a local stand, open it from Mailpit at `http://127.0.0.1:8025`.
@@ -115,20 +115,32 @@ Every error is `application/problem+json` with a `code` (contract, "Conventions"
 - Only one process may poll a bot. Do not run a second backend with the same token, for example `./mvnw spring-boot:run` next to the stand; tests switch polling off.
 - The Mini App opens from the bot only over HTTPS: the button uses the first of `DL_WEB_ORIGINS`, which the stand scripts set to the tunnel's address. Without a tunnel the bot says that the Mini App is not available.
 - A Mini App request is authenticated by `X-Telegram-Init-Data` (`InitDataAuthenticator` of the `telegram` module); read the user with `CurrentTelegramUser.get()` and open the path in `SecurityConfiguration` with `hasRole(TelegramAuthentication.ROLE)`.
+- `UnansweredInvitations` deletes the name and phone of expired invitations (FR-INV-08). The Quartz job `PersonUpkeepJob` calls it every hour of the real clock (`dl.persons.tick`); tests switch the scheduler off and call it themselves. A new column that can hold text must be classified in `InvitationRetentionTests`.
+- `KeyCheckReminders` asks for a key check every 180 days (FR-CRY-10), from 10:00 to 18:00 of Kazakhstan time; the same hourly job calls it.
 - The bot's texts are in `BotTexts` until the templates of DIP-46.
 
 ### The person's key (DIP-42)
 
 - `PersonKeys` of the `trust` module: key checks, a lost key, a new key, giving up a role. One Telegram user has one key for every owner, so a change locks all of the person's owners with `OwnerLock.lockAll` (in the order of their IDs), then the contact row.
-- Emails to owners about their persons are in `PersonNotices`; email is the owner's only channel until the owner's Telegram channel exists.
+- Notices to owners about their persons are in `PersonNotices`: email, Telegram once linked, and SMS for the events of FR-NOT-05.
 - Key-check challenges live in memory (`KeyCheckChallenges`), 5 minutes of the real clock.
 
 ### Activation engine (DIP-43)
 
 - `ActivationEngine` of the `activation` module runs one process per owner; every transition, its timer (`activation_process.due_event`, `due_at`, business time) and its history line are one transaction under `OwnerLock`.
 - Due events are processed by `DueEvents`: the periodic Quartz job (`dl.activation.tick`, 1 second; `DL_ACTIVATION_SCHEDULER=false` switches it off) and `/dev/clock/advance`, one event per transaction under one advisory lock (ADR 0006). Tests switch the job off and call `DueEventProcessor.processDue()` after moving the clock.
+- `InvalidShares` asks trusted persons for new shares when a released capsule does not open (FR-CRY-15); they answer through `Confirmations`, and `ReleaseStore.sharesFor` puts a new share in the place of the reported one. The Quartz job `ShareRequestsJob` (every minute) sends the messages that did not go at once. Design: [`invalid-shares.md`](../../docs/verification/dip43/invalid-shares.md).
+- `ActivationEngine.report` lets a trusted person start the confirmations without missed check-ins (FR-ACT-17); the due event `REPORT_EXPIRED` ends a report that nobody confirmed. Design and price of the rule: [`report-path.md`](../../docs/verification/dip54/report-path.md).
+- `ConfirmationNotices` tells the owner of a confirmation or withdrawal on every channel (FR-NOT-05). What is due is the difference between `confirmation` and `confirmation_notice`. A message counts as told only after a channel took it, and `ShareRequestsJob` sends what did not go. The other notices of FR-NOT-05 are in `PersonNotices` of the `trust` module.
 - Changes of capsules, persons, settings and channels call `ActivationPhase.requireChangesAllowed` after the owner lock.
-- Other modules do not depend on the bot: messages to people go through `TelegramMessenger` and `SmsGateway` of the `notifications` module. A change of trusted persons publishes `TrustChanged`, and the engine checks after the commit whether ACTIVE still has k trusted persons with VERIFIED keys.
+- Other modules do not depend on the bot: messages to people go through `TelegramMessenger` and `SmsGateway` of the `notifications` module. New code does not call them itself but gives the message to `Outbox` (next section). A change of trusted persons publishes `TrustChanged`, and the engine checks after the commit whether ACTIVE still has k trusted persons with VERIFIED keys.
+
+### Messages and retries (DIP-27)
+
+- `Outbox` of the `notifications` module sends every message to an owner or a person, stores each attempt and repeats transient failures 1, 5 and 15 minutes after the first attempt, by the real clock. `enqueue` stores the message in the current transaction and sends it after the commit; `store` and `send` do the same when the caller needs the result; `sendNow` makes the first attempt inside the transaction, only for a step whose state depends on it. A new kind of message needs a line in the `DeliveryListener` of its module (`ProcessDeliveries`, `TrustDeliveries`): whether a retry still makes sense.
+- The retries run in one Quartz job per channel (`dl.notifications.tick`, 5 seconds). Tests do not run the jobs: they move the clock and call `Outbox.sendDue`. After an `enqueue` they wait with `Settled.await`.
+- The text waits encrypted under a key from `DL_SERVER_SECRET`. After a change of the secret the waiting texts cannot be read, and those messages fail.
+- Design, the table of every place that sends, and limits: [`delivery-attempts.md`](../../docs/verification/dip27/delivery-attempts.md).
 
 ### SMS emulator (DIP-42)
 

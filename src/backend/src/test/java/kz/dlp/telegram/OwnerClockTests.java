@@ -7,7 +7,9 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
@@ -59,6 +61,7 @@ class OwnerClockTests {
     @BeforeEach
     void quiet() {
         jdbc.sql("update activation_process set due_event = null, due_at = null").update();
+        jdbc.sql("delete from confirmation_request").update();
         telegram.sent.clear();
         telegram.accepting = true;
     }
@@ -108,6 +111,35 @@ class OwnerClockTests {
         for (JsonNode event : a.owner.expect(200, "GET", "/api/v1/activation/history", null)) {
             assertThat(instant(event, "at")).as("history moved with the process").isBeforeOrEqualTo(clock.now());
         }
+    }
+
+    @Test
+    void theClockShowsTheEndOfAReportAndMovesToIt() {
+        Armed a = armed();
+        jdbc.sql("""
+                update activation_process set state = 'AWAITING_CONFIRMATION', stage = null, started_by = 'REPORT',
+                       due_event = 'REPORT_EXPIRED', due_at = ? where owner_id = ?""")
+                .params(clock.now().plus(Duration.ofDays(1)).atOffset(ZoneOffset.UTC), a.owner.owner().id()).update();
+        assertThat(a.owner.expect(200, "GET", CLOCK, null).path("nextEvent").path("type").asString())
+                .isEqualTo("REPORT_EXPIRED");
+        assertThat(a.owner.expect(200, "POST", CLOCK + "/next-event", null).path("nextEvent").path("type").asString())
+                .isEqualTo("SCHEDULED_CHECK_IN");
+        assertThat(a.owner.expect(200, "GET", "/api/v1/activation", null).path("state").asString()).isEqualTo("ACTIVE");
+    }
+
+    @Test
+    void aMoveOverTheWaitingPeriodReleasesOnceWithEveryNotice() {
+        Armed a = armed();
+        Instant now = clock.now();
+        jdbc.sql("""
+                update activation_process set state = 'WAITING_PERIOD', stage = null, due_event = 'WAITING_NOTICE',
+                       due_at = ?, waiting_ends_at = ? where owner_id = ?""")
+                .params(now.plus(Duration.ofDays(1)).atOffset(ZoneOffset.UTC),
+                        now.plus(Duration.ofDays(7)).atOffset(ZoneOffset.UTC), a.owner.owner().id()).update();
+        a.owner.expect(200, "POST", CLOCK + "/advance", "{\"days\":7}");
+        assertThat(a.owner.expect(200, "GET", "/api/v1/activation", null).path("state").asString())
+                .isEqualTo("RELEASED");
+        assertThat(telegram.sent).as("the notices of days 1 to 6").hasSize(6);
     }
 
     @Test
