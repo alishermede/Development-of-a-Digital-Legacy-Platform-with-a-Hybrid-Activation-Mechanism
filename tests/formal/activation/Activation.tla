@@ -621,11 +621,4 @@ ChanceToCancel == Released => "chance-wait" \in flaws
 \* without the condition on the recipients.
 S4WithoutNewKeys   == (CanProgress /\ recipient) ~> Released
 S4WithoutRecipient == (CanProgress /\ ~oldKeys) ~> Released
-
-\* What a printed counterexample shows.
-Short == [state |-> state, stage |-> stage, due |-> due, left |-> left,
-          up |-> up, picked |-> picked, conf |-> conf, person |-> person,
-          started |-> started, reported |-> reported, paused |-> paused, endsIn |-> endsIn, oldKeys |-> oldKeys,
-          settled |-> settled, recipient |-> recipient, full |-> full, given |-> given,
-          waited |-> waited, stopped |-> stopped, flaws |-> flaws]
 =============================================================================
