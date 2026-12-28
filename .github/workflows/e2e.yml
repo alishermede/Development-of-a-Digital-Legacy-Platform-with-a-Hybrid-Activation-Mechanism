@@ -1,0 +1,51 @@
+name: End to end
+
+# The whole product in Docker with a fake Telegram, driven in Chrome (tests/e2e/README.md). Invented data only.
+on:
+  pull_request:
+    paths:
+      - "deploy/**"
+      - "prototype/api/openapi.yaml"
+      - "src/**"
+      - "tests/e2e/**"
+      - ".github/workflows/e2e.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: full-cycle
+            run: bash tests/e2e/up.sh && node --test tests/e2e/full-cycle.test.mjs
+          - name: stolen-database
+            run: bash tests/e2e/stolen/run.sh
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            tests/docker/package-lock.json
+            src/crypto-core/package-lock.json
+      # playwright-core drives the Chrome of the runner image; the attack uses the crypto core.
+      - run: npm ci --prefix tests/docker && npm ci --prefix src/crypto-core
+      - run: ${{ matrix.run }}
+      # The figures of the report and the steps of the run; the stolen files stay on the runner.
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: e2e-${{ matrix.name }}
+          path: |
+            tests/e2e/runs/**
+            tests/e2e/state/stolen/report.json
+          if-no-files-found: ignore
+          retention-days: 14

@@ -1,7 +1,9 @@
 import { combine } from "shamir-secret-sharing";
 import { describe, expect, it } from "vitest";
-import { constantTimeEqual, randomBytes } from "../src/encoding.js";
-import { ReconstructionError, SharingError } from "../src/errors.js";
+import { canDecrypt, importAesKey } from "../src/aead.js";
+import { decryptContent, encryptContent, encryptField } from "../src/capsule.js";
+import { constantTimeEqual, randomBytes, utf8 } from "../src/encoding.js";
+import { DecryptionError, ReconstructionError, SharingError } from "../src/errors.js";
 import { decodeShare, reconstructKey, Scheme, splitKey, type KeyCheck } from "../src/sharing.js";
 
 const exact = (key: Uint8Array): KeyCheck => async (c) => constantTimeEqual(c, key);
@@ -83,6 +85,45 @@ function allSubsets(n: number, k: number): number[][] {
   walk(0, []);
   return out;
 }
+
+describe("M2: every combination of k - 1 shares with 2 <= k <= n <= 5 opens nothing", () => {
+  const pairs: [number, number][] = [];
+  for (let n = 2; n <= 5; n++) for (let k = 2; k <= n; k++) pairs.push([k, n]);
+  const capsuleId = "5f0c7b7e-2f0b-4d0f-9a53-6f6f0c1d2e3a";
+  const text = "Letter to the family";
+
+  it.each(pairs)("k=%i, n=%i", async (k, n) => {
+    const key = randomBytes(32);
+    const title = await encryptField(key, capsuleId, "title", utf8("Title"));
+    const content = await encryptContent(key, capsuleId, { text, files: [] });
+    const opensTitle: KeyCheck = async (candidate) =>
+      canDecrypt(await importAesKey(candidate), title, { purpose: "capsule", objectId: capsuleId, field: "title" });
+    const shares = await splitKey(key, k, n);
+
+    for (const subset of allSubsets(n, k - 1)) {
+      const available = subset.map((i) => shares[i]);
+      // As the recipient's Mini App does it: refused, there are too few shares.
+      await expect(reconstructKey(available, opensTitle)).rejects.toBeInstanceOf(ReconstructionError);
+
+      // As an attacker does it, past that check: whatever k - 1 shares give is used as the key.
+      const data = available.map((share) => decodeShare(share).data);
+      const candidates = data.flatMap((share) => [share.slice(0, 32), share.slice(1)]);
+      if (data.length > 1) candidates.push(await combine(data));
+      for (const candidate of candidates) {
+        expect(constantTimeEqual(candidate, key)).toBe(false);
+        expect(await opensTitle(candidate)).toBe(false);
+        await expect(decryptContent(candidate, capsuleId, content)).rejects.toBeInstanceOf(DecryptionError);
+      }
+
+      // Control: with any one more share the same steps open the capsule.
+      for (let extra = 0; extra < n; extra++) {
+        if (subset.includes(extra)) continue;
+        const { key: rebuilt } = await reconstructKey([...available, shares[extra]], opensTitle);
+        expect((await decryptContent(rebuilt, capsuleId, content)).text).toBe(text);
+      }
+    }
+  });
+});
 
 describe("corrupted shares (FR-CRY-15, T-18)", () => {
   it("finds the key and names the corrupted share when k + 1 shares are available", async () => {
