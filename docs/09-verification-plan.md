@@ -68,7 +68,7 @@ For a fair comparison the baseline is obtained **from the same Activation Engine
 
 ## 9.4 Evaluation scenarios and measurement conditions
 
-M1b is a sensitivity experiment separate from deterministic E1-E11: use a published fixed seed, 1,000 paired synthetic living-owner runs per absence/probability cell, record the absence distribution and trustee-independence assumption as ASM, and report false-release counts/percentages for each variant with uncertainty. The durations 7/14/30/60 days are conditional cells, not a measured population distribution. Initial transport is successful in those cells; outages are isolated in E10/E11.
+M1b is a sensitivity experiment separate from deterministic E1-E11: use a published fixed seed, 1,000 paired synthetic living-owner runs per absence/probability cell, record the absence distribution and trustee-independence assumption as ASM, and report false-release counts/percentages for each variant with uncertainty. The durations 7/14/30/60 days are conditional cells, not a measured population distribution. Twenty scenarios of the models of DIP-32, DIP-48 and DIP-54 also run on the backend; every compared time agrees to the millisecond ([DIP-49](verification/dip32/model-vs-backend.md)). Initial transport is successful in those cells; outages are isolated in E10/E11.
 
 Each scenario is run in the protocol simulation for both configurations with a check-in interval of 7 days, *k* = 2 of *n* = 3 and a waiting period of 7 days.
 
