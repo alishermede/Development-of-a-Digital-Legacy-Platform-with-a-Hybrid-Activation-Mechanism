@@ -107,14 +107,14 @@ The model has one owner. Its first README gave the reason that the rows of diffe
 
 ## What is still not guaranteed
 
-**An outage that ends before the event is late is not seen.** The rules look at the delay of an event, not at the outage. S1, S2 and S3 hold in all these cases. Examples that TLC finds:
+**An outage that ends before the event is late is not seen by the modelled rules.** Since 29.12.2026 the backend covers it with a heartbeat, which the model does not contain; see below. The modelled rules look at the delay of an event, not at the outage. S1, S2 and S3 hold in all these cases. Examples that TLC finds:
 - *Final window* (`limit-final-window-unheard.txt`): the final check-in goes out at 10:00, the server stops at 10:01 and is back at 11:55. FINAL_EXPIRED is 55 minutes late, inside the tolerance of one hour, so the trusted persons are asked although the owner had one minute to answer. The tolerance is as long as the window itself. The owner can still cancel in the waiting period, if the server runs then.
 - *Last day* (`limit-last-day-unheard.txt`): the server stops right after the last notice and is back when the period ends. The capsules are released, although the owner could not cancel after that notice.
 - *Every window* (`limit-no-time-to-act.txt`): the server runs only at the moments of the events. The owner gets every check-in and every notice, but has no time to answer or cancel from the first check-in to the release. With a waiting period of 7 days (`limit-week-no-time-to-cancel.txt`) the server is up only for the notices and the end. With a period of one day a single outage is enough: the first notice and the end are its only events.
 
 A server that runs but cannot be reached from outside is not late at all. The model does not contain this case.
 
-A possible remedy for the outages is a heartbeat: the job stores the time of its last run, and a gap longer than the tolerance counts as an interruption. It is not implemented.
+The remedy for the outages is a heartbeat, implemented on 29.12.2026 (section 13.4): the job stores the time of its last run, and the time of an outage longer than 60 seconds is given back to the final window, the window of a report and the waiting period. It is checked by backend tests (`UptimeTests`), among them the cases *Final window* and a waiting period of one day. **It is not checked by TLC:** the model and its results above describe the backend without it. The heartbeat only moves the end of an open window to a later time.
 
 **After a cancellation without new keys there is no release (by design).** If the owner cancels and then stays silent for ever before the client has made new capsule keys, the process stays in CHECK_IN_PENDING. FR-CRY-18 and S3 require this. It is a limit of availability (`limit-no-progress-without-keys.txt`).
 

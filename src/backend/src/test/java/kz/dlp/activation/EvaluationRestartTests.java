@@ -10,6 +10,7 @@ import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.function.BooleanSupplier;
 import java.util.stream.Stream;
 import kz.dlp.activation.OwnerCase.Design;
@@ -42,7 +43,7 @@ class EvaluationRestartTests {
     // E8 and M6
 
     @Test
-    void e8EveryTimerFiresOnceAfterARestart() throws InterruptedException {
+    void e8EveryTimerFiresOnceAfterARestart() throws Exception {
         // This clock runs like a real one, so the measured delays are real time.
         MutableSecurityClock clock = MutableSecurityClock.running(START);
         try (RestartableServer server = new RestartableServer(clock, true)) {
@@ -67,7 +68,8 @@ class EvaluationRestartTests {
                 record("repeated check-in", owner.design, started, sent(second, owner).get(1));
             }
 
-            // Down over the end of the final window, due on day 10 + 1:00.
+            // Down for the whole final window, day 10 to 10 + 1:00, and 40 minutes more: the window is open again for as
+            // long as the server was down (section 13.4).
             second.tickTo(start.plus(ofDays(10)));
             await(() -> both.stream().allMatch(owner -> sent(second, owner).size() == 3));
             Instant windowEnds = sent(second, hybrid).getLast().plus(OwnerCase.FINAL_WINDOW);
@@ -76,6 +78,16 @@ class EvaluationRestartTests {
             started = clock.now();
             EvaluationServer third = server.start();
             both.forEach(owner -> owner.on(third));
+            await(() -> both.stream().allMatch(owner -> dueAt(third, owner).isAfter(windowEnds)));
+            for (OwnerCase owner : both) {
+                assertThat(owner.state()).as("nobody is asked, nothing is released").isEqualTo("CHECK_IN_PENDING");
+                assertThat(dueAt(third, owner)).as("the length of the outage later").isBetween(
+                        windowEnds.plus(OwnerCase.FINAL_WINDOW).plus(DOWN_AFTER_DUE).minusSeconds(5),
+                        windowEnds.plus(OwnerCase.FINAL_WINDOW).plus(DOWN_AFTER_DUE).plusSeconds(30));
+            }
+            Instant longerWindowEnds = dueAt(third, hybrid);
+            started = longerWindowEnds;
+            server.passes(longerWindowEnds);
             await(() -> baseline.reached("RELEASED").size() == 1
                     && hybrid.reached("AWAITING_CONFIRMATION").size() == 1);
             record("end of the final window", Design.BASELINE, started, baseline.reached("RELEASED").getFirst());
@@ -95,19 +107,28 @@ class EvaluationRestartTests {
             hybrid.on(fourth);
             await(() -> notices(fourth, hybrid).size() == 2);
             record("daily notice of the waiting period", Design.HYBRID, started, notices(fourth, hybrid).get(1));
-            for (int notice = 3; notice <= 7; notice++) {
+            // The period ends a day and 40 minutes later than planned, so there is an eighth notice.
+            assertThat(waitingEnd(hybrid)).isBetween(waiting.plus(ofDays(8)).plus(DOWN_AFTER_DUE).minusSeconds(5),
+                    waiting.plus(ofDays(8)).plus(DOWN_AFTER_DUE).plusSeconds(30));
+            for (int notice = 3; notice <= 8; notice++) {
                 int expected = notice;
-                fourth.tickTo(notices(fourth, hybrid).getLast().plus(ofDays(1)));
+                server.passes(notices(fourth, hybrid).getLast().plus(ofDays(1)));
                 await(() -> notices(fourth, hybrid).size() == expected);
             }
 
-            // Down over the end of the waiting period.
+            // Down over the end of the waiting period: the owner is told the new end, and only then it is released.
             hybrid.assertNobodyCanRead();
+            Instant firstEnd = waitingEnd(hybrid);
             server.stop();
-            fourth.tickTo(waiting.plus(ofDays(7)).plus(DOWN_AFTER_DUE));
-            started = clock.now();
+            fourth.tickTo(firstEnd.plus(DOWN_AFTER_DUE));
             EvaluationServer fifth = server.start();
             both.forEach(owner -> owner.on(fifth));
+            await(() -> notices(fifth, hybrid).size() == 9);
+            hybrid.assertNobodyCanRead();
+            Instant lastEnd = waitingEnd(hybrid);
+            assertThat(lastEnd).isAfter(firstEnd.plus(ofDays(1)));
+            started = lastEnd;
+            server.passes(lastEnd);
             await(() -> !hybrid.reached("RELEASED").isEmpty());
             record("end of the waiting period", Design.HYBRID, started, hybrid.reached("RELEASED").getFirst());
             assertThat(hybrid.recipientReads()).isEqualTo(hybrid.text);
@@ -125,9 +146,9 @@ class EvaluationRestartTests {
                         fifth.channels().to(owner.phone).stream().filter(m -> m.text().contains(text)).count()))
                         .as("one SMS of each step").containsExactly(1L, 1L, 1L);
             }
-            assertThat(notices(fifth, hybrid)).hasSize(7);
+            assertThat(notices(fifth, hybrid)).hasSize(9);
             assertThat(fifth.channels().to(hybrid.email))
-                    .as("one email for the first confirmation and one for each notice").hasSize(8);
+                    .as("one email for the first confirmation and one for each notice").hasSize(10);
             assertThat(fifth.channels().to(Long.toString(hybrid.trusted.get(2).telegramUserId())))
                     .as("asked once").hasSize(1);
             assertThat(fifth.channels().to(Long.toString(hybrid.recipient.telegramUserId())))
@@ -296,6 +317,8 @@ class EvaluationRestartTests {
     /** Stops the server, starts it at this time and lets it do what the job does in its first second. */
     private static EvaluationServer restartAt(RestartableServer server, EvaluationServer running, Instant time,
             OwnerCase... owners) {
+        // The job ran until the stop.
+        server.passes(running.clock().now());
         server.stop();
         running.tickTo(time);
         EvaluationServer restarted = server.start();
@@ -303,6 +326,7 @@ class EvaluationRestartTests {
             owner.on(restarted);
         }
         restarted.sendDue();
+        server.uptime().resume();
         restarted.dueEvents().processDue();
         restarted.settle();
         return restarted;
@@ -314,16 +338,24 @@ class EvaluationRestartTests {
         assertThat(state.path("deliveryFault").asBoolean()).isTrue();
     }
 
+    /** When the present step of the owner's process ends. */
+    private static Instant dueAt(EvaluationServer server, OwnerCase owner) {
+        return Objects.requireNonNull(server.store().find(owner.id).dueAt());
+    }
+
     private static Instant waitingEnd(OwnerCase owner) {
         return OffsetDateTime.parse(owner.activation().path("waitingPeriodEndsAt").asString()).toInstant();
     }
 
-    /** One step after a restart: its time in the history against the start of the application, both on one clock. */
+    /**
+     * One step after a restart: its time in the history against the start of the application or, when the outage moved the
+     * step, against its new due time. Both are on one clock.
+     */
     private static void record(String step, Design design, Instant started, Instant fired) {
         Duration delay = Duration.between(started, fired);
         assertThat(delay).as(step).isBetween(Duration.ZERO, ALLOWED_DELAY);
         results.row("E8 " + step, design, String.format(Locale.ROOT, "once, %.1f", delay.toMillis() / 1000.0)
-                + " s after the start of the application began");
+                + " s after the start of the application began or, for the end of a window, after its new end");
     }
 
     /** The times of the check-ins that Telegram accepted, from the history. */

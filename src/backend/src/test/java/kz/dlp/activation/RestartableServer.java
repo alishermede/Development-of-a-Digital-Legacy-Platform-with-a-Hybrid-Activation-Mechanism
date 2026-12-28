@@ -1,7 +1,12 @@
 package kz.dlp.activation;
 
+import java.time.Duration;
+import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import kz.dlp.Application;
 import kz.dlp.TestcontainersConfiguration;
 import kz.dlp.shared.clock.MutableSecurityClock;
@@ -13,6 +18,8 @@ import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.support.GenericApplicationContext;
 import org.springframework.core.type.classreading.MetadataReader;
 import org.springframework.core.type.classreading.MetadataReaderFactory;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * The whole application, started and stopped by a test like a process: a new Spring context each time, on the same
@@ -56,6 +63,29 @@ final class RestartableServer implements AutoCloseable {
             context.close();
             context = null;
         }
+    }
+
+    /**
+     * Time passes while the server runs. The clock jumps, and without this the job would take the jump for an outage
+     * ({@link Uptime}). The lock keeps a run of the job from seeing the new time without the new heartbeat.
+     */
+    void passes(Instant until) {
+        ConfigurableApplicationContext running = Objects.requireNonNull(context);
+        running.getBean(TransactionTemplate.class).executeWithoutResult(status -> {
+            running.getBean(ActivationStore.class).lockDueEvents();
+            if (until.isAfter(clock.now())) {
+                clock.tick(Duration.between(clock.now(), until));
+            }
+            OffsetDateTime now = OffsetDateTime.ofInstant(clock.now(), ZoneOffset.UTC);
+            running.getBean(JdbcClient.class).sql("""
+                    insert into job_heartbeat (real_at, business_at) values (?, ?)
+                    on conflict (id) do update set real_at = excluded.real_at, business_at = excluded.business_at""")
+                    .params(now, now).update();
+        });
+    }
+
+    Uptime uptime() {
+        return Objects.requireNonNull(context).getBean(Uptime.class);
     }
 
     @Override

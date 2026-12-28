@@ -79,14 +79,20 @@ This chooses confidentiality and protection from false activation over availabil
 - **The waiting notice.** The old one is not retried, and a late result of it does not start the countdown.
 - **Not an outage.** A window or a period that starts with an accepted retry gets its due time from that moment, so its end is not late.
 
-**Limits of rule 4.** The rule sees the delay of an event, not the outage. An outage between two events, or one that ends at most one hour after an event was due, changes nothing, although the owner could not act during it:
+**Outages that rule 4 does not see: the heartbeat.** Rule 4 looks at the delay of an event, not at the outage. An outage between two events, or one that ends at most one hour after an event was due, would change nothing, although the owner could not act during it. Therefore the job of the activation stores the time of its last run (table `job_heartbeat`). When a run starts more than 60 seconds of real time after the last one, the time in between is an outage, and it is given back before any event is processed:
 
-- **The final window.** It is one hour, as long as the tolerance. If the server is down for most of the window and returns within an hour after it, the trusted persons are asked at once. An answer that Telegram kept for the bot during the outage can then come too late.
-- **A waiting period of one day.** Its only events are the first notice and the end. If the server stops right after the start and returns 59 minutes after the end, the capsules are released: the owner got the first notice, in the worst case one email, and had no chance to cancel.
-- **A server that is up only for moments.** If it runs for a moment within the hour after each event, a longer waiting period also ends in a release. The owner got every notice but could cancel only in those moments. For the same reason, nobody can cancel on the last day if the server is down from the last notice to the end.
-- **A server that runs but cannot be reached.** If only the way in is broken, for example the tunnel, the events are processed on time. The notices go out and the period ends as planned, but the owner cannot open the cabinet to cancel.
+- **The final answer window** and **the window of a report** end later by the length of the outage.
+- **The waiting period** ends later by the length of the outage. After an outage longer than one hour a notice with the new end goes out at once; after a shorter one the next daily notice names the new end. A paused period is left as it is: its next accepted notice starts the full period anyway.
+- **An event that is already late** is left to rule 4, which gives the owner more.
+- **Check-ins that are only scheduled** do not move.
 
-Possible remedy, not implemented: a heartbeat. The job stores the time of its last run; a gap longer than the tolerance then interrupts every waiting period and repeats every final window, whatever events were due. It covers the first three cases when the gap is longer than the tolerance. The fourth needs a check from outside.
+The new times and the new heartbeat are stored in one transaction, so a stop in between neither loses an outage nor counts it twice. The outage is measured by the clock of the server, so it also covers a computer that slept, also in the middle of a run: a run counts as running time only as far as a timer that such a pause does not move agrees with the clock (on Linux, where the server runs). After a restore from a backup the stricter rules of `deploy/backup/after-restore.sql` come first: they pause every waiting period and repeat every final check-in. A jump of the demo clock is no outage, because real time decides whether there was one.
+
+**What remains:**
+
+- **Up to 60 seconds** of every stop are not given back. A longer limit would lose more; a shorter one would take a slow computer for an outage.
+- **The end of a short outage on the last day.** If the server was down for less than an hour, no extra notice names the new end. The owner has more time than the last message said, never less.
+- **A server that runs but cannot be reached.** If only the way in is broken, for example the tunnel, the job runs on time. The notices go out and the period ends as planned, but the owner cannot open the cabinet to cancel. This needs a check from outside.
 
 ## 13.5 Acceptance and test cases
 
@@ -100,7 +106,7 @@ Possible remedy, not implemented: a heartbeat. The job stores the time of its la
 | NR-06 | Delivery recovers after original check-in deadline | Current step gets a fresh response window; no immediate escalation; old token cannot answer | FR-NOT-13, FR-ACT-16 |
 | NR-07 | Owner cancels while a delayed release job is queued | Cancellation wins before release; job rejects stale process version | FR-ACT-10, FR-NOT-14 |
 | NR-08 | A positive SMTP enqueue is followed by a known bounce | Mark failed, use another permitted owner channel; if none succeeds, apply the waiting-period guard | FR-NOT-12, FR-NOT-14 |
-| NR-09 | The server is down over a waiting-period notice or the end of the period for more than an hour, over the final window and back more than an hour after it, or when a check-in is due | Full waiting period again after a fresh notice; the final check-in again at the next check-in time; the next check-in not before its full window. A shorter delay changes nothing | M6, FR-NOT-13, FR-NOT-14, NFR-REL-01 |
+| NR-09 | The server is down over a waiting-period notice or the end of the period for more than an hour, over the final window and back more than an hour after it, or when a check-in is due | Full waiting period again after a fresh notice; the final check-in again at the next check-in time; the next check-in not before its full window. After a shorter outage the open window or the waiting period ends later by its length | M6, FR-NOT-13, FR-NOT-14, NFR-REL-01 |
 
 Specification review and a standalone model can be run for pre-defense 1. Backend integration tests with actual persistence, callbacks and provider contracts are not yet executable; Alisher owns those results in DIP-21. Results must distinguish `model checked`, `integration not run` and `live-provider not run`.
 
@@ -121,6 +127,7 @@ State of 23.12.2026, contract v0.11.0. Design, the table of every place that sen
 | Fallback of a person's message to SMS within 60 seconds (13.1) | Done: at once after a failed or timed-out Telegram call, which ends within 5 seconds |
 | Outbox in the transaction of the event, restart (13.3) | Done. The jobs are found by their time in the tables, not in a Quartz job store ([ADR 0006](adr/0006-due-events.md)) |
 | Guards of 13.4 with a late success | Done: the window or the waiting period starts at the confirmed attempt |
+| Heartbeat of the job (13.4) | Done on 29.12.2026: `Uptime`, tests `UptimeTests` and `DueEventsJobTests` |
 | NR-01, NR-04, NR-05, NR-06, and NR-09 with a retry under way | Tested with gateway doubles. NR-04 replaces the restart by a new worker on the same database |
 | Delivery reports of SMS, callbacks, a bounce after SMTP accepted an email (NR-08) | Not implemented: they need a real provider |
 | Circuit breakers (13.3), an operational alert route (13.6) | Not implemented. A failed batch of retries is one warning in the log, without the receiver |
