@@ -77,6 +77,7 @@ class InvitationRetentionTests {
             "contact.language", "lost_key.public_key", "person.invitation", "person.invitation_token_hash",
             "person.verified_public_key", "capsule.encrypted_title", "capsule.owner_wrapped_key",
             "capsule_content.content", "share_set.scheme", "sealed_share.sealed_to_key", "sealed_share.sealed_share",
+            "share_recipient.public_key",
             "activation_settings.check_in_time", "activation_settings.time_zone", "sms_emulator_number.phone",
             "owner_telegram_link.token_hash", "owner_phone.phone", "owner_phone_code.phone",
             "owner_phone_code.code_hash", "owner_channel_request.kind", "activation_process.state",

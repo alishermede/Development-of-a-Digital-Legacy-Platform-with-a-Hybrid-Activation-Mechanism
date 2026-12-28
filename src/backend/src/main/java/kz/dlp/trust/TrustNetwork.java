@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Component;
@@ -51,9 +52,18 @@ public class TrustNetwork {
 
     /** The owner's trusted persons whose key is VERIFIED, with that key: the holders of shares (FR-CRY-17). */
     public Map<UUID, byte[]> verifiedTrustedPersons(UUID ownerId) {
+        return verified(ownerId, PersonRepository.PersonRow::trustedPerson);
+    }
+
+    /** The owner's recipients whose key is VERIFIED, with that key: whom shares can name (FR-CRY-19). */
+    public Map<UUID, byte[]> verifiedRecipients(UUID ownerId) {
+        return verified(ownerId, PersonRepository.PersonRow::recipient);
+    }
+
+    private Map<UUID, byte[]> verified(UUID ownerId, Predicate<PersonRepository.PersonRow> role) {
         Map<UUID, byte[]> verified = new HashMap<>();
         for (PersonRepository.PersonRow person : persons.findByOwner(ownerId)) {
-            if (person.trustedPerson() && "VERIFIED".equals(person.keyStatus())) {
+            if (role.test(person) && "VERIFIED".equals(person.keyStatus())) {
                 verified.put(person.id(), person.currentKey());
             }
         }

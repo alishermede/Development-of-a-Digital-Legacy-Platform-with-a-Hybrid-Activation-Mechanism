@@ -5,7 +5,9 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.Base64;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import kz.dlp.shared.crypto.Tokens;
 import org.jspecify.annotations.Nullable;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -112,6 +114,23 @@ public final class TestOwners {
     public static void loseKey(JdbcClient jdbc, UUID personId) {
         jdbc.sql("update contact set key_lost = true where id = (select contact_id from person where id = ?)")
                 .param(personId).update();
+    }
+
+    /** {@code ShareSet.recipients}: the recipients of this capsule whose keys are VERIFIED, with these keys. */
+    public static String recipientKeys(JdbcClient jdbc, UUID capsuleId) {
+        return jdbc.sql("""
+                select p.id, c.public_key from capsule_recipient r
+                  join person p on p.id = r.person_id join contact c on c.id = p.contact_id
+                 where r.capsule_id = ? and p.invitation = 'ACCEPTED' and not c.key_lost
+                   and p.verified_public_key = c.public_key""").param(capsuleId)
+                .query((rs, row) -> recipientKey(rs.getObject("id", UUID.class), rs.getBytes("public_key"))).list()
+                .stream().collect(Collectors.joining(",", "[", "]"));
+    }
+
+    /** One item of {@code ShareSet.recipients}. */
+    public static String recipientKey(UUID personId, byte[] publicKey) {
+        return "{\"recipientId\":\"" + personId + "\",\"publicKey\":\""
+                + Base64.getEncoder().encodeToString(publicKey) + "\"}";
     }
 
     public static byte[] bytes(int length) {

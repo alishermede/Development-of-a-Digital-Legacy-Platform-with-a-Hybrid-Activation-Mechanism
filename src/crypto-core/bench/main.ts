@@ -144,7 +144,7 @@ async function runCapsule() {
   await measure("Шифрование 10 МБ (10 000 000 байт) + разделение 2 из 3 + запечатывание", 3000, async () => {
     const key = generateCapsuleKey();
     await encryptField(key, "bench", "file:1", data);
-    await splitAndSeal(key, 2, trusted.map((t) => t.publicKey));
+    await splitAndSeal(key, 2, trusted.map((t) => t.publicKey), { capsuleId: "bench", keyVersion: 1, recipients: [] });
   });
 }
 

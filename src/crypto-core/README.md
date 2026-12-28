@@ -36,6 +36,7 @@ Every person (owner, trusted person, recipient) has one Ed25519 key pair; the X2
 |---|---|
 | Ciphertext (FR-CRY-13) | `version (1) ‖ IV (12) ‖ ciphertext ‖ tag (16)`; associated data binds version, purpose, object ID and field |
 | Share package | `version (1) ‖ scheme (1: 0 copy, 1 Shamir) ‖ k (1) ‖ n (1) ‖ share` |
+| Sealed share for a trusted person (FR-CRY-19) | Sealed box over the envelope `2 (1) ‖ count (1) ‖ count × approval (32) ‖ share package`. An approval is BLAKE2b-256 over `"dl/v1/share-recipient" 0x00 ‖ str(capsule) ‖ u32(key version) ‖ str(recipient) ‖ bytes(Ed25519 public key)`. The Mini App seals the share only to approved recipients, and refuses shares without the list (version 1). A recipient gets the share package alone |
 | Recovery key | 32 random bytes, base32 in 13 groups of four characters |
 | Safety code (FR-CRY-11) | 12 digits from BLAKE2b-256 of the Ed25519 public key, in groups of four |
 | Capsule content | One container per capsule: `version (1) ‖ u32 manifest length ‖ manifest JSON (text, file names, types, sizes) ‖ file bytes`, encrypted as the field `content`; at most 50,000,000 bytes of plaintext (ciphertext is 29 bytes larger) |
@@ -63,6 +64,7 @@ Parallelism is 1 (libsodium). The client refuses parameters below the minimum, w
 | `src/bundle.ts` | Capsule content container (text and files), 50 MB limit | FR-CRY-01, NFR-CAP-01 |
 | `src/identity.ts` | Ed25519 identities, sealed boxes, signed confirmations (format v2), key-check signatures, safety codes | FR-CRY-03a, 05, 06, 10, 11, 16 |
 | `src/sharing.ts` | Split, share packages, reconstruction with key check and detection of invalid shares | FR-CRY-04, 07, 15 |
+| `src/envelope.ts` | The approved recipients inside a sealed share, and their check before re-sealing | FR-CRY-19 |
 | `src/capsule.ts` | Capsule encryption, owner copy of the key, split-and-seal, re-seal, opening on release | FR-CRY-01, 04…08, 15 |
 
 ## Run
@@ -72,7 +74,7 @@ Node.js 22 or later:
 ```sh
 cd src/crypto-core
 npm ci
-npm test            # 90 tests
+npm test            # 110 tests
 npm run typecheck
 npm run bench       # benchmark page at http://127.0.0.1:5173 (laptop only, see below)
 ```
@@ -89,6 +91,7 @@ npm run bench       # benchmark page at http://127.0.0.1:5173 (laptop only, see 
 | `test/sharing.test.ts` | M4: every (k, n) with 2 ≤ k ≤ n ≤ 5, k − 1 shares do not give the key, 1,000 random reconstructions for every (k, n); corrupted shares; k = 1 |
 | `test/shared-vectors.test.ts` | Writes and checks [`test-vectors/crypto.json`](../../test-vectors/crypto.json), the vectors that the Java backend checks too (DIP-37, [report](../../docs/verification/dip37/hashing.md)): confirmation v2, key check, safety code, Argon2id, owner and recovery authentication keys, token hashes. `WRITE_VECTORS=1` rewrites the file |
 | `test/flow.test.ts` | Owner → 2 of 3 trusted persons → recipient; canary string absent from everything the server stores (M5) |
+| `test/share-envelope.test.ts` | Re-sealing for approved recipients only: a key of the server, swapped recipients, another capsule or key version, a share without the list; the format with a value computed separately in Python |
 
 **Argon2id vector.** libsodium accepts only 16-byte salts and parallelism 1, so the RFC 9106 vector (parallelism 4, secret and associated data) and the 8-byte-salt reference vector cannot be passed through its API. The test uses values computed with the reference C implementation (phc-winner-argon2 via argon2-cffi). All other vectors were also cross-checked with independent Python implementations.
 

@@ -76,7 +76,7 @@ L = likelihood, I = impact. "New" marks a requirement added in section 14.6. Tes
 | T-01 | I | D5 | Database or backup is stolen | M / H → High | Only ciphertext, sealed shares and encrypted keys are stored | NFR-SEC-01, FR-CRY-01, 03, 05 | E6, M2, M5 |
 | T-02 | I | D5 | Offline guessing of the master password from the stored authentication hash or the encrypted account key | M / H → High | Argon2id with a minimum enforced by the client; only a slow hash of the authentication key is stored | FR-CRY-02, FR-CRY-12, FR-CRY-14 (new) | M11; DIP-34 |
 | T-03 | T | D3 | Server substitutes a trusted person's public key | M / H → High | Safety code comparison | FR-CRY-11 | E7, M3 |
-| T-04 | T | D3 | Server replaces a key after it was verified | M / H → High | Any key change resets the status to unverified and warns the owner; no new shares are sealed to an unverified key | FR-CRY-17 (new) | DIP-34 |
+| T-04 | T | D3 | Server replaces a key after it was verified | M / H → High | Any key change resets the status to unverified and warns the owner; no new shares are sealed to an unverified key. The recipients and keys that the owner verified are inside each sealed share, so the Mini App of a trusted person seals nothing to a key that the server put in their place. Left: when the cabinet renews shares by itself, the list of the capsule's recipients comes from the server, so a compromised server could add another person of the same owner whose code the owner compared; the cabinet shows the recipients of every capsule | FR-CRY-17, FR-CRY-19 | DIP-34 |
 | T-05 | T | D3 | Server sends weakened Argon2id parameters at login (KDF downgrade) [4] | M / H → High | Client refuses parameters below the built-in minimum | FR-CRY-14 (new) | Crypto Core unit test |
 | T-06 | T | D3, D5 | Server swaps ciphertexts between capsules or between fields, such as title and content [4] | M / M → Medium | Capsule ID, field name and format version are bound as AES-GCM associated data | FR-CRY-13 (new) | Crypto Core unit test |
 | T-07 | T | D3 | Downgrade to an older or weaker data format [4] | L / H → Medium | Version byte; unknown and retired versions are rejected | FR-CRY-13 (new) | Crypto Core unit test |
@@ -122,7 +122,7 @@ L = likelihood, I = impact. "New" marks a requirement added in section 14.6. Tes
   - A2.2. Modified JavaScript → partly mitigated, residual RR-2 (T-09).
   - A2.3. Guess the password from a database dump → Argon2id with enforced minimum parameters (T-02, T-05).
 - A3. Compromised server:
-  - A3.1. Substitute keys → safety codes (T-03, T-04).
+  - A3.1. Substitute keys → safety codes, the approved recipients inside each share (T-03, T-04).
   - A3.2. Release early → possible only after *k* confirmations, residual RR-1 (T-08).
 
 **Goal B: prevent recipients from getting the data after the owner's death.**
@@ -144,6 +144,7 @@ These requirements are added to section 6.
 | FR-CRY-16 | Each trusted person's and recipient's device shall hold an Ed25519 key pair in SecureStorage; the X25519 key for sealed boxes is derived from it. A confirmation is counted only if it is signed with this key and the signature verifies against the registered public key. | Must | T-13, T-16, T-19 |
 | FR-CRY-17 | Any change of a trusted person's or recipient's public key shall reset its status to unverified and warn the owner. No new shares are sealed to an unverified key. | Must | T-04 |
 | FR-CRY-18 | After an activation is cancelled, the owner's client shall generate new capsule keys, re-encrypt the capsules and re-split the new keys, so that shares opened during the cancelled activation cannot decrypt the new ciphertext. | Must | T-12 |
+| FR-CRY-19 | The owner's client shall put the capsule's recipients whose keys the owner verified, each with that key, inside every sealed share. A trusted person's Mini App shall seal its share only to these keys and shall send nothing if the server names another recipient or key. | Must | T-04 |
 | FR-CRY-09 (amended) | The recovery key shall be generated in the browser and never sent to the server; it only encrypts the account key. | Should | T-27 |
 | NFR-SEC-08 | The web application shall be served with a strict Content Security Policy and Subresource Integrity for all scripts, without third-party scripts or fonts, as static files that the backend application neither serves nor can change, on the same origin as the API; the hashes of each release build are published in the repository. | Must | T-09 |
 | NFR-SEC-09 | The server shall validate Mini App initData with a constant-time hash comparison, reject data whose `auth_date` is older than 1 hour, and never use `initDataUnsafe`. The bot token is stored only in server secrets and rotated on suspicion of leakage. | Must | T-15, T-16 |

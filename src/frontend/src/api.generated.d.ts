@@ -466,10 +466,18 @@ export interface paths {
          *
          *     Validation: 1 ≤ k ≤ n ≤ 5; `shares` has exactly n items with distinct `trustedPersonId`; `scheme` is `copy`
          *     exactly when k = 1 (otherwise `422`). The shares go exactly to the owner's trusted persons whose keys are
-         *     VERIFIED, and k equals the owner's activation setting; otherwise `409` `SHARES_MISMATCH`: the client reloads
-         *     persons and settings and splits again. A share for a trusted person whose key is not VERIFIED gives
+         *     VERIFIED, k equals the owner's activation setting, and `recipients` names exactly the capsule's recipients whose
+         *     keys are VERIFIED, each with that key; otherwise `409` `SHARES_MISMATCH`: the client reloads the persons, the
+         *     settings and the capsule and splits again. A share for a trusted person whose key is not VERIFIED gives
          *     `KEY_NOT_VERIFIED` (FR-CRY-17). Trusted persons who have not accepted yet get no share. The server records
-         *     the key each share was sealed to. Repeating a commit that already succeeded returns `409` with code
+         *     the key each share was sealed to.
+         *
+         *     The same recipients and keys are inside every sealed share, where the server cannot change them, and the Mini
+         *     App of a trusted person seals the share only to these keys (FR-CRY-19). The server needs the list to see that
+         *     shares are out of date, and to ask a trusted person only for recipients whom their share names. It may be empty:
+         *     recipients can accept later, and `sharesReady` is then false until the shares are made again.
+         *
+         *     Repeating a commit that already succeeded returns `409` with code
          *     `STALE_VERSION`.
          */
         put: operations["commitCapsuleShares"];
@@ -1422,7 +1430,7 @@ export interface components {
             sizeBytes?: number;
             releaseDelayDays: number;
             recipientIds: string[];
-            /** @description Shares of the current key version exist, use the current k and go exactly to the trusted persons whose keys are VERIFIED, each to the key it was verified with */
+            /** @description Shares of the current key version exist, use the current k and go exactly to the trusted persons whose keys are VERIFIED, each to the key it was verified with, and name exactly the recipients of the capsule whose keys are VERIFIED, each with that key */
             sharesReady: boolean;
             uploadPending: boolean;
             /** Format: date-time */
@@ -1488,6 +1496,13 @@ export interface components {
             encryptedTitle: string;
             /** Format: byte */
             ownerWrappedKey: string;
+            /** @description The recipients named inside every sealed share, with the VERIFIED keys the owner compared (FR-CRY-19) */
+            recipients: {
+                /** Format: uuid */
+                recipientId: string;
+                /** Format: byte */
+                publicKey: string;
+            }[];
             shares: {
                 /** Format: uuid */
                 trustedPersonId: string;
@@ -1799,7 +1814,7 @@ export interface components {
                     publicKey: string;
                 }[];
             }[];
-            /** @description Recipients left out because their key is not VERIFIED */
+            /** @description Recipients left out because their key is not VERIFIED, or because the shares do not name them with this key (FR-CRY-19) */
             blockedRecipients: {
                 /** Format: uuid */
                 capsuleId: string;
@@ -2845,6 +2860,12 @@ export interface operations {
                  *       "scheme": "shamir",
                  *       "encryptedTitle": "AZt8qLAA",
                  *       "ownerWrappedKey": "APk7wQAA",
+                 *       "recipients": [
+                 *         {
+                 *           "recipientId": "0b7e5f3a-2c1d-4e8f-9a6b-5c4d3e2f1a0b",
+                 *           "publicKey": "11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo="
+                 *         }
+                 *       ],
                  *       "shares": [
                  *         {
                  *           "trustedPersonId": "1a2b3c4d-0000-4000-8000-000000000001",
@@ -2875,7 +2896,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["CsrfRefused"];
             404: components["responses"]["NotFound"];
-            /** @description Key not verified (KEY_NOT_VERIFIED), shares do not match the trusted persons or k (SHARES_MISMATCH), unknown or replaced upload (STALE_UPLOAD), version mismatch (STALE_VERSION), rekey required (REKEY_REQUIRED), ACTIVATION_IN_PROGRESS or RELEASED */
+            /** @description Key not verified (KEY_NOT_VERIFIED), shares do not match the trusted persons, k or the recipients (SHARES_MISMATCH), unknown or replaced upload (STALE_UPLOAD), version mismatch (STALE_VERSION), rekey required (REKEY_REQUIRED), ACTIVATION_IN_PROGRESS or RELEASED */
             409: {
                 headers: {
                     [name: string]: unknown;

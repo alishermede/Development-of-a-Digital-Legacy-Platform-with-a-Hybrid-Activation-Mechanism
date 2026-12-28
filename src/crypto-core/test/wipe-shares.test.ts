@@ -1,6 +1,7 @@
 /** Plain shares must not stay in memory after they are sealed; with k = 1 each one is the capsule key. */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { generateCapsuleKey, splitAndSeal } from "../src/capsule.js";
+import { decodeEnvelope } from "../src/envelope.js";
 import { generateIdentity, openSealed } from "../src/identity.js";
 import { decodeShare } from "../src/sharing.js";
 import { sodium } from "../src/sodium.js";
@@ -19,7 +20,11 @@ describe("splitAndSeal wipes the plain shares", () => {
       return original(data, key);
     }) as typeof s.crypto_box_seal);
     const key = generateCapsuleKey();
-    const result = await splitAndSeal(key, k, people.map((p) => p.publicKey)).catch((e: Error) => e);
+    const result = await splitAndSeal(key, k, people.map((p) => p.publicKey), {
+      capsuleId: "c-1",
+      keyVersion: 1,
+      recipients: [],
+    }).catch((e: Error) => e);
     return { people, plain, key, result };
   }
 
@@ -30,7 +35,7 @@ describe("splitAndSeal wipes the plain shares", () => {
     // The caller's key and the sealed shares are untouched.
     expect(key.some((b) => b !== 0)).toBe(true);
     if (result instanceof Error) throw result;
-    const opened = decodeShare(await openSealed(people[1], result[1].sealedShare));
+    const opened = decodeShare(decodeEnvelope(await openSealed(people[1], result[1].sealedShare)).share);
     expect(opened).toMatchObject({ k, n: 3 });
     if (k === 1) expect(opened.data).toEqual(key);
   });

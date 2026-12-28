@@ -326,6 +326,27 @@ export class MockServer {
         p.keyStatus === "VERIFIED",
     );
   }
+  /** The recipients whom shares of this capsule must name: exactly those with VERIFIED keys. */
+  namedRecipients(c) {
+    return this.persons.filter(
+      (p) =>
+        c.meta.recipientIds.includes(p.id) &&
+        p.roles.includes("RECIPIENT") &&
+        p.invitation === "ACCEPTED" &&
+        p.keyStatus === "VERIFIED",
+    );
+  }
+  namesExactly(recipients, c) {
+    const expected = this.namedRecipients(c);
+    return (
+      recipients.length === expected.length &&
+      expected.every((p) =>
+        recipients.some(
+          (r) => r.recipientId === p.id && r.publicKey === p.publicKey,
+        ),
+      )
+    );
+  }
   /** Declined, or the name was deleted: such an entry takes no place in the limits and in k. */
   gone(p) {
     return p.invitation === "DECLINED" || !p.name;
@@ -442,7 +463,7 @@ export class MockServer {
       (c) => c.ownerId === owner.ownerId,
     );
   }
-  /** Current shares: this version, this k, exactly the VERIFIED persons with the same keys. */
+  /** Current shares: this version, this k, exactly the VERIFIED persons and recipients with the same keys. */
   sharesReady(c) {
     const trustees = this.verifiedTrustees();
     return (
@@ -450,7 +471,8 @@ export class MockServer {
       c.shares?.keyVersion === c.meta.keyVersion &&
       c.shares.k === this.k() &&
       c.shares.shares.length === trustees.length &&
-      trustees.every((p) => c.sealedTo?.get(p.id) === p.publicKey)
+      trustees.every((p) => c.sealedTo?.get(p.id) === p.publicKey) &&
+      this.namesExactly(c.shares.recipients, c)
     );
   }
   capsuleView(c) {
@@ -1213,6 +1235,7 @@ export class MockServer {
           (body.scheme === "copy") !== (body.k === 1) ||
           !body.encryptedTitle ||
           !body.ownerWrappedKey ||
+          !Array.isArray(body.recipients) ||
           new Set(body.shares.map((s) => s.trustedPersonId)).size !== body.n
         )
           return problem(422, "INVALID");
@@ -1240,7 +1263,10 @@ export class MockServer {
           return problem(409, "SHARES_MISMATCH");
         if (holders.some((p) => !trustees.includes(p)))
           return problem(409, "KEY_NOT_VERIFIED");
-        if (holders.length !== trustees.length)
+        if (
+          holders.length !== trustees.length ||
+          !this.namesExactly(body.recipients, capsule)
+        )
           return problem(409, "SHARES_MISMATCH");
         if (body.uploadId !== undefined) {
           capsule.content = capsule.pending.bytes;

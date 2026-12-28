@@ -80,19 +80,19 @@ export interface Confirmation {
 export const CONFIRMATION_DOMAIN = "dl/v2/confirmation";
 const MAX_U32 = 0xffffffff;
 
-function u32(value: number): Uint8Array {
+export function u32(value: number): Uint8Array {
   if (!Number.isInteger(value) || value < 0 || value > MAX_U32) throw new CryptoCoreError("Value out of uint32 range");
   const out = new Uint8Array(4);
   new DataView(out.buffer).setUint32(0, value);
   return out;
 }
 
-function field(bytes: Uint8Array): Uint8Array {
+export function field(bytes: Uint8Array): Uint8Array {
   return concat(u32(bytes.length), bytes);
 }
 
-function text(value: string): Uint8Array {
-  if (value.length === 0) throw new CryptoCoreError("Empty field in confirmation");
+export function text(value: string): Uint8Array {
+  if (value.length === 0) throw new CryptoCoreError("Empty text field");
   return field(utf8(value));
 }
 

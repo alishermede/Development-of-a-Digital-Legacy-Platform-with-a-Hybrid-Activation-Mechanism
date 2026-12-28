@@ -5,6 +5,7 @@
 import { canDecrypt, decrypt, encrypt, importAesKey } from "./aead.js";
 import { decodeBundle, encodeBundle, type CapsuleBundle } from "./bundle.js";
 import { randomBytes, wipe } from "./encoding.js";
+import { assertApproved, decodeEnvelope, encodeEnvelope, type ApprovedRecipient, type ShareScope } from "./envelope.js";
 import { openSealed, sealTo, type Identity } from "./identity.js";
 import { reconstructKey, splitKey, type Reconstruction } from "./sharing.js";
 
@@ -56,16 +57,28 @@ export interface SealedShare {
 /**
  * Splits the capsule key with threshold k and seals one share to each trusted
  * person's public key before anything leaves the browser (FR-CRY-04, FR-CRY-05).
- * Callers pass only keys whose safety code has been verified (FR-CRY-17).
+ * Callers pass only keys whose safety code has been verified (FR-CRY-17), also for the recipients:
+ * a trusted person's Mini App seals the share to these and to nobody else (FR-CRY-19).
  * The plain shares are wiped: with k = 1 each of them is the capsule key.
  */
-export async function splitAndSeal(capsuleKey: Uint8Array, k: number, trustedKeys: Uint8Array[]): Promise<SealedShare[]> {
+export async function splitAndSeal(
+  capsuleKey: Uint8Array,
+  k: number,
+  trustedKeys: Uint8Array[],
+  approved: ShareScope & { recipients: ApprovedRecipient[] },
+): Promise<SealedShare[]> {
   const shares = await splitKey(capsuleKey, k, trustedKeys.length);
   try {
     const sealed: SealedShare[] = [];
     // One by one: after an error no other seal still reads a wiped share.
-    for (const [i, share] of shares.entries())
-      sealed.push({ publicKey: trustedKeys[i], sealedShare: await sealTo(trustedKeys[i], share) });
+    for (const [i, share] of shares.entries()) {
+      const envelope = await encodeEnvelope(share, approved);
+      try {
+        sealed.push({ publicKey: trustedKeys[i], sealedShare: await sealTo(trustedKeys[i], envelope) });
+      } finally {
+        wipe(envelope);
+      }
+    }
     return sealed;
   } finally {
     shares.forEach(wipe);
@@ -75,13 +88,22 @@ export async function splitAndSeal(capsuleKey: Uint8Array, k: number, trustedKey
 /**
  * Trusted person's Mini App on confirmation: opens its share and seals it again
  * for each recipient (FR-CRY-06). The plain share never leaves the device.
+ * Nothing is sealed unless the owner approved every recipient with exactly this key (FR-CRY-19).
  */
-export async function reseal(identity: Identity, sealedShare: Uint8Array, recipientKeys: Uint8Array[]) {
-  const share = await openSealed(identity, sealedShare);
+export async function reseal(
+  identity: Identity,
+  sealedShare: Uint8Array,
+  { recipients, ...scope }: ShareScope & { recipients: ApprovedRecipient[] },
+): Promise<Uint8Array[]> {
+  const opened = await openSealed(identity, sealedShare);
   try {
-    return await Promise.all(recipientKeys.map((key) => sealTo(key, share)));
+    const envelope = decodeEnvelope(opened);
+    await assertApproved(envelope, scope, recipients);
+    const sealed: Uint8Array[] = [];
+    for (const recipient of recipients) sealed.push(await sealTo(recipient.publicKey, envelope.share));
+    return sealed;
   } finally {
-    share.fill(0);
+    wipe(opened);
   }
 }
 

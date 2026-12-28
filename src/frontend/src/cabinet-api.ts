@@ -289,6 +289,20 @@ export class CabinetApi {
       throw new CabinetError("NOT_ENOUGH_TRUSTED_PERSONS");
     return trustees;
   }
+  /**
+   * The recipients whom the shares of a capsule name (FR-CRY-19): exactly those with VERIFIED
+   * keys, as PUT /shares requires. Trusted persons seal their shares only to these keys, so
+   * each must be the one whose code the owner compared in this session, as for the holders.
+   */
+  recipientsForShares(persons: Person[], ids: string[]): NamedRecipient[] {
+    const recipients = namedRecipients(persons, ids);
+    if (recipients.some((p) => !this.isCompared(p)))
+      throw new CabinetError("KEY_NOT_COMPARED");
+    return recipients.map((p) => ({
+      recipientId: p.id,
+      publicKey: p.publicKey!,
+    }));
+  }
   /** Runs `work` with the unwrapped capsule key and wipes the key afterwards. */
   async usingCapsuleKey<T>(
     meta: CapsuleMeta,
@@ -390,6 +404,7 @@ export class CabinetApi {
       )
         throw new CabinetError("INVALID_PEOPLE");
       const trustees = this.trusteesForShares(persons, settings.k);
+      const recipients = this.recipientsForShares(persons, draft.recipientIds);
       // Saving approves the holders and k, so they must be the ones on the screen.
       if (draft.split && draft.split !== splitToken(persons, settings.k))
         throw new CabinetError("SPLIT_CHANGED");
@@ -418,6 +433,7 @@ export class CabinetApi {
         key,
         settings.k,
         trustees.map((p) => fromBase64(p.publicKey!)),
+        shareScope(id, 1, recipients),
       );
       this.owner.assertOpen();
       stage = "creating";
@@ -481,6 +497,7 @@ export class CabinetApi {
           scheme: settings.k === 1 ? "copy" : "shamir",
           encryptedTitle,
           ownerWrappedKey,
+          recipients,
           shares: shares.map((s, index) => ({
             trustedPersonId: trustees[index].id,
             sealedShare: toBase64(s.sealedShare),
@@ -690,15 +707,34 @@ export async function packContent({ text, files }: CapsuleDraft) {
 }
 
 /** Trusted persons who get a share of every capsule key: accepted, with a VERIFIED key. */
+const hasVerifiedKey = (p: Person) =>
+  p.invitation === "ACCEPTED" && p.keyStatus === "VERIFIED" && !!p.publicKey;
 export function shareHolders(persons: Person[]) {
   return persons.filter(
-    (p) =>
-      p.roles.includes("TRUSTED_PERSON") &&
-      p.invitation === "ACCEPTED" &&
-      p.keyStatus === "VERIFIED" &&
-      !!p.publicKey,
+    (p) => p.roles.includes("TRUSTED_PERSON") && hasVerifiedKey(p),
   );
 }
+export type NamedRecipient = S["ShareSet"]["recipients"][number];
+/** Those of a capsule's recipients whom its shares name. The others get new shares later. */
+export function namedRecipients(persons: Person[], ids: string[]) {
+  return persons.filter(
+    (p) =>
+      ids.includes(p.id) && p.roles.includes("RECIPIENT") && hasVerifiedKey(p),
+  );
+}
+/** What splitAndSeal() puts next to every share. */
+export const shareScope = (
+  capsuleId: string,
+  keyVersion: number,
+  recipients: NamedRecipient[],
+) => ({
+  capsuleId,
+  keyVersion,
+  recipients: recipients.map((r) => ({
+    recipientId: r.recipientId,
+    publicKey: fromBase64(r.publicKey),
+  })),
+});
 const includesHolder = (holders: Holder[], p: Person) =>
   holders.some(([id, key]) => id === p.id && key === p.publicKey);
 export const splitOf = (persons: Person[], k: number): Split => ({
@@ -744,7 +780,7 @@ export function capsuleSaveBlockers(
       "Добавьте получателя в разделе «Близкие люди»: капсулу получат только выбранные получатели.",
     );
   else if (!recipientIds.length) blockers.push(CHOOSE_RECIPIENT);
-  return [...blockers, ...shareBlockers(persons, k, isCompared)];
+  return [...blockers, ...shareBlockers(persons, k, isCompared, recipientIds)];
 }
 export const CHOOSE_RECIPIENT = "Выберите хотя бы одного получателя.";
 
@@ -753,6 +789,7 @@ export function shareBlockers(
   persons: Person[],
   k: number,
   isCompared: (p: Person) => boolean,
+  recipientIds: string[],
 ): string[] {
   const blockers: string[] = [];
   const holders = shareHolders(persons);
@@ -793,6 +830,13 @@ export function shareBlockers(
   if (notCompared.length)
     blockers.push(
       `Сверьте коды безопасности ещё раз в этом входе: ${listNames(notCompared)}. Доли получат все доверенные лица со сверенными ключами, а сверка хранится только до выхода из кабинета.`,
+    );
+  const recipients = namedRecipients(persons, recipientIds).filter(
+    (p) => !isCompared(p) && !notCompared.includes(p),
+  );
+  if (recipients.length)
+    blockers.push(
+      `Сверьте коды безопасности получателей ещё раз в этом входе: ${listNames(recipients)}. Доверенные лица смогут передать капсулу только на сверенные вами ключи.`,
     );
   return blockers;
 }
@@ -864,7 +908,9 @@ const codeMessages: Record<string, string> = {
   KEY_NOT_VERIFIED:
     "Ключ доверенного лица не сверен. Сверьте код безопасности и повторите.",
   SHARES_MISMATCH:
-    "Доверенные лица или порог подтверждений изменились. Обновите данные и сохраните снова.",
+    "Доверенные лица, получатели или порог подтверждений изменились. Обновите данные и сохраните снова.",
+  STALE_UPLOAD:
+    "Загрузку этой капсулы заменила другая вкладка или другое устройство. Сохраните ещё раз.",
   REKEY_REQUIRED: "Сначала нужно обновить ключи капсул.",
   NOT_ARMED: "Проверки ещё не запущены.",
   CANCEL_REQUIRED:
@@ -948,7 +994,11 @@ export function cabinetMessage(
           KEY_UNAVAILABLE: "Ключ недоступен. Дождитесь принятия приглашения.",
           VERSION_CHANGED: "Капсула обновилась. Закройте её и откройте снова.",
           CAPSULE_CHANGED:
-            "Капсулу изменили в другой вкладке или на другом устройстве. Поверх этих изменений ничего не записано. Скопируйте свой текст, закройте форму и откройте капсулу снова.",
+            "Капсулу изменили в другой вкладке или на другом устройстве. Скопируйте свой текст, закройте форму и откройте капсулу снова.",
+          CAPSULE_CHANGED_TOO:
+            "Одновременно капсулу изменили в другой вкладке или на другом устройстве, поэтому сейчас в ней могут быть другое содержание или другие получатели. Скопируйте свой текст, закройте форму и проверьте капсулу в списке.",
+          NEW_CAPSULE_CHANGED:
+            "Новую капсулу, которую сохранила предыдущая попытка, уже изменили в другой вкладке или на другом устройстве, поэтому она осталась в списке. Проверьте её. Если изменения нужны и здесь, сохраните ещё раз.",
           CAPSULE_GONE:
             "Капсулу удалили в другой вкладке или на другом устройстве. Скопируйте свой текст, закройте форму и создайте новую капсулу.",
           CAPSULE_UNREADABLE:

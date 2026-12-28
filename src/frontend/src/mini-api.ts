@@ -10,7 +10,7 @@ import {
   signKeyCheck,
   verifyKeyCheck,
   openSealed,
-  sealTo,
+  reseal,
   signConfirmation,
   reconstructKey,
   decodeShare,
@@ -18,6 +18,8 @@ import {
   decryptContent,
   CryptoCoreError,
   DecryptionError,
+  OutdatedShareError,
+  RecipientNotApprovedError,
   ReconstructionError,
   SharingError,
   UnsupportedVersionError,
@@ -274,6 +276,31 @@ export class MiniApi {
     return final;
   }
 }
+/**
+ * The share of this person, sealed to the recipients of the task. The server names them, so the
+ * share itself must say that the owner approved each with exactly this key (FR-CRY-19).
+ */
+async function sealApproved(
+  key: Identity,
+  capsule: S["ConfirmationTask"]["capsules"][number],
+) {
+  try {
+    return await reseal(key, fromBase64(capsule.sealedShare), {
+      capsuleId: capsule.capsuleId,
+      keyVersion: capsule.keyVersion,
+      recipients: capsule.recipients.map((r) => ({
+        recipientId: r.recipientId,
+        publicKey: fromBase64(r.publicKey),
+      })),
+    });
+  } catch (error) {
+    if (error instanceof RecipientNotApprovedError)
+      throw new MiniError("RECIPIENT_NOT_APPROVED");
+    if (error instanceof OutdatedShareError)
+      throw new MiniError("SHARE_OUTDATED");
+    throw error;
+  }
+}
 export class MiniClient {
   private busy = false;
   private checking?: Promise<void>;
@@ -517,24 +544,20 @@ export class MiniClient {
         for (const capsule of task.capsules) {
           if (capsule.keyVersion < 1 || !capsule.recipients.length)
             throw new MiniError("INVALID_TASK");
-          const share = await openSealed(key, fromBase64(capsule.sealedShare));
-          try {
-            for (const recipient of capsule.recipients) {
-              const pair = capsule.capsuleId + ":" + recipient.recipientId;
-              if (seen.has(pair)) throw new MiniError("INVALID_TASK");
-              seen.add(pair);
-              items.push({
-                capsuleId: capsule.capsuleId,
-                keyVersion: capsule.keyVersion,
-                recipientId: recipient.recipientId,
-                sealedShare: toBase64(
-                  await sealTo(fromBase64(recipient.publicKey), share),
-                ),
-              });
-            }
-          } finally {
-            wipe(share);
+          for (const { recipientId } of capsule.recipients) {
+            const pair = capsule.capsuleId + ":" + recipientId;
+            if (seen.has(pair)) throw new MiniError("INVALID_TASK");
+            seen.add(pair);
           }
+          const sealed = await sealApproved(key, capsule);
+          capsule.recipients.forEach(({ recipientId }, i) =>
+            items.push({
+              capsuleId: capsule.capsuleId,
+              keyVersion: capsule.keyVersion,
+              recipientId,
+              sealedShare: toBase64(sealed[i]),
+            }),
+          );
         }
         const issuedAt = new Date().toISOString();
         const signature = await signConfirmation(key, {
@@ -799,6 +822,10 @@ export function miniMessage(error: unknown): string {
             "Капсула не открылась: части ключа не подошли. Мы не знаем, дошла ли просьба о новых частях: сервер не подтвердил её. Попробуйте открыть капсулу позже.",
           REQUEST_CLOSED:
             "Передать часть ключа сейчас нельзя: её больше не просят или ключи изменились. Обновите экран.",
+          RECIPIENT_NOT_APPROVED:
+            "Ничего не отправлено. Сервер назвал получателя или ключ, которых владелец для этой капсулы не подтверждал. Так может выглядеть попытка прочитать чужие данные. Не повторяйте это действие. Свяжитесь с владельцем или его близкими другим способом.",
+          SHARE_OUTDATED:
+            "Ничего не отправлено. Ваша часть ключа сделана раньше, чем в неё стали записывать получателей, и проверить их нельзя. Новую часть кабинет сделает, когда владелец в него войдёт.",
           TASK_CHANGED:
             "Состояние передачи изменилось, ничего не отправлено. Обновите экран.",
           KEY_NOT_LOST:

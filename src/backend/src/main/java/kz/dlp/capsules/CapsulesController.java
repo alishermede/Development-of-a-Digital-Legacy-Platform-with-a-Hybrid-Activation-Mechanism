@@ -102,6 +102,8 @@ class CapsulesController implements CapsulesApi {
     public ResponseEntity<Void> commitCapsuleShares(UUID capsuleId, ShareSet body) {
         capsules.commit(CurrentOwner.id(), capsuleId, body.getKeyVersion(), body.getUploadId(), body.getK(),
                 body.getN(), body.getScheme().getValue(), body.getEncryptedTitle(), body.getOwnerWrappedKey(),
+                body.getRecipients().stream().map(recipient -> new Capsules.NamedRecipient(recipient.getRecipientId(),
+                        recipient.getPublicKey())).toList(),
                 body.getShares().stream()
                         .map(share -> new Capsules.Share(share.getTrustedPersonId(), share.getSealedShare()))
                         .toList());

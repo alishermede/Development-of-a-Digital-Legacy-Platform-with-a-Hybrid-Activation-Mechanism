@@ -13,6 +13,7 @@ import {
   generateCapsuleKey,
   splitKey,
   sealTo,
+  encodeEnvelope,
   openSealed,
   encryptField,
   encryptContent,
@@ -249,6 +250,50 @@ it("lets the server decide challenge expiry despite phone clock skew", async () 
   expect(calls.some((c) => c.method === "POST")).toBe(true);
   wipe(key.secretKey);
 });
+it.each([
+  ["a key of the server instead of the approved one", "RECIPIENT_NOT_APPROVED"],
+  ["a share that names no recipients", "SHARE_OUTDATED"],
+])("sends nothing for %s", async (_, code) => {
+  const key = await registerLocal(),
+    recipient = await generateIdentity(),
+    server = await generateIdentity(),
+    capsuleKey = generateCapsuleKey();
+  const [share] = await splitKey(capsuleKey, 1, 1);
+  const named = await encodeEnvelope(share, {
+    capsuleId,
+    keyVersion: 1,
+    recipients: [{ recipientId, publicKey: recipient.publicKey }],
+  });
+  const outdated = code === "SHARE_OUTDATED";
+  route = async (path) =>
+    path === "/me"
+      ? Response.json(me)
+      : Response.json({
+          ownerId,
+          trustedPersonId,
+          activationId,
+          blockedRecipients: [],
+          capsules: [
+            {
+              capsuleId,
+              keyVersion: 1,
+              sealedShare: toBase64(
+                await sealTo(key.publicKey, outdated ? share : named),
+              ),
+              recipients: [
+                {
+                  recipientId,
+                  publicKey: toBase64((outdated ? recipient : server).publicKey),
+                },
+              ],
+            },
+          ],
+        });
+  const refused = await client.confirm(ownerId).catch((e) => e);
+  expect(refused.message).toBe(code);
+  expect(miniMessage(refused)).toContain("Ничего не отправлено");
+  expect(calls.some((c) => c.method === "POST")).toBe(false);
+});
 it("confirms available pairs despite a blocked recipient and preserves signed issuedAt", async () => {
   const key = await registerLocal(),
     recipient = await generateIdentity(),
@@ -264,7 +309,16 @@ it("confirms available pairs despite a blocked recipient and preserves signed is
       {
         capsuleId,
         keyVersion: 2,
-        sealedShare: toBase64(await sealTo(key.publicKey, share)),
+        sealedShare: toBase64(
+          await sealTo(
+            key.publicKey,
+            await encodeEnvelope(share, {
+              capsuleId,
+              keyVersion: 2,
+              recipients: [{ recipientId, publicKey: recipient.publicKey }],
+            }),
+          ),
+        ),
         recipients: [{ recipientId, publicKey: toBase64(recipient.publicKey) }],
       },
     ],

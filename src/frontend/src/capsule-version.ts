@@ -8,6 +8,7 @@ import {
 import {
   CabinetError,
   capsulePath,
+  shareScope,
   splitOf,
   splitToken,
   type CabinetApi,
@@ -45,17 +46,19 @@ export type Sealed = {
   /** splitToken() of the persons who got the shares. */
   token: string;
   split: Split;
-  set: Pick<S["ShareSet"], "k" | "n" | "scheme" | "shares">;
+  set: Pick<S["ShareSet"], "k" | "n" | "scheme" | "recipients" | "shares">;
 };
 
 /**
  * The persons are read right before the split: the keys must be the compared ones now, the
  * holders and k the approved ones (`expected`: also the ones that the form showed), and new
- * shares of an old key must still be enough.
+ * shares of an old key must still be enough. `of`: the capsule and the key version that the
+ * shares belong to; its recipients with VERIFIED keys are named inside the shares (FR-CRY-19).
  */
 export async function sealShares(
   { client, options, assertRunning }: VersionWork,
   key: Uint8Array,
+  of: Pick<CapsuleMeta, "id" | "keyVersion" | "recipientIds">,
   { resplitOf, expected }: { resplitOf?: CapsuleMeta; expected?: string } = {},
 ): Promise<Sealed> {
   const get = <T>(path: string) =>
@@ -67,6 +70,7 @@ export async function sealShares(
   ]);
   assertRunning();
   const trustees = client.trusteesForShares(persons, settings.k);
+  const recipients = client.recipientsForShares(persons, of.recipientIds);
   const token = splitToken(trustees, settings.k);
   if (
     !client.isApproved(persons, settings.k) ||
@@ -78,6 +82,7 @@ export async function sealShares(
     key,
     settings.k,
     trustees.map((p) => fromBase64(p.publicKey!)),
+    shareScope(of.id, of.keyVersion, recipients),
   );
   return {
     token,
@@ -86,6 +91,7 @@ export async function sealShares(
       k: settings.k,
       n: trustees.length,
       scheme: settings.k === 1 ? "copy" : "shamir",
+      recipients,
       shares: sealed.map((s, i) => ({
         trustedPersonId: trustees[i].id,
         sealedShare: toBase64(s.sealedShare),
@@ -162,7 +168,12 @@ export async function storeVersion(
       throw new CabinetError("INVALID_PENDING_UPLOAD");
     assertRunning();
     hooks.progress?.("committing");
-    const sealed = await sealShares(work, newKey, { expected: hooks.expected });
+    const sealed = await sealShares(
+      work,
+      newKey,
+      { ...meta, keyVersion: commit.keyVersion },
+      { expected: hooks.expected },
+    );
     await hooks.beforeCommit?.(commit, sealed);
     assertRunning();
     await client.api.request<unknown>(

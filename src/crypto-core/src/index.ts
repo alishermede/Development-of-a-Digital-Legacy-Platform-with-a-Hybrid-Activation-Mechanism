@@ -3,6 +3,7 @@ export * from "./account.js";
 export * from "./bundle.js";
 export * from "./capsule.js";
 export * from "./encoding.js";
+export * from "./envelope.js";
 export * from "./errors.js";
 export * from "./identity.js";
 export * from "./kdf.js";

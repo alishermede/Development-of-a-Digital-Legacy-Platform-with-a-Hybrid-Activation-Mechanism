@@ -24,11 +24,14 @@ import { SplitMemory } from "./split-memory";
 import { testBrowser, testStorage } from "./test-client";
 import {
   decryptContent,
+  decodeEnvelope,
   decryptField,
   fromUtf8,
   generateIdentity,
   openSealed,
+  openShares,
   reconstructKey,
+  reseal,
 } from "../../crypto-core/src/index";
 
 const email = "owner@example.test";
@@ -131,15 +134,19 @@ async function addTrustee(name: string) {
   return mock.persons.find((p) => p.id === personId);
 }
 let phones = 0;
+const identityOf = (id: string) => {
+  const keys = mock.identities.get(id)!;
+  return { publicKey: keys.publicKey, secretKey: keys.privateKey };
+};
 /** What k trusted persons and a recipient can do with one share set and one ciphertext. */
 async function openWith(set: any, count: number, title: string, id: string) {
   const shares = await Promise.all(
-    set.shares.slice(0, count).map((s: any) => {
-      const keys = mock.identities.get(s.trustedPersonId)!;
-      return openSealed(
-        { publicKey: keys.publicKey, secretKey: keys.privateKey },
+    set.shares.slice(0, count).map(async (s: any) => {
+      const opened = await openSealed(
+        identityOf(s.trustedPersonId),
         fromBase64(s.sealedShare),
       );
+      return decodeEnvelope(opened).share;
     }),
   );
   const { key } = await reconstructKey(shares, (candidate) =>
@@ -433,11 +440,139 @@ describe("new shares after a change of trusted persons or k", () => {
   }, 30000);
 });
 
+describe("the recipients inside the shares (FR-CRY-19)", () => {
+  /** What the Mini Apps of the trusted persons do with the keys that the server gives them. */
+  const resealFor = (id: string, recipientId: string, publicKey: Uint8Array) => {
+    const { meta, shares } = mock.capsules.get(id);
+    return Promise.all(
+      shares.shares.map(async (s: any) => {
+        const [sealed] = await reseal(
+          identityOf(s.trustedPersonId),
+          fromBase64(s.sealedShare),
+          {
+            capsuleId: id,
+            keyVersion: meta.keyVersion,
+            recipients: [{ recipientId, publicKey }],
+          },
+        );
+        return sealed;
+      }),
+    );
+  };
+  async function newKeyOf(person: any) {
+    const { publicKey, secretKey } = await generateIdentity();
+    mock.identities.set(person.id, { publicKey, privateKey: secretKey });
+    person.publicKey = toBase64(publicKey);
+    person.keyStatus = "UNVERIFIED";
+    return { publicKey, secretKey };
+  }
+
+  it("lets trusted persons seal to the compared key of a recipient and to no other", async () => {
+    const id = await create("A");
+    const [recipient] = mock.persons;
+    const resealed = await resealFor(
+      id,
+      recipient.id,
+      identityOf(recipient.id).publicKey,
+    );
+    const title = fromBase64(mock.capsules.get(id).meta.encryptedTitle);
+    await openShares(identityOf(recipient.id), resealed, id, title);
+    const server = await generateIdentity();
+    await expect(
+      resealFor(id, recipient.id, server.publicKey),
+    ).rejects.toThrow("did not approve");
+  }, 30000);
+
+  it("makes new shares without an upload after the owner compared a recipient's new key", async () => {
+    const id = await create("A");
+    const [recipient] = mock.persons;
+    const { publicKey } = await newKeyOf(recipient);
+    const start = mock.calls.length;
+    await compareAll();
+    await refresh();
+    expect(updater.getState()).toMatchObject({
+      phase: "done",
+      updated: 1,
+      mode: "resplit",
+    });
+    expect(writes(start)).toEqual([
+      "POST /persons/*/verify-key",
+      "PUT /capsules/*/shares",
+    ]);
+    await resealFor(id, recipient.id, publicKey);
+  }, 30000);
+
+  it("asks for the code of a recipient before it makes new shares after a new unlock", async () => {
+    await create("A");
+    await addTrustee("Доверенное лицо 3");
+    await compareAll();
+    await unlockAgain();
+    const codes = mock.fixtures();
+    for (const p of mock.persons.slice(1))
+      await client.comparePerson(p, codes[p.id]);
+    await refresh();
+    expect(updater.getState()).toMatchObject({
+      phase: "waiting",
+      reason: "compare",
+      people: [{ name: "Получатель 1" }],
+    });
+    await client.comparePerson(mock.persons[0], codes[mock.persons[0].id]);
+    await refresh();
+    updater.approve((updater.getState() as any).split?.token);
+    await finished();
+    expect(updater.getState()).toMatchObject({ phase: "done", updated: 1 });
+  }, 30000);
+
+  it("does not ask for a recipient of no capsule that needs new shares", async () => {
+    await create("A");
+    mock.owners.get(email).name = "Алия";
+    await client.invite({
+      name: "Получатель 2",
+      phone: "+77010009999",
+      roles: ["RECIPIENT"],
+    });
+    mock.acceptAll();
+    await compareAll();
+    await addTrustee("Доверенное лицо 3");
+    await compareAll();
+    await unlockAgain();
+    const codes = mock.fixtures();
+    for (const p of mock.persons)
+      if (p.name !== "Получатель 2") await client.comparePerson(p, codes[p.id]);
+    await refresh();
+    expect((updater.getState() as any).people ?? []).toEqual([]);
+  }, 30000);
+
+  it("saves a capsule for a recipient who has no key yet and names them later", async () => {
+    mock.owners.get(email).name = "Алия";
+    const { personId } = await client.invite({
+      name: "Получатель 2",
+      phone: "+77010009998",
+      roles: ["RECIPIENT"],
+    });
+    const id = await client.create({
+      title: "A",
+      text,
+      files: [],
+      recipientIds: [personId],
+      releaseDelayDays: 0,
+    });
+    expect(mock.capsules.get(id).shares.recipients).toEqual([]);
+    mock.acceptAll();
+    await compareAll();
+    await refresh();
+    expect(updater.getState()).toMatchObject({ phase: "done", mode: "resplit" });
+    await resealFor(id, personId, identityOf(personId).publicKey);
+  }, 30000);
+});
+
 describe("comparison of safety codes", () => {
   it("does nothing until every share holder is compared, then goes on by itself", async () => {
     await create("A");
     await cancelled();
     await unlockAgain();
+    const all = mock.fixtures();
+    await client.comparePerson(mock.persons[0], all[mock.persons[0].id]);
     const start = mock.calls.length;
     await refresh();
     const state = updater.getState();
@@ -704,6 +839,30 @@ describe("a new key instead of new shares (FR-CRY-08)", () => {
     expect((await client.open(id)).bundle.text).toContain(text);
   }, 30000);
 
+  it("makes a new key when a holder leaves between the plan and the new shares", async () => {
+    const id = await withK1();
+    const old = { ...mock.capsules.get(id) };
+    const gone = removedId(old, 1);
+    await addTrustee("Доверенное лицо 3");
+    await compareAll();
+    const loaded = await client.load();
+    // A third holder needs only new shares, until the second one leaves.
+    let reads = 0;
+    browser.hook = (path, method, when) => {
+      if (path === "/persons" && method === "GET" && when === "before") reads++;
+      if (reads === 2)
+        mock.persons.splice(
+          0,
+          mock.persons.length,
+          ...mock.persons.filter((p) => p.id !== gone),
+        );
+    };
+    updater.consider(loaded);
+    await finished();
+    expect(versions()).toEqual([2]);
+    await revoked(old, 1, id);
+  }, 30000);
+
   it("rotates when k is higher and when a holder has another key", async () => {
     const id = await withK1();
     const old = { ...mock.capsules.get(id) };
@@ -946,13 +1105,13 @@ describe("the owner approves who can open the capsules", () => {
     await unlockAgain(testStorage());
     await refresh();
     const state = updater.getState();
-    expect(state).toMatchObject({ people: { length: 2 }, split: { k: 2 } });
+    expect(state).toMatchObject({ people: { length: 3 }, split: { k: 2 } });
     const { text: shown } = keyUpdateText(state)!;
     expect(shown).toContain("2 из 2: Доверенное лицо 1, Доверенное лицо 2");
     updater.approve(waitingSplit().token);
     expect(waitingSplit()).toBeUndefined();
     await refresh();
-    expect(updater.getState()).toMatchObject({ people: { length: 2 } });
+    expect(updater.getState()).toMatchObject({ people: { length: 3 } });
     expect(waitingSplit()).toBeUndefined();
     await compareAll();
     await refresh();
