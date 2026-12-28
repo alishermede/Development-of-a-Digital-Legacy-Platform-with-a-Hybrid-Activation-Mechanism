@@ -58,6 +58,15 @@ public final class DemoBusinessClock implements BusinessClock {
         return state.get().speed();
     }
 
+    /** Every answer window lasts at least this long in real time (contract, "Demo mode"). */
+    public static final Duration MIN_REAL_WINDOW = Duration.ofSeconds(15);
+
+    @Override
+    public Duration minimumWindow() {
+        BigDecimal nanos = BigDecimal.valueOf(MIN_REAL_WINDOW.toNanos()).multiply(speed());
+        return Duration.ofNanos(nanos.min(BigDecimal.valueOf(Long.MAX_VALUE)).longValueExact());
+    }
+
     /** Changes the speed from now on; business time does not jump. */
     public void setSpeed(BigDecimal speed) {
         checkSpeed(speed);
@@ -87,6 +96,34 @@ public final class DemoBusinessClock implements BusinessClock {
                 throw new IllegalArgumentException(TOO_FAR);
             }
             return new State(realNow, moved, current.speed());
+        });
+    }
+
+    /** The business time after this duration, if {@link #advance} would accept it; nothing moves. */
+    public Instant after(Duration duration) {
+        if (duration == null || duration.isNegative() || duration.isZero()) {
+            throw new IllegalArgumentException("Duration must be greater than zero");
+        }
+        Instant target;
+        try {
+            target = now().plus(duration);
+        } catch (DateTimeException | ArithmeticException e) {
+            throw new IllegalArgumentException(TOO_FAR, e);
+        }
+        if (target.isAfter(LATEST)) {
+            throw new IllegalArgumentException(TOO_FAR);
+        }
+        return target;
+    }
+
+    /** Moves business time forward to this time; nothing happens when it has already passed. */
+    public void advanceTo(Instant time) {
+        if (time.isAfter(LATEST)) {
+            throw new IllegalArgumentException(TOO_FAR);
+        }
+        state.updateAndGet(current -> {
+            Instant realNow = real.now();
+            return businessTime(current, realNow).isBefore(time) ? new State(realNow, time, current.speed()) : current;
         });
     }
 

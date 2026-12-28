@@ -1,7 +1,9 @@
-# Context of deploy/web/Dockerfile (the repository root): only the frontend and crypto core sources and the
-# Caddyfile.
+# Context of deploy/web/Dockerfile (the repository root): only the frontend and crypto core sources, the
+# Caddyfile and the web server's own pages.
 *
 !deploy/web/Caddyfile
+!deploy/web/clock
+!deploy/web/static
 !src/frontend
 !src/crypto-core/package.json
 !src/crypto-core/package-lock.json

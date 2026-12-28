@@ -36,14 +36,65 @@ class SecurityTests {
     @ParameterizedTest
     @CsvSource({
         "GET, /api/v1/auth/session",
+        "OPTIONS, /api/v1/auth/session",
+        "PUT, /api/v1/auth/password",
+        "GET, /api/v1/dev/clock",
+        "PUT, /api/v1/dev/clock",
+        "POST, /api/v1/dev/clock/advance",
+        "GET, /error",
+        "POST, /error",
+    })
+    void operationsWithASessionAndEverythingUnlistedAreUnauthenticated(String method, String path) {
+        problem(send(method, url(path), null), 401, ProblemCodes.UNAUTHENTICATED);
+    }
+
+    @ParameterizedTest
+    @CsvSource({
         "GET, /api/v1/not-in-contract",
+        "POST, /api/v1/not-in-contract",
+        "OPTIONS, /api/v1/not-in-contract",
         "GET, /",
         "POST, /api/v1/health",
-        "GET, /api/v1/dev/clock",
-        "GET, /error",
+        "DELETE, /api/v1/health",
+        "GET, /api/v1/auth/login",
+        "PUT, /api/v1/auth/login",
+        "POST, /api/v1/auth/session",
+        "PATCH, /api/v1/auth/password",
+        "GET, /api/v1/auth/password/x",
+        "TRACE, /api/v1/health",
+        "PROPFIND, /api/v1/health",
+        "FOO, /api/v1/auth/session",
     })
-    void everythingElseIsUnauthenticated(String method, String path) {
-        problem(send(method, url(path), null), 401, ProblemCodes.UNAUTHENTICATED);
+    void unknownPathsAndMethodsAreNotFound(String method, String path) {
+        HttpResponse<String> response = send(method, url(path), null, "Origin", "http://127.0.0.1:8088");
+
+        problem(response, 404, ProblemCodes.NOT_FOUND);
+        assertThat(response.headers().firstValue("Allow")).isEmpty();
+    }
+
+    @Test
+    void headIsAnsweredWhereGetIs() {
+        HttpResponse<String> health = send("HEAD", url("/api/v1/health"), null);
+        assertThat(health.statusCode()).isEqualTo(200);
+        assertThat(health.body()).isEmpty();
+
+        assertThat(send("HEAD", url("/api/v1/auth/session"), null).statusCode()).isEqualTo(401);
+        assertThat(send("HEAD", url("/api/v1/auth/login"), null).statusCode()).isEqualTo(404);
+        assertThat(send("HEAD", url("/api/v1/not-in-contract"), null).statusCode()).isEqualTo(404);
+        assertThat(send("HEAD", url("/api/v1/dev/clock"), null).statusCode()).isEqualTo(401);
+    }
+
+    @Test
+    void optionsOnAnOpenPathListsItsMethods() {
+        HttpResponse<String> health = send("OPTIONS", url("/api/v1/health"), null);
+        assertThat(health.statusCode()).isEqualTo(200);
+        assertThat(health.headers().firstValue("Allow")).hasValueSatisfying(
+                allow -> assertThat(allow).contains("GET").doesNotContain("POST"));
+
+        HttpResponse<String> login = send("OPTIONS", url("/api/v1/auth/login"), null);
+        assertThat(login.statusCode()).isEqualTo(200);
+        assertThat(login.headers().firstValue("Allow")).hasValueSatisfying(
+                allow -> assertThat(allow).contains("POST").doesNotContain("GET"));
     }
 
     @Test

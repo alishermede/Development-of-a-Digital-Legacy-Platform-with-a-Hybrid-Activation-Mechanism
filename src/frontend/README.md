@@ -29,7 +29,7 @@ The web image (`deploy/web/Dockerfile`) type-checks the tests too, without `@typ
 
 ## Current contract and behavior
 
-The code follows contract v0.10.0; the generated types were made from it (commit 25c2537). Regenerate with openapi-typescript 7.13.0 from the contract version that the code targets.
+The generated types were made from contract v0.12.0. The Mini App uses its new operation: a trusted person can report the event without waiting for missed check-ins (FR-ACT-17). Regenerate with openapi-typescript 7.13.0 from the contract version that the code targets.
 
 The owner UI includes registration/login/logout, email confirmation/resend, name before invitations, owner-wide people (new invitation link, rename, roles, removal), encrypted capsule creation/upload/share commit, editing and deletion of saved capsules, Telegram linking, SMS verification, readiness/arming, history, check-in, password-authenticated cancellation, master password change, recovery with the recovery key and account deletion. TOTP controls are deferred. A wrong reauthentication key does not by itself end a valid session.
 

@@ -1,16 +1,87 @@
 spring:
   application:
     name: dl-backend
+  datasource:
+    hikari:
+      data-source-properties:
+        # Errors of the database name the constraint but not the values of the row (NFR-SEC-07): otherwise an
+        # unexpected error would write an email address or a key hash into the log.
+        logServerErrorDetail: false
   flyway:
     # A migration with a wrong file name is an error instead of being skipped without a word.
     validate-migration-naming: true
+  # The one periodic job of the activation (ADR 0006): it keeps no state, the events live in activation_process.
+  quartz:
+    job-store-type: memory
+    auto-startup: ${DL_ACTIVATION_SCHEDULER:true}
+  # Emails go to Mailpit on this machine unless .env names a real SMTP server: then compose.yaml passes its host,
+  # port, user and password, and SmtpSettings requires STARTTLS with a checked certificate. Never put a value here.
+  mail:
+    host: ${DL_SMTP_HOST:localhost}
+    port: ${DL_SMTP_PORT:1025}
+    username: ${DL_SMTP_USERNAME:}
+    password: ${DL_SMTP_PASSWORD:}
+
+# The long polling starter of TelegramBots (ADR 0004) runs only when the bot polls.
+telegrambots:
+  enabled: ${dl.telegram.long-polling}
+
+server:
+  # The client address for rate limits (NFR-SEC-05): the right-most address in X-Forwarded-For that is not private.
+  # Private peers are the web server of the stand and the tunnels on this machine; a value the client wrote itself
+  # stays on the left of the address its tunnel adds, so it is never used.
+  forward-headers-strategy: native
 
 dl:
   version: "@project.version@"
+  web:
+    # Origins of the web application, separated by commas: session-less auth requests must come from one of them,
+    # and the first is the address of links in emails. The stand sets its public HTTPS address first.
+    origins: ${DL_WEB_ORIGINS:http://127.0.0.1:8088}
+  auth:
+    # From DL_SERVER_SECRET in .env, at least 32 characters: the key of the answers for unknown addresses
+    # (prelogin, recovery) and of the texts of messages that wait for a retry. Changing it changes those answers and
+    # makes those texts unreadable, so the messages are not sent. Never put a value in this file.
+    server-secret: ${DL_SERVER_SECRET:}
+  mail:
+    # The sender; with a real SMTP server compose.yaml sets it to that account, which Gmail requires.
+    from: ${DL_MAIL_FROM:MURA <no-reply@mura.local>}
+  telegram:
+    # From DL_TELEGRAM_BOT_USERNAME in .env, without @: the test bot of this stand, for invitation links. Every stand
+    # has its own bot, so there is no default and the backend does not start without it.
+    bot-username: ${DL_TELEGRAM_BOT_USERNAME:}
+    # From TELEGRAM_BOT_TOKEN in .env: checks the initData of the Mini App and sends the bot's messages. Without it
+    # the bot is off and every Mini App request gets 401. Never put a value in this file.
+    bot-token: ${DL_TELEGRAM_BOT_TOKEN:}
+    # Long polling in development (ADR 0004). Only one process may poll a bot, so tests switch it off.
+    long-polling: ${DL_TELEGRAM_LONG_POLLING:true}
+  # The SMS emulator (stage plan, 3.2): a second test bot that delivers "SMS" as Telegram messages.
+  sms:
+    emulator:
+      # From SMS_EMULATOR_BOT_TOKEN in .env: the stand's second test bot, never the main one. Without it no SMS is
+      # sent and smsSent is false. Never put a value in this file.
+      bot-token: ${DL_SMS_EMULATOR_BOT_TOKEN:}
+      # Share of messages the emulator drops on purpose, from 0 to 1, for the tests of FR-NOT-13.
+      drop-rate: ${DL_SMS_EMULATOR_DROP_RATE:0}
+  activation:
+    # How often the periodic job looks for due events, in real time.
+    tick: 1s
+    # How often messages to the owner about confirmations (FR-NOT-05) and messages about shares that do not open a
+    # capsule are sent again when the queue was full, the server
+    # restarted, no channel accepted them, or the person had a message in the last 24 hours (FR-CRY-15).
+    share-requests-tick: 1m
+  notifications:
+    # How often each channel looks for retries that are due (NFR-REL-02), in real time.
+    tick: 5s
+  persons:
+    # How often the job looks for expired invitations whose name and phone must go (FR-INV-08: within 24 hours) and for
+    # key checks that are due (FR-CRY-10; messages only from 10:00 to 18:00 in Kazakhstan).
+    tick: 1h
   # Read only with the Spring profile "demo" (ADR 0003, contract "Demo mode").
   demo:
-    # Business clock speed: 8640 makes 1 day pass in 10 seconds.
-    clock-speed: 8640
+    # Business clock speed: 8640 makes 1 day pass in 10 seconds. A stand for testers may run at 1 and let each owner
+    # move their own process with the owner's clock (DL_DEMO_CLOCK_SPEED in .env, compose.demo.yaml).
+    clock-speed: ${DL_DEMO_CLOCK_SPEED:8640}
     # Second connector for /api/v1/dev/**, reachable only from this machine. Never point a tunnel at it.
     dev-port: 8081
     # 127.0.0.1, or 0.0.0.0 inside a container whose port is published only on 127.0.0.1 (compose.demo.yaml).

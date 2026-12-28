@@ -1,0 +1,27 @@
+@startuml 16-quality-channel-outage
+!include quality-style.iuml
+actor "Owner" as o
+participant "Telegram,\nSMS" as ch
+participant "Notification\nService" as n
+participant "Activation\nEngine" as e
+database "PostgreSQL" as db
+e -> n : check-in is due
+n -> ch : attempt 1
+ch --> n : failure or timeout (5 s)
+n -> db : store the attempt and its result
+loop 3 retries: +1, +5, +15 minutes
+  n -> ch : next attempt
+  ch --> n : failure
+end
+n -> e : no channel\naccepted it
+e -> db : deliveryFault = true;\nstate unchanged
+note over n, db : The check-in is NOT counted as missed.\nTrusted persons are not asked, nothing is released.
+e -> n : warn the owner by email
+...the same step again at the next daily check-in time...
+e -> n : check-in with a new link
+n -> ch : attempt 1
+ch --> n : accepted
+ch -> o : "Are you OK?"
+n -> e : transport confirmed
+e -> db : deliveryFault = false;\nfull answer window
+@enduml

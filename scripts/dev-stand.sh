@@ -6,7 +6,8 @@
 # --tunnel funnel (default): Tailscale Funnel, a permanent https://<machine>.<tailnet>.ts.net; needs the
 #   Tailscale client. quick: a Cloudflare quick tunnel, a new https://<random>.trycloudflare.com at every start,
 #   no account. none: only http://127.0.0.1:8088 on this machine.
-# --demo: the demo clock (1 day = 10 seconds), compose.demo.yaml.
+# --demo: the demo clock (1 day = 10 seconds, or DL_DEMO_CLOCK_SPEED from .env)
+# and the owner's clock on /clock, compose.demo.yaml.
 # Values come from the environment or from .env in the repository root (config/.env.example). Guide:
 # scripts/README.md.
 set -euo pipefail
@@ -85,6 +86,13 @@ open_quick_tunnel() {
   sleep 5
 }
 
+# Login and registration accept only the Origin of the web application, and emails link to its first address
+# (DIP-38), so the backend restarts with the public address; the local one stays allowed.
+use_public_origin() {
+  echo "Restarting the backend with the public address"
+  DL_WEB_ORIGINS="$url,http://127.0.0.1:$port" "${compose[@]}" up --detach --wait --wait-timeout 300 backend
+}
+
 check_public() {
   echo "Checking $url"
   local code=000
@@ -115,6 +123,9 @@ set_menu_button() {
   answer=$(telegram getMe '{}')
   [[ $answer == *'"ok":true'* ]] || die "Telegram does not accept TELEGRAM_BOT_TOKEN: $answer"
   bot=$(jq -r '.result.username' <<< "$answer")
+  links=$(env_value DL_TELEGRAM_BOT_USERNAME)
+  [[ ${links,,} == "${bot,,}" ]] \
+    || echo "Warning: invitation links open @$links (DL_TELEGRAM_BOT_USERNAME), but TELEGRAM_BOT_TOKEN is the token of @$bot."
   body=$(jq -n -c --arg text "$menu_text" --arg url "$url/mini" \
     '{menu_button: {type: "web_app", text: $text, web_app: {url: $url}}}')
   answer=$(telegram setChatMenuButton "$body")
@@ -139,6 +150,7 @@ up() {
   esac
   bot=""
   if [[ $tunnel != none ]]; then
+    use_public_origin
     check_public
     set_menu_button
   fi
@@ -151,6 +163,7 @@ up() {
   else
     echo "  Mini App:       $url/mini"
   fi
+  $demo && echo "  Owner's clock:  $url/clock, after logging in to the cabinet"
   echo "Only on this machine:"
   echo "  Mailpit:        http://127.0.0.1:8025"
   echo "  Backend:        http://127.0.0.1:8080"

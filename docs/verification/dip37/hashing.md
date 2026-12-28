@@ -11,11 +11,11 @@ The browser and the Mini App create keys, signatures and codes in TypeScript (`s
 | 1 | Master password → master key | Browser, `deriveOwnerKeys` | Argon2id v1.3 (libsodium `crypto_pwhash`), 16-byte salt per account, parallelism 1. Default 64 MiB / 3 iterations; the client refuses less than 19 MiB / 2 (FR-CRY-14) | Known answers from the reference C implementation (argon2-cffi); the same values in Java (Bouncy Castle); the self-check of the benchmark page |
 | 2 | Master key → encryption key and authentication key | Browser | HKDF-SHA-256 (WebCrypto), empty salt, labels `dl/v1/owner-encryption-key` and `dl/v1/owner-authentication-key`; the password is NFKC-normalised first | RFC 5869 test case 1; a full vector password → authentication key, recomputed in Java |
 | 3 | Recovery key → wrapping key and recovery authentication key | Browser | HKDF-SHA-256, labels `dl/v1/recovery-wrapping-key` and `dl/v1/recovery-authentication-key` | Vector computed in Python before; the same values in Java |
-| 4 | Authentication key and recovery authentication key on the server | Backend, `AuthKeyHasher` | Argon2id v1.3, 19 MiB, 2 iterations, parallelism 1, 16-byte random salt, 32-byte hash, stored as a PHC string `$argon2id$v=19$m=19456,t=2,p=1$…` (Spring Security `Argon2PasswordEncoder` on Bouncy Castle) | `AuthKeyHasherTests`; Bouncy Castle Argon2id gives the libsodium values (row 1) |
+| 4 | Authentication key and recovery authentication key on the server | Backend, `AuthKeyHasher` | Argon2id v1.3, 19 MiB, 2 iterations, parallelism 1, 16-byte random salt, 32-byte hash, stored as a PHC string `$argon2id$v=19$m=19456,t=2,p=1$…` (Spring Security `Argon2PasswordEncoder` on Bouncy Castle). Since DIP-38 at most one hash per processor runs at a time | `AuthKeyHasherTests`; Bouncy Castle Argon2id gives the libsodium values (row 1) |
 | 5 | Tokens the server issues: session, CSRF, invitation, check-in link, email confirmation | Backend, `TokenHashes` | SHA-256 of the 32 random bytes; only the hash is stored | Vectors in TypeScript (WebCrypto) and Java (JDK) |
 | 6 | Safety code of a public key (FR-CRY-11) | Browser, Mini App and backend (`SafetyCodes`) | BLAKE2b-256 of `"dl/v1/safety-code" ‖ public key`; the first 8 bytes modulo 10^12, 12 digits | RFC 7693 known answer for BLAKE2b; vectors in TypeScript (libsodium) and Java (Bouncy Castle) |
 | 7 | Signatures of confirmations v2 and key checks (FR-CRY-10, FR-CRY-16) | Mini App signs, backend checks (`Signatures`) | Ed25519 (SHA-512 inside) over a domain-separated canonical encoding | RFC 8032 test 1; encoding and signatures in TypeScript, Python (before) and Java; changed signature, key version, item order and domain are refused |
-| 8 | Fake salt for `prelogin` and fake answer for `recovery/start` of an unknown address | Backend | HMAC-SHA-256 with a server secret over the normalised address (contract) | Not implemented yet: DIP-38 |
+| 8 | Fake salt for `prelogin` and fake answer for `recovery/start` of an unknown address | Backend, `FakeAnswers` (DIP-38) | HMAC-SHA-256 with the server secret `DL_SERVER_SECRET` over a label and the normalised address: 16 bytes of salt; a UUID v4; a wrapped key of 61 bytes with version byte 1 | `AuthTests` (DIP-38): the same address gets the same answer, another address another one, and the shape is the shape of a real answer |
 
 The capsule content and titles are protected by AES-256-GCM (its tag is not a hash; tested in `aead.test.ts`). The commit ID in `/health` is not a security value.
 
@@ -54,6 +54,5 @@ The file is written by [`src/crypto-core/test/shared-vectors.test.ts`](../../../
 
 ## Not checked yet
 
-- **HMAC of the fake answers** (row 8) arrives with DIP-38.
 - **Small-order public keys.** Bouncy Castle and libsodium may differ on Ed25519 public keys of small order: libsodium refuses them. The server checks signatures only against keys that were registered and verified by safety code, so such a key does not reach the check in normal use. A test with these keys is open.
 - **Self-check on devices**, see the table above.

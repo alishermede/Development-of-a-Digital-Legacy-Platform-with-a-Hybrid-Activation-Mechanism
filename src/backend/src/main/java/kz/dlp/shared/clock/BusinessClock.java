@@ -1,6 +1,7 @@
 package kz.dlp.shared.clock;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 
 /**
@@ -17,4 +18,12 @@ public interface BusinessClock {
 
     /** True when this is the accelerated demo clock. */
     boolean demo();
+
+    /**
+     * The shortest answer window in business time: zero, and in the demo 15 seconds of real time, so a person can
+     * still answer at 1 day = 10 seconds (contract, "Demo mode").
+     */
+    default Duration minimumWindow() {
+        return Duration.ZERO;
+    }
 }

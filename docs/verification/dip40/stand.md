@@ -23,7 +23,7 @@ From NFR-SEC-08: the backend serves no files of the web application, and the pag
 | 1 | Every published port is on `127.0.0.1`, the stand and the quick tunnel included | `tests/docker/check-ports.sh` | Passed: 8080, 8081 (demo), 8025, 8088; the tunnel publishes nothing |
 | 2 | The web server serves the cabinet, the Mini App and `/api/v1` | `smoke.sh`, curl | Passed: `/`, `/mini`, `/mini.html` are 200; `/api/v1/health` gives the backend's answer with the same commit; `/api/v1/auth/session` is 401 from the backend; `/api/v1`, `/api/other` and missing files are 404 |
 | 3 | The demo clock is not reachable through the web server | `smoke.sh`, with the demo token | Passed: 404 for `/api/v1/dev/clock`, `/api/v1/dev`, `/api/v1/DEV/clock`, `/api/v1//dev/clock`, `/api/v1/%64ev/clock`, `/api/v1/dev%2Fclock`, `/api/v1/x/../dev/clock`, `/api/v1/./dev/clock`, `/api/v1/dev/clock/advance`. `/api/v1/dev;x=1/clock` reaches the backend's main port and gets 422 `INVALID`: the main port has no demo endpoints |
-| 4 | The backend serves no files of the web application | `smoke.sh` | Passed: `/`, `/index.html`, `/mini.html` on port 8080 are 401 |
+| 4 | The backend serves no files of the web application | `smoke.sh` | Passed: `/`, `/index.html`, `/mini.html` on port 8080 are 401 (15.12; since 21.12 `404`, like every path the contract does not define) |
 | 5 | Security headers of the pages | `smoke.sh`, curl | Passed. `Content-Security-Policy` sets `default-src 'none'`, `script-src 'self' 'wasm-unsafe-eval'`, `style-src 'self'`, `connect-src 'self'` and `base-uri 'none'`, with `frame-ancestors 'none'` for the cabinet and `https://web.telegram.org` for the Mini App. Also `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`. `Cache-Control: no-cache` for pages, one year `immutable` for hashed files |
 | 6 | The frontend works under this policy | `tests/docker/csp-check.mjs` in headless Chrome | Passed for the frontend in `main` (`/`, `/mini`). Also run on the cabinet of PR #46 (commit 2c84f07): `/connected` was blocked at first, see below; after the fix `/`, `/mini`, `/connected` passed |
 | 7 | The web server runs with least rights | Compose | User `nobody`, read-only file system, all capabilities dropped, `no-new-privileges`; healthy |
@@ -49,15 +49,21 @@ Seen through the quick tunnel with a test echo server:
 - `Origin` arrives unchanged;
 - `X-Forwarded-For` and `Cf-Connecting-Ip` carry the client's address.
 
-The web server passes `Host` and `Origin` on unchanged, so the backend can compare `Origin` with its own address. It replaces `X-Forwarded-For` with the address of its direct peer (the tunnel container, or the Docker gateway for Funnel), because no proxy is trusted. If rate limits by client address are needed, DIP-38 decides which proxy to trust (`trusted_proxies` in Caddy).
+The web server passes `Host` and `Origin` on unchanged, so the backend can compare `Origin` with its own address. At first it replaced `X-Forwarded-For` with the address of its direct peer (the tunnel container, or the Docker gateway for Funnel), because no proxy was trusted.
+
+DIP-38 needs the client's address for its rate limits. The web server now trusts private addresses (`trusted_proxies static private_ranges`) and keeps their `X-Forwarded-For`. The backend takes the right-most address that is not private. The scripts restart the backend with the public address in `DL_WEB_ORIGINS`, because login accepts only the `Origin` of the web application ([DIP-38 report](../dip38/owner-auth.md)).
+
+## Tailscale Funnel, checked on 15.12.2026
+
+Client 1.106.4 on Windows, run with `scripts/dev-stand.sh up` (the default tunnel):
+- The first run printed the link that turns Funnel on for the tailnet and waited until it was approved in the browser. Then it restarted the backend with the public address.
+- From the internet side, the script found `/api/v1/health` at 200 and `/api/v1/dev/clock` at 404.
+- On the public name, ports 8080 and 8025 do not answer: Funnel serves only port 443, and port 443 points at the web server.
+- `scripts/dev-stand.sh down` turned Funnel off (`tailscale funnel status`: no serve config), and the public address stopped answering.
+- **Client address.** The proxy of Tailscale replaces `X-Forwarded-For` with the client's address, so a value the client sent never arrives. This was checked through `tailscale serve`, which uses the same proxy, with a header echo server. For a user of the tailnet it also adds headers with that user's Tailscale login and name. The backend does not log request headers.
+- **From the laptop itself** the name resolves to the laptop's tailnet address, so these requests went through the tailnet, not through the public entry of Funnel. A phone outside the tailnet is the check of the public path.
 
 ## Not checked yet
 
-- **Tailscale Funnel.** The Tailscale client is not installed on this machine. The commands follow the Tailscale documentation and the source of the client v1.106.5:
-  - `funnel --bg --https=443 8088` proxies to `http://127.0.0.1:8088`;
-  - `funnel --https=443 off` removes only that entry;
-  - the address comes from `Self.DNSName` in `tailscale status --json`.
-
-  The first run on each laptop is the check.
 - **The menu button with a real bot.** The bots of DIP-46 do not exist yet.
 - **On phones.** Android, iOS and Telegram Web (the frame) are checked when the bots exist; that is the "done" condition of DIP-40.

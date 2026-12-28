@@ -139,7 +139,7 @@ Trusted persons and recipients have no account, so their private key cannot be p
 | No extra infrastructure | — | 5 | 5 | 5 |
 | **Total** | | **24** | 22 | 14 |
 
-**Decision:** Quartz Scheduler with JDBC JobStore in the same PostgreSQL database.
+**Decision:** Quartz Scheduler with JDBC JobStore in the same PostgreSQL database. Refined by ADR 0006 (DIP-43): the business-time events are rows of the activation's own table, so the one periodic Quartz job keeps its trigger in memory.
 
 **Rationale:** when Quartz uses the application's data source, it takes part in Spring-managed transactions, and its jobs survive a restart. Quartz fires its triggers by real time, while the demo profile runs business time faster (ADR 0003). Business-time events (check-ins, escalation, waiting period, release) are therefore not Quartz triggers but rows with a due time, created or cancelled in the same transaction as the activation state change; one periodic Quartz job processes the events whose time has come. A restart cannot lose or duplicate a step. JobRunr is more convenient for retries, but it does not provide the same transactional coupling.
 
@@ -171,7 +171,7 @@ Trusted persons and recipients have no account, so their private key cannot be p
 | Key storage of trusted persons and recipients | Telegram SecureStorage |
 | Client for trusted persons and recipients | Telegram bot + Telegram Mini App |
 | Client–server API | REST + OpenAPI contract first; generated Spring interfaces and TypeScript types |
-| Background jobs | Quartz Scheduler (JDBC JobStore); business-time events processed by one periodic job |
+| Background jobs | Quartz Scheduler, one periodic job in memory; business-time events are rows of `activation_process` (ADR 0006) |
 | Rate limiting | Bucket4j |
 | Frontend framework | React with TypeScript, built with Vite as a single-page application; the Telegram Mini App is a second entry point of the same code base |
 | Notification services | SMS: SMSC.kz (HTTP API); email: Resend (SMTP via Spring Mail); Telegram: Bot API with the TelegramBots library (webhook); WhatsApp not used in this version |

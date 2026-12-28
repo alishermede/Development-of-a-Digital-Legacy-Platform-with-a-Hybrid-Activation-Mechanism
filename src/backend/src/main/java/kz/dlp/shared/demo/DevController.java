@@ -2,12 +2,14 @@ package kz.dlp.shared.demo;
 
 import java.time.DateTimeException;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.ZoneOffset;
 import kz.dlp.contract.api.DevApi;
 import kz.dlp.contract.model.DemoClock;
 import kz.dlp.contract.model.DemoClockAdvance;
 import kz.dlp.contract.model.DemoClockSpeed;
 import kz.dlp.shared.clock.DemoBusinessClock;
+import kz.dlp.shared.clock.DueEventProcessor;
 import kz.dlp.shared.error.ApiException;
 import org.springframework.context.annotation.Profile;
 import org.springframework.http.ResponseEntity;
@@ -22,10 +24,18 @@ import org.springframework.web.bind.annotation.RestController;
 @Profile("demo")
 class DevController implements DevApi {
 
-    private final DemoBusinessClock clock;
+    /**
+     * A guard against a long move with an event every hour: each may wait for its messages. After it the clock jumps
+     * to the end of the move.
+     */
+    static final int MAX_STOPS = 1_000;
 
-    DevController(DemoBusinessClock clock) {
+    private final DemoBusinessClock clock;
+    private final DueEventProcessor dueEvents;
+
+    DevController(DemoBusinessClock clock, DueEventProcessor dueEvents) {
         this.clock = clock;
+        this.dueEvents = dueEvents;
     }
 
     @Override
@@ -44,16 +54,30 @@ class DevController implements DevApi {
     }
 
     /**
-     * Moves the business clock. The contract also asks to process the events that became due, in the calling thread
-     * and in a fixed order; no module schedules events yet, so this comes with the activation process (DIP-38).
+     * Moves the business clock and processes the events that became due, in the calling thread and in the order of
+     * the contract (ADR 0003, ADR 0005 point 5). The clock stops at every event on the way, so each one is processed
+     * at its own time: one jump would look like a server that was down, and a waiting period would start again.
+     * An event that fails is tried again at every stop and does not hold the move.
      */
     @Override
     public ResponseEntity<DemoClock> advanceDemoClock(DemoClockAdvance request) {
+        Instant target;
         try {
-            clock.advance(Duration.parse(request.getDuration()));
+            target = clock.after(Duration.parse(request.getDuration()));
         } catch (DateTimeException | IllegalArgumentException e) {
             throw ApiException.invalid("Invalid value: duration.");
         }
+        dueEvents.processDue();
+        for (int stops = 0; stops < MAX_STOPS; stops++) {
+            Instant next = dueEvents.nextDueAt().orElse(null);
+            if (next == null || next.isAfter(target)) {
+                break;
+            }
+            clock.advanceTo(next);
+            dueEvents.processDue();
+        }
+        clock.advanceTo(target);
+        dueEvents.processDue();
         return ResponseEntity.ok(view());
     }
 

@@ -1,0 +1,59 @@
+/* The owner's clock; the common look is in stand.css. */
+dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 12px 20px;
+  margin: 0;
+}
+dt {
+  color: var(--muted);
+  font-size: 14px;
+}
+dd {
+  margin: 0;
+  font-weight: 600;
+}
+.buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 24px;
+  padding-top: 24px;
+  border-top: 1px solid var(--line);
+}
+.idle {
+  margin: 20px 0 0;
+  padding: 14px 16px;
+  border-radius: 7px;
+  background: var(--soft);
+  color: var(--ink);
+}
+.message {
+  margin: 24px 0 0;
+  padding: 14px 16px;
+  border: 1px solid #d6e2cf;
+  border-radius: 7px;
+  background: #edf1e4;
+  color: #3b5240;
+}
+.message.error {
+  border-color: #ead1c9;
+  background: #f8ece8;
+  color: #8e4234;
+}
+.back {
+  margin-top: 32px;
+  font-size: 14px;
+}
+@media (max-width: 480px) {
+  dl {
+    grid-template-columns: 1fr;
+    gap: 2px;
+  }
+  dd {
+    margin-bottom: 10px;
+  }
+  .buttons button {
+    flex: 1 1 100%;
+  }
+}

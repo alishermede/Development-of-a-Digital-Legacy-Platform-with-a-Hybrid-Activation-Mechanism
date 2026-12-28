@@ -1,0 +1,49 @@
+limit-ChanceToCancel: size week, variant observed, late server TRUE; violated: ChanceToCancel
+
+  1  Initial                    state = "NOT_ARMED", stage = "none", due = "none", left = 0, up = TRUE, picked = "none", conf = (p1 :> "none" @@ p2 :> "none" @@ p3 :> "none"), person = (p1 :> "able" @@ p2 :> "able" @@ p3 :> "partial"), started = "none", reported = FALSE, paused = FALSE, endsIn = 0, oldKeys = FALSE, settled = FALSE, recipient = TRUE, full = 0, given = {}, waited = -1, stopped = FALSE, flaws = {}
+  2  OwnerArms                  state = "ACTIVE", due = "SEND_SCHEDULED", left = 14
+  3  PersonReports              state = "AWAITING_CONFIRMATION", due = "REPORT_EXPIRED", left = 2, started = "REPORT", reported = TRUE
+  4  PersonConfirms             conf = (p1 :> "counted" @@ p2 :> "none" @@ p3 :> "none"), given = {p1}
+  5  PersonConfirms             state = "WAITING_PERIOD", due = "WAITING_NOTICE", conf = (p1 :> "counted" @@ p2 :> "counted" @@ p3 :> "none"), endsIn = 14, given = {p1, p2}, waited = 0
+  6  ServerStops                up = FALSE
+  7  Tick                       left = 1, endsIn = 13, waited = 1
+  8  Tick                       left = 0, endsIn = 12, waited = 2
+  9  ServerStarts               up = TRUE
+ 10  PicksDueEvent              picked = "WAITING_NOTICE"
+ 11  ProcessesDueEvent          left = 2, picked = "none"
+ 12  ServerStops                up = FALSE
+ 13  Tick                       left = 1, endsIn = 11, waited = 3
+ 14  Tick                       left = 0, endsIn = 10, waited = 4
+ 15  ServerStarts               up = TRUE
+ 16  PicksDueEvent              picked = "WAITING_NOTICE"
+ 17  ProcessesDueEvent          left = 2, picked = "none"
+ 18  ServerStops                up = FALSE
+ 19  Tick                       left = 1, endsIn = 9, waited = 5
+ 20  Tick                       left = 0, endsIn = 8, waited = 6
+ 21  ServerStarts               up = TRUE
+ 22  PicksDueEvent              picked = "WAITING_NOTICE"
+ 23  ProcessesDueEvent          left = 2, picked = "none"
+ 24  ServerStops                up = FALSE
+ 25  Tick                       left = 1, endsIn = 7, waited = 7
+ 26  Tick                       left = 0, endsIn = 6, waited = 8
+ 27  ServerStarts               up = TRUE
+ 28  PicksDueEvent              picked = "WAITING_NOTICE"
+ 29  ProcessesDueEvent          left = 2, picked = "none"
+ 30  ServerStops                up = FALSE
+ 31  Tick                       left = 1, endsIn = 5, waited = 9
+ 32  Tick                       left = 0, endsIn = 4, waited = 10
+ 33  ServerStarts               up = TRUE
+ 34  PicksDueEvent              picked = "WAITING_NOTICE"
+ 35  ProcessesDueEvent          left = 2, picked = "none"
+ 36  ServerStops                up = FALSE
+ 37  Tick                       left = 1, endsIn = 3, waited = 11
+ 38  Tick                       left = 0, endsIn = 2, waited = 12
+ 39  ServerStarts               up = TRUE
+ 40  PicksDueEvent              picked = "WAITING_NOTICE"
+ 41  ProcessesDueEvent          due = "WAITING_END", left = 2, picked = "none"
+ 42  ServerStops                up = FALSE
+ 43  Tick                       left = 1, endsIn = 1, waited = 13, flaws = {"unheard-end"}
+ 44  Tick                       left = 0, endsIn = 0, waited = 14
+ 45  ServerStarts               up = TRUE
+ 46  PicksDueEvent              picked = "WAITING_END"
+ 47  ProcessesDueEvent          state = "RELEASED", due = "none", picked = "none"

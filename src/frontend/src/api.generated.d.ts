@@ -710,8 +710,8 @@ export interface paths {
         };
         /**
          * Audit log of transitions and notifications (FR-ACT-13, FR-OWN-10)
-         * @description Types: `STATE_CHANGED` (from, to), `CHECK_IN_SENT` and `NOTICE_SENT` (channel, result), `CHECK_IN_ANSWERED`
-         *     (channel), `CONFIRMED` and `WITHDRAWN` (personId), `CANCELLED`, `CAPSULE_AVAILABLE` (capsuleId),
+         * @description Types: `STATE_CHANGED` (from, to), `CHECK_IN_SENT` and `NOTICE_SENT` (channel, result, attempt; one event per
+         *     attempt), `CHECK_IN_ANSWERED` (channel), `REPORTED`, `CONFIRMED` and `WITHDRAWN` (personId), `CANCELLED`, `CAPSULE_AVAILABLE` (capsuleId),
          *     `SHARES_REQUESTED` (capsuleId, personId of the recipient whose capsule did not open) and `SHARE_SENT`
          *     (personId of the trusted person who answered such a request). Times are
          *     business times. No event names a capsule title or shows content.
@@ -855,7 +855,7 @@ export interface paths {
         /**
          * Decline the invitation; name and phone are deleted (FR-INV-08)
          * @description Needs no shared contact, so a person who does not want to share the number can still decline. The owner sees
-         *     `DECLINED` and no name or phone.
+         *     `DECLINED` and no name or phone, and is notified (FR-NOT-05).
          */
         post: operations["miniDeclineInvitation"];
         delete?: never;
@@ -882,6 +882,31 @@ export interface paths {
          *     as for a removed person: shares that went to this person need a re-split.
          */
         post: operations["miniDeclineRole"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/mini/owners/{ownerId}/report-event": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ownerId: components["parameters"]["OwnerId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * A trusted person reports that something happened to the owner; the trusted persons are asked at once (FR-ACT-17)
+         * @description Starts the collection of confirmations without missed check-ins (see "Activation"). It releases nothing and is
+         *     no confirmation: afterwards the Mini App gets the task of `/mini/confirmations/{ownerId}`, and the person confirms.
+         *     In AWAITING_CONFIRMATION it changes nothing. It is accepted only from a person whose confirmation would count.
+         *     At most 5 reports an hour of the real clock per Telegram user.
+         */
+        post: operations["miniReportEvent"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1146,7 +1171,10 @@ export interface paths {
          * Demo profile only. Move the business clock forward and process due events
          * @description Localhost only; never routed through the public tunnel. Accepts only strictly positive durations. Due events
          *     are processed in the calling thread, not by the Quartz worker pool, in order of due time; events with the same
-         *     due time are ordered by owner ID and then by event type, so the same run always gives the same sequence.
+         *     due time are ordered by owner ID and then by event type, so the same run always gives the same sequence. The
+         *     clock stops at each event on the way, so an event is processed at its own time and not late. After 1,000 stops
+         *     it goes straight to the end of the move. An event that fails is tried again at every stop and does not hold
+         *     the events of other owners.
          */
         post: operations["advanceDemoClock"];
         delete?: never;
@@ -1488,6 +1516,11 @@ export interface components {
             /** @enum {string} */
             invitation: "SENT" | "ACCEPTED" | "DECLINED" | "EXPIRED";
             /**
+             * @description Only while `invitation` is SENT: the SMS with the last link. ACCEPTED: the SMS gateway took it, which is not proof of delivery; RETRYING: it did not yet, and the server tries again; FAILED: no attempt is left, so share the bot link or resend the invitation
+             * @enum {string}
+             */
+            invitationSms?: "ACCEPTED" | "RETRYING" | "FAILED";
+            /**
              * Format: byte
              * @description Current Ed25519 public key, when one is registered
              */
@@ -1524,7 +1557,7 @@ export interface components {
              * @example https://t.me/dl_test_bot?start=inv_q8Zr…
              */
             botLink: string;
-            /** @description The SMS gateway accepted the message; not proof of delivery */
+            /** @description The SMS gateway accepted the message at the first attempt; not proof of delivery. After false see `Person.invitationSms` */
             smsSent: boolean;
             /**
              * Format: date-time
@@ -1647,6 +1680,11 @@ export interface components {
             nextCheckInAt?: string;
             /** Format: date-time */
             waitingPeriodEndsAt?: string;
+            /**
+             * @description Only in AWAITING_CONFIRMATION and WAITING_PERIOD: what asked the trusted persons, unanswered check-ins (FR-ACT-07) or the report of a trusted person (FR-ACT-17)
+             * @enum {string}
+             */
+            startedBy?: "SILENCE" | "REPORT";
             /** @description A check-in or notice could not be sent (FR-NOT-13, FR-NOT-14) */
             deliveryFault: boolean;
             /** @description Capsule keys must be rotated before the next activation (FR-CRY-18) */
@@ -1668,6 +1706,8 @@ export interface components {
              * @enum {string}
              */
             result?: "ACCEPTED" | "FAILED";
+            /** @description For CHECK_IN_SENT and NOTICE_SENT: the number of the attempt on this channel, 1 for the first. Absent in events before v0.11.0 */
+            attempt?: number;
             /** Format: uuid */
             personId?: string;
             /** Format: uuid */
@@ -1868,10 +1908,10 @@ export interface components {
         /** @description The next event of the owner's process; absent when nothing is scheduled */
         OwnerClockEvent: {
             /**
-             * @description CHECK_INS_EXPIRED asks the trusted persons for confirmations; CAPSULE_AVAILABLE releases a capsule or repeats a recipient's notice
+             * @description CHECK_INS_EXPIRED asks the trusted persons for confirmations; REPORT_EXPIRED ends a report that nobody confirmed (FR-ACT-17); CAPSULE_AVAILABLE releases a capsule or repeats a recipient's notice
              * @enum {string}
              */
-            type: "SCHEDULED_CHECK_IN" | "REPEATED_CHECK_IN" | "FINAL_CHECK_IN" | "CHECK_INS_EXPIRED" | "WAITING_NOTICE" | "WAITING_END" | "CAPSULE_AVAILABLE";
+            type: "SCHEDULED_CHECK_IN" | "REPEATED_CHECK_IN" | "FINAL_CHECK_IN" | "CHECK_INS_EXPIRED" | "REPORT_EXPIRED" | "WAITING_NOTICE" | "WAITING_END" | "CAPSULE_AVAILABLE";
             /**
              * Format: date-time
              * @description Business time in the moved process
@@ -3510,6 +3550,47 @@ export interface operations {
                 };
             };
             422: components["responses"]["Invalid"];
+        };
+    };
+    miniReportEvent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ownerId: components["parameters"]["OwnerId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The trusted persons are asked, now or already before */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description This Telegram user is not an accepted trusted person of this owner */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The owner's process does not run (NOT_ARMED); enough persons confirmed already (WAITING_PERIOD) or the capsules are released (RELEASED); the owner has to renew the capsule keys after a cancellation (REKEY_REQUIRED); this person's key is LOST (KEY_LOST), or not VERIFIED or without a current share of every capsule (CANNOT_CONFIRM). Nothing changes */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            422: components["responses"]["Invalid"];
+            429: components["responses"]["RateLimited"];
         };
     };
     miniGetKeyCheckChallenge: {
