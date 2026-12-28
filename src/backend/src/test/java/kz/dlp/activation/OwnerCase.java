@@ -21,9 +21,9 @@ import org.jspecify.annotations.Nullable;
 import tools.jackson.databind.JsonNode;
 
 /**
- * One owner of an evaluation scenario (verification plan, 9.4), in one of the three designs: three trusted persons and a
- * recipient with real keys, Telegram, SMS and email channels, and one capsule that is really encrypted, split 2 of 3
- * and sealed. The owner, the trusted persons and the recipient act through the HTTP API.
+ * One owner of an evaluation scenario (verification plan, 9.4), in one of the three designs: trusted persons and a
+ * recipient with real keys, Telegram, SMS and email channels, and one capsule that is really encrypted, split k of n
+ * (2 of 3 unless the scenario has its own policy) and sealed. The owner, the trusted persons and the recipient act through the HTTP API.
  */
 final class OwnerCase {
 
@@ -39,6 +39,10 @@ final class OwnerCase {
     static final int DEFAULT_SETTINGS = 0;
     static final Duration FINAL_WINDOW = Duration.ofHours(1);
     static final String TITLE = "Сейф";
+
+    /** The settings of an owner: k of n trusted persons, and days. */
+    record Policy(int n, int k, int intervalDays, int waitingDays, int releaseDelayDays) {
+    }
 
     final Design design;
     final UUID id;
@@ -59,6 +63,11 @@ final class OwnerCase {
 
     /** A ready and armed owner whose last answer is now. */
     OwnerCase(EvaluationServer server, Design design, int intervalDays) {
+        this(server, design, new Policy(3, 2, intervalDays, 7, 0));
+    }
+
+    /** The same with other settings than 2 of 3 and a waiting period of 7 days. */
+    OwnerCase(EvaluationServer server, Design design, Policy policy) {
         this.server = server;
         this.design = design;
         OwnerClient owner = new OwnerClient(server.port(), TestOwners.create(server.jdbc(), now(), "Алексей"));
@@ -71,16 +80,16 @@ final class OwnerCase {
                 .params(id, telegram).update();
         server.jdbc().sql("insert into owner_phone (owner_id, phone, verified_at) values (?, ?, now())")
                 .params(id, phone).update();
-        for (int i = 0; i < 3; i++) {
+        for (int i = 0; i < policy.n(); i++) {
             trusted.add(TestPersons.verified(owner, server.jdbc(), "TRUSTED_PERSON"));
         }
         recipient = TestPersons.verified(owner, server.jdbc(), "RECIPIENT");
-        if (intervalDays != DEFAULT_SETTINGS) {
-            owner.expect(200, "PUT", "/api/v1/activation/settings", "{\"checkInIntervalDays\":" + intervalDays
+        if (policy.intervalDays() != DEFAULT_SETTINGS) {
+            owner.expect(200, "PUT", "/api/v1/activation/settings", "{\"checkInIntervalDays\":" + policy.intervalDays()
                     + ",\"checkInTime\":\"10:00\",\"timeZone\":\"Asia/Almaty\",\"channels\":[\"TELEGRAM\",\"SMS\"],"
-                    + "\"k\":2,\"waitingPeriodDays\":7}");
+                    + "\"k\":" + policy.k() + ",\"waitingPeriodDays\":" + policy.waitingDays() + "}");
         }
-        createCapsule(owner);
+        createCapsule(owner, policy);
         envelope = new BaselineEnvelope(id, capsule, CapsuleCrypto.seal(recipient.publicKey(), capsuleKey));
         if (design == Design.BASELINE) {
             BaselineConfirmations.OWNERS.add(id);
@@ -98,22 +107,23 @@ final class OwnerCase {
     }
 
     // The browser: everything is encrypted before it leaves.
-    private void createCapsule(OwnerClient owner) {
+    private void createCapsule(OwnerClient owner, Policy policy) {
         String title = b64(CapsuleCrypto.encryptTitle(capsuleKey, capsule.toString(), TITLE));
         String wrapped = b64(TestOwners.bytes(61));
         owner.expect(201, "POST", "/api/v1/capsules", "{\"id\":\"" + capsule + "\",\"encryptedTitle\":\"" + title
-                + "\",\"ownerWrappedKey\":\"" + wrapped + "\",\"recipientIds\":[\"" + recipient.personId() + "\"]}");
+                + "\",\"ownerWrappedKey\":\"" + wrapped + "\",\"releaseDelayDays\":" + policy.releaseDelayDays()
+                + ",\"recipientIds\":[\"" + recipient.personId() + "\"]}");
         String uploadId = TestPersons.upload(server.port(), owner, capsule, 1,
                 CapsuleCrypto.encryptText(capsuleKey, capsule.toString(), text));
-        List<byte[]> split = CapsuleCrypto.split(capsuleKey, 2, 3);
+        List<byte[]> split = CapsuleCrypto.split(capsuleKey, policy.k(), policy.n());
         StringBuilder shares = new StringBuilder();
-        for (int i = 0; i < 3; i++) {
+        for (int i = 0; i < policy.n(); i++) {
             shares.append(i == 0 ? "" : ",").append("{\"trustedPersonId\":\"").append(trusted.get(i).personId())
                     .append("\",\"sealedShare\":\"")
                     .append(b64(CapsuleCrypto.seal(trusted.get(i).publicKey(), split.get(i)))).append("\"}");
         }
         owner.expect(204, "PUT", "/api/v1/capsules/" + capsule + "/shares", "{\"keyVersion\":1,\"uploadId\":\""
-                + uploadId + "\",\"k\":2,\"n\":3,\"scheme\":\"shamir\",\"encryptedTitle\":\"" + title
+                + uploadId + "\",\"k\":" + policy.k() + ",\"n\":" + policy.n() + ",\"scheme\":\"" + (policy.k() == 1 ? "copy" : "shamir") + "\",\"encryptedTitle\":\"" + title
                 + "\",\"ownerWrappedKey\":\"" + wrapped + "\",\"shares\":[" + shares + "]}");
     }
 
