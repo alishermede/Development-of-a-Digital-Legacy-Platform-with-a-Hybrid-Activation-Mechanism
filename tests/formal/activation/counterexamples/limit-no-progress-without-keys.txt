@@ -1,0 +1,30 @@
+limit-S4WithoutNewKeys: size 2-of-3, variant code, late server FALSE; violated: S4WithoutNewKeys
+
+  1  Initial                    state = "NOT_ARMED", stage = "none", due = "none", left = 0, up = TRUE, picked = "none", conf = (p1 :> "none" @@ p2 :> "none" @@ p3 :> "none"), person = (p1 :> "able" @@ p2 :> "able" @@ p3 :> "partial"), started = "none", reported = FALSE, paused = FALSE, endsIn = 0, oldKeys = FALSE, settled = FALSE, recipient = TRUE, full = 0, given = {}, waited = -1, stopped = FALSE, flaws = {}
+  2  PersonLosesKey             person = (p1 :> "lost" @@ p2 :> "able" @@ p3 :> "partial")
+  3  OwnerCommitsShares         person = (p1 :> "lost" @@ p2 :> "able" @@ p3 :> "able")
+  4  OwnerArms                  state = "ACTIVE", due = "SEND_SCHEDULED", left = 1
+  5  PersonReports              state = "AWAITING_CONFIRMATION", due = "REPORT_EXPIRED", left = 2, started = "REPORT", reported = TRUE
+  6  OwnerCancels               state = "ACTIVE", due = "SEND_SCHEDULED", left = 1, started = "none", reported = FALSE, oldKeys = TRUE, stopped = TRUE
+  7  Tick                       left = 0
+  8  PicksDueEvent              picked = "SEND_SCHEDULED"
+  9  ProcessesDueEvent          state = "CHECK_IN_PENDING", stage = "SCHEDULED", due = "SEND_REPEATED", left = 4, picked = "none", stopped = FALSE
+ 10  Tick                       left = 3
+ 11  Tick                       left = 2
+ 12  Tick                       left = 1
+ 13  Tick                       left = 0
+ 14  Settles                    settled = TRUE
+ 15  PicksDueEvent              picked = "SEND_REPEATED"
+ 16  ProcessesDueEvent          stage = "REPEATED", due = "SEND_FINAL", left = 2, picked = "none", full = 1
+ 17  Tick                       left = 1
+ 18  Tick                       left = 0
+ 19  PicksDueEvent              picked = "SEND_FINAL"
+ 20  ProcessesDueEvent          stage = "FINAL", due = "FINAL_EXPIRED", left = 1, picked = "none", full = 2
+ 21  Tick                       left = 0
+ 22  PicksDueEvent              picked = "FINAL_EXPIRED"
+ 23  ProcessesDueEvent          due = "none", picked = "none"
+ 24  Tick                       
+ 25  Tick                       
+ 26  Tick                       
+ 27  Tick                       
+    then from step 26 again, for ever

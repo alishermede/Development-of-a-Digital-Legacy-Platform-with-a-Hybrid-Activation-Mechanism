@@ -25,8 +25,9 @@ Nothing is sent inside the transaction of a report or an answer. The rows are co
 | The queue is full, or the server restarts before the right was taken | Not lost. The job `ShareRequestsJob` (every minute, `dl.activation.share-requests-tick`) finds the open requests and reports nobody was told of, for 7 days |
 | A report within 24 hours of the last message | The job sends one message when the 24 hours are over: to a trusted person only if a request is still open, to the owner in any case, because the notice is about the report. Without a new report there are no reminders |
 | The server stops between taking the right and the end of the sending | Not lost. The message counts as told only after a channel took it, so the job sends it again an hour after the restart. If a channel had already taken it, it comes a second time |
-| No channel accepts it | Not lost. The job tries again after an hour, until one message is accepted or 7 days after the last report are over: at most 168 attempts for a report, however many capsules it concerns. A refused attempt does not use up the 24 hours. The history shows every attempt |
-| The message to the recipient about a new share finds the queue full, or a restart cuts it off | Lost. The recipient finds the share with the next try to open the capsule |
+| A channel fails for a while | It is tried again 1, 5 and 15 minutes later ([`delivery-attempts.md`](../dip27/delivery-attempts.md)) |
+| No channel accepts it | Not lost. The job sends a new message after an hour, until one message is accepted or 7 days after the last report are over: at most 168 messages for a report, however many capsules it concerns. A refused attempt does not use up the 24 hours. The history shows every attempt |
+| The message to the recipient about a new share finds the queue full, or a restart cuts it off | Not lost: it is stored, and a worker sends it after a minute |
 
 **What is kept.** Every answer stays whole in `share_answer` and `share_answer_item`: the signed time, the signature, and all shares in the order they were signed. The recipient gets the newest share of each person. So every stored signature can be checked later (T-19), also when only one pair was requested again. For the same reason `confirmation_share` now has the position of each share.
 
@@ -45,7 +46,7 @@ Nothing is sent inside the transaction of a report or an answer. The rows are co
 
 **Not covered.** Two reports of all shares in a row do not say who cheated; with fewer than k good shares nobody can know. A recipient who lost the key gets nothing (section "Known limits" of [`activation.md`](activation.md)).
 
-**More than 204 messages due at once** (4 being sent and 200 places in the queue), for example after a long stop: the rest is refused and comes with a later run of the job. While the queue is full, the Telegram copies of other notices to owners (`PersonNotices`) are dropped; their emails still go. This is not expected at the size of this project.
+**More than 204 messages due at once** (4 being sent and 200 places in the queue), for example after a long stop: the rest is refused and comes with a later run of the job. While the queue is full, the notices about persons (`PersonNotices`) wait in the outbox, and a worker sends them after a minute. This is not expected at the size of this project.
 
 The frontend does not report or answer yet.
 

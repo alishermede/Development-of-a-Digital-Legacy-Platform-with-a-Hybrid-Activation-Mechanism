@@ -169,6 +169,11 @@ final class OwnerCase {
         }
     }
 
+    /** The button of the Mini App that starts the confirmations without missed check-ins (FR-ACT-17). */
+    void report(Holder holder) {
+        mini(holder, "POST", "/api/v1/mini/owners/" + id + "/report-event", null, 204, null);
+    }
+
     JsonNode mini(Holder holder, String method, String path, @Nullable String json, int status,
             @Nullable String code) {
         return TestPersons.mini(server.port(), holder, now(), method, path, json, status, code);

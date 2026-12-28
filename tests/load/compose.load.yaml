@@ -1,0 +1,32 @@
+# The load test on top of compose.yaml and compose.stand.yaml, started by run.sh: no published ports, no bots, emails
+# only to Mailpit, and k6 on the same network.
+services:
+  postgres:
+    # The columns that EXPLAIN and pg_stat need are not on by default; nothing else differs from the stand.
+    command: ["postgres", "-c", "track_io_timing=on"]
+  mailpit:
+    ports: !override []
+    environment:
+      MP_MAX_MESSAGES: "5000"
+  backend:
+    image: ${LOAD_BACKEND_IMAGE:-mura-load-backend}
+    ports: !override []
+    environment:
+      DL_SMTP_HOST: mailpit
+      DL_SMTP_PORT: "1025"
+      DL_SMTP_USERNAME: ""
+      DL_SMTP_PASSWORD: ""
+      DL_WEB_ORIGINS: http://web:8088
+  web:
+    image: ${LOAD_WEB_IMAGE:-mura-load-web}
+    ports: !override []
+  backup:
+    # Started only by the restore test, with a volume in place of the directory on another disk.
+    profiles: [load]
+  k6:
+    image: grafana/k6:2.4.0
+    profiles: [load]
+    volumes:
+      - ./tests/load:/load:ro
+volumes:
+  mura-load-backups:

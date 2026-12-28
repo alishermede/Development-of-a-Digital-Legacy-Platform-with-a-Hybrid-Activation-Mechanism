@@ -1,0 +1,17 @@
+limit-S4LateConfirmations: size 2-of-3, variant code, late server FALSE; violated: S4
+
+  1  Initial                    state = "NOT_ARMED", stage = "none", due = "none", left = 0, up = TRUE, picked = "none", conf = (p1 :> "none" @@ p2 :> "none" @@ p3 :> "none"), person = (p1 :> "able" @@ p2 :> "able" @@ p3 :> "partial"), started = "none", reported = FALSE, paused = FALSE, endsIn = 0, oldKeys = FALSE, settled = FALSE, recipient = TRUE, full = 0, given = {}, waited = -1, stopped = FALSE, flaws = {}
+  2  PersonLosesKey             person = (p1 :> "able" @@ p2 :> "able" @@ p3 :> "lost")
+  3  OwnerArms                  state = "ACTIVE", due = "SEND_SCHEDULED", left = 2
+  4  PersonReports              state = "AWAITING_CONFIRMATION", due = "REPORT_EXPIRED", started = "REPORT", reported = TRUE
+  5  OwnerCancels               state = "ACTIVE", due = "SEND_SCHEDULED", started = "none", reported = FALSE, oldKeys = TRUE, stopped = TRUE
+  6  OwnerCommitsShares         oldKeys = FALSE
+  7  Settles                    settled = TRUE
+  8  Tick                       left = 1
+  9  Tick                       left = 0
+ 10  PersonReports              state = "AWAITING_CONFIRMATION", due = "REPORT_EXPIRED", left = 2, started = "REPORT", reported = TRUE, stopped = FALSE
+ 11  Tick                       left = 1
+ 12  Tick                       left = 0
+ 13  PicksDueEvent              picked = "REPORT_EXPIRED"
+ 14  ProcessesDueEvent          state = "ACTIVE", due = "SEND_SCHEDULED", left = 2, picked = "none", started = "none", reported = FALSE, stopped = TRUE
+    then from step 8 again, for ever

@@ -46,7 +46,7 @@ In the sources read for this section, none of the five combines the three things
 
 The second gap is local. None of the five offers a Kazakh interface, and Russian is available only in the large ecosystems and in Bitwarden. None of them mentions Kazakhstan inheritance or personal data rules. The proposal's claim that no such service is localized for Kazakhstan holds for these five.
 
-This is the gap the Digital Legacy Platform targets: missed check-ins start the process, *k* of *n* trusted persons must confirm with key shares split by Shamir's scheme, the owner can cancel during the waiting period, and the server stores only ciphertext. It adds a Kazakh and Russian interface and works for trusted persons and recipients without registration through Telegram.
+This is the gap the Digital Legacy Platform targets: missed check-ins or the report of a trusted person start the process, *k* of *n* trusted persons must confirm with key shares split by Shamir's scheme, the owner can cancel during the waiting period, and the server stores only ciphertext. It adds a Kazakh and Russian interface and works for trusted persons and recipients without registration through Telegram.
 
 ## 4.5 Limitations
 

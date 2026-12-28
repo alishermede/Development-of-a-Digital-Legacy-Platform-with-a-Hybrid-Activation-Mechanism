@@ -10,8 +10,8 @@ public interface EmailSender {
     void sendAfterCommit(EmailMessage message);
 
     /**
-     * Hands the email to the mail server now, in the calling thread; whether the server accepted it. For notices whose
-     * transport must be confirmed before the state moves on (FR-NOT-14). Never throws: a failure is {@code false}.
+     * Hands the email to the mail server now, in the calling thread. For messages whose attempts are recorded
+     * (FR-NOT-12). Never throws: a failure is a result.
      */
-    boolean sendNow(EmailMessage message);
+    DeliveryResult sendNow(EmailMessage message);
 }

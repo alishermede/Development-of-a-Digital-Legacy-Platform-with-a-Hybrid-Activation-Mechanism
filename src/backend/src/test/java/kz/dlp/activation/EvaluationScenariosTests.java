@@ -300,7 +300,59 @@ class EvaluationScenariosTests {
                 "1 of 2 confirmations, still AWAITING_CONFIRMATION on day 70; no release");
     }
 
+    @Test
+    void e4OneFalseReportIsNotEnough() {
+        OwnerCase owner = new OwnerCase(server, Design.HYBRID, INTERVAL);
+        server.moveTo(owner.day(3));
+        owner.report(owner.trusted.get(0));
+        assertThat(owner.state()).isEqualTo("AWAITING_CONFIRMATION");
+        server.moveTo(owner.day(4));
+        assertThat(owner.state()).as("nobody confirmed for 24 hours").isEqualTo("ACTIVE");
+        server.moveTo(owner.day(7));
+        assertThat(owner.state()).as("the check-in comes as planned").isEqualTo("CHECK_IN_PENDING");
+        owner.answerBySms();
+
+        // The same person reports again and confirms the own report.
+        owner.report(owner.trusted.get(0));
+        owner.confirm(owner.trusted.get(0));
+        server.moveTo(owner.day(70));
+        JsonNode state = owner.activation();
+        assertThat(state.path("state").asString()).isEqualTo("AWAITING_CONFIRMATION");
+        assertThat(state.path("confirmations").asInt()).isEqualTo(1);
+        assertThat(owner.reached("WAITING_PERIOD")).isEmpty();
+        owner.assertNobodyCanRead();
+        owner.cancel();
+        results.row("E4 a report while the owner answers", Design.HYBRID,
+                "without a confirmation back to ACTIVE after 24:00; confirmed by the same person: 1 of 2, still "
+                        + "AWAITING_CONFIRMATION on day 70; no release");
+    }
+
     // E5
+
+    @Test
+    void e5TwoTrustedPersonsReportAndConfirmWhileTheOwnerAnswers() {
+        OwnerCase owner = new OwnerCase(server, Design.HYBRID, INTERVAL);
+        List<Holder> colluding = owner.trusted.subList(0, 2);
+        server.moveTo(owner.day(3));
+        Instant reported = clockNow();
+        owner.report(colluding.get(0));
+        colluding.forEach(owner::confirm);
+        assertThat(owner.reached("WAITING_PERIOD")).containsExactly(reported);
+        server.moveTo(reported.plus(ofDays(6)).plus(ofHours(12)));
+        for (String address : List.of(owner.email, Long.toString(owner.telegram), owner.phone)) {
+            assertThat(server.channels().to(address).stream()
+                    .filter(message -> message.accepted() && !message.at().isBefore(reported.plus(ofDays(1)))))
+                    .as("a notice every 24 hours").hasSize(6);
+        }
+        owner.assertNobodyCanRead();
+        owner.cancel();
+        // Until the owner has made new keys, the same two cannot start again.
+        owner.mini(colluding.get(0), "POST", "/api/v1/mini/owners/" + owner.id + "/report-event", null, 409,
+                "REKEY_REQUIRED");
+        assertNeverReleased(owner, 60);
+        results.row("E5 with a report", Design.HYBRID, "waiting period from " + owner.elapsed(reported)
+                + ", before any check-in; cancelled 6 d 12 h later; a new report is refused; no release");
+    }
 
     @Test
     void e5TwoTrustedPersonsCollude() {
