@@ -70,6 +70,8 @@ Run `up` again after you change the frontend or the backend, because the stand s
 
 While the stand runs, its address is public. Stop the stand when you do not need it.
 
+For a stand that must stay reachable for days, switch on the [outside check](monitor/README.md): it writes to you in Telegram when the address stops answering.
+
 ## Check from the phone
 
 1. Open the printed cabinet address in the phone's browser.

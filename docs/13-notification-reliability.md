@@ -123,4 +123,5 @@ State of 23.12.2026, contract v0.11.0. Design, the table of every place that sen
 | Guards of 13.4 with a late success | Done: the window or the waiting period starts at the confirmed attempt |
 | NR-01, NR-04, NR-05, NR-06, and NR-09 with a retry under way | Tested with gateway doubles. NR-04 replaces the restart by a new worker on the same database |
 | Delivery reports of SMS, callbacks, a bounce after SMTP accepted an email (NR-08) | Not implemented: they need a real provider |
-| Circuit breakers (13.3), an operational alert route (13.6) | Not implemented. A failed batch of retries is one warning in the log, without the receiver |
+| Circuit breakers (13.3), an alert to the operator about failed retries (13.6) | Not implemented. A failed batch of retries is one warning in the log, without the receiver |
+| Alert to the operator when the server cannot be reached from outside (13.6) | Built, off by default: [`scripts/monitor/`](../scripts/monitor/README.md) |
