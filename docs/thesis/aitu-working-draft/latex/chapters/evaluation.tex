@@ -482,16 +482,16 @@ No names, phone numbers or other personal data are committed.
 
 The prototype has no real encryption, no real Telegram and no real SMS, so it measures understanding and flow and cannot measure the delay of key derivation or the behavior of Telegram SecureStorage on different phones (CON-03). Eight participants cannot confirm the SUS target statistically. The Kazakh interface is not covered in this round; it is tested after the Kazakh texts are reviewed by a native speaker (NFR-L10N-05). A moderated session gives the observer's hints some influence on the time results, which is why hints are recorded and reported separately.
 
-\section{Proposed H1 and additional metrics (2 December 2026)}\label{src-9-7}
+\section{H1 and additional metrics (2 December 2026)}\label{src-9-7}
 
-H1, pending supervisor approval: at n=3/k=2, default interval 30 days and waiting 7 days, the hybrid reduces living-owner false releases against the same-schedule timer control; the upper 95\% Wilson bound on deceased-owner non-receipt must be \textless=10\%. The exploratory model uses a 180-day approximation; it does not implement a legal six-calendar-month deadline. Report paired absolute risk reduction with a 95\% CI against both timer-only and timer-plus-the-same-wait controls, so the benefit of waiting is not attributed entirely to trustees. The primary timer-only effect is paired absolute risk reduction with a 95\% CI; its lower bound must be \textgreater0, alongside the non-receipt bound. McNemar is supplementary, not the acceptance rule. A waiting-only control is described in sources-and-h1.md. The proposed primary scenario is absence median 10 days, q=0, rho=0, availability=.9, mistake probability=.04, response model=tail5, n=3/k=2/interval=30/waiting=7/horizon=180. This choice is recorded after exploratory results and before supervisor approval; it is not pre-registration. Other cells are sensitivity analyses. H1 and its results describe the start by silence; a report (FR-ACT-17) is not in this model. H1 is not approved or confirmed by adding this section.
+H1, approved by the supervisor in December 2026: at n=3/k=2, default interval 30 days and waiting 7 days, the hybrid reduces living-owner false releases against the same-schedule timer control; the upper 95\% Wilson bound on deceased-owner non-receipt must be \textless=10\%. The exploratory model uses a 180-day approximation; it does not implement a legal six-calendar-month deadline. Report paired absolute risk reduction with a 95\% CI against both timer-only and timer-plus-the-same-wait controls, so the benefit of waiting is not attributed entirely to trustees. The primary timer-only effect is paired absolute risk reduction with a 95\% CI; its lower bound must be \textgreater0, alongside the non-receipt bound. McNemar is supplementary, not the acceptance rule. A waiting-only control is described in sources-and-h1.md. The primary scenario is absence median 10 days, q=0, rho=0, availability=.9, mistake probability=.04, response model=tail5, n=3/k=2/interval=30/waiting=7/horizon=180. This choice was made after exploratory results, and the approval came after them too, so it is not pre-registration. Other cells are sensitivity analyses. H1 and its results describe the start by silence; a report (FR-ACT-17) is not in this model. Approval means that the hypothesis and its criteria are accepted for this thesis. It does not turn the exploratory results into a confirmatory test.
 
 {\small\SingleSpacing
 \begin{longtable}[]{@{}
   >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.1800}}
   >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.4100}}
   >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.4100}}@{}}
-\caption{Proposed H1 and additional metrics (2 December 2026)}\label{tab:evaluation-11}\\
+\caption{H1 and additional metrics (2 December 2026)}\label{tab:evaluation-11}\\
 \toprule\noalign{}
 \begin{minipage}[b]{\linewidth}\raggedright
 ID
@@ -514,7 +514,7 @@ Status
 \endhead
 \bottomrule\noalign{}
 \endlastfoot
-M13 & Deceased-owner non-receipt by declared horizon; upper 95\% Wilson bound \textless=10\% in proposed H1 & Proposed; exploratory results in verification/dip32/h1-summary.md \\
+M13 & Deceased-owner non-receipt by declared horizon; upper 95\% Wilson bound \textless=10\% in H1 & Criterion approved in December 2026; exploratory results in verification/dip32/h1-summary.md \\
 M14 & State-machine properties S1-S5 and deliberately broken variants in TLA+/TLC & Checked in December 2026: all five properties hold for the model, 13 of 13 broken variants are detected (Section~\ref{src-9-8}) \\
 M15 & Usability SUS and task outcomes for eight consenting participants (Section~\ref{src-9-5}) & Planned; actual sessions not run \\
 \end{longtable}
@@ -610,11 +610,11 @@ The recorded notification guard checks cover undelivered check-ins, all-channel 
 
 \subsection{Exploratory H1 model, December 2026}\label{exploratory-h1-model-december-2026}
 
-The later source report proposes H1 with the default 30-day interval, n=3, k=2, a seven-day wait and a 180-day observation horizon. It compares the hybrid with both a timer-only control and a control with the same wait but no trustee gate. Each scenario uses 100,000 paired synthetic worlds. The proposed primary scenario was chosen after exploratory results and still awaits supervisor approval. It is not a pre-registered confirmatory experiment.
+The later source report proposes H1 with the default 30-day interval, n=3, k=2, a seven-day wait and a 180-day observation horizon. It compares the hybrid with both a timer-only control and a control with the same wait but no trustee gate. Each scenario uses 100,000 paired synthetic worlds. The primary scenario was chosen after exploratory results. The supervisor approved the hypothesis in December 2026, also after these results, so it is not a pre-registered confirmatory experiment.
 
-In the proposed primary cell, the recorded timer-only false-release proportion is 33.71\%, the waiting-only control is 19.23\%, and the hybrid is 0.07\%. The paired reduction against the waiting-only control is 19.16 percentage points, with a 95\% interval of 18.92 to 19.41. Deceased-owner non-receipt is 2.87\%, with a Wilson interval of 2.77 to 2.97\%. These values quantify the model under that cell's assumptions.
+In the primary cell, the recorded timer-only false-release proportion is 33.71\%, the waiting-only control is 19.23\%, and the hybrid is 0.07\%. The paired reduction against the waiting-only control is 19.16 percentage points, with a 95\% interval of 18.92 to 19.41. Deceased-owner non-receipt is 2.87\%, with a Wilson interval of 2.77 to 2.97\%. These values quantify the model under that cell's assumptions.
 
-Adverse assumptions matter. With absence median 10 days, assumed persistent-compromise parameter q=0.45 and dependence parameter rho=0, the source reports 50.90\% non-receipt, with an interval of 50.59 to 51.20\%. This exceeds the proposed 10\% bound. No universal acceptance of H1 follows from the favourable primary cell.
+Adverse assumptions matter. With absence median 10 days, assumed persistent-compromise parameter q=0.45 and dependence parameter rho=0, the source reports 50.90\% non-receipt, with an interval of 50.59 to 51.20\%. This exceeds the 10\% bound. No universal acceptance of H1 follows from the favourable primary cell.
 
 The probabilities of participant availability, mistake and persistent compromise are transferred assumptions. Schechter et al.'s social-authentication study concerns account recovery and particular attacks \cite{schechter}; its account-level recovery rate cannot be substituted for an individual trusted person's availability or for a natural event-confirmation error rate. Likewise, a 180-day model horizon is a modelling choice, not a statement that six calendar months always equal 180 days.
 
@@ -739,8 +739,8 @@ What remains
 Requirements and architecture & Versioned repository specifications and this integrated draft & Resolve implementation changes against acceptance criteria \\
 Cryptographic module & Source README and recorded test descriptions & Independent review; inspection of the integrated application \\
 Client performance & Recorded browser exports on four devices & Mini App runs and broader device coverage \\
-Activation comparison & October model, December exploratory simulation, model of the report, and a TLA+ model of the rules (Section~\ref{src-9-8}) & Approved protocol; comparison of the simulations with the running backend \\
-Persistent delivery guards & Backend integration tests with PostgreSQL, crash and restore runs (Section~\ref{backend-load-recovery}) & Real SMS provider, delivery callbacks, a second host \\
+Activation comparison & October model, December exploratory simulation, model of the report, and a TLA+ model of the rules (Section~\ref{src-9-8}) & Comparison of the simulations with the running backend \\
+Persistent delivery guards & Backend integration tests with PostgreSQL, crash and restore runs (Section~\ref{backend-load-recovery}) & Delivery of real SMS was not measured (Section~\ref{sec:sms-not-measured}); delivery callbacks; a second host \\
 Owner and Mini App interfaces & Demo, mock-integration history and later manual $k=1$ release/cancellation trial; automated tests of $k>1$ and of key renewal & $k>1$, the report and key renewal on physical phones; broader device coverage \\
 Usability & Protocol and task materials & Consenting participant sessions and recorded outcomes \\
 Legal deployment & Official-text mapping and synthetic-data restriction & Expert review, operator details, hosting and transfer assessment \\

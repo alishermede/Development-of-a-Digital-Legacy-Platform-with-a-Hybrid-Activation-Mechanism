@@ -198,10 +198,16 @@ Retries at +1, +5 and +15 minutes, \texttt{Retry-After}, no retry of a permanent
 Fallback of a person's message to SMS within 60 seconds & Implemented: at once after a failed Telegram call, which ends within 5 seconds \\
 Outbox in the transaction of the event; recovery after a restart & Implemented. Attempts are found by their time in the database \\
 Email warning when no check-in channel works & Implemented, repeated at most every 7 days while the fault lasts \\
-SMS & Emulated by a second Telegram bot. It fails together with Telegram and does not test an independent channel \\
+SMS & Emulated by a second Telegram bot. It fails together with Telegram and does not test an independent channel. Real SMS were not measured (Section~\ref{sec:sms-not-measured}) \\
 Delivery reports, callbacks and bounces (NR-08); circuit breakers; operator alerts & Not implemented \\
 \end{longtable}
 }
+
+\subsection{SMS delivery was not measured}\label{sec:sms-not-measured}
+
+No real SMS was sent in this project. A provider charges for every message, and the project was carried out without paid services, so no provider was connected. The prototype replaces SMS with a second Telegram bot behind the same gateway interface.
+
+The thesis therefore reports no delivery share, no latency and no cost for SMS. The tests of retries and of the fallback to SMS use a gateway double. They show how the server reacts to an accepted, delayed or failed message, not how often a mobile operator in Kazakhstan delivers one. The emulator also depends on Telegram, so an outage of Telegram stops both channels, and the independence of the two channels remains a design property that was not tested. A pilot with a real provider is required before the platform is used with real data.
 
 \section{Operations and alerting}\label{src-13-6}
 

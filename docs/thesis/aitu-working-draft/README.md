@@ -28,6 +28,7 @@ The text follows the project documents and the code at commit `afdc26ca83763b861
 - the report of a trusted person (FR-ACT-17) in the requirements, use cases, state machine, notifications, threat model (T-12, T-33, RR-8) and scenarios (E4, E5, E12);
 - new requirements NFR-SEC-11 to NFR-SEC-13, the rules for events processed late (NR-09) and the implemented state of the notification design;
 - results of the TLA+ model (S1 to S5), the model of the report, the backend tests, and the load, crash and restore runs; completion table, English abstract and conclusion updated; Kazakh and Russian abstracts added;
+- H1 is approved by the supervisor (after the exploratory results, so it is not pre-registration), and Section 7.5.2 states that real SMS were not measured, because no paid provider was connected;
 - a new state diagram and Appendix C with the deployment, sequence, database and domain diagrams from `diagrams/export/`.
 
 The browser benchmarks, the October model and the device trial are unchanged and were not rerun. Results that are still under review in other pull requests are not included.
@@ -40,9 +41,10 @@ Page numbers below refer to PDF viewer pages, including front matter.
 - UI evidence: PDF page 68.
 - Formal activation properties: PDF page 99.
 - Model of the report and backend checks: PDF pages 102 to 104.
-- Measured charts: PDF page 107.
-- Historical model chart: PDF page 110.
-- Manual device outcomes: PDF page 111.
-- Design diagrams: from PDF page 155.
+- SMS delivery was not measured: PDF page 79.
+- Measured charts: PDF page 106.
+- Historical model chart: PDF page 109.
+- Manual device outcomes: PDF page 110.
+- Design diagrams: from PDF page 154.
 
 This is a cumulative working diploma, intended for supervisor review and later revision. Historical acceptance tables retain their original evidence boundaries. Broader device coverage, threshold and key-renewal trials on phones, participant usability and deployment review remain further work.
