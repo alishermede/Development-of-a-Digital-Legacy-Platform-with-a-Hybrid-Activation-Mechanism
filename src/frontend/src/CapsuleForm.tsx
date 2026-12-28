@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { FileText, Upload, X } from "lucide-react";
 import {
+  CHOOSE_RECIPIENT,
   CabinetApi,
   CabinetError,
   IncompleteSave,
@@ -8,6 +9,7 @@ import {
   capsuleSaveBlockers,
   holderNames,
   recipientCandidates,
+  shareBlockers,
   shareHolders,
   splitText,
   splitToken,
@@ -26,6 +28,12 @@ import {
   recipientStatus,
   sameDraft,
 } from "./capsule-form";
+import {
+  IncompleteEdit,
+  type CapsuleEdit,
+  type EditResult,
+} from "./capsule-edit";
+import { UNKNOWN_RECIPIENT, editFailure } from "./capsule-edit-messages";
 import { Dialog } from "./components/Dialog";
 import { Feedback } from "./components/Feedback";
 import { splitQuestion } from "./key-update-messages";
@@ -36,6 +44,7 @@ const stages: Record<SaveStage, string> = {
   creating: "Создаём капсулу",
   uploading: "Загружаем зашифрованные данные",
   committing: "Подтверждаем сохранение",
+  updating: "Сохраняем изменения",
 };
 
 /** The persons, their keys or k are not what the form shows. */
@@ -48,17 +57,26 @@ const STALE_PEOPLE = [
   "SHARES_MISMATCH",
   "KEY_NOT_VERIFIED",
 ];
-const showsStalePeople = (error: unknown) => {
-  const cause = error instanceof IncompleteSave ? error.cause : error;
-  return (
-    (cause instanceof CabinetError || cause instanceof ApiError) &&
-    STALE_PEOPLE.includes(cause.code)
-  );
+const codeOf = (error: unknown): string | undefined =>
+  error instanceof IncompleteSave || error instanceof IncompleteEdit
+    ? codeOf(error.cause)
+    : error instanceof CabinetError || error instanceof ApiError
+      ? error.code
+      : undefined;
+/** The edited version is out of date: nothing can be saved from this form any more. */
+const OUTDATED: Record<string, string> = {
+  CAPSULE_CHANGED: "Капсула изменилась после открытия формы.",
+  CAPSULE_CHANGED_TOO: "Капсулу одновременно изменили в другом месте.",
+  CAPSULE_GONE: "Этой капсулы больше нет.",
 };
 
-/** The form keeps everything typed until the server confirms the capsule or the owner discards it. */
+/**
+ * A new capsule, or the change of a saved one (`edit`). The form keeps everything typed until
+ * the server confirms the capsule or the owner discards it.
+ */
 export function CapsuleForm({
   client,
+  edit,
   paused,
   persons,
   k,
@@ -71,6 +89,8 @@ export function CapsuleForm({
     CabinetApi,
     "create" | "isCompared" | "needsApproval" | "approveSplit"
   >;
+  /** The opened capsule; without it the form makes a new one. */
+  edit?: CapsuleEdit;
   /** The capsule keys are being updated: nothing can be saved. */
   paused: boolean;
   persons: Person[];
@@ -80,16 +100,21 @@ export function CapsuleForm({
   refresh: () => Promise<unknown>;
   /** `changed`: the page has to read the state again, after a failure or an approval. */
   onClose: (changed: boolean) => void;
-  onSaved: () => Promise<void>;
+  /** `newVersion`: the title or the content changed, so new shares were made. */
+  onSaved: (result?: EditResult, newVersion?: boolean) => Promise<void>;
 }) {
-  const [title, setTitle] = useState(""),
-    [text, setText] = useState(""),
-    [files, setFiles] = useState<File[]>([]);
-  const [recipients, setRecipients] = useState<string[]>([]);
-  const [delay, setDelay] = useState(0),
+  const [initial] = useState(() => edit?.saved);
+  const [title, setTitle] = useState(initial?.title ?? ""),
+    [text, setText] = useState(initial?.text ?? ""),
+    [files, setFiles] = useState<File[]>(initial?.files ?? []);
+  const [recipients, setRecipients] = useState<string[]>(
+    initial?.recipientIds ?? [],
+  );
+  const [delay, setDelay] = useState(initial?.releaseDelayDays ?? 0),
     [busy, setBusy] = useState(false),
     [stage, setStage] = useState<SaveStage>(),
-    [error, setError] = useState("");
+    [error, setError] = useState(""),
+    [outdated, setOutdated] = useState("");
   // The capsule of a failed attempt: a retry uses the same ID.
   const [attempt, setAttempt] = useState<{
     capsuleId: string;
@@ -105,7 +130,17 @@ export function CapsuleForm({
     if (approvals) (hint.current ?? saveButton.current)?.focus();
   }, [approvals]);
   const trustees = shareHolders(persons);
-  const candidates = recipientCandidates(persons);
+  const selectable = recipientCandidates(persons);
+  // A present recipient who declined stays in the list until the owner removes them.
+  const candidates = persons.filter(
+    (p) => selectable.includes(p) || edit?.isRecipient(p),
+  );
+  // Never dropped silently: the owner sees that somebody is there.
+  const unknown = edit?.unknownRecipients(persons) ?? [];
+  const toggle = (id: string, chosen: boolean) =>
+    setRecipients(
+      chosen ? [...recipients, id] : recipients.filter((r) => r !== id),
+    );
   const hiddenCount =
     persons.filter((p) => p.roles.includes("RECIPIENT")).length -
     candidates.length;
@@ -114,13 +149,16 @@ export function CapsuleForm({
     title,
     text,
     files,
-    recipientIds: recipients.filter((id) =>
-      candidates.some((p) => p.id === id),
+    recipientIds: recipients.filter(
+      (id) => unknown.includes(id) || candidates.some((p) => p.id === id),
     ),
     releaseDelayDays: delay,
     split: splitToken(persons, k),
   };
+  /** Recipients and the delay alone need no new key, so no shares and no approval either. */
+  const newVersion = !edit || edit.needsNewVersion(draft);
   const asking =
+    newVersion &&
     trustees.length >= k &&
     client.needsApproval(
       persons,
@@ -128,9 +166,16 @@ export function CapsuleForm({
       capsules,
       attempt && { capsuleId: attempt.capsuleId, split: attempt.draft.split },
     );
-  const blockers = capsuleSaveBlockers(persons, k, draft.recipientIds, (p) =>
-    client.isCompared(p),
-  );
+  const isCompared = (p: Person) => client.isCompared(p);
+  const versionBlockers = edit ? shareBlockers(persons, k, isCompared) : [];
+  const blockers = !edit
+    ? capsuleSaveBlockers(persons, k, draft.recipientIds, isCompared)
+    : outdated
+      ? [OUTDATED[outdated]]
+      : [
+          ...(draft.recipientIds.length ? [] : [CHOOSE_RECIPIENT]),
+          ...(newVersion ? versionBlockers : []),
+        ];
   if (size > CAPSULE_LIMIT_BYTES)
     blockers.push(
       `Сообщение и файлы вместе занимают ${fileSize(size)}, а можно не больше 50 МБ. Уберите лишние файлы.`,
@@ -138,6 +183,7 @@ export function CapsuleForm({
   async function save() {
     setBusy(true);
     setError("");
+    if (edit) return saveEdit(edit);
     try {
       await client.create(
         draft,
@@ -151,30 +197,54 @@ export function CapsuleForm({
     } catch (e) {
       // Before the commit the server may still hold the capsule of an earlier attempt, so
       // that attempt stays the one to compare with.
-      if (
-        e instanceof IncompleteSave &&
-        (!attempt || e.stage === "committing")
-      )
+      if (e instanceof IncompleteSave && (!attempt || e.stage === "committing"))
         setAttempt({ capsuleId: e.capsuleId, draft });
       setError(`${cabinetMessage(e)} Текст и файлы остались в форме.`);
-      if (showsStalePeople(e)) await refresh();
+      if (STALE_PEOPLE.includes(codeOf(e) ?? "")) await refresh();
       setBusy(false);
       return;
     }
     await onSaved();
   }
+  async function saveEdit(edit: CapsuleEdit) {
+    let result: EditResult;
+    try {
+      result = await edit.save(draft, setStage);
+    } catch (e) {
+      const code = codeOf(e) ?? "";
+      if (code in OUTDATED) setOutdated(code);
+      setError(`${editFailure(e, persons)} Текст и файлы остались в форме.`);
+      if (STALE_PEOPLE.includes(code)) await refresh();
+      setBusy(false);
+      return;
+    }
+    await onSaved(result, edit.needsNewVersion(initial!));
+  }
+  const unsaved = edit
+    ? edit.isDirty(draft)
+      ? `Несохранённые изменения будут потеряны. ${
+          outdated
+            ? "Что сейчас на сервере, видно в списке капсул."
+            : edit.leavesNewCapsule
+              ? "Прежняя капсула останется. В списке может появиться и новая, её можно удалить."
+              : edit.isUnsettled
+                ? "Неизвестно, сохранила ли капсулу последняя попытка: проверьте её в списке."
+                : edit.hasWritten
+                  ? "То, что уже сохранено, останется."
+                  : "Сохранённая капсула останется прежней."
+        }`
+      : undefined
+    : isDraftEmpty(draft)
+      ? undefined
+      : attempt
+        ? "Введённый текст и выбранные файлы будут потеряны. В списке может остаться сохранённая или незавершённая капсула, её можно удалить."
+        : "Введённый текст и выбранные файлы будут потеряны.";
   return (
     <Dialog
-      title="Новая капсула"
+      title={edit ? "Изменить капсулу" : "Новая капсула"}
       wide
       busy={busy}
-      unsaved={
-        isDraftEmpty(draft)
-          ? undefined
-          : attempt
-            ? "Введённый текст и выбранные файлы будут потеряны. В списке может остаться сохранённая или незавершённая капсула, её можно удалить."
-            : "Введённый текст и выбранные файлы будут потеряны."
-      }
+      unsaved={unsaved}
       onClose={() => onClose(!!attempt || !!error || approvals > 0)}
     >
       <form
@@ -264,13 +334,7 @@ export function CapsuleForm({
                     recipientStatus(p) ? `recipient-${p.id}` : undefined
                   }
                   checked={recipients.includes(p.id)}
-                  onChange={(e) =>
-                    setRecipients(
-                      e.target.checked
-                        ? [...recipients, p.id]
-                        : recipients.filter((id) => id !== p.id),
-                    )
-                  }
+                  onChange={(e) => toggle(p.id, e.target.checked)}
                 />
                 {distinctName(p, persons)}
               </label>
@@ -279,7 +343,28 @@ export function CapsuleForm({
               )}
             </div>
           ))}
-          {!candidates.length && <p>Получателей пока нет.</p>}
+          {unknown.map((id, i) => (
+            <div className="recipient-option" key={id}>
+              <label className="checkbox">
+                <input
+                  type="checkbox"
+                  disabled={busy}
+                  aria-describedby={`recipient-${id}`}
+                  checked={recipients.includes(id)}
+                  onChange={(e) => toggle(id, e.target.checked)}
+                />
+                {UNKNOWN_RECIPIENT}
+                {unknown.length > 1 && ` ${i + 1}`}
+              </label>
+              <small id={`recipient-${id}`}>
+                Есть в капсуле, но не в загруженном списке людей. Имя появится,
+                если закрыть форму и обновить данные.
+              </small>
+            </div>
+          ))}
+          {!candidates.length && !unknown.length && (
+            <p>Получателей пока нет.</p>
+          )}
           {hiddenCount > 0 && (
             <p>
               Не показаны те, кто отказался или не принял приглашение вовремя:{" "}
@@ -335,6 +420,23 @@ export function CapsuleForm({
             </button>
           </div>
         )}
+        {!busy && !newVersion && !outdated && versionBlockers.length > 0 && (
+          <div
+            className="capsule-save-hint"
+            id="capsule-version-hint"
+            role="note"
+          >
+            <strong>
+              Получателей и задержку можно изменить сейчас. Для нового названия,
+              сообщения или файлов сначала нужно:
+            </strong>
+            <ul>
+              {versionBlockers.map((reason) => (
+                <li key={reason}>{reason}</li>
+              ))}
+            </ul>
+          </div>
+        )}
         {!busy && blockers.length > 0 && (
           <div
             className="capsule-save-hint"
@@ -364,7 +466,11 @@ export function CapsuleForm({
           }
           disabled={busy || paused || asking || blockers.length > 0}
         >
-          {error ? "Повторить сохранение" : "Сохранить капсулу"}
+          {error
+            ? "Повторить сохранение"
+            : edit
+              ? "Сохранить изменения"
+              : "Сохранить капсулу"}
         </button>
       </form>
     </Dialog>
