@@ -17,7 +17,7 @@ The ZIP can be imported as an Overleaf project. Set `memoirthesis.tex` as the ma
 
 ## Revision for supervisor review
 
-The document keeps one title page and one English abstract. It adds nine numbered equations describing password derivation, separated keys, AES-GCM encryption/decryption, ciphertext layout, threshold sharing and release eligibility. Four vector charts plot recorded browser measurements and historical simulation results. Four product screenshots distinguish the disconnected owner demo from manual device-session evidence. Technical architecture diagrams retain their monochrome style.
+The document keeps one title page. It opens with abstracts in Kazakh, Russian and English; the Kazakh text is still to be checked by a native speaker. It adds nine numbered equations describing password derivation, separated keys, AES-GCM encryption/decryption, ciphertext layout, threshold sharing and release eligibility. Four vector charts plot recorded browser measurements and historical simulation results. Four product screenshots distinguish the disconnected owner demo from manual device-session evidence. Technical architecture diagrams retain their monochrome style.
 
 New results are cited to exact repository evidence at commit `2152a3815c046d0584d2c6d588dc879dbfa767d5`. The later manual trial records one threshold-one release and a separate cancellation path; it does not establish integrated threshold-above-one acceptance. SMS used an emulator. The historical browser and model results were not rerun for this revision. These limitations are stated in the PDF.
 
@@ -27,7 +27,7 @@ The text follows the project documents and the code at commit `afdc26ca83763b861
 
 - the report of a trusted person (FR-ACT-17) in the requirements, use cases, state machine, notifications, threat model (T-12, T-33, RR-8) and scenarios (E4, E5, E12);
 - new requirements NFR-SEC-11 to NFR-SEC-13, the rules for events processed late (NR-09) and the implemented state of the notification design;
-- results of the TLA+ model (S1 to S5), the model of the report, the backend tests, and the load, crash and restore runs; completion table, abstract and conclusion updated;
+- results of the TLA+ model (S1 to S5), the model of the report, the backend tests, and the load, crash and restore runs; completion table, English abstract and conclusion updated; Kazakh and Russian abstracts added;
 - a new state diagram and Appendix C with the deployment, sequence, database and domain diagrams from `diagrams/export/`.
 
 The browser benchmarks, the October model and the device trial are unchanged and were not rerun. Results that are still under review in other pull requests are not included.
@@ -36,13 +36,13 @@ The browser benchmarks, the October model and the device trial are unchanged and
 
 Page numbers below refer to PDF viewer pages, including front matter.
 
-- Mathematical operations: PDF page 41.
-- UI evidence: PDF page 66.
-- Formal activation properties: PDF page 97.
-- Model of the report and backend checks: PDF pages 100 to 102.
-- Measured charts: PDF page 105.
-- Historical model chart: PDF page 108.
-- Manual device outcomes: PDF page 109.
-- Design diagrams: from PDF page 153.
+- Mathematical operations: PDF page 43.
+- UI evidence: PDF page 68.
+- Formal activation properties: PDF page 99.
+- Model of the report and backend checks: PDF pages 102 to 104.
+- Measured charts: PDF page 107.
+- Historical model chart: PDF page 110.
+- Manual device outcomes: PDF page 111.
+- Design diagrams: from PDF page 155.
 
 This is a cumulative working diploma, intended for supervisor review and later revision. Historical acceptance tables retain their original evidence boundaries. Broader device coverage, threshold and key-renewal trials on phones, participant usability and deployment review remain further work.
