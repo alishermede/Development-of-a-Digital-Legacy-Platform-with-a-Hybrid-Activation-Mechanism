@@ -42,7 +42,7 @@ Related requirements
 \bottomrule\noalign{}
 \endlastfoot
 Owner & Web application (registered account) & Creates encrypted capsules, configures trusted persons, recipients, check-in interval and waiting period, answers check-ins, cancels the activation & FR-CRY-01 to 03, FR-ACT-01 to 05, FR-ACT-10 \\
-Trusted person & Telegram bot and Mini App (no registration) & Accepts the invitation, generates a key pair on the phone, keeps an encrypted key share, confirms the event & FR-CRY-03a, FR-CRY-05, FR-CRY-06, FR-INV-01 to 05 \\
+Trusted person & Telegram bot and Mini App (no registration) & Accepts the invitation, generates a key pair on the phone, keeps an encrypted key share, reports and confirms the event & FR-CRY-03a, FR-CRY-05, FR-CRY-06, FR-ACT-17, FR-INV-01 to 05 \\
 Recipient & Telegram bot and Mini App (no registration) & Accepts the invitation, generates a key pair on the phone, receives and decrypts the capsule after release & FR-CRY-03a, FR-CRY-07, FR-ACT-11, FR-INV-01 to 05 \\
 \end{longtable}
 }
@@ -135,10 +135,10 @@ Role in the diagram
 \bottomrule\noalign{}
 \endlastfoot
 Owner & Web application (registered account) & Prepares capsules and rules, answers check-ins, cancels activation \\
-Trusted person & Telegram bot and Mini App & Confirms the event, keeps and checks a key share \\
+Trusted person & Telegram bot and Mini App & Reports and confirms the event, keeps and checks a key share \\
 Recipient & Telegram bot and Mini App & Receives and opens capsules after release \\
 Invited person & Telegram bot and Mini App & Generalization of the trusted person and the recipient: both accept or decline an invitation in the same way \\
-System timer & Scheduler (Quartz) & Starts check-ins, escalation and release by time; the waiting period starts on the k-th distinct confirmation \\
+System timer & Scheduler (Quartz) & Starts check-ins, escalation and release by time; the waiting period starts on the counted confirmation that reaches the number needed \\
 \end{longtable}
 }
 
@@ -189,10 +189,11 @@ UC-14 Withdraw confirmation & Trusted person & FR-TRU-05, FR-ACT-12 \\
 UC-15 Open released capsule & Recipient & FR-TRU-08, FR-CRY-07, FR-ACT-11 \\
 UC-16 Download file from capsule (extends UC-15) & Recipient & FR-TRU-09 \\
 UC-17 Send check-ins and escalate & System timer & FR-ACT-02, FR-ACT-03, FR-ACT-07, FR-ACT-16, FR-NOT-02, FR-NOT-03, FR-NOT-09 \\
-UC-18 Start activation and notify trusted persons & System timer & FR-ACT-03, FR-ACT-06, FR-NOT-04 \\
-UC-19 Start waiting period (k confirmations) & Trusted person (via UC-13, on the k-th distinct confirmation) & FR-ACT-06, FR-ACT-08, FR-ACT-09 \\
+UC-18 Start activation and notify trusted persons & System timer (final check-in unanswered); trusted person (via UC-22) & FR-ACT-03, FR-ACT-06, FR-ACT-17, FR-NOT-04 \\
+UC-19 Start waiting period (enough confirmations) & Trusted person (via UC-13, on the counted confirmation that reaches the number needed) & FR-ACT-06, FR-ACT-08, FR-ACT-09 \\
 UC-20 Release capsules and notify recipients & System timer & FR-ACT-06, FR-ACT-11, FR-ACT-15, FR-NOT-06 \\
 UC-21 Request key checks & System timer & FR-CRY-10, FR-TRU-07, FR-NOT-05 \\
+UC-22 Report the event & Trusted person & FR-ACT-17, FR-NOT-05 \\
 \end{longtable}
 }
 
@@ -201,7 +202,7 @@ UC-21 Request key checks & System timer & FR-CRY-10, FR-TRU-07, FR-NOT-05 \\
 \begin{itemize}
 \tightlist
 \item
-  The system timer triggers use cases that need no human action. A missed check-in only starts the process (UC-18); the data is never released without \emph{k} confirmations (UC-13, UC-19) and the end of the waiting period (UC-20), see FR-ACT-07.
+  The system timer triggers use cases that need no human action. A missed check-in or a report (UC-22) only starts the process (UC-18); the data is never released without \emph{k} confirmations (UC-13, UC-19) and the end of the waiting period (UC-20), see FR-ACT-07.
 \item
   Requirements that apply to many use cases are not repeated in the table: FR-TRU-02 and FR-TRU-10 (what a trusted person sees, help screens), FR-NOT-01, FR-NOT-07, FR-NOT-08 (notification catalogue, no sensitive data in messages, language), NFR-SEC, NFR-USE and NFR-L10N. FR-NOT-11 (WhatsApp) is not planned for this version.
 \item
@@ -210,7 +211,7 @@ UC-21 Request key checks & System timer & FR-CRY-10, FR-TRU-07, FR-NOT-05 \\
 
 \input{figures/components}
 
-\section{Components (draft)}\label{src-7-3}
+\section{Components}\label{src-7-3}
 
 The backend is a \textbf{modular monolith} on Spring Boot 4.2 (Section~\ref{src-05}): one deployable application with modules separated by interfaces. For a team of two this keeps one deployment, one database transaction for a state change and its timer (Section~\ref{src-05}), and still allows a module to be extracted later. The frontend is one React code base with two entry points: the owner web application and the Telegram Mini App (Section~\ref{src-05}).
 
@@ -220,7 +221,7 @@ The backend is a \textbf{modular monolith} on Spring Boot 4.2 (Section~\ref{src-
   >{\raggedright\arraybackslash}p{(\linewidth - 6\tabcolsep) * \real{0.2500}}
   >{\raggedright\arraybackslash}p{(\linewidth - 6\tabcolsep) * \real{0.2500}}
   >{\raggedright\arraybackslash}p{(\linewidth - 6\tabcolsep) * \real{0.2500}}@{}}
-\caption{Components (draft)}\label{tab:architecture-5}\\
+\caption{Components}\label{tab:architecture-5}\\
 \toprule\noalign{}
 \begin{minipage}[b]{\linewidth}\raggedright
 Zone
@@ -256,15 +257,15 @@ Server & Identity \& Auth & Owner accounts and sessions, TOTP, validation of Tel
 Server & Capsule Service & Stores and returns ciphertext through the \texttt{FileStorage} interface; 50 MB limit & FR-OWN-02 to 05, NFR-CAP-01 \\
 Server & Trust Network Service & Trusted persons, recipients, invitations, consent, public keys, key verification status & FR-INV-01 to 08, FR-CRY-11, FR-OWN-06 \\
 Server & Share Vault & Encrypted shares; release after the waiting period and the capsule delay & FR-CRY-05, FR-CRY-06, FR-ACT-11, FR-ACT-15 \\
-Server & Activation Engine & State machine (Section~\ref{src-7-5}) and Quartz timers for check-ins, escalation, waiting period and release & FR-ACT-01 to 16, NFR-REL-01 \\
+Server & Activation Engine & State machine (Section~\ref{src-7-5}); check-ins, escalation, waiting period and release are due events processed by one periodic Quartz job & FR-ACT-01 to 17, NFR-REL-01 \\
 Server & Notification Service & Notification catalogue; \texttt{SmsGateway}, \texttt{EmailGateway}, \texttt{TelegramGateway}; retries & FR-NOT-01 to 10, NFR-REL-02 \\
 Server & Telegram Bot Adapter & Webhook, welcome message, buttons, contact sharing & FR-INV-04, FR-INV-05, CON-01 \\
 Server & Audit Log & History of transitions and notifications without sensitive data & FR-ACT-13, NFR-SEC-07 \\
-Storage & PostgreSQL & All persistent data, including Quartz job tables & Section~\ref{src-05} \\
+Storage & PostgreSQL & All persistent data, including the due events of the activation process; schema managed by Flyway & Section~\ref{src-05} \\
 \end{longtable}
 }
 
-Module boundaries describe the target architecture. Completion of each service must be established by implementation and integration evidence.
+The server components are packages of one Spring Boot application. Each direct sub-package is a Spring Modulith module, and a test fails the build if one module uses internal classes of another or if two modules depend on each other in a cycle. A separate static file server delivers the web application, so a compromised backend application cannot change the code that runs in the browser. Appendix~\ref{design-diagrams} contains the deployment view, the sequence diagrams of the key scenarios, the database schema and the domain model. Implementation evidence is given in Chapters~\ref{implementation} and~\ref{src-09}.
 
 \section{Trust boundaries and data protection}\label{src-7-4}
 
@@ -311,7 +312,7 @@ Owner's private key & PostgreSQL & Encrypted with the key derived from the maste
 Private key of a trusted person or recipient & Telegram SecureStorage on their phone & Never leaves the device & FR-CRY-03a \\
 Public keys & PostgreSQL & Plain; authenticity checked with safety codes & FR-CRY-11 \\
 Shares submitted on confirmation & PostgreSQL & Sealed for the recipient & FR-CRY-06 \\
-Name and phone number of invited persons & PostgreSQL & Plain (needed for SMS); deleted after a decline or expiry & FR-INV-08, NFR-LAW-01 \\
+Name and phone number of invited persons & PostgreSQL & Plain (needed for SMS); deleted at once after a decline and within 24 hours after an invitation expired & FR-INV-08, NFR-LAW-01 \\
 Messages via Telegram, SMS, email & External providers & Owner's name and links only & FR-NOT-07 \\
 \end{longtable}
 }
@@ -353,28 +354,32 @@ Evidence or consequence
 \bottomrule\noalign{}
 \endlastfoot
 NOT ARMED & Event: At least \emph{k} trusted persons and every recipient have accepted To: ACTIVE & Effect: First check-in is scheduled Requirements: FR-INV-07 \\
-ACTIVE & Event: Fewer than \emph{k} trusted persons remain (declined, removed, key lost) To: NOT ARMED & Effect: Owner notified Requirements: FR-TRU-06, FR-CRY-10 \\
+ACTIVE & Event: Fewer trusted persons with a verified key and current shares remain than confirmations are needed (declined, removed, key lost, larger \emph{k}) To: NOT ARMED & Effect: Owner notified Requirements: FR-TRU-06, FR-CRY-10 \\
 ACTIVE & Event: Scheduled check-in missed To: CHECK-IN PENDING & Effect: Repeated check-in at +2 days Requirements: FR-ACT-03 \\
 CHECK-IN PENDING & Event: Answer (Telegram button, or SMS link and ``I'm OK'') To: ACTIVE & Effect: Next check-in scheduled Requirements: FR-ACT-03, FR-ACT-16 \\
 CHECK-IN PENDING & Event: Final check-in (day +3) missed To: AWAITING CONFIRMATION & Effect: Trusted persons notified Requirements: FR-ACT-07, FR-NOT-04 \\
-AWAITING CONFIRMATION & Event: Confirmation or withdrawal by a trusted person To: AWAITING CONFIRMATION & Effect: Count of distinct confirmations updated Requirements: FR-ACT-08, FR-ACT-12 \\
-AWAITING CONFIRMATION & Event: \emph{k}-th distinct confirmation To: WAITING PERIOD & Effect: Owner notified on all channels, then every 24 h Requirements: FR-ACT-08, FR-ACT-09 \\
+ACTIVE, CHECK-IN PENDING & Event: A trusted person who can confirm reports the event To: AWAITING CONFIRMATION & Effect: Owner notified on all channels at once; the other trusted persons asked; the report ends after 24 h without a confirmation Requirements: FR-ACT-17, FR-NOT-04, FR-NOT-05 \\
+AWAITING CONFIRMATION, started by a report & Event: 24 h without any confirmation, also after all were withdrawn To: ACTIVE (NOT ARMED if too few persons can confirm) & Effect: Owner notified; the check-ins continue from the last answer Requirements: FR-ACT-17 \\
+AWAITING CONFIRMATION & Event: Confirmation or withdrawal by a trusted person To: AWAITING CONFIRMATION & Effect: Count of distinct confirmations updated; the owner is told on every configured channel Requirements: FR-ACT-08, FR-ACT-12, FR-NOT-05 \\
+AWAITING CONFIRMATION & Event: \emph{k}-th distinct confirmation that counts (verified key and current shares of every capsule) To: WAITING PERIOD & Effect: Owner notified on all channels, then every 24 h Requirements: FR-ACT-08, FR-ACT-09 \\
 AWAITING CONFIRMATION, WAITING PERIOD & Event: Owner cancels with the master password To: CANCELLED to ACTIVE & Effect: Submitted shares deleted, trusted persons notified Requirements: FR-ACT-10 \\
 WAITING PERIOD & Event: Waiting period ends To: RELEASED & Effect: Each capsule enters LOCKED Requirements: FR-ACT-11 \\
 \end{longtable}
 }
 
+Silence and a report differ only in how the process reaches AWAITING CONFIRMATION. From there the rules are the same: \emph{k} counted confirmations start the waiting period at once, and missed check-ins are not a condition for it.
+
 After the account reaches RELEASED, each capsule follows its own release delay (FR-ACT-15): \textbf{LOCKED to AVAILABLE} when the delay is 0, otherwise \textbf{LOCKED to SCHEDULED to AVAILABLE}. A recipient is notified when a capsule becomes AVAILABLE (FR-NOT-06) and sees a SCHEDULED capsule only as unavailable until its date (FR-TRU-08).
 
-Notification transition guards: Section~\ref{src-13} applies in addition to the table. A check-in cannot be missed without confirmed transport; total check-in-channel failure holds ACTIVE/CHECK-IN PENDING with a persisted delivery-fault flag. WAITING PERIOD pauses when every permitted owner channel fails; recovery delivers a fresh notice and restarts the full waiting period (FR-NOT-13/14). Existing diagram transitions are conditional on those guards; the delivery fault is metadata, not an extra activation state.
+Notification transition guards: Section~\ref{src-13} applies in addition to the table. A check-in cannot be missed without confirmed transport; total check-in-channel failure holds ACTIVE/CHECK-IN PENDING with a persisted delivery-fault flag. WAITING PERIOD pauses when every permitted owner channel fails; recovery delivers a fresh notice and restarts the full waiting period (FR-NOT-13/14). An event that is processed more than one hour late does not count against the owner: a late waiting-period notice or end restarts the full waiting period with a fresh notice, and a late final check-in goes out again at the next check-in time. Section~\ref{src-13-4} lists the limits of this rule. Existing diagram transitions are conditional on those guards; the delivery fault is metadata, not an extra activation state.
 
-Any transition not listed in the table is rejected. In particular, an SMS check-in link cannot leave WAITING PERIOD (FR-ACT-16), and missed check-ins can never lead to RELEASED without \emph{k} confirmations (FR-ACT-07).
+Any transition not listed in the table is rejected. In particular, an SMS check-in link cannot leave WAITING PERIOD (FR-ACT-16), and neither missed check-ins nor a report can lead to RELEASED without \emph{k} confirmations (FR-ACT-07). A report is refused in WAITING PERIOD and RELEASED, and while new capsule keys are owed after a cancellation (FR-CRY-18).
 
 \section{Technology choices}\label{src-05}
 
 The backend is designed as a modular monolith on Java and Spring Boot. The current repository specifies Java 21 and Spring Boot 4.2. One deployable application keeps account state, activation transitions and persisted scheduling close to the same database transaction. For a two-person team this limits deployment work while keeping module responsibilities explicit. These versions are project selections; the report makes no independent claim about future support dates.
 
-PostgreSQL stores account metadata, contacts, encrypted shares, activation state, jobs and encrypted capsule content. The project limits a plaintext capsule container to 50,000,000 bytes. A FileStorage interface separates content operations from the physical storage choice. Database storage is convenient at the prototype's scale, but larger volumes and backup costs would require a separate assessment. Encryption of content does not remove the sensitivity of contact metadata.
+PostgreSQL stores account metadata, contacts, encrypted shares, activation state, due events and encrypted capsule content. The project limits a plaintext capsule container to 50,000,000 bytes. A FileStorage interface separates content operations from the physical storage choice. Database storage is convenient at the prototype's scale, but larger volumes and backup costs would require a separate assessment. Encryption of content does not remove the sensitivity of contact metadata.
 
 The owner application uses React, TypeScript and Vite. A second entry point serves the Telegram Mini App. The earlier justification named Next.js; the later repository decision uses a static React application. This report follows the implementation described in the repository and treats the older framework name as a superseded plan. Browser cryptography is shared between the two interfaces.
 
@@ -382,7 +387,7 @@ WebCrypto provides AES-GCM and HKDF. The selected libsodium build provides Argon
 
 The project uses the shamir-secret-sharing library rather than implementing the primitive. A public Cure53 report is evidence that a particular library version and scope were audited \cite{audit}. It is not an audit of MURA, later versions or the way this project composes encryption, identity and release.
 
-Quartz with a JDBC-backed job store is the selected scheduling mechanism. A transactional outbox records notification intent alongside application state. These choices support persistence, but selecting them does not automatically prevent every duplicate or lost timer. Transaction integration, stale-job checks and restart tests still determine the application's behavior.
+Quartz was selected as the scheduler. During implementation the design was refined: check-ins, escalation, the waiting period and the release are not Quartz triggers but rows with a due time, created or cancelled in the same transaction as the state change, and one periodic Quartz job processes the rows whose time has come. A transactional outbox records notification intent alongside application state. These choices support persistence, but selecting them does not automatically prevent every duplicate or lost event. Transaction integration, stale-job checks and restart tests still determine the application's behavior.
 
 REST endpoints are described through an OpenAPI contract. Generated interfaces reduce divergence between the Java server and TypeScript client. Request authorization remains a backend responsibility even when the frontend disables an action. A typed client cannot establish that a user is entitled to act on the referenced account or capsule.
 

@@ -22,5 +22,16 @@
     "ui-recipient-capsule-list.png": "b42a7612488d64aa83168b9e54b219c6d028cca95e6e0db278dee7ae712ffe3b",
     "ui-recipient-content-controls.png": "58b2c028cb72c11229a60dea7effc853f55be87fbda1b896122e32aca8952ce5"
   },
-  "benchmark_json_sha256": "5d3bd276087c8a227f31db207cc71a99469318239e78185a8f2dc32f60e00d50"
+  "benchmark_json_sha256": "5d3bd276087c8a227f31db207cc71a99469318239e78185a8f2dc32f60e00d50",
+  "revision_2026_12_28": {
+    "repository_commit": "afdc26ca83763b861ab854bf083bb14568252f5e",
+    "sources": {
+      "projectdelivery": "https://github.com/alishermede/Development-of-a-Digital-Legacy-Platform-with-a-Hybrid-Activation-Mechanism/blob/afdc26ca83763b861ab854bf083bb14568252f5e/docs/verification/dip27/delivery-attempts.md",
+      "projectformal": "https://github.com/alishermede/Development-of-a-Digital-Legacy-Platform-with-a-Hybrid-Activation-Mechanism/blob/afdc26ca83763b861ab854bf083bb14568252f5e/docs/verification/dip30/tla-activation.md",
+      "projectreport": "https://github.com/alishermede/Development-of-a-Digital-Legacy-Platform-with-a-Hybrid-Activation-Mechanism/blob/afdc26ca83763b861ab854bf083bb14568252f5e/docs/verification/dip54/report-path.md",
+      "projectload": "https://github.com/alishermede/Development-of-a-Digital-Legacy-Platform-with-a-Hybrid-Activation-Mechanism/blob/afdc26ca83763b861ab854bf083bb14568252f5e/docs/verification/load-and-recovery.md"
+    },
+    "backend_tests": "547 tests passed in continuous integration at this commit",
+    "design_diagrams": "Copied without modification from diagrams/export at this commit"
+  }
 }

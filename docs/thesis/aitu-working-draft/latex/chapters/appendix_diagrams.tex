@@ -1,0 +1,71 @@
+\chapter{Design diagrams}\label{design-diagrams}
+
+The diagrams describe the implemented prototype in December 2026. Their PlantUML sources are kept in the project repository. The use cases, the components and the state machine are described in Chapter~\ref{src-07}.
+
+\section{Deployment}
+
+Figure~\ref{fig:design-deployment} shows the development stand, the only environment that exists now. One web server delivers the static files and passes API requests to the backend; the database is reachable only inside the container network. The stand runs on one laptop, has no replica, and its encrypted backups are switched off by default. A production environment in Kazakhstan is not built, so no real personal data may be used on the stand.
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=\linewidth,height=.86\textheight,keepaspectratio]{figures/design-deployment.png}
+\caption{Deployment of the development stand}\label{fig:design-deployment}
+\end{figure}
+
+\clearpage
+\section{Key scenarios}
+
+The four sequence diagrams cover the scenarios in which keys and shares move between devices, or in which a failure could release data too early or lose it. Green marks the devices that may see plaintext; grey marks the server, which sees only ciphertext.
+
+\textbf{Capsule creation} (Figure~\ref{fig:design-capsule}). The capsule key exists in plain form only in the owner's browser. The content is uploaded first and becomes valid only together with the shares, in one transaction.
+
+\textbf{Start and confirmation} (Figure~\ref{fig:design-confirmation}). The trusted persons are asked when the final check-in stays unanswered or when one of them reports the event. Each of them opens their own share on the phone, seals it to every recipient and signs the whole confirmation, so the server never sees an open share.
+
+\textbf{Cancellation} (Figure~\ref{fig:design-cancellation}). The owner is told at the start of the waiting period and every 24 hours, and can stop the release with the master password. The old keys then count as exposed, and nobody is asked for a new confirmation until every capsule has a new key.
+
+\textbf{Release and opening} (Figure~\ref{fig:design-release}). A recipient gets access only when at least \emph{k} shares are sealed to this recipient. The recipient's phone rebuilds the key and decrypts the content.
+
+The order of time is enforced by the server. A compromised server could skip the waiting period after \emph{k} confirmations (residual risk RR-1).
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=\linewidth,height=.80\textheight,keepaspectratio]{figures/design-sequence-capsule.png}
+\caption{Capsule creation and distribution of key shares}\label{fig:design-capsule}
+\end{figure}
+\clearpage
+\begin{figure}[htbp]\centering
+\includegraphics[width=\linewidth,height=.80\textheight,keepaspectratio]{figures/design-sequence-confirmation.png}
+\caption{Start of the activation and confirmation by the trusted persons}\label{fig:design-confirmation}
+\end{figure}
+\clearpage
+\begin{figure}[htbp]\centering
+\includegraphics[width=\linewidth,height=.80\textheight,keepaspectratio]{figures/design-sequence-cancellation.png}
+\caption{Cancellation in the waiting period and renewal of the capsule keys}\label{fig:design-cancellation}
+\end{figure}
+\clearpage
+\begin{figure}[htbp]\centering
+\includegraphics[width=\linewidth,height=.80\textheight,keepaspectratio]{figures/design-sequence-release.png}
+\caption{Release and opening by the recipient}\label{fig:design-release}
+\end{figure}
+
+\clearpage
+\section{Database schema}
+
+Figures~\ref{fig:design-er1} and~\ref{fig:design-er2} show the 28 tables of the PostgreSQL schema after the first ten migrations, in two parts. An asterisk marks a column that cannot be null. The tables of later migrations (requests for new shares, notices about confirmations, deliveries and their attempts) are not drawn. The timer of the activation is a pair of columns of \texttt{activation\_process}, so it changes in the same transaction as the state. Rules that need several rows, such as the limits per owner, are checked in the code under a lock of the owner's row.
+
+\begin{figure}[p]\centering
+\includegraphics[angle=90,width=\linewidth,height=.88\textheight,keepaspectratio]{figures/design-er-accounts.png}
+\caption{Database schema, part 1: accounts, persons, capsules and shares}\label{fig:design-er1}
+\end{figure}
+\begin{figure}[p]\centering
+\includegraphics[angle=90,width=\linewidth,height=.88\textheight,keepaspectratio]{figures/design-er-activation.png}
+\caption{Database schema, part 2: activation}\label{fig:design-er2}
+\end{figure}
+
+\clearpage
+\section{Domain model}
+
+Figure~\ref{fig:design-domain} names the concepts of the subject area without tables, tokens and technical counters. \emph{Person} is one owner's entry for an invited person, and \emph{Contact} is the Telegram user behind it, because several owners can invite the same user, who has one key. Trusted person and recipient are roles of a person. There is one activation process per owner, not per capsule.
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=\linewidth,height=.72\textheight,keepaspectratio]{figures/design-domain-model.png}
+\caption{Domain model}\label{fig:design-domain}
+\end{figure}

@@ -2,7 +2,7 @@
 
 \section{Evidence boundary}\label{evidence-boundary}
 
-The implementation includes a client cryptography module, an owner application, a Telegram Mini App, an API contract and backend services. The descriptions below retain the development history and distinguish demonstration, mock integration and the later manual device trial. Tests were not rerun while assembling this report. A module described as present is not assumed to be connected to every live service.
+The implementation includes a client cryptography module, an owner application, a Telegram Mini App, an API contract and backend services. The descriptions below retain the development history and distinguish demonstration, mock integration and the later manual device trial. The browser benchmarks and the device trial were not rerun while assembling this report. A module described as present is not assumed to be connected to every live service.
 
 The early frontend record described an in-memory demonstration; subsequent work connected the client to a mock API. The later manual device-session record adds an actual stand-based release with $k=1$ and a separate cancellation case~\cite{projectdevice}. Figures in Section~\ref{sec:ui-evidence} identify which environment produced each screenshot. Section~\ref{sec:device-trial} records the integrated trial's scope and outstanding checks.
 
@@ -55,7 +55,7 @@ A cancellation phrase in a demonstration is a user-interface safeguard. It is no
 
 \section{Frontend and API integration}\label{frontend-and-api-integration}
 
-The working integration described in the linked chat orders a capsule operation as client encryption, metadata creation, protected-content upload and commitment of the share set. This order makes an interrupted write visible. If a response is lost, the client should first retrieve the actual state rather than assume that repeating a request is safe.
+The working integration orders a capsule operation as client encryption, metadata creation, protected-content upload and commitment of the share set. This order makes an interrupted write visible. If a response is lost, the client should first retrieve the actual state rather than assume that repeating a request is safe.
 
 The API needs version checks for competing updates. Capsule identity, content version and share version must remain consistent. A server must reject a stale commitment that would associate a current content object with shares from an older key. Error handling must also distinguish a validation rejection from an ambiguous transport failure.
 
@@ -85,9 +85,13 @@ The project schedules a periodic key check at 180 days and asks the owner to rep
 
 \section{Backend and remaining integration checks}\label{backend-foundation-and-remaining-integration}
 
-The backend uses a Java 21 modular monolith, generated contract models, shared error and clock facilities, and security infrastructure. The manual stand session exercised registration, invitations, release and cancellation. The existence of these paths does not establish acceptance of every concurrent update, restart or notification-failure case.
+The backend uses a Java 21 modular monolith, generated contract models, shared error and clock facilities, and security infrastructure. The manual stand session exercised registration, invitations, release and cancellation. Every state change, its next due event and the messages it causes are written in one database transaction. One periodic job reads the due events, locks the owner and checks the event again before it acts, so an answer or a cancellation that arrives in between wins.
 
-Further integrated evidence must cover $k>1$, post-cancellation key renewal, concurrent attempts and inspection of stored objects. The manual recipient screen supplements the recorded release state with opened content. It does not replace database inspection or persistent-scheduler and fault-injection checks.
+A trusted person can report the event in the Mini App without waiting for missed check-ins. The server then informs the owner on every configured channel, asks the other trusted persons and closes the report after 24 hours if nobody confirms it. Messages are stored with their attempts; a failed attempt is repeated after 1, 5 and 15 minutes, also after a restart. After a cancellation the owner application renews the key of every capsule, and the server asks nobody for a confirmation until all keys are new.
+
+Section~\ref{backend-load-recovery} summarises the automated tests, the load runs and the crash and restore checks.
+
+The automated tests cover $k>1$, key renewal after a cancellation and concurrent attempts, but on the server and in the browser client separately. A run with several physical phones, $k>1$, a report and a completed key renewal is still to be recorded. One known weakness remains open: the Mini App of a trusted person receives the recipients' public keys from the server and does not verify them independently. A compromised server could substitute its own key and, after the required number of confirmations, read the capsules. The owner application compares safety codes for these keys; the trusted person's client does not.
 
 \section{Localization and accessibility}\label{localization-and-accessibility}
 

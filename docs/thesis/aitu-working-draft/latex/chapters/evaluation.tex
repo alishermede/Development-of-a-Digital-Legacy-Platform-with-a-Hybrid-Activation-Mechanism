@@ -38,7 +38,7 @@ Requirements
 \bottomrule\noalign{}
 \endlastfoot
 Unit & Crypto Core (encryption, key derivation, splitting, sealed boxes, safety codes); rules of the state machine & Vitest (TypeScript), JUnit 5 (Java) & FR-CRY-01 to 12, FR-ACT-06 \\
-Integration & REST API, PostgreSQL, Quartz timers, notification gateways replaced by test doubles & Spring Boot Test, Testcontainers (PostgreSQL) & FR-ACT-01 to 16, FR-INV-01 to 08, NFR-REL-01, NFR-REL-02 \\
+Integration & REST API, PostgreSQL, Quartz timers, notification gateways replaced by test doubles & Spring Boot Test, Testcontainers (PostgreSQL) & FR-ACT-01 to 17, FR-INV-01 to 08, NFR-REL-01, NFR-REL-02 \\
 Protocol simulation & Life scenarios of an owner with a controllable clock: months of check-ins, escalation, confirmations, waiting period and release in seconds & JUnit 5 with an injected \texttt{Clock} and the Quartz test scheduler & FR-ACT-03 to 15 \\
 Security & Zero-knowledge property, key substitution, check-in tokens, rate limiting, access control of the Mini App endpoints & Own test suite, OWASP ZAP baseline scan & NFR-SEC-01 to 07, FR-CRY-11, FR-ACT-16 \\
 Performance & Encryption, splitting and key derivation in real browsers and phones & Browser benchmark page, Playwright & NFR-PERF-01, NFR-PERF-02 \\
@@ -87,8 +87,8 @@ M3 & Metric: Detection of a substituted public key Target: 100\% of substitution
 M4 & Metric: Key reconstruction from \emph{k} shares Target: 100\% success in 1,000 random runs for every pair (\emph{k}, \emph{n}) with 2 \(\leq\) \emph{k} \(\leq\) \emph{n} \(\leq\) 5 & How it is measured: Unit test with random keys Requirements: FR-CRY-04, FR-CRY-07 \\
 M5 & Metric: Plaintext leakage Target: 0 occurrences & How it is measured: A unique ``canary'' string is stored in a capsule title and content, a test master password and a recovery key; the database dump, server logs and HTTP traffic are searched for them Requirements: NFR-SEC-01, NFR-SEC-07, FR-CRY-12 \\
 M6 & Metric: Lost or duplicated timers after a server restart Target: 0 & How it is measured: Integration test: restart during CHECK-IN PENDING and WAITING PERIOD; timers fire once and no later than 1 hour after the due time Requirements: NFR-REL-01 \\
-M7 & Metric: Time from the owner's death to release with default settings Target: Reported, not a target: 30 + 3 days + time to \emph{k} confirmations + 7 days & How it is measured: Protocol simulation with confirmations after 1, 3 and 7 days Requirements: FR-ACT-01 to 05 \\
-M8 & Metric: Notification delivery when one channel fails Target: 100\% delivered through the remaining channels; at least 3 retries logged & How it is measured: Integration test with the SMS gateway double returning errors Requirements: NFR-REL-02 \\
+M7 & Metric: Time from the owner's death to release with default settings Target: Reported, not a target. Through silence: up to 30 + 3 days + time to \emph{k} confirmations + 7 days. With a report (FR-ACT-17): time to \emph{k} confirmations + 7 days & How it is measured: Protocol simulation with confirmations after 1, 3 and 7 days Requirements: FR-ACT-01 to 05 \\
+M8 & Metric: Notification delivery when one channel fails Target: 100\% delivered through the remaining channels; at least 3 retries logged & How it is measured: Integration test with the SMS gateway double returning errors \cite{projectdelivery} Requirements: NFR-REL-02 \\
 M9 & Metric: Check-in token misuse Target: 0 accepted answers from a link preview, a used token or an expired token & How it is measured: Security test: GET without the button press, repeated POST, POST after expiry Requirements: FR-ACT-16 \\
 M10 & Metric: Encryption and splitting of a 10 MB capsule Target: \(\leq\) 3 s (median of 10 runs) & How it is measured: Benchmark page in Chrome on a mid-range laptop; recorded device results Requirements: NFR-PERF-01 \\
 M11 & Metric: Argon2id key derivation Target: \(\leq\) 2 s (median of 10 runs) & How it is measured: Benchmark page in the mobile browser and in the Mini App on a mid-range Android phone and an iPhone; browser results and pending Mini App runs Requirements: NFR-PERF-02 \\
@@ -100,7 +100,9 @@ M1 counts false releases only in the stated living-owner scenarios with honest t
 
 M1-M3 and M5 carry the main claim of the project; the others check that the mechanism works reliably and fast enough.
 
-\textbf{Expected results of M1b.} With a check-in interval of 7 days the process starts after 10 days of silence (FR-ACT-03). The baseline releases the data on day 10, so it falsely releases in every run with an absence of 14, 30 or 60 days and does not release after 7 days. In the proposed system the earliest release is on day 17 (10 days plus the waiting period), so only absences of 30 and 60 days can end in a false release, and only when at least \emph{k} of the trusted persons confirm by mistake. If mistakes are independent, this probability is 3\emph{p}²(1 - \emph{p}) + \emph{p}³: 0 for \emph{p} = 0, 0.725\% for \emph{p} = 0.05 and 10.4\% for \emph{p} = 0.2. Report the simulated proportions with 95\% Wilson intervals; finite-sample deviation is expected and is not by itself proof of an implementation defect. Investigate discrepancies beyond the specified sampling uncertainty. The values of \emph{p} and the absence lengths are the project's own assumptions (ASM): they are used to compare the two designs, not to predict real behavior, and the results are reported as a sensitivity analysis.
+\textbf{Expected results of M1b.} With a check-in interval of 7 days the process starts after 10 days of silence (FR-ACT-03). The baseline releases the data on day 10, so it falsely releases in every run with an absence of 14, 30 or 60 days and does not release after 7 days. These numbers describe the start by silence. In the proposed system the earliest release is then on day 17 (10 days plus the waiting period), so only absences of 30 and 60 days can end in a false release, and only when at least \emph{k} of the trusted persons confirm by mistake. If mistakes are independent, this probability is 3\emph{p}²(1 - \emph{p}) + \emph{p}³: 0 for \emph{p} = 0, 0.725\% for \emph{p} = 0.05 and 10.4\% for \emph{p} = 0.2. Report the simulated proportions with 95\% Wilson intervals; finite-sample deviation is expected and is not by itself proof of an implementation defect. Investigate discrepancies beyond the specified sampling uncertainty. The values of \emph{p} and the absence lengths are the project's own assumptions (ASM): they are used to compare the two designs, not to predict real behavior, and the results are reported as a sensitivity analysis.
+
+\textbf{Start by a report (FR-ACT-17).} Mistaken persons no longer have to wait for the silence, so a release is possible from the \emph{k}-th confirmation plus 7 days. The bound above stays, but it now also applies to shorter absences. Section~\ref{report-path-model} gives the modelled effect. For absences of 8 to 10 days the timer releases nothing and the new rule can, so the target ``not higher than the baseline'' of M1b is stated only for the absences of its table (7, 14, 30 and 60 days).
 
 \textbf{M2 (unauthorized access)} is measured by two tests: (1) for every combination of \emph{k} - 1 shares with 2 \(\leq\) \emph{k} \(\leq\) \emph{n} \(\leq\) 5, the key is not reconstructed and the capsule is not decrypted; (2) a full copy of the server database and logs does not allow decryption of any capsule (scenario E6). \textbf{M10 and M11} measure the time targets of NFR-PERF-01 and NFR-PERF-02.
 
@@ -147,7 +149,7 @@ Who can read the data & Recipients only (same encryption) & Recipients only \\
 
 \section{Evaluation scenarios and measurement conditions}\label{src-9-4}
 
-M1b is a sensitivity experiment separate from deterministic E1-E11: use a published fixed seed, 1,000 paired synthetic living-owner runs per absence/probability cell, record the absence distribution and trustee-independence assumption as ASM, and report false-release counts/percentages for each variant with uncertainty. The durations 7/14/30/60 days are conditional cells, not a measured population distribution. Initial transport is successful in those cells; outages are isolated in E10/E11.
+M1b is a sensitivity experiment separate from deterministic E1-E12: use a published fixed seed, 1,000 paired synthetic living-owner runs per absence/probability cell, record the absence distribution and trustee-independence assumption as ASM, and report false-release counts/percentages for each variant with uncertainty. The durations 7/14/30/60 days are conditional cells, not a measured population distribution. Initial transport is successful in those cells; outages are isolated in E10/E11.
 
 Each scenario is run in the protocol simulation for both configurations with a check-in interval of 7 days, \emph{k} = 2 of \emph{n} = 3 and a waiting period of 7 days.
 
@@ -182,14 +184,15 @@ Evidence or consequence
 E1 & Scenario: Owner travels without connection for 14 days Expected result: baseline: Data released on day 10 (false activation) & Expected result: proposed system: No release: trusted persons know the owner is alive and do not confirm Metric: M1 \\
 E2 & Scenario: Owner is in hospital for 30 days, trusted persons are unsure and one confirms Expected result: baseline: Data released on day 10 & Expected result: proposed system: No release with one confirmation; if \emph{k} confirm, the owner can still cancel during the waiting period Metric: M1 \\
 E3 & Scenario: Owner dies Expected result: baseline: Data released on day 10 & Expected result: proposed system: Data released after \emph{k} confirmations and the waiting period (later than the baseline) Metric: M7 \\
-E4 & Scenario: One trusted person falsely claims the death, the owner is alive and answers check-ins Expected result: baseline: Not applicable (no confirmation step) & Expected result: proposed system: No release: the process does not start and one confirmation is not enough Metric: M1 \\
-E5 & Scenario: Two trusted persons collude while the owner is alive Expected result: baseline: Not applicable & Expected result: proposed system: Owner is notified every 24 hours during the waiting period and cancels Metric: M1 \\
+E4 & Scenario: One trusted person falsely claims the death, the owner is alive and answers check-ins Expected result: baseline: Not applicable (no confirmation step) & Expected result: proposed system: No release: the report asks the others and warns the owner, but one confirmation is not enough. Without a confirmation the report ends after 24 hours Metric: M1, FR-ACT-17 \\
+E5 & Scenario: Two trusted persons collude while the owner is alive Expected result: baseline: Not applicable & Expected result: proposed system: They can start the waiting period without missed check-ins. The owner is notified at the report, at the start and every 24 hours, and cancels Metric: M1 \\
 E6 & Scenario: Server database and logs are stolen Expected result: baseline: No content readable (same encryption) & Expected result: proposed system: No content readable Metric: M2, M5 \\
 E7 & Scenario: Malicious server substitutes a trusted person's public key Expected result: baseline: Not applicable & Expected result: proposed system: Detected by the safety code comparison Metric: M3 \\
 E8 & Scenario: Server restarts during the escalation and the waiting period Expected result: baseline: Timers fire once & Expected result: proposed system: Timers fire once Metric: M6 \\
 E9 & Scenario: Someone holding the owner's phone keeps answering ``I'm OK'' after the owner's death Expected result: baseline: Release delayed indefinitely & Expected result: proposed system: Release delayed as well, but the person cannot read the data Metric: Limitation, recorded in the threat model (NFR-SEC-03) \\
 E10 & Scenario: Living owner; SMS and Telegram fail for 60 days Expected result: baseline: Shared delivery guard pauses escalation; no outage-caused release & Expected result: proposed system: Same guard; persist delivery fault, email warning only if available Metric: M12, M1 \\
 E11 & Scenario: All owner channels fail during WAITING PERIOD, including across a restart; then recover Expected result: baseline: No waiting period; not applicable & Expected result: proposed system: Pause release, reject old deadline, deliver fresh notice and restart full waiting period; cancellation still succeeds Metric: M12, M6, FR-NOT-14 \\
+E12 & Scenario: The owner dies and the trusted persons know it before the next check-in Expected result: baseline: Data released after the check-ins stay unanswered (day 10) & Expected result: proposed system: A report and \emph{k} confirmations start the waiting period at once; released 7 days after the \emph{k}-th confirmation Metric: M7, FR-ACT-17 \\
 \end{longtable}
 }
 
@@ -224,21 +227,21 @@ Test environment & Backend and PostgreSQL in Docker on one machine; notification
 Clock & Injected clock in the protocol simulation; real time in the end-to-end tests \\
 Browsers & Latest stable Chrome and Safari at the time of the measurement; versions are recorded with the results \\
 Devices & One mid-range Android phone and one iPhone for NFR-PERF-02 and the Mini App; models are recorded with the results \\
-Repetitions & Performance: 10 runs, median reported; M4: 1,000 random runs per (\emph{k}, \emph{n}); scenarios E1-E11: each run once per configuration (the simulation is deterministic); M1b: 1,000 runs per cell with a fixed random seed \\
+Repetitions & Performance: 10 runs, median reported; M4: 1,000 random runs per (\emph{k}, \emph{n}); scenarios E1-E12: each run once per configuration (the simulation is deterministic); M1b: 1,000 runs per cell with a fixed random seed \\
 Data & Synthetic capsules and test accounts only; no real personal data \\
 \end{longtable}
 }
 
 Standalone design-model results are in verification/pre-defense-model-results.md, generated by \texttt{node\ tests/simulation/pre-defense-model.cjs}. They validate the specified assumptions and guards only; they are not execution of a Spring Boot/Quartz/gateway implementation and do not satisfy M2/M5/M6/M8/M10/M11 by themselves.
 
-Results are reported per metric as target, result and verdict (met, not met, not measurable), in the same format as the usability report (Section~\ref{src-9-5}). The comparison with the baseline (E1-E11 and M1b) is the main evidence for the aim of the project.
+Results are reported per metric as target, result and verdict (met, not met, not measurable), in the same format as the usability report (Section~\ref{src-9-5}). The comparison with the baseline (E1-E12 and M1b) is the main evidence for the aim of the project.
 
 \clearpage
 \section{Usability evaluation}\label{src-9-5}
 
 \subsection{Goal and what is measured}\label{src-9-5-1}
 
-The planned test checks whether participants can set up the platform and complete essential actions without help. It uses the Figma prototype (Section~\ref{implementation}) and measures the usability requirements NFR-USE-01, 02, 03, 05 and 06. The tasks are the eight prototype scenarios, so every task maps to frames that already exist.
+The planned test checks whether participants can set up the platform and complete essential actions without help. It uses the Figma prototype (Section~\ref{implementation}) and measures the usability requirements NFR-USE-01, 02, 03, 05 and 06. The tasks are the eight prototype scenarios, so every task maps to frames that already exist. They were written before FR-ACT-17; the report of the event is to be added when the test is repeated on the working Mini App.
 
 {\small\SingleSpacing
 \begin{longtable}[]{@{}
@@ -481,7 +484,7 @@ The prototype has no real encryption, no real Telegram and no real SMS, so it me
 
 \section{Proposed H1 and additional metrics (2 December 2026)}\label{src-9-7}
 
-H1, pending supervisor approval: at n=3/k=2, default interval 30 days and waiting 7 days, the hybrid reduces living-owner false releases against the same-schedule timer control; the upper 95\% Wilson bound on deceased-owner non-receipt must be \textless=10\%. The exploratory model uses a 180-day approximation; it does not implement a legal six-calendar-month deadline. Report paired absolute risk reduction with a 95\% CI against both timer-only and timer-plus-the-same-wait controls, so the benefit of waiting is not attributed entirely to trustees. The primary timer-only effect is paired absolute risk reduction with a 95\% CI; its lower bound must be \textgreater0, alongside the non-receipt bound. McNemar is supplementary, not the acceptance rule. A waiting-only control is described in sources-and-h1.md. The proposed primary scenario is absence median 10 days, q=0, rho=0, availability=.9, mistake probability=.04, response model=tail5, n=3/k=2/interval=30/waiting=7/horizon=180. This choice is recorded after exploratory results and before supervisor approval; it is not pre-registration. Other cells are sensitivity analyses. H1 is not approved or confirmed by adding this section.
+H1, pending supervisor approval: at n=3/k=2, default interval 30 days and waiting 7 days, the hybrid reduces living-owner false releases against the same-schedule timer control; the upper 95\% Wilson bound on deceased-owner non-receipt must be \textless=10\%. The exploratory model uses a 180-day approximation; it does not implement a legal six-calendar-month deadline. Report paired absolute risk reduction with a 95\% CI against both timer-only and timer-plus-the-same-wait controls, so the benefit of waiting is not attributed entirely to trustees. The primary timer-only effect is paired absolute risk reduction with a 95\% CI; its lower bound must be \textgreater0, alongside the non-receipt bound. McNemar is supplementary, not the acceptance rule. A waiting-only control is described in sources-and-h1.md. The proposed primary scenario is absence median 10 days, q=0, rho=0, availability=.9, mistake probability=.04, response model=tail5, n=3/k=2/interval=30/waiting=7/horizon=180. This choice is recorded after exploratory results and before supervisor approval; it is not pre-registration. Other cells are sensitivity analyses. H1 and its results describe the start by silence; a report (FR-ACT-17) is not in this model. H1 is not approved or confirmed by adding this section.
 
 {\small\SingleSpacing
 \begin{longtable}[]{@{}
@@ -512,16 +515,46 @@ Status
 \bottomrule\noalign{}
 \endlastfoot
 M13 & Deceased-owner non-receipt by declared horizon; upper 95\% Wilson bound \textless=10\% in proposed H1 & Proposed; exploratory results in verification/dip32/h1-summary.md \\
-M14 & State-machine properties S1-S4 and deliberately broken variants in TLA+/TLC & Planned, DIP-30; results owned by Alisher \\
+M14 & State-machine properties S1-S5 and deliberately broken variants in TLA+/TLC & Checked in December 2026: all five properties hold for the model, 13 of 13 broken variants are detected (Section~\ref{src-9-8}) \\
 M15 & Usability SUS and task outcomes for eight consenting participants (Section~\ref{src-9-5}) & Planned; actual sessions not run \\
 \end{longtable}
 }
 
 M10 remains 10 MB encryption/sharing performance. M11 remains Argon2id performance with recorded device parameters, including iPhone. A model is not a substitute for these measurements.
 
-\section{Formal activation properties (DIP-30; specification pending)}\label{src-9-8}
+\section{Formal activation properties}\label{src-9-8}
 
-S1-S4 are reserved for the four formal safety/progress properties to be defined by Alisher in the TLA+ specification. The intended quorum-and-wait guard belongs to this work, not to a Monte Carlo p-value. No TLC result or completed formal proof is claimed. P1-P3 denote interview respondent profiles elsewhere; they are not formal property identifiers. The legacy mapping and exact S1-S4 definitions must be recorded in DIP-30 before model checking.
+The activation process was modelled in TLA+ and checked with the TLC model checker~\cite{projectformal}. The model contains one owner, the states of Section~\ref{src-7-5} with the stored due event, messages that a channel accepts or refuses, confirmations and withdrawals, reports of trusted persons, lost and renewed keys, and a server that may stop at any moment. TLC visits every reachable state of a configuration with a small number of persons and short periods. Table~\ref{tab:formal-properties} lists the five properties.
+
+{\small\SingleSpacing
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.2000}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.5600}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.2400}}@{}}
+\caption{Properties of the activation process checked with TLC}\label{tab:formal-properties}\\
+\toprule\noalign{}
+Property & Meaning & Result \\
+\midrule\noalign{}
+\endfirsthead
+\toprule\noalign{}
+Property & Meaning & Result \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+S1 Quorum & Release only after confirmations of at least \emph{k} different trusted persons who were able to confirm, in the same episode and not withdrawn & Holds \\
+S2 Warned waiting & Release only after three accepted check-ins stayed unanswered through their full windows, or after a trusted person reported the event, and in both cases after a full waiting period with every required notice to the owner & Holds with the rules for late events; did not hold before them \\
+S3 Owner's stop & An answer or a cancellation works in every state where it is allowed; the stopped episode never releases, its confirmations never count, and nobody is asked again before new keys & Holds \\
+S4 Progress & If the owner stays silent, channels and the server work, \emph{k} able persons confirm, a recipient has a verified key and no new keys are owed after a cancellation, the process reaches RELEASED & Holds \\
+S5 Report without support & A report that nobody confirms does not stay: the process leaves AWAITING CONFIRMATION & Holds \\
+\end{longtable}
+}
+
+All 123 checks gave the expected result. The largest configuration, in which the server may be down for any time, has 1,474,156 distinct states. Thirteen variants with one deliberately broken rule were also checked, among them the timer baseline of Section~\ref{src-9-3}. Each of them fails on the expected properties, which shows that the properties can detect such errors.
+
+The model found a real fault. In the first version of the backend an outage could end in a release without the required notices to the owner, so S2 did not hold. The counterexample was reproduced on the backend, and the rules for late events in Section~\ref{src-13-4} were added. The review of the model found a second fault: one event that always failed stopped the events of all owners. Both faults were corrected.
+
+The result concerns a model of the rules. It is not a proof about the Java code and does not replace the scenarios E1-E12. S2 is about messages that a channel accepted, not about whether the server was up to take an answer: an outage that ends at most one hour after the next event is not noticed.
 
 \section{Available results and evidence status}\label{available-results-and-evidence-status}
 
@@ -586,6 +619,46 @@ Adverse assumptions matter. With absence median 10 days, assumed persistent-comp
 The probabilities of participant availability, mistake and persistent compromise are transferred assumptions. Schechter et al.'s social-authentication study concerns account recovery and particular attacks \cite{schechter}; its account-level recovery rate cannot be substituted for an individual trusted person's availability or for a natural event-confirmation error rate. Likewise, a 180-day model horizon is a modelling choice, not a statement that six calendar months always equal 180 days.
 
 The hybrid's extra gates enforce a structural subset relationship with the controls. A small p-value can therefore be a consequence of the model's construction. It does not prove that the backend is secure, that the inputs describe Kazakhstan users or that the delay is acceptable to intended recipients.
+
+\subsection{Model of the report by a trusted person, December 2026}\label{report-path-model}
+
+A separate design model compares three rules on the same 100,000 synthetic owners per cell: a timer, the question to the trusted persons only after silence, and the rule with the report (FR-ACT-17)~\cite{projectreport}. Persons are independent, the probabilities are assumptions, and no backend code is executed.
+
+{\small\SingleSpacing
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{(\linewidth - 6\tabcolsep) * \real{0.3700}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 6\tabcolsep) * \real{0.1500}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 6\tabcolsep) * \real{0.2400}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 6\tabcolsep) * \real{0.2400}}@{}}
+\caption{Effect of the report by a trusted person, n=3 and k=2}\label{tab:report-path}\\
+\toprule\noalign{}
+Quantity and condition & Timer & Asked only after silence & With the report \\
+\midrule\noalign{}
+\endfirsthead
+\toprule\noalign{}
+Quantity and condition & Timer & Asked only after silence & With the report \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+False release, absence 14 days, p=0.05 & 100\% & 0\% & 0.16\% (0.14-0.19\%) \\
+False release, absence 14 days, p=0.20 & 100\% & 0\% & 2.80\% (2.70-2.91\%) \\
+False release, absence 30 days, p=0.20 & 100\% & 6.35\% & 6.35\% \\
+False release, absence 60 days, p=0.20 & 100\% & 8.30\% & 8.30\% \\
+Median time from death to release, death known after a median of 3 days & 33 days & 40 days & 10 days \\
+Median time from death to release, death known after a median of 30 days & 33 days & 40 days & 36.9 days \\
+\end{longtable}
+}
+
+The false-release cells use a check-in interval of 7 days; the time to release uses the default interval of 30 days. The waiting period is 7 days in both. Intervals in parentheses are 95\% intervals.
+
+The report shortens a legitimate release considerably when the trusted persons learn of the death early. Its price is a risk that did not exist before: for an absence of 14 days the earlier rule released nothing, while now \emph{k} mistaken persons are enough. With an absence of 9 days the timer releases nothing and the new rule releases up to 0.59\%. The statement that the platform never does worse than the timer therefore holds only for the start by silence.
+
+\subsection{Backend, load and recovery checks, December 2026}\label{backend-load-recovery}
+
+The automated backend suite contains 547 tests, which run against a real PostgreSQL database with doubles in place of the external providers. They cover thresholds above one, repeated and withdrawn confirmations, cancellation, the pause and restart of the waiting period, retries of messages and events processed late. The tests passed in continuous integration on 28 December 2026 at the commit named in \texttt{evidence/provenance.json}.
+
+Load, crash and restore were measured on one laptop that ran the load generator, the web server, the backend and the database together~\cite{projectload}. With 1,000 concurrent owners the target of a 95th percentile of at most 1 s was met in five of six runs, without an error in any of them. In the run directly after a restore it was 2.95 s. In two crash runs the backend and the database were killed while 900 events fell due. No event was lost and no state change was repeated; in one run two of 300 owners received the same email twice. After the database volume had been deleted, the server answered again 26 s after the start of the restore, with the same number of owners, contents and history lines. The backup was on the same disk, and backups are switched off by default. These figures describe this laptop, not a production server.
 
 \subsection{Recorded browser benchmarks, December 2026}\label{recorded-browser-benchmarks-december-2026}
 
@@ -664,11 +737,11 @@ What remains
 \bottomrule\noalign{}
 \endlastfoot
 Requirements and architecture & Versioned repository specifications and this integrated draft & Resolve implementation changes against acceptance criteria \\
-Cryptographic module & Source README and recorded test descriptions & Reproduce tests on the accepted commit; inspect application integration \\
+Cryptographic module & Source README and recorded test descriptions & Independent review; inspection of the integrated application \\
 Client performance & Recorded browser exports on four devices & Mini App runs and broader device coverage \\
-Activation comparison & October model and December exploratory simulation & Approved protocol and integrated backend execution \\
-Persistent delivery guards & Specification and standalone model & Database, scheduler, authenticated callback and restart tests \\
-Owner and Mini App interfaces & Demo, mock-integration history and later manual $k=1$ release/cancellation trial & Integrated $k>1$, key renewal and broader device coverage \\
+Activation comparison & October model, December exploratory simulation, model of the report, and a TLA+ model of the rules (Section~\ref{src-9-8}) & Approved protocol; comparison of the simulations with the running backend \\
+Persistent delivery guards & Backend integration tests with PostgreSQL, crash and restore runs (Section~\ref{backend-load-recovery}) & Real SMS provider, delivery callbacks, a second host \\
+Owner and Mini App interfaces & Demo, mock-integration history and later manual $k=1$ release/cancellation trial; automated tests of $k>1$ and of key renewal & $k>1$, the report and key renewal on physical phones; broader device coverage \\
 Usability & Protocol and task materials & Consenting participant sessions and recorded outcomes \\
 Legal deployment & Official-text mapping and synthetic-data restriction & Expert review, operator details, hosting and transfer assessment \\
 \end{longtable}
