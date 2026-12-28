@@ -221,7 +221,7 @@ The second part runs the trusted persons' and recipients' side:
 - **Waiting period and release.** The owner is told every day on every channel and can still cancel; without a confirmed notice the countdown pauses. Then each capsule is released to its recipients after its own delay, and they open it in the Mini App.
 - **Invalid shares.** When no *k* of the shares open a released capsule, the recipient's Mini App can report them. The trusted persons who can still send a good share are asked, and their new shares reach the recipient (FR-CRY-15). The recipient is told when too few such persons are left.
 
-The build runs 560 tests. What they check is listed in eleven reports:
+The build runs 561 tests. What they check is listed in eleven reports:
 - [`docs/verification/dip34/attack-tests.md`](verification/dip34/attack-tests.md): attacks on accounts, objects of other owners and limits;
 - [`docs/verification/dip36/backend-skeleton.md`](verification/dip36/backend-skeleton.md);
 - [`docs/verification/dip54/report-path.md`](verification/dip54/report-path.md): the report of a trusted person, its price and its gain;

@@ -143,6 +143,22 @@ class ForeignObjectsTests {
         assertThat(everything()).isEqualTo(before);
     }
 
+    /** A report starts the process without missed check-ins, so only a trusted person of this owner may send it. */
+    @Test
+    void onlyATrustedPersonOfTheOwnerReportsTheEvent() {
+        String operation = "POST /mini/owners/{ownerId}/report-event";
+        victim.client.expect(200, "POST", "/api/v1/activation/arm", null);
+        Attempt report = mini().get(operation);
+        assertThat(victim.activation().path("state").asString()).isEqualTo("ACTIVE");
+        String before = everything();
+        List.of(stranger(), attacker.trusted.getFirst(), attacker.recipient, victim.recipient)
+                .forEach(holder -> refused(operation, report, holder));
+        assertThat(everything()).isEqualTo(before);
+
+        assertThat(send(report, victim.trusted.getFirst()).status()).isEqualTo(report.allowed());
+        assertThat(victim.activation().path("state").asString()).isEqualTo("AWAITING_CONFIRMATION");
+    }
+
     /** Before the release: strangers, and also the owner's own persons in the wrong role. */
     @Test
     void whileConfirmationsAreAskedOnlyTheTrustedPersonReachesTheTask() {
@@ -267,6 +283,8 @@ class ForeignObjectsTests {
         }, 202));
         all.put("POST /mini/owners/{ownerId}/decline-role",
                 new Attempt("POST", "/api/v1/mini/owners/" + victim.id() + "/decline-role", () -> null, 204));
+        all.put("POST /mini/owners/{ownerId}/report-event",
+                new Attempt("POST", "/api/v1/mini/owners/" + victim.id() + "/report-event", () -> null, 204));
         all.put("GET /mini/capsules/{capsuleId}", new Attempt("GET", capsule, () -> null, 200));
         all.put("GET /mini/capsules/{capsuleId}/content", new Attempt("GET", capsule + "/content", () -> null, 200,
                 "Accept", "application/octet-stream"));
