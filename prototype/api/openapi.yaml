@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Digital Legacy Platform API
-  version: 0.10.0
+  version: 0.12.0
   description: |
     Contract between the owner web application, the Telegram Mini App and the backend (DIP-35).
     This is the working contract for implementation: the backend (DIP-31) and both clients
@@ -174,11 +174,27 @@ info:
       account presses it. The SMS check-in has the link `<web origin>/checkin#<token>`: the page reads the token from
       the fragment, shows `GET /checkins/{token}` and calls `POST /checkins/{token}/answer` only when the button is
       pressed (FR-ACT-16). Every step has new tokens; a token stops working at the next step or after an answer.
+      A check-in whose transport was not confirmed may have arrived, so its token answers too, until the step is sent
+      with a new one.
     - A step counts as sent only when at least one chosen channel confirmed transport: Telegram accepted the message,
-      or the SMS gateway accepted the SMS. Otherwise `deliveryFault` is true, the step is sent again at the next
-      `checkInTime`, and its answer window starts only after a confirmed send (FR-NOT-13).
+      or the SMS gateway accepted the SMS. Otherwise `deliveryFault` is true and the step is sent again: on a channel
+      that failed for a while in the next 15 minutes (see "Delivery"), then at the next `checkInTime`. Its full answer
+      window starts at the first confirmed send, also when that is a retry (FR-NOT-13). When no channel took a step
+      after its retries, or the next try fails too, the owner gets an email: which channels fail, and that the process
+      does not go on meanwhile. It is repeated at most every 7 days while the fault lasts. It has no token, and its
+      delivery does not count as that of a check-in. In the history it is a `NOTICE_SENT` with the channel EMAIL.
+    - Missed check-ins are not the only way to AWAITING_CONFIRMATION. A trusted person who knows that something happened
+      reports it with `POST /mini/owners/{ownerId}/report-event` (FR-ACT-17) in ACTIVE or CHECK_IN_PENDING, without
+      waiting for the owner's silence. The owner is notified at once on every channel (SMS, Telegram, email), the other
+      trusted persons are asked, and from here the process is the same: enough confirmations start WAITING_PERIOD.
+      `ActivationState.startedBy` tells the two ways apart: SILENCE or REPORT. The report is not a confirmation; the
+      person who sent it confirms like the others. The confirmations and the waiting period are needed in both ways.
+    - A report without any confirmation for 24 hours, also after every confirmation was withdrawn, ends: the process
+      returns to ACTIVE with the same `activationId`, the owner is told, and the check-ins go on from the last answer (an
+      overdue one goes out at the next `checkInTime`). With at least one confirmation the process waits without a limit,
+      as after missed check-ins.
     - In AWAITING_CONFIRMATION every trusted person gets a Telegram message with a button to the Mini App, or an SMS
-      with the bot link when Telegram does not accept it (FR-NOT-04).
+      with the bot link when Telegram does not accept it (FR-NOT-04). The person who reported the event gets none.
     - A valid confirmation counts only when the person, at the moment of confirming, can confirm in the sense above: a
       VERIFIED key and a current share of every capsule with shares. Otherwise it is accepted and its shares are
       stored, but it is not in `ActivationState.confirmations` and does not bring WAITING_PERIOD closer. A key lost
@@ -194,8 +210,8 @@ info:
       "a trusted person" and the SMS mentions nobody, because someone else may hold the owner's phone. The message goes after the
       answer to the person. A repeated confirmation that changes nothing sends nothing. Further changes by the same
       person are told after an hour, and after 5 messages in one activation after 24 hours (real clock), always with
-      the state of that moment. Only messages that a channel took count towards the 5; one that no channel took is
-      tried again after an hour. After a crash during the sending the message may come a second time. A confirmation
+      the state of that moment. Only messages that a channel took count towards the 5; one that no channel took, also after its retries, is
+      sent again after an hour. After a crash during the sending the message may come a second time. A confirmation
       withdrawn before its message was tried sends nothing; if the message was tried but reached no channel, the
       owner may be told of the withdrawal only. The confirmation that starts the waiting period sends only the notice
       of the waiting period. Every attempt is a `NOTICE_SENT` in the history, without a `personId`.
@@ -218,8 +234,23 @@ info:
       `Confirmation`. The recipient is told about every new share, which replaces the reported one of the same person.
       The owner is notified on every channel. A trusted person gets at most one message for an owner in 24 hours, and
       the owner at most one notice, whatever the number of capsules and reports; the task covers all open requests.
-      Messages are sent after the answer to the report. One that no channel took is tried again after an hour, for 7
+      Messages are sent after the answer to the report. One that no channel took, also after its retries, is sent again after an hour, for 7
       days; after a crash during the sending it may come a second time. The release, k and the recipients never change.
+
+    **Delivery.** Every message to an owner or a person is recorded with its attempts (FR-NOT-12, NFR-REL-02).
+    - An attempt that failed for a while (no answer, an overloaded or unreachable provider) is repeated on the same
+      channel 1, 5 and 15 minutes after the first attempt, by the real clock and never before the time the provider
+      asked for. A final refusal (a blocked bot, an unknown chat or address) is not repeated.
+    - The channels of an owner are independent: each is tried until it takes the message. A person is told by Telegram,
+      and by SMS as soon as a Telegram attempt fails; the first channel that takes the message ends the other.
+    - A message that lost its meaning is not sent any more: a check-in that was answered, a request after a
+      cancellation, a message to a deleted account or person.
+    - The SMS of an invitation is repeated in the same way while the invitation is open. `Person.invitationSms` shows
+      the result. The code for a phone number and the emails of registration are tried once: the person waits at the
+      screen and can ask for a new one.
+    - The history of the activation (`GET /activation/history`) has one line per finished attempt with its number
+      (`attempt`). An attempt that a stop of the server cut off has no line, and neither have invitations, key checks
+      and notices about persons.
 
     **Two clocks.** The server uses two `java.time.Clock` instances.
     - The *business clock* drives only the activation process: check-in schedule and stages, answer windows,
@@ -1109,8 +1140,8 @@ paths:
       tags: [activation]
       summary: Audit log of transitions and notifications (FR-ACT-13, FR-OWN-10)
       description: |
-        Types: `STATE_CHANGED` (from, to), `CHECK_IN_SENT` and `NOTICE_SENT` (channel, result), `CHECK_IN_ANSWERED`
-        (channel), `CONFIRMED` and `WITHDRAWN` (personId), `CANCELLED`, `CAPSULE_AVAILABLE` (capsuleId),
+        Types: `STATE_CHANGED` (from, to), `CHECK_IN_SENT` and `NOTICE_SENT` (channel, result, attempt; one event per
+        attempt), `CHECK_IN_ANSWERED` (channel), `REPORTED`, `CONFIRMED` and `WITHDRAWN` (personId), `CANCELLED`, `CAPSULE_AVAILABLE` (capsuleId),
         `SHARES_REQUESTED` (capsuleId, personId of the recipient whose capsule did not open) and `SHARE_SENT`
         (personId of the trusted person who answered such a request). Times are
         business times. No event names a capsule title or shows content.
@@ -1271,6 +1302,28 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { description: This Telegram user has no accepted role with this owner, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
         '422': { $ref: '#/components/responses/Invalid' }
+
+  /mini/owners/{ownerId}/report-event:
+    parameters:
+      - $ref: '#/components/parameters/OwnerId'
+    post:
+      operationId: miniReportEvent
+      tags: [mini-app]
+      summary: A trusted person reports that something happened to the owner; the trusted persons are asked at once (FR-ACT-17)
+      description: |
+        Starts the collection of confirmations without missed check-ins (see "Activation"). It releases nothing and is
+        no confirmation: afterwards the Mini App gets the task of `/mini/confirmations/{ownerId}`, and the person confirms.
+        In AWAITING_CONFIRMATION it changes nothing. It is accepted only from a person whose confirmation would count.
+        At most 5 reports an hour of the real clock per Telegram user.
+      security:
+        - telegramInitData: []
+      responses:
+        '204': { description: "The trusted persons are asked, now or already before" }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { description: This Telegram user is not an accepted trusted person of this owner, content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '409': { description: "The owner's process does not run (NOT_ARMED); enough persons confirmed already (WAITING_PERIOD) or the capsules are released (RELEASED); the owner has to renew the capsule keys after a cancellation (REKEY_REQUIRED); this person's key is LOST (KEY_LOST), or not VERIFIED or without a current share of every capsule (CANNOT_CONFIRM). Nothing changes", content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '422': { $ref: '#/components/responses/Invalid' }
+        '429': { $ref: '#/components/responses/RateLimited' }
 
   /mini/key-check:
     get:
@@ -1890,6 +1943,7 @@ components:
         name: { type: string, description: "Absent, like phoneMasked, once the name and phone were deleted after a decline or expiry (FR-INV-08)" }
         phoneMasked: { type: string, example: "+7 701 *** ** 00" }
         invitation: { type: string, enum: [SENT, ACCEPTED, DECLINED, EXPIRED] }
+        invitationSms: { type: string, enum: [ACCEPTED, RETRYING, FAILED], description: "Only while `invitation` is SENT: the SMS with the last link. ACCEPTED: the SMS gateway took it, which is not proof of delivery; RETRYING: it did not yet, and the server tries again; FAILED: no attempt is left, so share the bot link or resend the invitation" }
         publicKey: { type: string, format: byte, description: "Current Ed25519 public key, when one is registered" }
         safetyCode: { type: string, pattern: '^[0-9]{12}$', description: "Computed by the server from publicKey for display; the browser recomputes it before verify-key" }
         keyStatus: { $ref: '#/components/schemas/KeyStatus' }
@@ -1917,7 +1971,7 @@ components:
       properties:
         personId: { type: string, format: uuid }
         botLink: { type: string, example: "https://t.me/dl_test_bot?start=inv_q8Zr…", description: "Contains the single-use token; shown once" }
-        smsSent: { type: boolean, description: "The SMS gateway accepted the message; not proof of delivery" }
+        smsSent: { type: boolean, description: "The SMS gateway accepted the message at the first attempt; not proof of delivery. After false see `Person.invitationSms`" }
         expiresAt: { type: string, format: date-time, description: "Real clock; 14 days (FR-INV-06)" }
     OwnerName:
       type: string
@@ -2008,6 +2062,7 @@ components:
         lastCheckInAnsweredAt: { type: string, format: date-time }
         nextCheckInAt: { type: string, format: date-time }
         waitingPeriodEndsAt: { type: string, format: date-time }
+        startedBy: { type: string, enum: [SILENCE, REPORT], description: "Only in AWAITING_CONFIRMATION and WAITING_PERIOD: what asked the trusted persons, unanswered check-ins (FR-ACT-07) or the report of a trusted person (FR-ACT-17)" }
         deliveryFault: { type: boolean, description: "A check-in or notice could not be sent (FR-NOT-13, FR-NOT-14)" }
         rekeyRequired: { type: boolean, description: "Capsule keys must be rotated before the next activation (FR-CRY-18)" }
         readinessIssues: { type: array, items: { $ref: '#/components/schemas/ReadinessIssue' }, description: "Empty when the configuration is ready" }
@@ -2021,6 +2076,7 @@ components:
         to: { type: string }
         channel: { type: string, enum: [SMS, TELEGRAM, EMAIL, WEB] }
         result: { type: string, enum: [ACCEPTED, FAILED], description: "For CHECK_IN_SENT and NOTICE_SENT: transport confirmation of FR-NOT-12, not reading" }
+        attempt: { type: integer, minimum: 1, description: "For CHECK_IN_SENT and NOTICE_SENT: the number of the attempt on this channel, 1 for the first. Absent in events before v0.11.0" }
         personId: { type: string, format: uuid }
         capsuleId: { type: string, format: uuid }
     CheckInPage:
@@ -2196,8 +2252,8 @@ components:
       properties:
         type:
           type: string
-          enum: [SCHEDULED_CHECK_IN, REPEATED_CHECK_IN, FINAL_CHECK_IN, CHECK_INS_EXPIRED, WAITING_NOTICE, WAITING_END, CAPSULE_AVAILABLE]
-          description: "CHECK_INS_EXPIRED asks the trusted persons for confirmations; CAPSULE_AVAILABLE releases a capsule or repeats a recipient's notice"
+          enum: [SCHEDULED_CHECK_IN, REPEATED_CHECK_IN, FINAL_CHECK_IN, CHECK_INS_EXPIRED, REPORT_EXPIRED, WAITING_NOTICE, WAITING_END, CAPSULE_AVAILABLE]
+          description: "CHECK_INS_EXPIRED asks the trusted persons for confirmations; REPORT_EXPIRED ends a report that nobody confirmed (FR-ACT-17); CAPSULE_AVAILABLE releases a capsule or repeats a recipient's notice"
         at: { type: string, format: date-time, description: "Business time in the moved process" }
     OwnerClockAdvance:
       type: object

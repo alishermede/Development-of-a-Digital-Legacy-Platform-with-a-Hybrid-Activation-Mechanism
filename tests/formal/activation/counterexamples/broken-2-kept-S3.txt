@@ -1,0 +1,9 @@
+broken-2-kept-S3: size 2-of-3, variant kept, late server FALSE; violated: S3
+
+  1  Initial                    state = "NOT_ARMED", stage = "none", due = "none", left = 0, up = TRUE, picked = "none", conf = (p1 :> "none" @@ p2 :> "none" @@ p3 :> "none"), person = (p1 :> "able" @@ p2 :> "able" @@ p3 :> "partial"), started = "none", reported = FALSE, paused = FALSE, endsIn = 0, oldKeys = FALSE, settled = FALSE, recipient = TRUE, full = 0, given = {}, waited = -1, stopped = FALSE, flaws = {}
+  2  OwnerArms                  state = "ACTIVE", due = "SEND_SCHEDULED", left = 2
+  3  PersonReports              state = "AWAITING_CONFIRMATION", due = "REPORT_EXPIRED", started = "REPORT", reported = TRUE
+  4  PersonConfirms             conf = (p1 :> "counted" @@ p2 :> "none" @@ p3 :> "none"), given = {p1}
+  5  OwnerCancels               state = "ACTIVE", due = "SEND_SCHEDULED", started = "none", reported = FALSE, oldKeys = TRUE, stopped = TRUE
+  6  OwnerCommitsShares         person = (p1 :> "able" @@ p2 :> "able" @@ p3 :> "able"), oldKeys = FALSE
+  7  PersonReports              state = "AWAITING_CONFIRMATION", due = "REPORT_EXPIRED", started = "REPORT", reported = TRUE, given = {}, stopped = FALSE

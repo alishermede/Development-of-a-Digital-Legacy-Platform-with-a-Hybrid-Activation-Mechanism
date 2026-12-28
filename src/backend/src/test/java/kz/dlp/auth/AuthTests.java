@@ -21,6 +21,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import kz.dlp.TestHttp;
 import kz.dlp.TestcontainersConfiguration;
+import kz.dlp.notifications.DeliveryResult;
 import kz.dlp.notifications.EmailMessage;
 import kz.dlp.notifications.EmailSender;
 import kz.dlp.shared.clock.MutableSecurityClock;
@@ -94,9 +95,9 @@ class AuthTests {
         }
 
         @Override
-        public boolean sendNow(EmailMessage message) {
+        public DeliveryResult sendNow(EmailMessage message) {
             sent.add(message);
-            return true;
+            return DeliveryResult.accepted(null);
         }
 
         List<EmailMessage> to(String email) {

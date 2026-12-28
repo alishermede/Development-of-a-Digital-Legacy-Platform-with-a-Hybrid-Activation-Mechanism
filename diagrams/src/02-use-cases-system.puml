@@ -25,6 +25,7 @@ rectangle "Digital Legacy Platform" {
     usecase "UC-14\nWithdraw confirmation" as UC14
     usecase "UC-15\nOpen released capsule" as UC15
     usecase "UC-16\nDownload file from capsule" as UC16
+    usecase "UC-22\nReport the event" as UC22
   }
 
   package "System-driven" {
@@ -38,6 +39,7 @@ rectangle "Digital Legacy Platform" {
 
 Invited --> UC11
 Invited --> UC12
+Trustee --> UC22
 Trustee --> UC13
 Trustee --> UC14
 Recipient --> UC15
@@ -49,4 +51,5 @@ Timer --> UC21
 
 UC16 .> UC15 : <<extend>>
 UC13 .> UC19 : <<include>>
+UC22 .> UC18 : <<include>>
 @enduml
