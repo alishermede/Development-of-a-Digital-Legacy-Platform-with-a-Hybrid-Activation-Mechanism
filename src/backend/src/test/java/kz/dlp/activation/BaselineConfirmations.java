@@ -5,8 +5,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import kz.dlp.capsules.CapsuleCatalog;
-import kz.dlp.notifications.SmsGateway;
-import kz.dlp.notifications.TelegramMessenger;
+import kz.dlp.notifications.Outbox;
 import kz.dlp.shared.clock.BusinessClock;
 import kz.dlp.shared.clock.SecurityClock;
 import kz.dlp.shared.data.OwnerLock;
@@ -14,6 +13,7 @@ import kz.dlp.shared.security.RateLimiter;
 import kz.dlp.shared.security.WebOrigins;
 import kz.dlp.shares.ShareVault;
 import kz.dlp.trust.TrustNetwork;
+import org.jspecify.annotations.Nullable;
 import org.springframework.context.annotation.Primary;
 
 /**
@@ -43,9 +43,9 @@ class BaselineConfirmations extends Confirmations {
 
     BaselineConfirmations(ActivationStore store, ReleaseStore releases, Release release, Readiness readiness,
             TrustNetwork trust, ShareVault shares, CapsuleCatalog capsules, InvalidShares invalidShares,
-            ConfirmationNotices notices, OwnerLock ownerLock, RateLimiter limiter, BusinessClock business,
-            SecurityClock security) {
-        super(store, releases, release, readiness, trust, shares, capsules, invalidShares, notices, ownerLock,
+            ConfirmationNotices notices, Outbox outbox, OwnerLock ownerLock, RateLimiter limiter,
+            BusinessClock business, SecurityClock security) {
+        super(store, releases, release, readiness, trust, shares, capsules, invalidShares, notices, outbox, ownerLock,
                 limiter, business, security);
         this.store = store;
         this.release = release;
@@ -53,13 +53,13 @@ class BaselineConfirmations extends Confirmations {
     }
 
     @Override
-    void ask(UUID ownerId) {
+    void ask(UUID ownerId, @Nullable UUID reporter) {
         if (WAITING_OWNERS.contains(ownerId)) {
             release.startWaiting(store.find(ownerId));
             return;
         }
         if (!OWNERS.contains(ownerId)) {
-            super.ask(ownerId);
+            super.ask(ownerId, reporter);
             return;
         }
         Instant now = business.now();

@@ -264,7 +264,7 @@ class EvaluationRestartTests {
                 owner.assertNobodyCanRead();
             }
 
-            restarted.tickTo(asked.plus(ofDays(10)).plus(ofMinutes(30)));
+            restarted.moveTo(asked.plus(ofDays(10)).plus(ofMinutes(30)));
             restarted.channels().outage.clear();
             Instant fresh = asked.plus(ofDays(10)).plus(ofHours(1));
             restarted.moveTo(fresh);
@@ -302,7 +302,9 @@ class EvaluationRestartTests {
         for (OwnerCase owner : owners) {
             owner.on(restarted);
         }
+        restarted.sendDue();
         restarted.dueEvents().processDue();
+        restarted.settle();
         return restarted;
     }
 

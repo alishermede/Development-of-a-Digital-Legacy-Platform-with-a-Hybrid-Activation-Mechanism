@@ -23,12 +23,14 @@
 | E1 | WAITING_TIMER | waiting period from day 10 + 1:00; cancelled by the owner on day 14; no release up to day 74 |
 | E1 | HYBRID | trusted persons asked at day 10 + 1:00; cancelled by the owner on day 14; no release up to day 74 |
 | E4 a claim after missed check-ins | HYBRID | 1 of 2 confirmations, still AWAITING_CONFIRMATION on day 70; no release |
+| E5 with a report | HYBRID | waiting period from day 3, before any check-in; cancelled 6 d 12 h later; a new report is refused; no release |
 | E7 after the comparison | HYBRID | the key is UNVERIFIED again |
 | E3 only one of two confirms | HYBRID | AWAITING_CONFIRMATION with 1 of 2 on day 400; each trusted person got one message; no release |
-| E10 outage from day 0 | BASELINE | ACTIVE with deliveryFault for 60 days, 108 failed attempts, 0 emails; sent again at day 61, still answerable at day 64 + 0:59; no release |
-| E10 outage from day 0 | HYBRID | ACTIVE with deliveryFault for 60 days, 108 failed attempts, 0 emails; sent again at day 61, still answerable at day 64 + 0:59; no release |
-| E10 outage from day 8 | BASELINE | CHECK_IN_PENDING with deliveryFault for 60 days, 120 failed attempts, 0 emails; sent again at day 69, still answerable at day 70 + 0:59; no release |
-| E10 outage from day 8 | HYBRID | CHECK_IN_PENDING with deliveryFault for 60 days, 120 failed attempts, 0 emails; sent again at day 69, still answerable at day 70 + 0:59; no release |
+| E4 a report while the owner answers | HYBRID | without a confirmation back to ACTIVE after 24:00; confirmed by the same person: 1 of 2, still AWAITING_CONFIRMATION on day 70; no release |
+| E10 outage from day 0 | BASELINE | ACTIVE with deliveryFault for 60 days, 432 failed attempts, 8 emails; sent again at day 61, still answerable at day 64 + 0:59; no release |
+| E10 outage from day 0 | HYBRID | ACTIVE with deliveryFault for 60 days, 432 failed attempts, 8 emails; sent again at day 61, still answerable at day 64 + 0:59; no release |
+| E10 outage from day 8 | BASELINE | CHECK_IN_PENDING with deliveryFault for 60 days, 480 failed attempts, 9 emails; sent again at day 69, still answerable at day 70 + 0:59; no release |
+| E10 outage from day 8 | HYBRID | CHECK_IN_PENDING with deliveryFault for 60 days, 480 failed attempts, 9 emails; sent again at day 69, still answerable at day 70 + 0:59; no release |
 | E9 | BASELINE | 25 answers from the owner's phone in 180 days: no release, and no content for the holder of the phone (limitation) |
 | E9 | HYBRID | 25 answers from the owner's phone in 180 days: no release, and no content for the holder of the phone (limitation) |
 | E2a one confirms | HYBRID | AWAITING_CONFIRMATION with 1 of 2 on day 30; cancelled; no release up to day 90 |

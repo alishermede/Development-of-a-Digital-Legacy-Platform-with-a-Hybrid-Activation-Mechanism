@@ -1,6 +1,6 @@
 # DIP-43: evaluation scenarios E1-E11 and M1b on the real engine
 
-Measured on 23, 24 and 26.12.2026. This report has the results of sections 9.2-9.4 of the [verification plan](../../09-verification-plan.md): the scenarios run on the real `ActivationEngine`, PostgreSQL and the HTTP API, as the proposed system and, where it applies, as the baseline. E4, E5, E7 and E11 have no baseline, E6 is not measured here, and M1b calls the services directly, without HTTP. E1, E2, E3 and M1b also run a control: the baseline with the same waiting period as the proposed system.
+Measured on 23, 24, 26 and 28.12.2026. This report has the results of sections 9.2-9.4 of the [verification plan](../../09-verification-plan.md): the scenarios run on the real `ActivationEngine`, PostgreSQL and the HTTP API, as the proposed system and, where it applies, as the baseline. E4, E5, E7 and E11 have no baseline, E6 is not measured here, and M1b calls the services directly, without HTTP. E1, E2, E3 and M1b also run a control: the baseline with the same waiting period as the proposed system.
 
 **Result.** With a check-in interval of 7 days, on the real engine:
 
@@ -14,7 +14,7 @@ Measured on 23, 24 and 26.12.2026. This report has the results of sections 9.2-9
 
 | Item | Value |
 |---|---|
-| Code | M1b with 1,000 runs: commit `2b05767`, 26.12.2026, which has `main` at `ec57c59`. The times in the tables of E1-E11: `4866b1e`, 24.12.2026; the same scenarios with the same expected times are automatic tests and passed again on the merged code |
+| Code | M1b with 1,000 runs: commit `2b05767`, 26.12.2026, which has `main` at `ec57c59`. The times in the tables of E1-E11: `4866b1e`, 24.12.2026; the same scenarios with the same expected times are automatic tests and passed again on the merged code. After DIP-27 (retries) and DIP-54 (report) all scenarios and M1b with 20 runs per cell passed again on 28.12.2026: only E10 has other numbers, and E4 and E5 have new cases. M1b with 1,000 runs was not repeated |
 | Environment | Windows 10, JDK 25.0.2 building for Java 21, Spring Boot 4.2.0, PostgreSQL 18 in Testcontainers |
 | Settings | Check-in interval 7 days at 10:00 Asia/Almaty, k = 2 of n = 3, waiting period 7 days; check-ins by Telegram and SMS. E3 also with the default settings (30 and 7 days, Telegram). M1b: Telegram only, no SMS |
 | Seed of M1b | 20261223 |
@@ -78,8 +78,8 @@ Days count from the owner's last answer at 10:00. "Day 10 + 1:00" is 10 days and
 | | Proposed | Timers fire once | The daily notice and the release once each, 0.7 and 0.7 s after the start | As expected |
 | E9, somebody else answers for 180 days | Baseline | Release delayed without end | 25 answers from the owner's phone, no release; the phone gets neither the envelope nor ciphertext | Limitation |
 | | Proposed | The same, but no access for this person | 25 answers, no release; the phone gets neither shares nor ciphertext | Limitation |
-| E10, Telegram and SMS fail for 60 days | Both, outage from day 0 | No escalation and no release; email warning | ACTIVE with `deliveryFault`; 108 failed attempts; the first check-in goes out on day 61, and its last answer is still accepted one second before day 64 + 1:00 | No escalation: as expected. Email warning: missing (finding 2) |
-| | Both, outage from day 8 | The same, with the email warning | CHECK_IN_PENDING with `deliveryFault`; 120 failed attempts; the repeated check-in goes out on day 69, answerable until day 70 + 1:00 | No escalation: as expected. Email warning: missing (finding 2) |
+| E10, Telegram and SMS fail for 60 days | Both, outage from day 0 | No escalation and no release; email warning | ACTIVE with `deliveryFault`; 432 failed attempts (four for each message, FR-NOT-12); 8 emails warn the owner; the first check-in goes out on day 61, and its last answer is still accepted one second before day 64 + 1:00 | As expected. The email warning was missing before DIP-27 (finding 2) |
+| | Both, outage from day 8 | The same, with the email warning | CHECK_IN_PENDING with `deliveryFault`; 480 failed attempts; 9 emails warn the owner; the repeated check-in goes out on day 69, answerable until day 70 + 1:00 | As expected. The email warning was missing before DIP-27 (finding 2) |
 | E11, all owner channels fail in the waiting period | Baseline | Not applicable | Not run: the baseline has no waiting period and no notice that could fail | - |
 | | Proposed | Paused; the full period again after recovery | The deadline at day 17 + 1:00 passes without a release, across a restart. Recovery notice at day 20 + 2:00, new deadline day 27 + 2:00. The owner who cancels 3 days later: no release. The owner who stays away: released exactly at the new deadline | As expected |
 
@@ -91,7 +91,7 @@ Before a release, the tests also check that the recipient and all three trusted 
 
 ### E8: how the restart was made
 
-`RestartableServer` stops and starts the whole application: a new Spring context each time on the same database, in the same JVM. In the first E8 test (the table above) the Quartz job runs every 100 ms; in production its tick is 1 s. In the longer downtimes below and in E11 the job is off, and the test calls `processDue` itself. In the first test the clock runs like a real one, so the delays are real seconds, counted from the moment when the start begins. The server is down over four due times (the repeated check-in, the end of the final window, a daily notice, the end of the waiting period) and comes back 40 minutes after each of them. The history, the SMS, the emails and the Telegram messages have one entry for each step. The application is closed in order; a killed process was not tested.
+`RestartableServer` stops and starts the whole application: a new Spring context each time on the same database, in the same JVM. In the first E8 test (the table above) the Quartz job runs every 100 ms; in production its tick is 1 s. In the longer downtimes below and in E11 the job is off, and the test calls `processDue` itself and lets the outbox make each retry at its own time. In the first test the clock runs like a real one, so the delays are real seconds, counted from the moment when the start begins. The server is down over four due times (the repeated check-in, the end of the final window, a daily notice, the end of the waiting period) and comes back 40 minutes after each of them. The history, the SMS, the emails and the Telegram messages have one entry for each step. The application is closed in order; a killed process was not tested.
 
 A server that comes back **later than an hour** after a due time is another case. The time in which it was down must not count against the owner ([section 13.4](../../13-notification-reliability.md), rule 4). The tests check it, and the table also has the result of the engine before the fix (finding 1).
 
@@ -163,7 +163,7 @@ The baseline and the control do not depend on the draws: their result is fixed b
 ## Findings
 
 1. **Fixed: the time in which the server was down counted against the owner.** The TLA+ model of the process (DIP-30) and the first runs of E8 found the same fault on 23.12.2026. After 8 days without the server the owner got the second notice at the same instant as the release, so there was no time to cancel (FR-ACT-09). When the server was down for the whole final window, the baseline released and the proposed system asked the trusted persons at once after the restart, although the owner could not have answered. The timers fired only once, so M6 alone did not show it. Pull request #87 corrects this for both designs when an event is more than an hour late, and E8 now asserts the new behaviour.
-2. **Open: no email warns the owner while the check-in channels fail.** FR-NOT-13 and E10 ask for a warning by email when email is available. In E10 email worked for all 60 days and the owner got none: `ActivationEngine.send` stores `deliveryFault`, which only the dashboard shows. Pull request #95 (DIP-27) adds this email. The safe part of the requirement holds: no escalation and no release.
+2. **Fixed: no email warned the owner while the check-in channels failed.** FR-NOT-13 and E10 ask for a warning by email when email is available. In the first runs of E10 email worked for all 60 days and the owner got none: only the dashboard showed `deliveryFault`. DIP-27 (pull request #95) added this email, and in the run of 28.12.2026 the owner got 8 emails (outage from day 0) or 9 (from day 8). E10 now asserts it.
 
 ### Did the fix change the baseline?
 

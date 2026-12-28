@@ -161,17 +161,13 @@ final class OwnerCase {
                 now().toString(), TestPersons.items(task, (share, recipientKey) ->
                         CapsuleCrypto.seal(recipientKey, CapsuleCrypto.open(holder.key(), share))), holder.key());
         mini(holder, "POST", path, body, 202, null);
-        // The owner is told of a confirmation from a queue (FR-NOT-05): wait, so that the messages keep their order.
-        long end = System.nanoTime() + Duration.ofSeconds(10).toNanos();
-        while (server.messages().pending() > 0) {
-            assertThat(System.nanoTime()).as("the queue is empty in time").isLessThan(end);
-            Thread.onSpinWait();
-        }
+        server.settle();
     }
 
     /** The button of the Mini App that starts the confirmations without missed check-ins (FR-ACT-17). */
     void report(Holder holder) {
         mini(holder, "POST", "/api/v1/mini/owners/" + id + "/report-event", null, 204, null);
+        server.settle();
     }
 
     JsonNode mini(Holder holder, String method, String path, @Nullable String json, int status,

@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import kz.dlp.notifications.DeliveryResult;
 import kz.dlp.notifications.EmailMessage;
 import kz.dlp.notifications.EmailSender;
 import kz.dlp.notifications.SmsGateway;
@@ -12,8 +13,8 @@ import kz.dlp.notifications.TelegramMessenger;
 import kz.dlp.shared.clock.SecurityClock;
 
 /**
- * Test doubles for Telegram, SMS and email in one: every message is recorded with its time, and a channel refuses the
- * messages to an address in {@link #outage}.
+ * Test doubles for Telegram, SMS and email in one: every message is recorded with its time, and a channel cannot be
+ * reached for the addresses in {@link #outage}.
  */
 final class RecordedChannels implements TelegramMessenger, SmsGateway, EmailSender {
 
@@ -37,31 +38,32 @@ final class RecordedChannels implements TelegramMessenger, SmsGateway, EmailSend
         return messages.stream().filter(message -> message.to().equals(address)).toList();
     }
 
-    private boolean deliver(String channel, String to, String text) {
+    private DeliveryResult deliver(String channel, String to, String text) {
         boolean accepted = !outage.contains(to);
         if (recording) {
             messages.add(new Message(clock.now(), channel, to, text, accepted));
         }
-        return accepted;
+        return accepted ? DeliveryResult.accepted(null)
+                : DeliveryResult.transientFailure(DeliveryResult.Category.NETWORK);
     }
 
     @Override
-    public boolean send(long telegramUserId, String text) {
+    public DeliveryResult send(long telegramUserId, String text) {
         return deliver("TELEGRAM", Long.toString(telegramUserId), text);
     }
 
     @Override
-    public boolean sendWithButton(long telegramUserId, String text, String buttonText, String callbackData) {
+    public DeliveryResult sendWithButton(long telegramUserId, String text, String buttonText, String callbackData) {
         return deliver("TELEGRAM", Long.toString(telegramUserId), text);
     }
 
     @Override
-    public boolean sendWithAppButton(long telegramUserId, String text, String buttonText, String url) {
+    public DeliveryResult sendWithAppButton(long telegramUserId, String text, String buttonText, String url) {
         return deliver("TELEGRAM", Long.toString(telegramUserId), text);
     }
 
     @Override
-    public boolean send(String phone, String text) {
+    public DeliveryResult send(String phone, String text) {
         return deliver("SMS", phone, text);
     }
 
@@ -71,7 +73,7 @@ final class RecordedChannels implements TelegramMessenger, SmsGateway, EmailSend
     }
 
     @Override
-    public boolean sendNow(EmailMessage message) {
+    public DeliveryResult sendNow(EmailMessage message) {
         return deliver("EMAIL", message.to(), message.text());
     }
 }
