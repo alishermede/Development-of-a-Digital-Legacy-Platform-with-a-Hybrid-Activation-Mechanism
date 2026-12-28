@@ -1,0 +1,49 @@
+name: Outside check
+
+# Asks a stand from the internet every few minutes and tells the operator in Telegram when it cannot be reached
+# (QR-07). Off until the repository variable STAND_MONITOR is "on". Guide: scripts/monitor/README.md.
+on:
+  schedule:
+    # Not at the start of an hour, when scheduled runs are delayed most.
+    - cron: "3-58/5 * * * *"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "scripts/monitor/**"
+      - ".github/workflows/outside-check.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: node --test scripts/monitor/check.test.mjs
+
+  look:
+    if: github.event_name != 'pull_request' && vars.STAND_MONITOR == 'on'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    concurrency: outside-check
+    steps:
+      - uses: actions/checkout@v7
+      # What the last run found, so that an outage is told once and not every five minutes.
+      - id: last
+        uses: actions/cache/restore@v6
+        with:
+          path: stand-state
+          key: stand-state-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: stand-state-
+      - run: node scripts/monitor/check.mjs
+        env:
+          STAND_URL: ${{ secrets.STAND_URL }}
+          OPERATOR_BOT_TOKEN: ${{ secrets.OPERATOR_BOT_TOKEN }}
+          OPERATOR_CHAT_ID: ${{ secrets.OPERATOR_CHAT_ID }}
+      - if: always() && hashFiles('stand-state') != ''
+        uses: actions/cache/save@v6
+        with:
+          path: stand-state
+          key: stand-state-${{ github.run_id }}-${{ github.run_attempt }}
