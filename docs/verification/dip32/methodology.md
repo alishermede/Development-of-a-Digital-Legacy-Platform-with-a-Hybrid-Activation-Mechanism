@@ -8,7 +8,7 @@ Updated 2 December 2026. Responsible: Aibyn Samat; reviewer: Alisher Medebaev. F
 
 ## Scope
 
-We compare quorum and timing policies under declared synthetic assumptions. The proposed H1 is recorded in section 9 and sources-and-h1.md and awaits supervisor approval. Current results are exploratory.
+We compare quorum and timing policies under declared synthetic assumptions. The proposed H1 is recorded in section 9 and sources-and-h1.md; the supervisor approved it after these results (recorded 28 December 2026). Current results are exploratory.
 
 The old `pre-defense-model.cjs` and its historical report remain intact. This experiment is a separate, more parameterised model, not a replacement for backend validation or a formal proof.
 
@@ -74,4 +74,4 @@ The Node tests use deterministic boundary cases, a known binomial-tail oracle, i
 
 Not included: repeated activity/annual false-alarm hazard, correlated trustee behaviour, full reachability/delivery/retry state machine, notification failure recovery, real cancellation authentication, backend races, encryption/share reconstruction, recipient offline/key loss and device benchmarks. Fail-closed delivery guards remain specified in docs/13 and the historical guard model; this model does not claim to test them.
 
-The 30-day default is the main reference; 7 days is a separate sensitivity table. The original q=0.1 / p=0.05 / 90-day sweep remains an explicitly assumed design experiment. The proposed-H1 runner uses a separate 180-day approximation, literature-inspired attack stress cases and a waiting-only baseline; see sources-and-h1.md. Approval and real-system evidence remain pending.
+The 30-day default is the main reference; 7 days is a separate sensitivity table. The original q=0.1 / p=0.05 / 90-day sweep remains an explicitly assumed design experiment. The proposed-H1 runner uses a separate 180-day approximation, literature-inspired attack stress cases and a waiting-only baseline; see sources-and-h1.md. Real-system evidence remains pending.

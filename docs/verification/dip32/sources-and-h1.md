@@ -1,6 +1,6 @@
 # DIP-32: proposed H1 and parameter provenance
 
-2 December 2026. Status: proposed by the team; supervisor approval pending. No confirmatory hypothesis acceptance is reported.
+2 December 2026. Status: proposed by the team on 2 December and approved by the supervisor (recorded 28 December 2026), after the exploratory results. The generated `h1-summary.md` keeps the wording of its run. No confirmatory hypothesis acceptance is reported.
 
 ## Proposed protocol
 
