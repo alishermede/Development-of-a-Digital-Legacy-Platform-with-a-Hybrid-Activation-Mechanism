@@ -15,6 +15,7 @@ Unit and integration tests live next to the code they test; this folder holds th
 | [`formal/activation/`](formal/activation/) | TLA+ model of the activation process, properties S1-S5 and broken variants, checked with TLC (`run.sh`); see the [report](../docs/verification/dip30/tla-activation.md) | DIP-30 |
 | [`load/`](load/) | The whole server with 1,000 concurrent owners, with killed processes, and restored from an encrypted backup; run by hand, see the [results](../docs/verification/load-and-recovery.md) | — |
 | [`e2e/`](e2e/) | The whole product in Docker with a fake Telegram, driven in Chrome: a full cycle with a release and with a cancellation; "stolen database" (E6, M2, M5), see the [report](../docs/verification/dip34/stolen-database.md). CI runs both | DIP-34 |
+| [`zap/`](zap/) | OWASP ZAP against a fresh end-to-end stand: the pages and every operation of the API, without a login and with a session; see the [report](../docs/verification/dip34/attack-tests.md#owasp-zap) | DIP-34 |
 
 ## Pre-defense design model
 

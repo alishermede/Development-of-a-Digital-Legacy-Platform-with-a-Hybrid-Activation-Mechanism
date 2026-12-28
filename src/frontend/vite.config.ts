@@ -2,6 +2,7 @@ import { defineConfig } from "vite";
 import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { mockPlugin } from "./dev/mock-server.mjs";
+import { integrityPlugin } from "./dev/integrity.mjs";
 export default defineConfig(({ mode }) => ({
   plugins: [
     ...(mode === "mock" ? [mockPlugin()] : []),
@@ -17,6 +18,7 @@ export default defineConfig(({ mode }) => ({
         },
       },
     },
+    integrityPlugin(),
   ],
   resolve: {
     alias: {

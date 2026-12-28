@@ -1,0 +1,47 @@
+name: OWASP ZAP
+
+# ZAP against a stand that exists only on this runner, with invented data (tests/zap/README.md).
+on:
+  pull_request:
+    paths:
+      - "deploy/web/**"
+      - "prototype/api/openapi.yaml"
+      - "src/backend/src/main/**"
+      - "src/frontend/**"
+      - "tests/e2e/*"
+      - "tests/zap/**"
+      - ".github/workflows/zap.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [passive, active]
+    name: ${{ matrix.mode }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: tests/zap/package-lock.json
+      - run: npm ci --prefix tests/zap
+      - run: bash tests/zap/run.sh ${{ matrix.mode }}
+      # The reports hold only the invented data of a stand that is already deleted.
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: zap-${{ matrix.mode }}
+          path: |
+            tests/zap/out/*.html
+            tests/zap/out/*.json
+            tests/zap/out/*.log
+            !tests/zap/out/session.json
+          retention-days: 14

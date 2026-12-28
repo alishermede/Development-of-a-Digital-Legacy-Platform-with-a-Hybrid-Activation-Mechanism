@@ -1,0 +1,8 @@
+{
+  "name": "mura-zap",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "yaml": "^2.8.1"
+  }
+}
