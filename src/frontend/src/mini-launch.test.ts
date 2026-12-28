@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { invitationFromUrl } from "./mini-launch";
+import { invitationFromUrl, keyCheckFromUrl } from "./mini-launch";
 it("reads inline invitation and removes only its parameter", () => {
   expect(
     invitationFromUrl(
@@ -17,3 +17,17 @@ it.each([
   expect(value.token).toBe("");
   expect(value.cleanUrl).toBe("/mini");
 });
+it("reads the key check of a bot button and removes only its parameter", () => {
+  expect(
+    keyCheckFromUrl("https://example.test/mini?key-check=1&lang=kk#tgWebApp"),
+  ).toEqual({ keyCheck: true, cleanUrl: "/mini?lang=kk#tgWebApp" });
+});
+it.each(["", "?key-check=0", "?key-check=", "?key-check=1&key-check=1"])(
+  "starts no key check for %j",
+  (query) => {
+    expect(keyCheckFromUrl("https://example.test/mini" + query)).toEqual({
+      keyCheck: false,
+      cleanUrl: "/mini",
+    });
+  },
+);

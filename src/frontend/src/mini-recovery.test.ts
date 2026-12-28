@@ -5,15 +5,17 @@ import { generateIdentity, wipe } from "../../crypto-core/src/index";
 
 function fixture() {
   const records = new Map<string, string>();
+  const restorable = new Set<string>();
   const store = {
     async getItem(k: string) {
-      return { value: records.get(k) ?? null };
+      return { value: records.get(k) ?? null, canRestore: restorable.has(k) };
     },
     async setItem(k: string, v: string) {
       records.set(k, v);
     },
     async deleteItem(k: string) {
       records.delete(k);
+      restorable.delete(k);
     },
   };
   let profile: MiniMe = { keyStatus: "LOST", roles: [] };
@@ -44,6 +46,7 @@ function fixture() {
   const keys = new MiniKeyStore(store);
   return {
     records,
+    restorable,
     keys,
     api,
     client: new MiniClient(api, keys),
@@ -89,8 +92,34 @@ it("does not replace a live key or create a staged key without LOST", async () =
   expect(f.puts()).toBe(0);
   wipe(key.secretKey);
 });
-it("does not overwrite a corrupt staged replacement", async () => {
+it("replaces a corrupt staged key once the server has recorded the loss", async () => {
   const f = fixture();
+  f.records.set("mura_identity_v1_pending", "corrupt");
+  expect(await f.client.reconcileKey(await f.api.me())).toBe(false);
+  expect(f.records.get("mura_identity_v1_pending")).toBe("corrupt");
+  await f.client.replaceLostKey();
+  expect(f.puts()).toBe(1);
+  expect(f.records.has("mura_identity_v1_pending")).toBe(false);
+  const key = await f.keys.read();
+  expect(toBase64(key!.publicKey)).toBe((await f.api.me()).publicKey);
+  wipe(key!.secretKey);
+});
+it("does not replace a staged key that Telegram can restore", async () => {
+  const f = fixture();
+  f.restorable.add("mura_identity_v1_pending");
+  await expect(f.client.replaceLostKey()).rejects.toThrow(
+    "KEY_RESTORE_REQUIRED",
+  );
+  expect(f.records.size).toBe(0);
+  expect(f.puts()).toBe(0);
+});
+it("does not overwrite a corrupt staged replacement while the server has a key", async () => {
+  const f = fixture();
+  f.profile({
+    keyStatus: "UNVERIFIED",
+    roles: [],
+    publicKey: toBase64(new Uint8Array(32)),
+  });
   f.records.set("mura_identity_v1_pending", "corrupt");
   await expect(f.client.replaceLostKey()).rejects.toThrow("KEY_CORRUPT");
   expect(f.records.get("mura_identity_v1_pending")).toBe("corrupt");

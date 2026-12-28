@@ -170,6 +170,9 @@
 .mini-message p {
   font-size: 12px;
 }
+.mini-card .mini-message {
+  margin: 14px 0 0;
+}
 .mini-count {
   border: 1px solid #dce5cf;
   border-radius: 6px;

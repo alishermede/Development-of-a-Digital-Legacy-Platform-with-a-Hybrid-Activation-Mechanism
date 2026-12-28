@@ -34,6 +34,7 @@ import {
   initials,
   invitationText,
   newTrustedKeys,
+  personName,
   trustChangeNotes,
 } from "./person-view";
 import { loadWorkspace, type AuditEvent } from "./workspace-loader";
@@ -54,6 +55,8 @@ import {
 import { isResultUnknown, OwnerApi, type UnlockedOwner } from "./owner-api";
 import { activationNotes, buttonReasons, ownerTime } from "./activation-view";
 import { CapsuleForm } from "./CapsuleForm";
+import { CapsuleEditor } from "./CapsuleEditor";
+import { OLD_LEFT, UNCHANGED } from "./capsule-edit-messages";
 import {
   conflictText,
   openSettings,
@@ -168,6 +171,7 @@ export function ConnectedCabinet({
     capsule: CapsuleView;
     bundle: CapsuleBundle;
   }>();
+  const [edit, setEdit] = useState<CapsuleView>();
   const [remove, setRemove] = useState<CapsuleView>();
   const [link, setLink] = useState<{ url: string; resent?: boolean }>();
   const [editPerson, setEditPerson] = useState<Person>();
@@ -231,7 +235,8 @@ export function ConnectedCabinet({
   } = useKeyUpdater(client, owner, () => void reload());
   useEffect(() => {
     if (data && !busy && !stay) updater?.consider(data);
-  }, [updater, data, busy, stay]);
+    // `edit`: an open edit form holds the update back, so its state is considered again after it.
+  }, [updater, data, busy, stay, edit]);
   // Changes wait for the key update; reading does not.
   const blocked = busy || updating;
   // The server refuses changes of capsules, persons and settings in these states.
@@ -680,22 +685,37 @@ export function ConnectedCabinet({
                               {c.recipientIds
                                 .map(
                                   (id) =>
-                                    data.persons.find((p) => p.id === id)
-                                      ?.name || "Получатель недоступен",
+                                    personName(data.persons, id) ||
+                                    "Получатель недоступен",
                                 )
                                 .join(", ")}
                             </p>
                           </button>
-                          <button
-                            className="text-button"
-                            disabled={blocked || !!stateBlock}
-                            aria-describedby={
-                              stateBlock ? "state-block" : undefined
-                            }
-                            onClick={() => setRemove(c)}
-                          >
-                            Удалить
-                          </button>
+                          <div className="capsule-actions">
+                            {c.keyVersion > 0 && (
+                              <button
+                                className="text-button"
+                                aria-label={`Изменить капсулу: ${c.title}`}
+                                disabled={blocked || !!stateBlock}
+                                aria-describedby={
+                                  stateBlock ? "state-block" : undefined
+                                }
+                                onClick={() => setEdit(c)}
+                              >
+                                Изменить
+                              </button>
+                            )}
+                            <button
+                              className="text-button"
+                              disabled={blocked || !!stateBlock}
+                              aria-describedby={
+                                stateBlock ? "state-block" : undefined
+                              }
+                              onClick={() => setRemove(c)}
+                            >
+                              Удалить
+                            </button>
+                          </div>
                         </article>
                       ))}
                     </div>
@@ -725,7 +745,7 @@ export function ConnectedCabinet({
                             {initials(p.name ?? "") || "?"}
                           </span>
                           <div>
-                            <h3>{p.name ?? "Имя удалено"}</h3>
+                            <h3>{personName([p], p.id)}</h3>
                             {p.phoneMasked && (
                               <p className="person-phone">{p.phoneMasked}</p>
                             )}
@@ -886,6 +906,38 @@ export function ConnectedCabinet({
             setMessageError(false);
             setMessage(
               `Капсула сохранена. ${whoConfirms({ k: data.settings.k, names: holderNames(data.persons) })}`,
+            );
+          }}
+        />
+      )}
+      {edit && data && (
+        <CapsuleEditor
+          client={client}
+          owner={owner}
+          capsule={edit}
+          paused={updating}
+          persons={data.persons}
+          k={data.settings.k}
+          capsules={data.capsules}
+          refresh={reload}
+          onClose={(changed) => {
+            keepFocus.current = true;
+            setEdit(undefined);
+            if (changed) void reload();
+          }}
+          onSaved={async (result, newVersion) => {
+            keepFocus.current = true;
+            setEdit(undefined);
+            if (result !== "unchanged") await reload();
+            setMessageError(result === "old-left");
+            setMessage(
+              result === "unchanged"
+                ? UNCHANGED
+                : result === "old-left"
+                  ? OLD_LEFT
+                  : newVersion
+                    ? `Изменения сохранены. ${whoConfirms({ k: data.settings.k, names: holderNames(data.persons) })}`
+                    : "Изменения сохранены.",
             );
           }}
         />
@@ -1357,7 +1409,7 @@ function RemovePersonDialog({
   return (
     <Dialog title="Удалить человека?" onClose={() => !busy && close()}>
       <p className="person-name">
-        <strong>{person.name ?? "Имя удалено"}</strong>
+        <strong>{personName([person], person.id)}</strong>
         {person.phoneMasked ? `, ${person.phoneMasked}` : ""}
       </p>
       {person.invitation === "SENT" && (

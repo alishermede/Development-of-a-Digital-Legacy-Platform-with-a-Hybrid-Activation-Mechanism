@@ -12,7 +12,15 @@ export function initials(name: string) {
     .toUpperCase();
 }
 
+/** The name in a list; it is deleted after a decline and when an invitation expired (FR-INV-08). */
+export function personName(persons: Person[], id: string) {
+  const person = persons.find((p) => p.id === id);
+  return person && (person.name || "Имя удалено");
+}
+
 export function invitationText(p: Person) {
+  if (p.invitation === "EXPIRED" && !p.name)
+    return "Приглашение не приняли вовремя, имя и телефон удалены";
   return {
     SENT: "Ожидает ответа",
     ACCEPTED: "Приглашение принято",

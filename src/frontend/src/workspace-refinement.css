@@ -370,7 +370,7 @@
   font-size: 11px;
   line-height: 1.6;
 }
-.connected-shell .capsule-card > .text-button {
+.connected-shell .capsule-actions .text-button {
   align-self: center;
   margin-top: 0;
   min-height: 44px;

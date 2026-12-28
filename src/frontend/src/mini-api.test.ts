@@ -325,6 +325,10 @@ it("refuses an empty task even when blocked recipients are listed", async () => 
   expect(calls.some((c) => c.method === "POST")).toBe(false);
   wipe(key.secretKey);
 });
+let report: () => Response;
+beforeEach(() => {
+  report = () => Response.json({ outcome: "REQUESTED" });
+});
 async function recipientFixture(
   version = "1",
   tamper = false,
@@ -352,12 +356,14 @@ async function recipientFixture(
       ? Response.json(me)
       : path.endsWith("/content")
         ? new Response(content, { headers: { "X-DL-Key-Version": version } })
-        : Response.json({
-            id: capsuleId,
-            keyVersion: 1,
-            encryptedTitle,
-            sealedShares,
-          });
+        : path.endsWith("/invalid-shares")
+          ? report()
+          : Response.json({
+              id: capsuleId,
+              keyVersion: 1,
+              encryptedTitle,
+              sealedShares,
+            });
   wipe(key.secretKey);
   wipe(capsuleKey);
   shares.forEach(wipe);
@@ -403,6 +409,8 @@ it("says that a capsule was handed over for the key before the replacement", asy
   await recipientFixture();
   memory.clear();
   await registerLocal();
+  report = () =>
+    Response.json({ status: 409, code: "KEY_NOT_VERIFIED" }, { status: 409 });
   const message = await failure(client.open(capsuleId));
   expect(message).toContain("для прежнего ключа");
   expect(message).not.toContain("соединение");
@@ -428,7 +436,7 @@ it.each<[string, (keys: any) => void]>([
   await recipientFixture();
   change(edit);
   const message = await failure(client.open(capsuleId));
-  expect(message).toContain("повреждены");
+  expect(message).toContain("части ключа не подошли");
   expect(message).not.toContain("прежнего");
 });
 it("blames the connection only when the connection failed", async () => {

@@ -101,6 +101,20 @@ export const chooseFiles = (el: HTMLInputElement, files: File[]) =>
   });
 export const goBack = async () => {
   await settle(50);
-  await act(async () => history.back());
+  await act(
+    () =>
+      new Promise<void>((done, failed) => {
+        const late = setTimeout(() => failed(new Error("No popstate")), 5000);
+        window.addEventListener(
+          "popstate",
+          () => {
+            clearTimeout(late);
+            done();
+          },
+          { once: true },
+        );
+        history.back();
+      }),
+  );
   await settle(100);
 };

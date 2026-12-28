@@ -11,8 +11,8 @@ import {
   generateCapsuleKey,
   encryptField,
   decryptField,
-  encryptContent,
-  decryptContent,
+  decodeBundle,
+  CryptoCoreError,
   wrapCapsuleKey,
   unwrapCapsuleKey,
   splitAndSeal,
@@ -54,7 +54,13 @@ export type CapsuleDraft = {
   /** splitToken() of the persons and the k that the form showed. */
   split?: string;
 };
-export type SaveStage = "encrypting" | "creating" | "uploading" | "committing";
+export type SaveStage =
+  | "encrypting"
+  | "creating"
+  | "uploading"
+  | "committing"
+  /** PATCH: the recipients and the delay of a saved capsule. */
+  | "updating";
 
 export class CabinetError extends Error {
   constructor(public code: string) {
@@ -87,6 +93,7 @@ export const capsulePath = (id: string) =>
 export class CabinetApi {
   private verified = new Map<string, string>();
   private saving = false;
+  private keyUpdateHolds = 0;
   // What the owner did in this session. Such a change needs no second question.
   /** The persons as the server last showed them to the owner. */
   private shown = new Map<string, Person>();
@@ -254,6 +261,21 @@ export class CabinetApi {
     return this.saving;
   }
   /**
+   * An open edit form works with one version of its capsule, so the automatic key update waits
+   * until the form is closed. Returns the release.
+   */
+  holdKeyUpdate() {
+    let held = true;
+    this.keyUpdateHolds++;
+    return () => {
+      if (held) this.keyUpdateHolds--;
+      held = false;
+    };
+  }
+  get isKeyUpdateHeld() {
+    return this.keyUpdateHolds > 0;
+  }
+  /**
    * The persons who get a share of a capsule key: exactly the trusted persons with VERIFIED
    * keys, as PUT /shares requires. Each key must be the one whose code the owner compared in
    * this session (FR-CRY-17).
@@ -300,8 +322,15 @@ export class CabinetApi {
   }
   async open(
     id: string,
+    { signal, onProgress }: DownloadOptions = {},
   ): Promise<{ meta: CapsuleMeta; bundle: CapsuleBundle }> {
-    const meta = await this.api.request<CapsuleMeta>(capsulePath(id));
+    const meta = await this.api.request<CapsuleMeta>(
+      capsulePath(id),
+      "GET",
+      undefined,
+      false,
+      { signal },
+    );
     if (meta.id !== id || meta.keyVersion < 1)
       throw new CabinetError("CONTENT_NOT_COMMITTED");
     const response = await this.api.raw(
@@ -310,15 +339,24 @@ export class CabinetApi {
       undefined,
       false,
       { Accept: "application/octet-stream" },
+      { signal },
     );
     if (response.headers.get("X-DL-Key-Version") !== String(meta.keyVersion))
       throw new CabinetError("VERSION_CHANGED");
-    const bytes = new Uint8Array(await response.arrayBuffer());
-    const bundle = await this.usingCapsuleKey(meta, (key) =>
-      decryptContent(key, id, bytes),
+    const bytes = await readBody(response, meta.sizeBytes, {
+      signal,
+      onProgress,
+    });
+    const container = await this.usingCapsuleKey(meta, (key) =>
+      decryptField(key, id, "content", bytes),
     );
-    this.owner.assertOpen();
-    return { meta, bundle };
+    try {
+      signal?.throwIfAborted();
+      this.owner.assertOpen();
+      return { meta, bundle: decodeBundle(container) };
+    } finally {
+      wipe(container);
+    }
   }
   /**
    * After an IncompleteSave the owner may retry with its capsule ID. The capsule of the failed
@@ -335,19 +373,10 @@ export class CabinetApi {
     let started = false;
     const id = retry?.capsuleId ?? crypto.randomUUID();
     const key = generateCapsuleKey();
-    const fileBytes: Uint8Array[] = [];
+    let container: Uint8Array | undefined;
     try {
       this.owner.assertOpen();
-      if (
-        !draft.title.trim() ||
-        draft.title.trim().length > 80 ||
-        !Number.isInteger(draft.releaseDelayDays) ||
-        draft.releaseDelayDays < 0 ||
-        draft.releaseDelayDays > 365
-      )
-        throw new CabinetError("INVALID_DRAFT");
-      if (draft.files.reduce((sum, f) => sum + f.size, 0) > 50_000_000)
-        throw new CabinetError("CAPSULE_TOO_LARGE");
+      checkDraft(draft);
       const [persons, settings] = await Promise.all([
         this.api.request<Person[]>("/persons"),
         this.api.request<Settings>("/activation/settings"),
@@ -375,27 +404,16 @@ export class CabinetApi {
       )
         throw new CabinetError("SPLIT_NOT_APPROVED");
       progress(stage);
-      const files = [];
-      for (const file of draft.files) {
-        const data = new Uint8Array(await file.arrayBuffer());
-        fileBytes.push(data);
-        files.push({
-          name: file.name,
-          type: file.type || "application/octet-stream",
-          data,
-        });
-      }
-      const bundle = { text: draft.text, files };
-      // Check the total container, including manifest, before sending any metadata.
-      const preflight = encodeBundle(bundle);
-      wipe(preflight);
+      // Also checks the total size, including the manifest, before sending any metadata.
+      container = await packContent(draft);
       const encryptedTitle = toBase64(
         await encryptField(key, id, "title", utf8(draft.title.trim())),
       );
       const ownerWrappedKey = await this.owner.withAccountKey(async (account) =>
         toBase64(await wrapCapsuleKey(key, account, id)),
       );
-      const content = await encryptContent(key, id, bundle);
+      const content = await encryptField(key, id, "content", container);
+      wipe(container);
       const shares = await splitAndSeal(
         key,
         settings.k,
@@ -490,7 +508,7 @@ export class CabinetApi {
     } finally {
       this.saving = false;
       wipe(key);
-      fileBytes.forEach(wipe);
+      if (container) wipe(container);
     }
   }
   /** What an unfinished save left on the server under this ID. */
@@ -609,6 +627,68 @@ export class CabinetApi {
   }
 }
 
+export type DownloadOptions = {
+  signal?: AbortSignal;
+  /** Received and expected bytes of the ciphertext. */
+  onProgress?: (received: number, total: number) => void;
+};
+async function readBody(
+  response: Response,
+  size: number | undefined,
+  { signal, onProgress }: DownloadOptions,
+) {
+  if (!onProgress || !response.body || !size)
+    return new Uint8Array(await response.arrayBuffer());
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let received = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    // Without AbortSignal.any the request does not see the signal.
+    if (signal?.aborted) {
+      await reader.cancel().catch(() => {});
+      signal.throwIfAborted();
+    }
+    if (done) break;
+    chunks.push(value);
+    received += value.length;
+    onProgress(received, size);
+  }
+  return new Uint8Array(await new Blob(chunks).arrayBuffer());
+}
+
+export function checkDraft(draft: CapsuleDraft) {
+  if (
+    !draft.title.trim() ||
+    draft.title.trim().length > 80 ||
+    !Number.isInteger(draft.releaseDelayDays) ||
+    draft.releaseDelayDays < 0 ||
+    draft.releaseDelayDays > 365
+  )
+    throw new CabinetError("INVALID_DRAFT");
+  if (draft.files.reduce((sum, f) => sum + f.size, 0) > 50_000_000)
+    throw new CabinetError("CAPSULE_TOO_LARGE");
+}
+/** The plaintext container of the message and the files; the caller wipes it. */
+export async function packContent({ text, files }: CapsuleDraft) {
+  const bundle: CapsuleBundle = { text, files: [] };
+  try {
+    for (const file of files)
+      bundle.files.push({
+        name: file.name,
+        type: file.type || "application/octet-stream",
+        data: new Uint8Array(await file.arrayBuffer()),
+      });
+    return encodeBundle(bundle);
+  } catch (error) {
+    if (error instanceof CryptoCoreError)
+      throw new CabinetError("CAPSULE_TOO_LARGE");
+    throw error;
+  } finally {
+    bundle.files.forEach((f) => wipe(f.data));
+  }
+}
+
 /** Trusted persons who get a share of every capsule key: accepted, with a VERIFIED key. */
 export function shareHolders(persons: Person[]) {
   return persons.filter(
@@ -663,8 +743,18 @@ export function capsuleSaveBlockers(
     blockers.push(
       "Добавьте получателя в разделе «Близкие люди»: капсулу получат только выбранные получатели.",
     );
-  else if (!recipientIds.length)
-    blockers.push("Выберите хотя бы одного получателя.");
+  else if (!recipientIds.length) blockers.push(CHOOSE_RECIPIENT);
+  return [...blockers, ...shareBlockers(persons, k, isCompared)];
+}
+export const CHOOSE_RECIPIENT = "Выберите хотя бы одного получателя.";
+
+/** Why no capsule key can be split now, so neither a new capsule nor a new version is possible. */
+export function shareBlockers(
+  persons: Person[],
+  k: number,
+  isCompared: (p: Person) => boolean,
+): string[] {
+  const blockers: string[] = [];
   const holders = shareHolders(persons);
   if (holders.length < k) {
     blockers.push(
@@ -857,6 +947,14 @@ export function cabinetMessage(
           CODE_MISMATCH: "Коды не совпадают. Не подтверждайте этот ключ.",
           KEY_UNAVAILABLE: "Ключ недоступен. Дождитесь принятия приглашения.",
           VERSION_CHANGED: "Капсула обновилась. Закройте её и откройте снова.",
+          CAPSULE_CHANGED:
+            "Капсулу изменили в другой вкладке или на другом устройстве. Поверх этих изменений ничего не записано. Скопируйте свой текст, закройте форму и откройте капсулу снова.",
+          CAPSULE_GONE:
+            "Капсулу удалили в другой вкладке или на другом устройстве. Скопируйте свой текст, закройте форму и создайте новую капсулу.",
+          CAPSULE_UNREADABLE:
+            "Капсулу не удалось расшифровать: данные повреждены или не подходят к ключу аккаунта.",
+          SAVE_OVERTAKEN:
+            "Предыдущая попытка сохранения завершилась только что. Сохраните ещё раз.",
           CONTENT_NOT_COMMITTED: "Сохранение этой капсулы ещё не завершено.",
           NOT_ENOUGH_TRUSTED_PERSONS:
             "Недостаточно выбранных доверенных лиц для этого порога.",

@@ -4,7 +4,6 @@ import {
   fromBase64,
   isConnectionError,
   isResultUnknown,
-  toBase64,
   type RequestOptions,
   type UnlockedOwner,
 } from "./owner-api";
@@ -22,15 +21,8 @@ import {
   type Settings,
 } from "./cabinet-api";
 import type { Split } from "./split-memory";
-import {
-  decryptField,
-  encryptField,
-  generateCapsuleKey,
-  splitAndSeal,
-  unwrapCapsuleKey,
-  wipe,
-  wrapCapsuleKey,
-} from "../../crypto-core/src/index";
+import { sealShares, storeVersion, type VersionWork } from "./capsule-version";
+import { decryptField, wipe } from "../../crypto-core/src/index";
 
 /**
  * Automatic update of the capsule keys while the cabinet is unlocked: new keys after a
@@ -390,8 +382,13 @@ export class KeyUpdater {
 
   private start() {
     const { api } = this.client;
-    // Another write is on its way; the page loads the state again after it.
-    if (api.writesInFlight || this.client.isSaving) {
+    // Another write is on its way, or a capsule is being edited; the page considers the state
+    // again after it.
+    if (
+      api.writesInFlight ||
+      this.client.isSaving ||
+      this.client.isKeyUpdateHeld
+    ) {
       this.armRequested = false;
       return;
     }
@@ -648,39 +645,12 @@ export class KeyUpdater {
     }
   }
 
-  /**
-   * The persons are read right before the split: the keys must be the compared ones now, the
-   * holders and k the approved ones, and new shares of the old key must still be enough.
-   */
-  private async sealFor(
-    capsuleId: string,
-    key: Uint8Array,
-    resplitOf?: CapsuleMeta,
-  ): Promise<Pick<S["ShareSet"], "k" | "n" | "scheme" | "shares">> {
-    const [persons, settings] = await Promise.all([
-      this.get<Person[]>("/persons"),
-      this.get<Settings>("/activation/settings"),
-    ]);
-    const trustees = this.client.trusteesForShares(persons, settings.k);
-    if (
-      !this.client.isApproved(persons, settings.k) ||
-      (resplitOf && !this.client.canResplit(resplitOf, persons, settings.k))
-    )
-      throw new CabinetError("SPLIT_CHANGED");
-    const sealed = await splitAndSeal(
-      key,
-      settings.k,
-      trustees.map((p) => fromBase64(p.publicKey!)),
-    );
-    this.sealed = { capsuleId, ...splitOf(trustees, settings.k) };
+  private get work(): VersionWork {
     return {
-      k: settings.k,
-      n: trustees.length,
-      scheme: settings.k === 1 ? "copy" : "shamir",
-      shares: sealed.map((s, i) => ({
-        trustedPersonId: trustees[i].id,
-        sealedShare: toBase64(s.sealedShare),
-      })),
+      client: this.client,
+      owner: this.owner,
+      options: this.options,
+      assertRunning: () => this.assertRunning(),
     };
   }
 
@@ -696,7 +666,11 @@ export class KeyUpdater {
           fromBase64(meta.encryptedTitle),
         ),
       );
-      return this.sealFor(meta.id, key, meta);
+      const { set, split } = await sealShares(this.work, key, {
+        resplitOf: meta,
+      });
+      this.sealed = { capsuleId: meta.id, ...split };
+      return set;
     });
     await this.put(`${capsulePath(meta.id)}/shares`, {
       keyVersion: meta.keyVersion,
@@ -711,11 +685,9 @@ export class KeyUpdater {
    * commits the new one in one transaction.
    */
   private async rotate(meta: CapsuleMeta) {
-    const { api } = this.client;
-    const path = capsulePath(meta.id);
     this.assertRunning();
-    const response = await api.raw(
-      `${path}/content`,
+    const response = await this.client.api.raw(
+      `${capsulePath(meta.id)}/content`,
       "GET",
       undefined,
       false,
@@ -726,7 +698,6 @@ export class KeyUpdater {
       throw new CabinetError("VERSION_CHANGED");
     const stored = new Uint8Array(await response.arrayBuffer());
     this.assertRunning();
-    const newKey = generateCapsuleKey();
     const opened: Uint8Array[] = [];
     try {
       await this.client.usingCapsuleKey(meta, async (key) => {
@@ -742,71 +713,19 @@ export class KeyUpdater {
         opened.push(await decryptField(key, meta.id, "content", stored));
       });
       const [title, container] = opened;
-      const encryptedTitle = await encryptField(
-        newKey,
-        meta.id,
-        "title",
-        title,
-      );
-      const content = await encryptField(newKey, meta.id, "content", container);
-      opened.forEach(wipe);
-      const wrapped = await this.owner.withAccountKey((account) =>
-        wrapCapsuleKey(newKey, account, meta.id),
-      );
-      await this.assertOpens(meta.id, wrapped, {
-        title: encryptedTitle,
-        content,
-      });
-      const ownerWrappedKey = toBase64(wrapped);
-      this.assertRunning();
-      const keyVersion = meta.keyVersion + 1;
-      const answer = await api.raw(
-        `${path}/content`,
-        "PUT",
-        new Blob([content]),
-        true,
+      await storeVersion(
+        this.work,
+        meta,
+        { title, container },
         {
-          "Content-Type": "application/octet-stream",
-          "X-DL-Key-Version": String(keyVersion),
+          beforeCommit: (_, { split }) => {
+            this.sealed = { capsuleId: meta.id, ...split };
+          },
         },
-        this.options,
       );
-      const pending = (await answer.json()) as S["PendingUpload"];
-      if (
-        pending.keyVersion !== keyVersion ||
-        !pending.uploadId ||
-        pending.sizeBytes !== content.length
-      )
-        throw new CabinetError("INVALID_PENDING_UPLOAD");
-      const set = await this.sealFor(meta.id, newKey);
-      await this.put(`${path}/shares`, {
-        keyVersion,
-        uploadId: pending.uploadId,
-        encryptedTitle: toBase64(encryptedTitle),
-        ownerWrappedKey,
-        ...set,
-      } satisfies S["ShareSet"]);
     } finally {
       opened.forEach(wipe);
-      wipe(newKey);
     }
-  }
-
-  /** The commit deletes the old version, so the new one must open the way the owner opens it. */
-  private async assertOpens(
-    id: string,
-    wrapped: Uint8Array,
-    fields: Record<string, Uint8Array>,
-  ) {
-    await this.owner.withAccountKey(async (account) => {
-      const key = await unwrapCapsuleKey(wrapped, account, id);
-      try {
-        for (const [field, ciphertext] of Object.entries(fields))
-          wipe(await decryptField(key, id, field, ciphertext));
-      } finally {
-        wipe(key);
-      }
-    });
   }
 }
 

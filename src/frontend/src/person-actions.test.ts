@@ -12,6 +12,7 @@ import {
   compareBlocker,
   initials,
   invitationText,
+  personName,
   trustChangeNotes,
 } from "./person-view";
 
@@ -43,6 +44,16 @@ describe("person card texts", () => {
     expect(invitationText({ ...base, invitation: "DECLINED" })).toBe(
       "Отказался от участия",
     );
+    expect(invitationText({ ...base, invitation: "EXPIRED" })).toBe(
+      "Приглашение истекло",
+    );
+    const nameless = { ...base, name: undefined };
+    expect(invitationText({ ...nameless, invitation: "EXPIRED" })).toContain(
+      "имя и телефон удалены",
+    );
+    expect(personName([nameless], base.id)).toBe("Имя удалено");
+    expect(personName([base], base.id)).toBe("Алия Самат");
+    expect(personName([], base.id)).toBeUndefined();
     expect(compareBlocker(base)).toContain("примет приглашение");
     expect(compareBlocker({ ...base, invitation: "EXPIRED" })).toContain(
       "новую ссылку",

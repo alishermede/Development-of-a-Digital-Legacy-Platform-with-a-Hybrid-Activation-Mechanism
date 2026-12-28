@@ -62,6 +62,8 @@ export function sameDraft(a: CapsuleDraft, b: CapsuleDraft) {
 
 /** What still has to happen before a chosen recipient can open the capsule, or "". */
 export function recipientStatus(p: Person): string {
+  if (p.invitation === "DECLINED") return "Отказался(ась), капсулу не получит";
+  if (p.invitation === "EXPIRED") return "Не принял(а) приглашение вовремя";
   if (p.invitation !== "ACCEPTED") return "Ещё не принял(а) приглашение";
   if (p.keyStatus === "LOST") return "Ключ потерян, ждём новый";
   if (p.keyStatus !== "VERIFIED") return "Код безопасности ещё не сверен";
