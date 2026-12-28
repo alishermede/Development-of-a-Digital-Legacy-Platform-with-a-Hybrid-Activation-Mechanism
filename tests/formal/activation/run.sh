@@ -10,8 +10,8 @@
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 
-VERSION=1.8.0
-SHA256=9b36e67cd0e1200c7c9cb7cb33ee3b23ace9df55d15e90a9a939f04a5a771ea1
+VERSION=1.7.4
+SHA256=936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88
 JAR=.tools/tla2tools-$VERSION.jar
 WORKERS=${TLA_WORKERS:-4}
 HEAP=${TLA_HEAP:-700m}
@@ -34,9 +34,13 @@ echo "$SHA256 *$JAR" | sha256sum --check --quiet - || { echo "$JAR has a wrong S
 failures=0 checks=0
 printf '%-44s %-9s %9s %9s %5s %5s\n' CHECK RESULT STATES DISTINCT DEPTH TIME
 
+# The variables that a printed counterexample shows, in this order.
+SHOWN="state stage due left up picked conf person started reported paused endsIn oldKeys settled recipient full given waited stopped flaws"
+
 # Turns TLC's counterexample into one line per step that shows only what changed.
 readable() {
-    awk '
+    awk -v shown="$SHOWN" '
+        BEGIN { count = split(shown, order, " ") }
         /^State [0-9]+: / || /^[0-9]+: / {
             flush(); action = $0
             if (match(action, /<[A-Za-z]+/)) action = substr(action, RSTART + 1, RLENGTH - 1)
@@ -49,13 +53,18 @@ readable() {
         }
         pending && /^\/\\ / {
             line = substr($0, 4); name = line; sub(/ = .*/, "", name)
-            if (!(name in last) || last[name] != line) changed = changed (changed == "" ? "" : ", ") line
-            last[name] = line; next
+            now[name] = line; next
         }
         /^[0-9]+ states generated/ { flush(); exit }
-        function flush() {
-            if (pending) printf "%3s  %-26s %s\n", step, action, changed
-            pending = 0; changed = ""
+        function flush(  i, name, changed) {
+            if (!pending) return
+            for (i = 1; i <= count; i++) {
+                name = order[i]
+                if (now[name] != last[name]) changed = changed (changed == "" ? "" : ", ") now[name]
+                last[name] = now[name]
+            }
+            printf "%3s  %-26s %s\n", step, action, changed
+            pending = 0
         }
         END { flush() }' "$1"
 }
@@ -72,12 +81,11 @@ check() {
         printf '    LateServer = %s\n    Variant = "%s"\nSPECIFICATION %s\n' "$late" "$variant" "$spec"
         [ -z "$invariants" ] || printf 'INVARIANTS %s\n' "$invariants"
         [ -z "$properties" ] || printf 'PROPERTIES %s\n' "$properties"
-        echo "ALIAS Short"
     } > "$cfg"
     # One worker finds the same shortest counterexample every time.
     [ "$expected" = pass ] || workers=1
     java "-Xmx$HEAP" -XX:+UseParallelGC -cp "$JAR" tlc2.TLC -workers "$workers" -lncheck final \
-        -noGenerateSpecTE -metadir ".out/$name.states" -config "$cfg" Activation.tla > "$log" 2>&1 || code=$?
+        -metadir ".out/$name.states" -config "$cfg" Activation.tla > "$log" 2>&1 || code=$?
     rm -rf ".out/$name.states"
     # TLC: 0 = no error and the whole state space was searched; 12 = safety, 13 = liveness violated.
     if [ $code = 0 ] && grep -q "Model checking completed. No error" "$log" \

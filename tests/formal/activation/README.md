@@ -10,7 +10,7 @@ bash tests/formal/activation/run.sh code-2-of-3 # only the checks whose name con
 bash tests/formal/activation/run.sh --save     # also rewrites counterexamples/
 ```
 
-It needs Java 11 or later and `curl`. The script downloads the TLA+ tools 1.8.0 into `.tools/` (ignored by Git) and checks their SHA-256. TLC runs with 4 workers and a 700 MB heap; `TLA_WORKERS` and `TLA_HEAP` change this. Logs and generated configurations are in `.out/`.
+It needs Java 11 or later and `curl`. The script downloads the TLA+ tools 1.7.4 into `.tools/` (ignored by Git) and checks their SHA-256. Version 1.8.0 is not used, because its published file is replaced from time to time and then no longer has the checked hash. TLC runs with 4 workers and a 700 MB heap; `TLA_WORKERS` and `TLA_HEAP` change this. Logs and generated configurations are in `.out/`.
 
 The exit code is 0 only if every check gave the expected result: the code passes, and every reachability statement, limit and broken variant gives the result listed in the script. An unexpected result is marked with `!`. CI runs the script in `.github/workflows/formal.yml` when this folder or a backend class that the model follows changes.
 
