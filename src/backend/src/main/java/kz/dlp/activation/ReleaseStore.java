@@ -72,6 +72,12 @@ class ReleaseStore {
                 .params(ownerId, activationId, personId).query(Boolean.class).single();
     }
 
+    /** Whether anybody confirmed this episode, counted or not. */
+    boolean anyConfirmation(UUID ownerId, UUID activationId) {
+        return jdbc.sql("select exists (select 1 from confirmation where owner_id = ? and activation_id = ?)")
+                .params(ownerId, activationId).query(Boolean.class).single();
+    }
+
     /** The confirmations that count towards the start of the waiting period. */
     int count(UUID ownerId, UUID activationId) {
         return jdbc.sql("select count(*) from confirmation where owner_id = ? and activation_id = ? and counted")

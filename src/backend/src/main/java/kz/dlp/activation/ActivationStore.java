@@ -28,41 +28,42 @@ class ActivationStore {
     record Process(UUID ownerId, String state, @Nullable String stage, UUID activationId,
             @Nullable Instant lastAnswerAt, byte @Nullable [] tokenHash, boolean deliveryFault, boolean rekeyRequired,
             @Nullable String dueEvent, @Nullable Instant dueAt, @Nullable Instant waitingEndsAt,
-            boolean waitingPaused, @Nullable UUID messageId, byte @Nullable [] pendingTokenHash) {
+            boolean waitingPaused, @Nullable UUID messageId, byte @Nullable [] pendingTokenHash,
+            @Nullable String startedBy) {
 
         static Process notArmed(UUID ownerId) {
             return new Process(ownerId, "NOT_ARMED", null, UUID.randomUUID(), null, null, false, false, null, null,
-                    null, false, null, null);
+                    null, false, null, null, null);
         }
 
         Process waiting(@Nullable Instant endsAt, boolean paused) {
             return new Process(ownerId, state, stage, activationId, lastAnswerAt, tokenHash, deliveryFault,
-                    rekeyRequired, dueEvent, dueAt, endsAt, paused, messageId, pendingTokenHash);
+                    rekeyRequired, dueEvent, dueAt, endsAt, paused, messageId, pendingTokenHash, startedBy);
         }
 
         Process withRekey(boolean required) {
             return new Process(ownerId, state, stage, activationId, lastAnswerAt, tokenHash, deliveryFault, required,
-                    dueEvent, dueAt, waitingEndsAt, waitingPaused, messageId, pendingTokenHash);
+                    dueEvent, dueAt, waitingEndsAt, waitingPaused, messageId, pendingTokenHash, startedBy);
         }
 
         Process withState(String newState, @Nullable String newStage) {
             return new Process(ownerId, newState, newStage, activationId, lastAnswerAt, tokenHash, deliveryFault,
-                    rekeyRequired, dueEvent, dueAt, waitingEndsAt, waitingPaused, messageId, pendingTokenHash);
+                    rekeyRequired, dueEvent, dueAt, waitingEndsAt, waitingPaused, messageId, pendingTokenHash, startedBy);
         }
 
         Process withDue(@Nullable String event, @Nullable Instant at) {
             return new Process(ownerId, state, stage, activationId, lastAnswerAt, tokenHash, deliveryFault,
-                    rekeyRequired, event, at, waitingEndsAt, waitingPaused, messageId, pendingTokenHash);
+                    rekeyRequired, event, at, waitingEndsAt, waitingPaused, messageId, pendingTokenHash, startedBy);
         }
 
         Process withToken(byte @Nullable [] hash) {
             return new Process(ownerId, state, stage, activationId, lastAnswerAt, hash, deliveryFault, rekeyRequired,
-                    dueEvent, dueAt, waitingEndsAt, waitingPaused, messageId, pendingTokenHash);
+                    dueEvent, dueAt, waitingEndsAt, waitingPaused, messageId, pendingTokenHash, startedBy);
         }
 
         Process withFault(boolean fault) {
             return new Process(ownerId, state, stage, activationId, lastAnswerAt, tokenHash, fault, rekeyRequired,
-                    dueEvent, dueAt, waitingEndsAt, waitingPaused, messageId, pendingTokenHash);
+                    dueEvent, dueAt, waitingEndsAt, waitingPaused, messageId, pendingTokenHash, startedBy);
         }
 
         /**
@@ -71,19 +72,35 @@ class ActivationStore {
          */
         Process withMessage(@Nullable UUID id, byte @Nullable [] pending) {
             return new Process(ownerId, state, stage, activationId, lastAnswerAt, tokenHash, deliveryFault,
-                    rekeyRequired, dueEvent, dueAt, waitingEndsAt, waitingPaused, id, pending);
+                    rekeyRequired, dueEvent, dueAt, waitingEndsAt, waitingPaused, id, pending, startedBy);
+        }
+
+        /** What asked the trusted persons: {@link #SILENCE}, {@link #REPORT}, or null when nothing did. */
+        Process withStart(@Nullable String cause) {
+            return new Process(ownerId, state, stage, activationId, lastAnswerAt, tokenHash, deliveryFault,
+                    rekeyRequired, dueEvent, dueAt, waitingEndsAt, waitingPaused, messageId, pendingTokenHash, cause);
+        }
+
+        /** Whether a trusted person started the confirmations of this activation (FR-ACT-17). */
+        boolean reported() {
+            return REPORT.equals(startedBy);
         }
 
         Process answered(Instant at) {
             return new Process(ownerId, "ACTIVE", null, activationId, at, null, false, rekeyRequired, dueEvent,
-                    dueAt, null, false, null, null);
+                    dueAt, null, false, null, null, null);
         }
 
         Process cancelled(Instant at) {
             return new Process(ownerId, "ACTIVE", null, UUID.randomUUID(), at, null, false, true, dueEvent, dueAt,
-                    null, false, null, null);
+                    null, false, null, null, null);
         }
     }
+
+    /** {@code startedBy}: the owner left the check-ins unanswered (FR-ACT-07). */
+    static final String SILENCE = "SILENCE";
+    /** {@code startedBy}: a trusted person reported the event (FR-ACT-17). */
+    static final String REPORT = "REPORT";
 
     /** A trusted person whom no channel reached is asked again ({@link Confirmations#askAgain}). */
     static final String ASK_AGAIN = "ASK_AGAIN";
@@ -107,7 +124,8 @@ class ActivationStore {
 
     private static final String COLUMNS = """
             owner_id, state, stage, activation_id, last_answer_at, check_in_token_hash, delivery_fault,
-            rekey_required, due_event, due_at, waiting_ends_at, waiting_paused, message_id, pending_token_hash""";
+            rekey_required, due_event, due_at, waiting_ends_at, waiting_paused, message_id, pending_token_hash,
+            started_by""";
 
     private final JdbcClient jdbc;
     private final OwnerLock ownerLock;
@@ -155,7 +173,7 @@ class ActivationStore {
     }
 
     void save(Process process, Instant realNow) {
-        jdbc.sql("insert into activation_process (" + COLUMNS + ", updated_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+        jdbc.sql("insert into activation_process (" + COLUMNS + ", updated_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
                         + """
                         on conflict (owner_id) do update set state = excluded.state, stage = excluded.stage,
                             activation_id = excluded.activation_id, last_answer_at = excluded.last_answer_at,
@@ -165,13 +183,14 @@ class ActivationStore {
                             waiting_ends_at = excluded.waiting_ends_at, waiting_paused = excluded.waiting_paused,
                             message_id = excluded.message_id,
                             pending_token_hash = excluded.pending_token_hash,
+                            started_by = excluded.started_by,
                             fault_warned_at = case when excluded.delivery_fault then activation_process.fault_warned_at end,
                             updated_at = excluded.updated_at""")
                 .params(process.ownerId(), process.state(), process.stage(), process.activationId(),
                         utc(process.lastAnswerAt()), process.tokenHash(), process.deliveryFault(),
                         process.rekeyRequired(), process.dueEvent(), utc(process.dueAt()),
                         utc(process.waitingEndsAt()), process.waitingPaused(), process.messageId(),
-                        process.pendingTokenHash(), utc(realNow))
+                        process.pendingTokenHash(), process.startedBy(), utc(realNow))
                 .update();
     }
 
@@ -310,7 +329,7 @@ class ActivationStore {
                 rs.getBytes("check_in_token_hash"), rs.getBoolean("delivery_fault"), rs.getBoolean("rekey_required"),
                 rs.getString("due_event"), instant(rs, "due_at"), instant(rs, "waiting_ends_at"),
                 rs.getBoolean("waiting_paused"), rs.getObject("message_id", UUID.class),
-                rs.getBytes("pending_token_hash"));
+                rs.getBytes("pending_token_hash"), rs.getString("started_by"));
     }
 
     private static @Nullable Instant instant(ResultSet rs, String column) throws SQLException {

@@ -26,6 +26,7 @@ import kz.dlp.shared.error.ProblemCodes;
 import kz.dlp.shared.security.OwnerKeyCheck;
 import kz.dlp.shared.security.WebOrigins;
 import kz.dlp.trust.TrustChanged;
+import kz.dlp.trust.TrustNetwork;
 import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -36,7 +37,8 @@ import org.springframework.transaction.event.TransactionalEventListener;
 /**
  * The activation process of one owner (section 7.5; contract, "Activation"): arming, check-ins and their escalation,
  * answers, AWAITING_CONFIRMATION, cancellation, and the return to NOT_ARMED when too few trusted persons who can
- * confirm remain ({@link Readiness#enoughTrustedPersons}). Every transition, its timer and its history line are
+ * confirm remain ({@link Readiness#enoughTrustedPersons}). Two things lead to AWAITING_CONFIRMATION: an unanswered
+ * final check-in, or the report of a trusted person ({@link #report}); from there the process is the same. Every transition, its timer and its history line are
  * written in one transaction under the owner lock (section 5.4b). Times are business times; tokens and transport use
  * the real clock.
  *
@@ -58,15 +60,21 @@ public class ActivationEngine {
     /** The warning that no check-in reaches the owner is repeated at most this often while that lasts. */
     static final Duration FAULT_REMINDER = Duration.ofDays(7);
 
+    /** The due event that ends a report without any confirmation (FR-ACT-17). */
+    static final String REPORT_EXPIRED = "REPORT_EXPIRED";
+
     static final String NOT_READY = "NOT_READY";
     static final String NOT_ARMED = "NOT_ARMED";
     static final String CANCEL_REQUIRED = "CANCEL_REQUIRED";
     static final String NOTHING_TO_CANCEL = "NOTHING_TO_CANCEL";
+    static final String CANNOT_CONFIRM = "CANNOT_CONFIRM";
+    static final String REKEY_REQUIRED = "REKEY_REQUIRED";
 
     /** What the dashboard shows ({@code ActivationState}). */
     record View(String state, @Nullable String stage, UUID activationId, int k, int confirmations,
             @Nullable Instant lastAnswerAt, @Nullable Instant nextCheckInAt, @Nullable Instant waitingPeriodEndsAt,
-            boolean deliveryFault, boolean rekeyRequired, List<Readiness.Issue> issues) {
+            boolean deliveryFault, boolean rekeyRequired, List<Readiness.Issue> issues,
+            @Nullable String startedBy) {
     }
 
     /** The check-in page ({@code CheckInPage}). */
@@ -200,6 +208,49 @@ public class ActivationEngine {
     }
 
     /**
+     * {@code POST /mini/owners/{ownerId}/report-event}: a trusted person knows that something happened to the owner
+     * (FR-ACT-17). Missed check-ins are not needed: the owner is warned on every channel, the other trusted persons are
+     * asked, and enough confirmations start the waiting period. The report itself is no confirmation. It is accepted
+     * only from a person whose confirmation would count.
+     */
+    @Transactional
+    public void report(UUID ownerId, long telegramUserId) {
+        TrustNetwork.Contact reporter = confirmations.reporter(ownerId, telegramUserId);
+        ActivationStore.Process process = store.find(ownerId);
+        switch (process.state()) {
+            case "ACTIVE", "CHECK_IN_PENDING" -> {
+            }
+            case "AWAITING_CONFIRMATION" -> {
+                // The trusted persons were asked already; this person can confirm.
+                return;
+            }
+            case "WAITING_PERIOD" -> throw ApiException.conflict(Confirmations.WAITING_PERIOD, null);
+            case "RELEASED" -> throw ApiException.conflict(ProblemCodes.RELEASED, null);
+            default -> throw ApiException.conflict(NOT_ARMED, null);
+        }
+        if (rekeyRequired(process)) {
+            // As after unanswered check-ins: no new activation with the capsule keys of a cancelled one (FR-CRY-18).
+            throw ApiException.conflict(REKEY_REQUIRED, null);
+        }
+        if (!readiness.canConfirm(ownerId, reporter.personId())) {
+            throw ApiException.conflict(CANNOT_CONFIRM, null);
+        }
+        Instant now = business.now();
+        store.save(process.withState("AWAITING_CONFIRMATION", null).withStart(ActivationStore.REPORT).withToken(null)
+                .withMessage(null, null).withFault(false)
+                .withDue(REPORT_EXPIRED, now.plus(confirmations.reportWindow())), security.now());
+        outbox.drop(ownerId, ProcessDeliveries.CHECK_IN, ProcessDeliveries.CHECK_INS_FAILING,
+                ProcessDeliveries.CANCELLED, ProcessDeliveries.REPORT_ENDED);
+        store.auditAbout(ownerId, now, "REPORTED", null, null, reporter.personId(), null);
+        store.audit(ownerId, now, "STATE_CHANGED", process.state(), "AWAITING_CONFIRMATION", null, null);
+        ConfirmationTexts texts = ConfirmationTexts.of(store.owner(ownerId).language());
+        outbox.enqueue(Message.toOwner(ProcessDeliveries.EVENT_REPORTED, ownerId)
+                .about(process.activationId(), null, null), release.ownerContents(ownerId,
+                        texts.reported(readiness.confirmationsNeeded(ownerId), release.cabinet())));
+        confirmations.ask(ownerId, reporter.personId());
+    }
+
+    /**
      * {@code POST /activation/cancel}: only after trusted persons were asked. CANCELLED is recorded and the process
      * returns to ACTIVE with a new activation ID and {@code rekeyRequired} (FR-ACT-10, FR-CRY-18).
      */
@@ -278,6 +329,7 @@ public class ActivationEngine {
                     awaitConfirmation(process);
                 }
             }
+            case REPORT_EXPIRED -> reportExpired(process);
             case "WAITING_NOTICE" -> release.notice(process);
             case "WAITING_END" -> release.end(process);
             default -> throw new IllegalStateException("Unknown due event " + due.event());
@@ -409,11 +461,43 @@ public class ActivationEngine {
     // The final check-in went unanswered: every trusted person is asked to confirm (FR-ACT-07, FR-NOT-04).
     private void awaitConfirmation(ActivationStore.Process process) {
         Instant now = business.now();
-        store.save(process.withState("AWAITING_CONFIRMATION", null).withToken(null).withMessage(null, null)
-                .withDue(null, null), security.now());
-        outbox.drop(process.ownerId(), ProcessDeliveries.CHECK_IN, ProcessDeliveries.CANCELLED);
+        store.save(process.withState("AWAITING_CONFIRMATION", null).withStart(ActivationStore.SILENCE).withToken(null)
+                .withMessage(null, null).withDue(null, null), security.now());
+        outbox.drop(process.ownerId(), ProcessDeliveries.CHECK_IN, ProcessDeliveries.CANCELLED,
+                ProcessDeliveries.REPORT_ENDED);
         store.audit(process.ownerId(), now, "STATE_CHANGED", process.state(), "AWAITING_CONFIRMATION", null, null);
-        confirmations.ask(process.ownerId());
+        confirmations.ask(process.ownerId(), null);
+    }
+
+    // Nobody confirmed the report in time: the check-ins go on where they were. The last answer stays, so a report
+    // cannot move the next check-in further away; one that is overdue goes out at the next check-in time.
+    private void reportExpired(ActivationStore.Process process) {
+        UUID ownerId = process.ownerId();
+        Instant now = business.now();
+        if (confirmations.any(process)) {
+            store.save(process.withDue(null, null), security.now());
+            return;
+        }
+        if (LateEvents.late(process.dueAt(), business)) {
+            // The server was down, so the trusted persons could not confirm.
+            store.save(process.withDue(REPORT_EXPIRED, now.plus(confirmations.reportWindow())), security.now());
+            return;
+        }
+        confirmations.reportEnded(ownerId);
+        outbox.drop(ownerId, ProcessDeliveries.EVENT_REPORTED);
+        Instant scheduled = scheduledAfter(ownerId, process.lastAnswerAt() == null ? now : process.lastAnswerAt());
+        ActivationStore.Process active = process.withState("ACTIVE", null).withStart(null)
+                .withDue("SEND_SCHEDULED", scheduled.isAfter(now) ? scheduled : retryAt(ownerId, now));
+        store.save(active, security.now());
+        store.audit(ownerId, now, "STATE_CHANGED", process.state(), "ACTIVE", null, null);
+        if (!readiness.enoughTrustedPersons(ownerId)) {
+            stop(active);
+            return;
+        }
+        ConfirmationTexts texts = ConfirmationTexts.of(store.owner(ownerId).language());
+        outbox.enqueue(Message.toOwner(ProcessDeliveries.REPORT_ENDED, ownerId)
+                .about(process.activationId(), null, null),
+                release.ownerContents(ownerId, texts.reportEnded(release.cabinet())));
     }
 
     // Too few trusted persons who can confirm: the process stops, and the owner is told on every channel.
@@ -459,7 +543,7 @@ public class ActivationEngine {
                 readiness.confirmationsNeeded(ownerId), asked ? confirmations.count(process) : 0, process.lastAnswerAt(),
                 checkInDue ? process.dueAt() : null,
                 "WAITING_PERIOD".equals(process.state()) ? process.waitingEndsAt() : null, process.deliveryFault(),
-                rekey, readiness.issues(ownerId, rekey));
+                rekey, readiness.issues(ownerId, rekey), asked ? process.startedBy() : null);
     }
 
     // After a cancellation, until every capsule has a newer key version than it had then (FR-CRY-18).

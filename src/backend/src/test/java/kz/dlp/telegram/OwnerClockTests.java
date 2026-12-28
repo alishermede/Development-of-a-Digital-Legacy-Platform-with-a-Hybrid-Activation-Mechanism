@@ -114,6 +114,20 @@ class OwnerClockTests {
     }
 
     @Test
+    void theClockShowsTheEndOfAReportAndMovesToIt() {
+        Armed a = armed();
+        jdbc.sql("""
+                update activation_process set state = 'AWAITING_CONFIRMATION', stage = null, started_by = 'REPORT',
+                       due_event = 'REPORT_EXPIRED', due_at = ? where owner_id = ?""")
+                .params(clock.now().plus(Duration.ofDays(1)).atOffset(ZoneOffset.UTC), a.owner.owner().id()).update();
+        assertThat(a.owner.expect(200, "GET", CLOCK, null).path("nextEvent").path("type").asString())
+                .isEqualTo("REPORT_EXPIRED");
+        assertThat(a.owner.expect(200, "POST", CLOCK + "/next-event", null).path("nextEvent").path("type").asString())
+                .isEqualTo("SCHEDULED_CHECK_IN");
+        assertThat(a.owner.expect(200, "GET", "/api/v1/activation", null).path("state").asString()).isEqualTo("ACTIVE");
+    }
+
+    @Test
     void aMoveOverTheWaitingPeriodReleasesOnceWithEveryNotice() {
         Armed a = armed();
         Instant now = clock.now();
