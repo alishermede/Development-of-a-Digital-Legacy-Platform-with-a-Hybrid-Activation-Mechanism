@@ -9,11 +9,14 @@ import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.function.LongSupplier;
 import kz.dlp.shared.clock.BusinessClock;
 import kz.dlp.shared.clock.SecurityClock;
 import kz.dlp.shared.data.OwnerLock;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -43,9 +46,23 @@ class Uptime {
     private final TransactionTemplate transaction;
     private final BusinessClock business;
     private final SecurityClock security;
+    private final LongSupplier nanos;
+    /** The run at work; the job never runs twice at the same time. */
+    private volatile @Nullable Run run;
 
+    /** The start of a run on the clock and on the timer, which a pause of the computer does not move. */
+    private record Run(Instant real, long nanos) {
+    }
+
+    @Autowired
     Uptime(JdbcClient jdbc, ActivationStore store, OwnerLock owners, TransactionTemplate transaction,
             BusinessClock business, SecurityClock security) {
+        this(jdbc, store, owners, transaction, business, security, System::nanoTime);
+    }
+
+    Uptime(JdbcClient jdbc, ActivationStore store, OwnerLock owners, TransactionTemplate transaction,
+            BusinessClock business, SecurityClock security, LongSupplier nanos) {
+        this.nanos = nanos;
         this.jdbc = jdbc;
         this.store = store;
         this.owners = owners;
@@ -61,26 +78,45 @@ class Uptime {
     void resume() {
         transaction.executeWithoutResult(status -> {
             store.lockDueEvents();
+            Beat now = new Beat(security.now(), business.now());
+            run = new Run(now.real(), nanos.getAsLong());
             Beat last = jdbc.sql("select real_at, business_at from job_heartbeat").query(Uptime::stored).optional()
                     .orElse(null);
-            if (last == null || Duration.between(last.real(), security.now()).compareTo(ALLOWED_GAP) <= 0) {
+            if (last == null || Duration.between(last.real(), now.real()).compareTo(ALLOWED_GAP) <= 0) {
                 return;
             }
-            Duration outage = Duration.between(last.business(), business.now());
+            Duration outage = Duration.between(last.business(), now.business());
             // The clock of the demo starts again at the real time, so it can be behind the heartbeat.
             if (outage.isPositive()) {
                 extend(outage);
             }
-            beat();
+            save(now);
         });
     }
 
-    /** After the due events of a run: the server was running until now. */
+    /**
+     * After the due events of a run: the server was running until now. A run may take long, but when the clock moved much
+     * further than the timer, the computer stood still in between. Then the old heartbeat stays, and the next run sees
+     * the outage.
+     */
     void beat() {
+        transaction.executeWithoutResult(status -> {
+            store.lockDueEvents();
+            Beat now = new Beat(security.now(), business.now());
+            Run current = run;
+            if (current != null && Duration.between(current.real(), now.real())
+                    .minusNanos(nanos.getAsLong() - current.nanos()).compareTo(ALLOWED_GAP) > 0) {
+                return;
+            }
+            save(now);
+        });
+    }
+
+    private void save(Beat now) {
         jdbc.sql("""
                 insert into job_heartbeat (real_at, business_at) values (?, ?)
                 on conflict (id) do update set real_at = excluded.real_at, business_at = excluded.business_at""")
-                .params(utc(security.now()), utc(business.now())).update();
+                .params(utc(now.real()), utc(now.business())).update();
     }
 
     private void extend(Duration outage) {

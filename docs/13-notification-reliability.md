@@ -86,7 +86,7 @@ This chooses confidentiality and protection from false activation over availabil
 - **An event that is already late** is left to rule 4, which gives the owner more.
 - **Check-ins that are only scheduled** do not move.
 
-The new times and the new heartbeat are stored in one transaction, so a stop in between neither loses an outage nor counts it twice. The outage is measured by the clock of the server, so it also covers a computer that slept. After a restore from a backup the stricter rules of `deploy/backup/after-restore.sql` come first: they pause every waiting period and repeat every final check-in. A jump of the demo clock is no outage, because real time decides whether there was one.
+The new times and the new heartbeat are stored in one transaction, so a stop in between neither loses an outage nor counts it twice. The outage is measured by the clock of the server, so it also covers a computer that slept, also in the middle of a run: a run counts as running time only as far as a timer that such a pause does not move agrees with the clock (on Linux, where the server runs). After a restore from a backup the stricter rules of `deploy/backup/after-restore.sql` come first: they pause every waiting period and repeat every final check-in. A jump of the demo clock is no outage, because real time decides whether there was one.
 
 **What remains:**
 

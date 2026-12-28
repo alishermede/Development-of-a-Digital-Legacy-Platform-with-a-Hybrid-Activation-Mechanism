@@ -10,7 +10,9 @@ import java.util.UUID;
 import kz.dlp.ClockedTestConfiguration;
 import kz.dlp.TestOwners;
 import kz.dlp.TestcontainersConfiguration;
+import kz.dlp.shared.clock.BusinessClock;
 import kz.dlp.shared.clock.MutableSecurityClock;
+import kz.dlp.shared.data.OwnerLock;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -18,6 +20,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * The heartbeat of the activation job (section 13.4, AR-4): the time during which the server did not run is given back
@@ -41,6 +44,15 @@ class UptimeTests {
 
     @Autowired
     ActivationStore store;
+
+    @Autowired
+    OwnerLock owners;
+
+    @Autowired
+    TransactionTemplate transaction;
+
+    @Autowired
+    BusinessClock business;
 
     UUID owner;
 
@@ -154,14 +166,28 @@ class UptimeTests {
     void aRunThatTakesLongIsNoOutage() {
         Instant ends = clock.now().plus(Duration.ofHours(1));
         process("CHECK_IN_PENDING", "FINAL", "FINAL_EXPIRED", ends, null);
+        // Here the timer goes on with the clock: the channels answer slowly, and the web server works meanwhile.
+        var slow = new Uptime(jdbc, store, owners, transaction, business, clock,
+                () -> Duration.between(Instant.EPOCH, clock.now()).toNanos());
         for (int i = 0; i < 5; i++) {
-            uptime.resume();
-            // The channels answer slowly; the web server works meanwhile.
+            slow.resume();
             clock.tick(Duration.ofMinutes(3));
-            uptime.beat();
+            slow.beat();
         }
         uptime.resume();
         assertThat(find().dueAt()).isEqualTo(ends);
+    }
+
+    /** The computer slept or the virtual machine was frozen while the job was at work. */
+    @Test
+    void aPauseInTheMiddleOfARunIsAnOutage() {
+        Instant ends = clock.now().plus(Duration.ofHours(1));
+        process("CHECK_IN_PENDING", "FINAL", "FINAL_EXPIRED", ends, null);
+        uptime.resume();
+        clock.tick(Duration.ofMinutes(20));
+        uptime.beat();
+        uptime.resume();
+        assertThat(find().dueAt()).isEqualTo(ends.plus(Duration.ofMinutes(20)));
     }
 
     @Test
