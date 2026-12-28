@@ -1,6 +1,6 @@
 # 10. Project Management
 
-Task: DIP-23. Responsible: Aibyn Samat. Status: done for pre-defense 1; updated on 24.10.2026 after the supervisor feedback (task register in section 10.1.1, tasks DIP-26 and DIP-27).
+Task: DIP-23. Responsible: Aibyn Samat. Status: done for pre-defense 1; updated on 24.10.2026 after the supervisor feedback (task register in section 10.1.1, tasks DIP-26 and DIP-27); statuses of DIP-26 to DIP-34 checked against `main` on 28.12.2026.
 
 Dates marked `[TBD]` depend on the schedule of the department and the supervisor and are to be filled in as soon as they are confirmed.
 
@@ -62,16 +62,17 @@ Every task has one responsible member and one reviewer, the other member (workin
 | DIP-23 | Project management and risks | Aibyn | Alisher | M4 | Done | #17, #26 |
 | DIP-24 | Supervisor feedback and decisions | Alisher | Aibyn | M4, M6 | Done for round 1 (24.10.2026) | this change |
 | DIP-25 | Tag `pre-defense-1` and submission summary | Alisher | Aibyn | M5 | Done: tag on the merge of #27, summary in `docs/submissions/pre-defense-1.md` | #27 |
-| DIP-26 | Legal analysis: Kazakhstan personal data law and inheritance law | Aibyn | Alisher | M5, 24.10.2026 18:00 UTC+5; expert follow-up 28.02.2027 | Document prepared; expert interview and deployment gates open (02.12.2026) | this follow-up to #27 |
-| DIP-27 | Notification reliability: specification and tests | Aibyn | Alisher | M5, 24.10.2026 18:00 UTC+5; live follow-up 31.01.2027 | Specification, protocol and analyser prepared; integration/live measurements pending (02.12.2026) | this follow-up to #27 |
-| DIP-28 | STRIDE threat model | Alisher | Aibyn | 05.12.2026 | Branch DIP-28-threat-model available; review pending | #32 |
-| DIP-29 | Client crypto core and mobile/laptop benchmarks | Alisher | Aibyn | 20.12.2026 | Branch DIP-29-crypto-core includes benchmark page; real-device results pending | #33 |
-| DIP-30 | TLA+/TLC activation properties P1-P3 | Alisher | Aibyn | 20.01.2027 | Planned; completion not verified | Pending |
-| DIP-31 | Backend activation engine and E1-E11 tests | Alisher | Aibyn | 31.01.2027 | Planned; completion not verified | Pending |
-| DIP-32 | Monte Carlo sensitivity and proposed H1 | Aibyn | Alisher | First result 05.12; full 20.12.2026 | Model/report prepared; H1 approval and review open | #35 |
-| DIP-33 | Mini App and SecureStorage device checks | Aibyn | Alisher | 10.02.2027 | Entry point and diagnostic prepared; device/auth integration pending | #34 |
-| DIP-34 | Threat-driven attack tests and OWASP ZAP | Alisher | Aibyn | 15.02.2027 | Planned; completion not verified | Pending |
-| DIP-54 | Start of the waiting period by the trusted persons' confirmation (FR-ACT-17) | Alisher | Aibyn | 26.12.2026 | In review | this change |
+| DIP-26 | Legal analysis: Kazakhstan personal data law and inheritance law | Aibyn | Alisher | M5, 24.10.2026 18:00 UTC+5; expert follow-up 28.02.2027 | Document in `main`; the interview with a notary or lawyer has not taken place; deployment gates open (28.12.2026) | #28 |
+| DIP-27 | Notification reliability: specification and tests | Aibyn | Alisher | M5, 24.10.2026 18:00 UTC+5; live follow-up 31.01.2027 | Specification, protocol, analyser, stored attempts and retries in `main`. Live Telegram measurement not run. Real SMS will not be measured: the project pays for no provider (decision of 28.12.2026), and the thesis states this as a limitation | #28, #36, #95 |
+| DIP-28 | STRIDE threat model | Alisher | Aibyn | 05.12.2026 | Done | #32 |
+| DIP-29 | Client crypto core and mobile/laptop benchmarks | Alisher | Aibyn | 20.12.2026 | Done: known-answer tests; three phones and a laptop within the targets in the browser. Argon2id inside the Mini App not measured (part of M11) | #33, #37, #38 |
+| DIP-30 | TLA+/TLC activation properties S1-S5 (first planned as P1-P3) | Alisher | Aibyn | 20.01.2027 | Done: S1-S5 hold for the model, 13 of 13 broken variants detected | #94, #99 |
+| DIP-31 | Backend activation engine and E1-E11 tests | Alisher | Aibyn | 31.01.2027 | Backend and engine in `main` (delivered as DIP-36 to DIP-43). E1-E11 as automatic tests in review: E6 in #98, the others in #97 | #45, #52, #54, #56, #62, #63, #87; #97, #98 in review |
+| DIP-32 | Monte Carlo sensitivity and H1 | Aibyn | Alisher | First result 05.12; full 20.12.2026 | Done: model and reports in `main`; H1 approved by the supervisor (recorded 28.12.2026) | #35, #42 |
+| DIP-33 | Mini App and SecureStorage device checks | Aibyn | Alisher | 10.02.2027 | In progress: the Mini App works on Android and iPhone, the full cycle passed with *k* = 1 (21.12.2026). The run with *k* = 2 is DIP-50 | #34, #57, #78, #80 |
+| DIP-34 | Threat-driven attack tests and OWASP ZAP | Alisher | Aibyn | 15.02.2027 | In review: stolen database, attack tests and ZAP written, CI green, not in `main` | #98, #96 |
+| DIP-50 | Run on three phones with *k* = 2 and separate Telegram accounts | Aibyn | Alisher | 31.01.2027 | Planned | task #103 |
+| DIP-54 | Start of the waiting period by the trusted persons' confirmation (FR-ACT-17) | Alisher | Aibyn | 26.12.2026 | Done | #99 |
 
 The register distinguishes prepared design artefacts from implementation and live evidence. GitHub branches are evidence of work in progress, not proof of task completion. YouTrack DIP-28 through DIP-34 were created for this implementation stage on 2 December 2026; descriptions retain due dates, owners, acceptance criteria and evidence status.
 
@@ -110,7 +111,7 @@ Scales. Probability: Low (unlikely during the project), Medium (could happen), H
 | R-06 | Legal uncertainty in Kazakhstan: Article 12 requires Kazakhstan personal-data storage; actual hosting and transfer compliance are not yet evidenced; consent of a trusted person whose phone number is entered by the owner (FR-INV-08); transfer of numbers to an SMS provider | Medium | High | Open, partially mitigated 24.10.2026: section 12 maps official articles; LD-01 selects Kazakhstan storage and NFR-LAW-01 is Must; initial invitation/transfer gates are NFR-LAW-02/04. Expert interview, provider assessment and implementation tests remain open; no claim of operational compliance | Aibyn |
 | R-07 | A custom or unaudited cryptographic implementation introduces a vulnerability | Low | High | Use only WebCrypto, libsodium and an audited Shamir library (NFR-SEC-02); test with known vectors; second reviewer for every cryptographic change | Alisher |
 | R-08 | Argon2id or encryption is too slow on mid-range phones (NFR-PERF-01, NFR-PERF-02) | Medium | Medium | Measure early on real devices; choose parameters by measurement and document them; lower the memory setting if the 2 s target fails | Alisher |
-| R-09 | SMS or Telegram delivery in Kazakhstan is unreliable or too expensive, so check-ins or confirmations do not arrive | Medium | High | Retry at least three times and keep channels independent (NFR-REL-02); compare providers by delivery and cost (DIP-13); fall back to the other channel; an undelivered check-in is never counted as missed (FR-NOT-13); specification and model checks in section 13 (DIP-27); FR-NOT-14 pauses waiting-period release during total outage; integration/live tests remain open | Aibyn |
+| R-09 | SMS or Telegram delivery in Kazakhstan is unreliable or too expensive, so check-ins or confirmations do not arrive | Medium | High | Retry at least three times and keep channels independent (NFR-REL-02); compare providers by delivery and cost (DIP-13); fall back to the other channel; an undelivered check-in is never counted as missed (FR-NOT-13); specification and model checks in section 13 (DIP-27); FR-NOT-14 pauses waiting-period release during total outage. Retries and outages are tested with provider doubles (DIP-27, #95). Open: live Telegram measurement. Real SMS are not measured, because the project pays for no provider (28.12.2026) | Aibyn |
 | R-10 | Usability results are only indicative: the prototype has no real encryption or Telegram, and eight participants cannot confirm the SUS target statistically | High | Medium | Report means and ranges without claiming significance; record hints separately; measure key derivation time and SecureStorage behavior in the technical tests, not in the usability test | Aibyn |
 | R-11 | The team has two members and several tasks fall due on the same days; illness or overload of one member delays the other's review | Medium | High | Keep the task table in section 10.4 up to date; start reviews as soon as a draft exists; agree in advance which tasks can move without breaking dependencies | Aibyn |
 | R-12 | The literature review contains unverified details: some sources were read only in part, preprints are not peer reviewed, article numbers of laws and some bibliographic data were not rechecked | Medium | Medium | Recheck against publisher pages and adilet.zan.kz before each defense; keep the list of unchecked sources in section 3.7 current | Aibyn |
