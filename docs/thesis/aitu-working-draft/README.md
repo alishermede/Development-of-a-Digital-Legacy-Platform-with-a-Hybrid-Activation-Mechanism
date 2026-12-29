@@ -1,5 +1,11 @@
 # AITU diploma working draft
 
+## English review edition
+
+[Read the illustrated PDF](MURA_Review.pdf) or [download its complete Overleaf source](MURA_Review_Overleaf.zip). This edition uses one English abstract, six new demo screens and a shorter main text. The 111 pages include 54 pages from introduction through conclusion, five pages of references and 46 pages of appendices. The scenarios distinguish the earlier scheduled policy from the later trusted-person report. The screenshots show the design branch at 4650207. Test results come from the recorded project runs.
+
+The original multilingual edition and its editable tree follow below.
+
 **Development of a digital legacy platform with a hybrid activation mechanism**
 
 Aibyn Samat (SE-2415) and Alisher Medebaev (SE-2414). Programme: 6B06102, Software Engineering. Supervisor: Shyryn Tutkyshbayeva, PhD, Assistant Professor. Final defence year: 2027.
