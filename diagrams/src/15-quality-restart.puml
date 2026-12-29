@@ -1,0 +1,29 @@
+@startuml 15-quality-restart
+!include quality-style.iuml
+actor "Owner" as o
+participant "Email,\nTelegram, SMS" as ch
+participant "Activation Engine" as e
+database "PostgreSQL" as db
+== Waiting period is running ==
+e -> db : one transaction:\nstate, due_event, due_at
+e ->x e : backend stops
+note over e : due_at passes\nwhile the server is down
+== Restart ==
+e -> db : periodic job (every 1 s):\nrows with due_at <= now
+db --> e : overdue event of this owner
+e -> db : lock the owner, read the process again
+alt event is at most 1 hour late
+  e -> ch : daily notice, sent once
+  ch -> o : release date
+  e -> db : next due_at (same transaction)
+else event is more than 1 hour late
+  e -> ch : fresh notice
+  ch -> o : new release date
+  e -> db : full waiting period starts again
+  note over e : no release\nat this moment
+end
+opt the owner cancels before the new deadline
+  o -> e : cancel with the master password
+  e -> db : delete confirmations, state ACTIVE
+end
+@enduml

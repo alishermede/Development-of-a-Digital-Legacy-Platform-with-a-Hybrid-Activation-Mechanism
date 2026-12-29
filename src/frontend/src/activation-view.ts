@@ -33,7 +33,9 @@ export function activationNotes(
   if (state.state === "AWAITING_CONFIRMATION")
     notes.push(
       confirmed,
-      "Вы не ответили на проверки связи, поэтому мы спросили доверенных лиц.",
+      state.startedBy === "REPORT"
+        ? "Доверенное лицо сообщило, что с вами что-то случилось, поэтому мы спросили всех доверенных лиц."
+        : "Вы не ответили на проверки связи, поэтому мы спросили доверенных лиц.",
       `Отменить передачу можно сейчас и во время периода ожидания. Он начнётся, когда подтверждений станет ${state.k}. Его длительность в днях: ${settings.waitingPeriodDays}.`,
     );
   if (state.state === "WAITING_PERIOD") {
@@ -71,7 +73,7 @@ export function buttonReasons(state: string) {
       : state === "RELEASED"
         ? released
         : ["AWAITING_CONFIRMATION", "WAITING_PERIOD"].includes(state)
-          ? "Время ответа на проверку прошло. Если с вами всё хорошо, отмените передачу."
+          ? "Доверенных лиц уже спросили. Если с вами всё хорошо, отмените передачу."
           : "Отвечать пока не нужно: проверки связи не запущены.",
     arm:
       state === "NOT_ARMED"

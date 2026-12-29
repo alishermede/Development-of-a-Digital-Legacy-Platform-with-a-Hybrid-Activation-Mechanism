@@ -1,0 +1,12 @@
+limit-ChanceAtAll: size 1-of-2, variant observed, late server TRUE; violated: ChanceAtAll
+
+  1  Initial                    state = "NOT_ARMED", stage = "none", due = "none", left = 0, up = TRUE, picked = "none", conf = (p1 :> "none" @@ p2 :> "none"), person = (p1 :> "able" @@ p2 :> "partial"), started = "none", reported = FALSE, paused = FALSE, endsIn = 0, oldKeys = FALSE, settled = FALSE, recipient = TRUE, full = 0, given = {}, waited = -1, stopped = FALSE, flaws = {}
+  2  OwnerArms                  state = "ACTIVE", due = "SEND_SCHEDULED", left = 2
+  3  PersonReports              state = "AWAITING_CONFIRMATION", due = "REPORT_EXPIRED", started = "REPORT", reported = TRUE
+  4  PersonConfirms             state = "WAITING_PERIOD", due = "WAITING_END", conf = (p1 :> "counted" @@ p2 :> "none"), endsIn = 2, given = {p1}, waited = 0
+  5  ServerStops                up = FALSE
+  6  Tick                       left = 1, endsIn = 1, waited = 1, flaws = {"unheard-end"}
+  7  Tick                       left = 0, endsIn = 0, waited = 2
+  8  ServerStarts               up = TRUE
+  9  PicksDueEvent              picked = "WAITING_END"
+ 10  ProcessesDueEvent          state = "RELEASED", due = "none", picked = "none"

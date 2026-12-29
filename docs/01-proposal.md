@@ -54,7 +54,7 @@ How the aim is reached (client-side encryption, hybrid activation with *k*-of-*n
 | 2 | Collect and trace requirements through 3-5 user interviews and expert input where available. | Aibyn Samat | Alisher Medebaev | I-01 to I-03 and findings-to-requirements table; missing expert interview explicitly recorded (DIP-4/5/6). |
 | 3 | Design the cryptographic protocol, key lifecycle and threat model. | Alisher Medebaev | Aibyn Samat | Protocol, trust boundaries and adversarial test cases; owner/recipient key-authentication limits stated (DIP-14/18). |
 | 4 | Implement client-side AES-256-GCM, Argon2id, threshold sharing and owner recovery. | Alisher Medebaev | Aibyn Samat | M2/M4/M5; k-share recovery and rejection with fewer than k shares; implementation evidence remains pending. |
-| 5 | Implement hybrid activation as a state machine with check-ins, k distinct confirmations, cancellable waiting period and per-capsule release. | Alisher Medebaev | Aibyn Samat | E1-E11 and audited valid/invalid transitions; notification policy is a separate objective 9. |
+| 5 | Implement hybrid activation as a state machine with check-ins, k distinct confirmations, cancellable waiting period and per-capsule release. | Alisher Medebaev | Aibyn Samat | E1-E12 and audited valid/invalid transitions; notification policy is a separate objective 9. |
 | 6 | Develop the owner web application and Telegram bot/Mini App with Kazakh and Russian interfaces. | Aibyn Samat | Alisher Medebaev | Scenarios S1-S8; SUS >= 70 and task/time targets in section 9.5; live implementation and evaluation remain pending. |
 | 7 | Evaluate false activation, confidentiality, performance and usability against a timer-only baseline. | Alisher Medebaev (protocol/performance); Aibyn Samat (usability) | Each reviews the other's results | M1: no false releases in specified honest-trustee living-owner cases; M1b: 1,000 synthetic lives per assumption cell with paired baseline/system percentages; M2: every k-1 subset for 2 <= k <= n <= 5 plus stolen DB; M5: zero canary leaks; M10: 10 MB encryption/sharing median <= 3 s; M11: Argon2id median <= 2 s, 10 runs and recorded devices. |
 | 8 | Analyse Kazakhstan personal-data and inheritance-law requirements and decide data placement. | Aibyn Samat | Alisher Medebaev | DIP-26: norm-to-design table, Kazakhstan hosting Must decision, consent/transfer gates and expert-interview limitation in section 12, prepared 24.10.2026. |
@@ -81,6 +81,7 @@ Current deadline for the legal-analysis and reliability **documents**: 24.10.202
 - *k*-of-*n* confirmation by trusted persons using Shamir's Secret Sharing (owner chooses *k*, default 2).
 - Trusted persons and recipients without registration: invitation by SMS and Telegram, interaction through a Telegram bot and Mini App.
 - Check-ins via SMS and Telegram; notifications via SMS, Telegram and email.
+- Start of the confirmation by missed check-ins or by the report of a trusted person.
 - Waiting period with notifications and owner cancellation.
 - Kazakh and Russian interface.
 - Consideration of Kazakhstan legislation on inheritance and personal data storage.
@@ -100,7 +101,7 @@ Current deadline for the legal-analysis and reliability **documents**: 24.10.202
 1. **Zero-knowledge architecture.** All encryption and decryption happen in the browser; the server must work correctly without ever seeing plaintext or a complete key.
 2. **Threshold cryptographic protocol.** Splitting the key with Shamir's Secret Sharing, securely delivering each share to a trusted person (encrypted under their own key) and reconstructing the key only when *k* shares are submitted.
 3. **Keys without registration.** Trusted persons and recipients have no account: their key pairs are generated inside a Telegram Mini App and kept in the phone's secure storage, so the protocol must handle lost devices, identity verification by phone number and the fact that a Telegram bot cannot write to a user first.
-4. **Hybrid activation state machine.** Combining time-based triggers, confirmations from several independent people and a cancellable waiting period, while correctly handling edge cases (owner returns, trusted person unavailable, repeated confirmations).
+4. **Hybrid activation state machine.** Combining two ways to start (missed check-ins or the report of a trusted person) with confirmations from several independent people and a cancellable waiting period, while correctly handling edge cases (owner returns, trusted person unavailable, repeated confirmations).
 5. **Reliable multi-channel notifications.** Timely delivery through SMS, Telegram and email, since a missed notification can lead to false activation.
 6. **Key recovery.** The owner may forget the master password; access must be recoverable with a recovery key without letting the provider read the data.
 7. **Threat modelling.** Protection against a compromised server, a single malicious trusted person, collusion of fewer than *k* persons, a lost phone or hijacked Telegram account of a trusted person, and false triggers.
