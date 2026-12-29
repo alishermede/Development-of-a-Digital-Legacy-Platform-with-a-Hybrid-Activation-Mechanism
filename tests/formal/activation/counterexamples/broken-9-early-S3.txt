@@ -1,0 +1,22 @@
+broken-9-early-S3: size 2-of-3, variant early, late server FALSE; violated: S3
+
+  1  Initial                    state = "NOT_ARMED", stage = "none", due = "none", left = 0, up = TRUE, picked = "none", conf = (p1 :> "none" @@ p2 :> "none" @@ p3 :> "none"), person = (p1 :> "able" @@ p2 :> "able" @@ p3 :> "partial"), started = "none", reported = FALSE, paused = FALSE, endsIn = 0, oldKeys = FALSE, settled = FALSE, recipient = TRUE, full = 0, given = {}, waited = -1, stopped = FALSE, flaws = {}
+  2  OwnerArms                  state = "ACTIVE", due = "SEND_SCHEDULED", left = 1
+  3  PersonReports              state = "AWAITING_CONFIRMATION", due = "REPORT_EXPIRED", left = 2, started = "REPORT", reported = TRUE
+  4  OwnerCancels               state = "ACTIVE", due = "SEND_SCHEDULED", left = 1, started = "none", reported = FALSE, oldKeys = TRUE, stopped = TRUE
+  5  Tick                       left = 0
+  6  PicksDueEvent              picked = "SEND_SCHEDULED"
+  7  ProcessesDueEvent          state = "CHECK_IN_PENDING", stage = "SCHEDULED", due = "SEND_REPEATED", left = 4, picked = "none", stopped = FALSE
+  8  Tick                       left = 3
+  9  Tick                       left = 2
+ 10  Tick                       left = 1
+ 11  Tick                       left = 0
+ 12  PicksDueEvent              picked = "SEND_REPEATED"
+ 13  ProcessesDueEvent          stage = "REPEATED", due = "SEND_FINAL", left = 2, picked = "none", full = 1
+ 14  Tick                       left = 1
+ 15  Tick                       left = 0
+ 16  PicksDueEvent              picked = "SEND_FINAL"
+ 17  ProcessesDueEvent          stage = "FINAL", due = "FINAL_EXPIRED", left = 1, picked = "none", full = 2
+ 18  Tick                       left = 0
+ 19  PicksDueEvent              picked = "FINAL_EXPIRED"
+ 20  ProcessesDueEvent          state = "AWAITING_CONFIRMATION", stage = "none", due = "none", picked = "none", started = "SILENCE", full = 3

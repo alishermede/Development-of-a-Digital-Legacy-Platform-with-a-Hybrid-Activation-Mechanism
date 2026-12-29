@@ -9,9 +9,9 @@ package kz.dlp.notifications;
 public interface SmsGateway {
 
     /**
-     * Sends one message to a number in the form {@code +7} and 10 digits; whether the gateway accepted it. Acceptance
+     * Sends one message to a number in the form {@code +7} and 10 digits; acceptance
      * is the transport confirmation of FR-NOT-12, never proof that a person read the message. Never throws: a failure
-     * is {@code false}.
+     * is a result.
      */
-    boolean send(String phone, String text);
+    DeliveryResult send(String phone, String text);
 }

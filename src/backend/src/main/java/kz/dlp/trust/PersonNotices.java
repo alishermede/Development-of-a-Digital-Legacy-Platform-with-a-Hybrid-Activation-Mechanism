@@ -1,10 +1,10 @@
 package kz.dlp.trust;
 
-import kz.dlp.notifications.EmailMessage;
-import kz.dlp.notifications.EmailSender;
-import kz.dlp.notifications.MessageQueue;
-import kz.dlp.notifications.SmsGateway;
-import kz.dlp.notifications.TelegramMessenger;
+import java.util.ArrayList;
+import java.util.List;
+import kz.dlp.notifications.Content;
+import kz.dlp.notifications.Message;
+import kz.dlp.notifications.Outbox;
 import kz.dlp.shared.security.WebOrigins;
 import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Component;
@@ -12,9 +12,8 @@ import org.springframework.stereotype.Component;
 /**
  * Notices to an owner about one of their persons (FR-NOT-05, FR-TRU-06, FR-CRY-17), in the owner's language: by email,
  * and by Telegram once the owner linked it (contract, "The owner's channels"); the events of FR-NOT-05, a failed key
- * check and a refusal, also by SMS once the owner verified a number. All go after the commit and off the request; a
- * Telegram message or SMS that the queue refuses or a restart cuts off is lost, the email is sent on its own. A notice
- * names the person as the owner typed the name, and never a capsule (FR-NOT-07); an SMS names nobody and fits in two
+ * check and a refusal, also by SMS once the owner verified a number. All are stored in the transaction of the event and
+ * go after the commit and off the request ({@link Outbox}), each channel on its own. A notice names the person as the owner typed the name, and never a capsule (FR-NOT-07); an SMS names nobody and fits in two
  * segments (NFR-L10N-03). The wording follows the DIP-46 copy review.
  */
 @Component
@@ -29,24 +28,17 @@ class PersonNotices {
     static final String DECLINED_SMS_KK =
             "MURA: тізіміңіздегі адам қатысудан бас тартты. Кабинетті ашыңыз: %s";
 
-    private final EmailSender sender;
-    private final TelegramMessenger telegram;
-    private final SmsGateway sms;
-    private final MessageQueue messages;
+    private final Outbox outbox;
     private final WebOrigins origins;
 
-    PersonNotices(EmailSender sender, TelegramMessenger telegram, SmsGateway sms, MessageQueue messages,
-            WebOrigins origins) {
-        this.sender = sender;
-        this.telegram = telegram;
-        this.sms = sms;
-        this.messages = messages;
+    PersonNotices(Outbox outbox, WebOrigins origins) {
+        this.outbox = outbox;
         this.origins = origins;
     }
 
     /** A key check failed: the phone did not prove that it still holds the key. */
     void keyCheckFailed(PersonRepository.Link link) {
-        send(link, "MURA: ключ не прошёл проверку", """
+        send(TrustDeliveries.KEY_CHECK_FAILED, link, "MURA: ключ не прошёл проверку", """
                 Здравствуйте!
 
                 %s: проверка ключа не прошла. Телефон не подтвердил, что хранит ключ, код которого вы сверяли. Возможно, ключ потерян.
@@ -72,7 +64,7 @@ class PersonNotices {
 
     /** Two requests to check the key stayed without a reaction (FR-CRY-10): nobody knows whether it is there. */
     void keyCheckMissed(PersonRepository.Link link) {
-        send(link, "MURA: ключ давно не проверялся", """
+        send(TrustDeliveries.KEY_CHECK_MISSED, link, "MURA: ключ давно не проверялся", """
                 Здравствуйте!
 
                 %s: проверка ключа не пройдена вовремя. Мы дважды просили открыть приложение в Telegram, но ответа нет. Мы не знаем, на месте ли ключ.
@@ -97,7 +89,7 @@ class PersonNotices {
 
     /** The person reported the key lost. */
     void keyLost(PersonRepository.Link link) {
-        send(link, "MURA: ключ потерян", """
+        send(TrustDeliveries.KEY_LOST, link, "MURA: ключ потерян", """
                 Здравствуйте!
 
                 %s сообщает, что ключ потерян: новый телефон, переустановка Telegram или очищенное хранилище. То, что зашифровано для старого ключа, этот человек больше открыть не может.
@@ -122,7 +114,7 @@ class PersonNotices {
 
     /** The person registered a new key after a loss; it is unverified until the owner compares its code. */
     void newKey(PersonRepository.Link link) {
-        send(link, "MURA: новый ключ, сверьте код", """
+        send(TrustDeliveries.NEW_KEY, link, "MURA: новый ключ, сверьте код", """
                 Здравствуйте!
 
                 %s: новый ключ вместо потерянного. Сверьте код безопасности нового ключа с этим человеком лично или по телефону и подтвердите его в кабинете. До сверки новый ключ не получает долей. Старые доли новым ключом не открыть, поэтому после сверки кабинет сам создаст новые.
@@ -143,7 +135,7 @@ class PersonNotices {
 
     /** The person gave up their roles with this owner; the name and phone are already deleted (FR-INV-08). */
     void roleDeclined(PersonRepository.Link link) {
-        send(link, "MURA: отказ от участия", """
+        send(TrustDeliveries.ROLE_DECLINED, link, "MURA: отказ от участия", """
                 Здравствуйте!
 
                 %s: отказ от участия. Человек отказался от своей роли в Telegram. Имя и номер удалены из списка.
@@ -168,7 +160,7 @@ class PersonNotices {
 
     /** The person refused the invitation; the name and phone are already deleted (FR-INV-08). */
     void invitationDeclined(PersonRepository.Link link) {
-        send(link, "MURA: приглашение отклонено", """
+        send(TrustDeliveries.INVITATION_DECLINED, link, "MURA: приглашение отклонено", """
                 Здравствуйте!
 
                 %s: приглашение отклонено. Имя и номер удалены из списка.
@@ -191,26 +183,27 @@ class PersonNotices {
                 """, DECLINED_SMS_RU, DECLINED_SMS_KK);
     }
 
-    private void send(PersonRepository.Link link, String subjectRu, String textRu, String subjectKk, String textKk) {
-        send(link, subjectRu, textRu, subjectKk, textKk, null, null);
+    private void send(String kind, PersonRepository.Link link, String subjectRu, String textRu, String subjectKk,
+            String textKk) {
+        send(kind, link, subjectRu, textRu, subjectKk, textKk, null, null);
     }
 
-    private void send(PersonRepository.Link link, String subjectRu, String textRu, String subjectKk, String textKk,
-            @Nullable String smsRu, @Nullable String smsKk) {
+    private void send(String kind, PersonRepository.Link link, String subjectRu, String textRu, String subjectKk,
+            String textKk, @Nullable String smsRu, @Nullable String smsKk) {
         boolean kazakh = "kk".equals(link.ownerLanguage());
         String name = link.name() != null ? "«" + link.name() + "»" : kazakh ? "Қатысушы" : "Участник";
         String cabinet = origins.primary() + "/";
         String subject = kazakh ? subjectKk : subjectRu;
         String text = (kazakh ? textKk : textRu).formatted(name, cabinet);
-        sender.sendAfterCommit(new EmailMessage(link.ownerEmail(), subject, text));
-        Long ownerTelegram = link.ownerTelegram();
-        if (ownerTelegram != null) {
-            messages.sendAfterCommit(() -> telegram.send(ownerTelegram, subject + "\n\n" + text));
+        List<Content> contents = new ArrayList<>();
+        contents.add(Content.email(subject, text));
+        if (link.ownerTelegram() != null) {
+            contents.add(Content.telegram(subject + "\n\n" + text));
         }
-        String ownerPhone = link.ownerPhone();
         String smsText = kazakh ? smsKk : smsRu;
-        if (ownerPhone != null && smsText != null) {
-            messages.sendAfterCommit(() -> sms.send(ownerPhone, smsText.formatted(cabinet)));
+        if (link.ownerPhone() != null && smsText != null) {
+            contents.add(Content.sms(smsText.formatted(cabinet)));
         }
+        outbox.enqueue(Message.toOwner(kind, link.ownerId()).about(null, null, link.personId()), contents);
     }
 }

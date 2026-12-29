@@ -2,7 +2,7 @@
 
 Task: DIP-27. Specification owner: Aibyn Samat. Reviewer and integration-test owner (M6/M8/M12): Alisher Medebaev. Version: 24.10.2026, pre-defense 1.
 
-This specification completes the design deliverable now. Live gateway, restart, browser and device tests remain implementation work; no production delivery measurements are claimed.
+This specification was written before the implementation. What the server does today is in section 13.7; no production delivery measurements are claimed.
 
 ## 13.1 Event, channel and fallback matrix
 
@@ -12,17 +12,19 @@ Only channels configured for that recipient and covered by the applicable consen
 |---|---|---|---|---|
 | Invitation | Invited person | SMS in the synthetic-data prototype (FR-INV-02) | Owner shares a prepared Telegram message (FR-INV-03); real-data use is gated by legal analysis 12.4 | Invitation stays SENT/failed-delivery; never accepted automatically; owner sees failure. |
 | Scheduled, repeated and final check-in | Owner | Configured SMS and Telegram, independently | Use the remaining configured check-in channel; email is an operational warning only | Freeze this escalation step; do not count it as missed or enter AWAITING CONFIRMATION. Retry next configured daily check-in time. |
-| Event-confirmation request | Each accepted trusted person | Telegram | SMS after explicit Telegram failure or 60 seconds without confirmation | Keep the request pending; no confirmation is invented and k cannot be bypassed. |
-| A failed key check; a trusted person or recipient gives up the role or declines the invitation | Owner | Email, Telegram once linked and SMS once the number is verified, independently | The other channels | Each message is tried once; one that no channel took is not repeated. The cabinet shows the status of the key and of the invitation; the attempts are not in the history. |
-| A missed key check; a lost or new key | Owner | Email, and Telegram once linked, independently; no SMS | None | Each message is tried once. The cabinet shows the key status. |
+| No check-in channel works (FR-NOT-13) | Owner | Email only | None: Telegram and SMS are what failed | The cabinet shows the delivery fault. An email that was not accepted goes again with the next failed check-in. |
+| Event-confirmation request, after an unanswered final check-in or a report (FR-ACT-17) | Each accepted trusted person, except the one who reported | Telegram | SMS after explicit Telegram failure or 60 seconds without confirmation | Keep the request pending; no confirmation is invented and k cannot be bypassed. While the process waits for confirmations, a person whom no channel reached is asked again 24 hours of business time after the last request, until a channel takes it. |
+| A failed key check; a trusted person or recipient gives up the role or declines the invitation | Owner | Email, Telegram once linked and SMS once the number is verified, independently | The other channels | Each channel has the retries of 13.3. The cabinet shows the status of the key and of the invitation; the attempts are not in the history. |
+| A missed key check; a lost or new key | Owner | Email, and Telegram once linked, independently; no SMS | None | Each channel has the retries of 13.3. The cabinet shows the key status. |
+| A trusted person reports the event; the report ends without a confirmation | Owner | Email, Telegram once linked and SMS once the number is verified, independently | The other channels | Each channel has the retries of 13.3. The report does not wait for them: nothing is released without the notices of the waiting period, which pause it when no channel works (FR-NOT-14). |
 | A trusted person confirms or withdraws before the waiting period | Owner | Email, Telegram once linked and SMS once the number is verified, independently | The other channels | Tried again after an hour with the state of that moment, while the process waits for confirmations. Later changes by the same person are told after an hour, and after 5 messages that a channel took after 24 hours. Every attempt is in the history. |
 | Waiting period start and each 24-hour notice | Owner | All configured SMS, Telegram and email independently | The other configured channels | Pause the release countdown; do not enter RELEASED on an unnotified waiting-period deadline. |
 | Cancellation | Trusted persons | Telegram | SMS if Telegram fails and contact use is permitted | Cancellation takes effect immediately; queue the notice. Notification failure never undoes an owner's veto. |
 | Capsule becomes AVAILABLE | Assigned recipients | Telegram | SMS if permitted and Telegram fails | Queue the notice, show status on next Mini App visit; do not revoke access already correctly released. |
-| Released capsule does not open (FR-CRY-15) | Trusted persons who can send a new share; the recipient when one arrives; the owner | Telegram; the owner on all configured channels | SMS if Telegram fails | The Mini App shows the request. A person and an owner get at most one message in 24 hours; a message the server could not send, or that no channel accepted, is tried again for 7 days (a refused one after an hour), except the one to the recipient about a new share, which is tried once. |
+| Released capsule does not open (FR-CRY-15) | Trusted persons who can send a new share; the recipient when one arrives; the owner | Telegram; the owner on all configured channels | SMS if Telegram fails | The Mini App shows the request. A person and an owner get at most one message in 24 hours; a message the server could not send, or that no channel accepted, is tried again for 7 days (a refused one after an hour), except the one to the recipient about a new share, which has only the retries of 13.3. |
 | Periodic key check | Trusted persons and recipients | Telegram | SMS reminder/link if Telegram fails and consent permits | One reminder after 7 days, and after 7 more a notice to the owner by email and Telegram; the key status does not change. Never count silence as a confirmation. |
 
-**FR-NOT-05 is met by the server since 23.12.2026.** All four events go to every configured channel: email always, Telegram once the owner linked it, SMS once the owner verified a number. The channels of the check-ins (`ActivationSettings.channels`) do not limit these notices. An email names the person as the owner typed the name, which the cabinet shows the owner too; an SMS names nobody and fits in two segments. The Telegram message about a confirmation or withdrawal says "a trusted person" without the name: the owner has not answered for days, someone else may hold the phone, and the preview is on the locked screen. In the other notices Telegram names the person like the email. The confirmation that starts the waiting period causes only the notice of the waiting period, and an answer to a request for a new share after the release is not a confirmation. Rules, limits and tests: [`dip43/activation.md`](verification/dip43/activation.md). Delivery by a real SMS provider is not checked: SMS goes to the emulator.
+**FR-NOT-05 is met by the server since 23.12.2026.** All these events go to every configured channel: email always, Telegram once the owner linked it, SMS once the owner verified a number. The channels of the check-ins (`ActivationSettings.channels`) do not limit these notices. An email names the person as the owner typed the name, which the cabinet shows the owner too; an SMS names nobody and fits in two segments. The Telegram message about a confirmation or withdrawal says "a trusted person" without the name: the owner may not have answered for days, someone else may hold the phone, and the preview is on the locked screen. In the other notices Telegram names the person like the email. The confirmation that starts the waiting period causes only the notice of the waiting period, and an answer to a request for a new share after the release is not a confirmation. Rules, limits and tests: [`dip43/activation.md`](verification/dip43/activation.md). Delivery by a real SMS provider is not checked: SMS goes to the emulator.
 
 For confirmation requests, send the initial Telegram attempt at t=0, start SMS fallback by t=60 seconds if needed, and aim to receive a positive transport confirmation within 5 minutes under the assumptions of FR-NOT-04. A provider outage is reported as a failed target, not hidden as successful delivery.
 
@@ -52,6 +54,13 @@ After a retry batch is exhausted, persist a visible delivery fault. For check-in
 
 ## 13.4 Fail-closed state guards
 
+**The warning by email.** While no check-in channel works, the owner learns of it by email (FR-NOT-13). The rules:
+
+- The first email goes when a step has failed on every chosen channel and none of them has an attempt left. If all of them refuse for good, that is at once; otherwise it is after the last retry, usually 15 minutes. If the retries were cut short, for example by a stop of the server, the email goes when the next daily try fails too.
+- While the fault lasts, a failed try sends it again at most every 7 days of business time. When the mail server did not take it, the next failed try sends it again.
+- An accepted check-in, an answer or the end of the checks ends the fault: an email still waiting is dropped, and a later fault starts afresh.
+- It names the channels and links to the cabinet. It has no token, and it never counts as a check-in or as confirmed transport.
+
 `notificationFault` is a persisted flag on the existing activation state, not a new state that silently changes the diagram's vocabulary.
 
 1. A check-in step is missed only after a positive transport confirmation for that step and expiry of its response window with no valid answer. Without confirmation, the current state stays ACTIVE or CHECK-IN PENDING; no escalation based solely on failed transport occurs (FR-NOT-13).
@@ -61,6 +70,14 @@ After a retry batch is exhausted, persist a visible delivery fault. For check-in
 5. At the final release transaction recheck k, process version, cancellation, waiting-period expiry and the notification guard. A racing stale timer cannot bypass a pause/cancellation.
 
 This chooses confidentiality and protection from false activation over availability. A permanent total outage can prevent legitimate release indefinitely, and so can shorter outages that come over a notice more often than once per waiting period. Report this as a limitation, not as reliability success; the cabinet shows a delivery fault and the next recovery action.
+
+**Old messages of a late event.** When a check-in or a notice is late, the message before it is not retried any more: the event replaces it.
+
+- **The final check-in.** From the restart until the next check-in time no copy of the old final check-in goes out, so it never arrives beside the new one. An attempt that was already under way is recorded and starts no window. Its button and link still answer, like those of every copy sent before, until the new check-in goes out with a new token. After that they say that the check is over.
+- **A check-in that no channel took.** Its step waits for the next check-in time, so after an outage nothing is late for this rule. A retry is therefore not started more than one hour of real time after the check-in was created. Otherwise a restart at night would send the final check-in, open its window of one hour and ask the trusted persons while the owner sleeps. The step goes out again at the next check-in time.
+- **An unconfirmed copy.** A message whose transport was not confirmed, for example after a timeout, may still have arrived. Its button and link therefore answer too, until a new check-in replaces it. The same holds for a retry that a stop of the server cut off. It does not hold for the first attempt of a step: that one runs inside the transaction of the step, so a stop during it also undoes the token and the records. If the message went out all the same, its link and button say that the check is over, and after the restart the step is sent again with a new token. An answer needs only the token, not a confirmed transport; a missed step always needs one.
+- **The waiting notice.** The old one is not retried, and a late result of it does not start the countdown.
+- **Not an outage.** A window or a period that starts with an accepted retry gets its due time from that moment, so its end is not late.
 
 **Limits of rule 4.** The rule sees the delay of an event, not the outage. An outage between two events, or one that ends at most one hour after an event was due, changes nothing, although the owner could not act during it:
 
@@ -90,3 +107,20 @@ Specification review and a standalone model can be run for pre-defense 1. Backen
 ## 13.6 Operations and alerting
 
 Monitor failed/pending attempts by channel, oldest outbox age, delayed Quartz jobs and paused processes. Alert the operator via a separate operational route after a failed retry batch; expose the same fault at next login. Acknowledging an operational alert does not mark a user message delivered. Store alert/contact metadata in the Kazakhstan deployment and assess third-party transfers under section 12.3. Before a pilot, set thresholds from actual provider behavior and document rate limits; no delivery percentage is claimed from the present mockups.
+
+## 13.7 What is implemented
+
+State of 23.12.2026, contract v0.11.0. Design, the table of every place that sends, and the tests: [`dip27/delivery-attempts.md`](verification/dip27/delivery-attempts.md).
+
+| Part | State |
+|---|---|
+| Record of every attempt (13.2, FR-NOT-12) | Done: tables `delivery` and `delivery_attempt`; the owner's history shows the number and the result of each attempt of the activation process. Not in the history: an attempt that a stop of the server cut off, which has no result, and the messages of the trust network (invitations, key checks, notices about persons); both are in the records. Not recorded at all: a first attempt inside the transaction of its step that a stop cut off, registration emails, which have no owner yet, and the bots' answers in a chat |
+| Retries at +1, +5 and +15 minutes, `Retry-After`, no retry of a permanent failure (13.3, NFR-REL-02) | Done for every message except the code for a phone number, registration emails and answers in a chat, which the person asks for again |
+| Request to a trusted person whom no channel reached (13.1) | Done: repeated every 24 hours of business time while the process waits for confirmations. The repeat is no step of the process: it changes neither its state nor its times |
+| Channels independent of each other | Done for retries: one job per channel. The first attempts of one step still go one after the other inside its transaction, each call with a time limit |
+| Fallback of a person's message to SMS within 60 seconds (13.1) | Done: at once after a failed or timed-out Telegram call, which ends within 5 seconds |
+| Outbox in the transaction of the event, restart (13.3) | Done. The jobs are found by their time in the tables, not in a Quartz job store ([ADR 0006](adr/0006-due-events.md)) |
+| Guards of 13.4 with a late success | Done: the window or the waiting period starts at the confirmed attempt |
+| NR-01, NR-04, NR-05, NR-06, and NR-09 with a retry under way | Tested with gateway doubles. NR-04 replaces the restart by a new worker on the same database |
+| Delivery reports of SMS, callbacks, a bounce after SMTP accepted an email (NR-08) | Not implemented: they need a real provider |
+| Circuit breakers (13.3), an operational alert route (13.6) | Not implemented. A failed batch of retries is one warning in the log, without the receiver |

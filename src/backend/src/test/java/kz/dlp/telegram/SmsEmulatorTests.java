@@ -158,9 +158,9 @@ class SmsEmulatorTests {
 
     private Update update(long telegramUserId, String language, String content) {
         return JSON.readValue("""
-                {"update_id":1,"message":{"message_id":1,"date":%d,"chat":{"id":%d,"type":"private"},
+                {"update_id":1,"message":{"message_id":1,"date":1,"chat":{"id":%d,"type":"private"},
                  "from":{"id":%d,"is_bot":false,"first_name":"A","language_code":"%s"},%s}}"""
-                .formatted(clock.now().getEpochSecond(), telegramUserId, telegramUserId, language, content),
+                .formatted(telegramUserId, telegramUserId, language, content),
                 Update.class);
     }
 

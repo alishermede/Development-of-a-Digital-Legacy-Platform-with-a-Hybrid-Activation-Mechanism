@@ -15,7 +15,7 @@ Stand: Alisher’s Tailscale HTTPS stand. Real backend and Telegram, disposable 
 - Advanced a second episode. It started with 0/1, so the old confirmation was not reused. User confirmed again. Advanced seven business days through `/clock`; cabinet showed RELEASED / «Данные переданы», the capsule available, and recipient notification accepted by Telegram.
 - Recipient opened the capsule on the phone: the supplied screenshot shows the correct version 2 text and TXT attachment. Saving the TXT does nothing according to the user, including after refresh. Recipient file export FAILED; the full cycle is not accepted as passed.
 
-Transport acceptance in history does not prove that every notification was delivered/read. The user performed the phone-side confirmations; the agent verified cabinet state and transitions.
+Transport acceptance in history does not prove that every notification was delivered/read. Aibyn Samat performed the phone-side confirmations and is responsible for this verification run. Cabinet state and transitions were checked through his authenticated browser using Codex-assisted automation; Alisher’s stand supplied the backend.
 
 ## Confirmation screen finding
 

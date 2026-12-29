@@ -100,6 +100,15 @@ describe("the state of the process", () => {
     expect(notes({ state: "AWAITING_CONFIRMATION", confirmations: 1 })).toMatch(
       /Подтвердили 1 из 2\..*в днях: 7/,
     );
+    expect(notes({ state: "AWAITING_CONFIRMATION" })).toContain(
+      "Вы не ответили на проверки связи",
+    );
+    const reported = notes({
+      state: "AWAITING_CONFIRMATION",
+      startedBy: "REPORT",
+    });
+    expect(reported).toContain("Доверенное лицо сообщило");
+    expect(reported).not.toContain("Вы не ответили");
     const waiting = notes({
       state: "WAITING_PERIOD",
       confirmations: 2,

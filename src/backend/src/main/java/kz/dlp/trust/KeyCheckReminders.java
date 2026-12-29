@@ -1,14 +1,20 @@
 package kz.dlp.trust;
 
-import java.time.Instant;
 import java.time.ZoneId;
-import kz.dlp.notifications.SmsGateway;
-import kz.dlp.notifications.TelegramMessenger;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+import kz.dlp.notifications.Content;
+import kz.dlp.notifications.Message;
+import kz.dlp.notifications.Outbox;
 import kz.dlp.shared.clock.SecurityClock;
+import kz.dlp.shared.data.OwnerLock;
 import kz.dlp.shared.security.WebOrigins;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * The regular key check (FR-CRY-10, FR-TRU-07), by the real clock and once per Telegram user, whatever the number of
@@ -17,8 +23,9 @@ import org.springframework.stereotype.Component;
  * 7 days, and 7 days later their owners are told once; the next request comes 180 days after this one. A failed check
  * is a reaction: the owners were told of it at once (FR-NOT-05).
  *
- * <p>Every step is claimed in one statement before its message is sent. So it is never sent twice, and a message that
- * nobody accepted is not tried again before the next step: a blocked bot costs two calls in 180 days.
+ * <p>Every step is claimed in one statement, and its message stored in the same transaction, before it is sent. So a
+ * step is never done twice. A message has the retries of {@link Outbox} and is not tried again before the next step: a
+ * blocked bot costs two calls in 180 days.
  */
 @Component
 public class KeyCheckReminders {
@@ -36,18 +43,20 @@ public class KeyCheckReminders {
     private final PersonRepository persons;
     private final PersonNotices notices;
     private final InvitationLinks links;
-    private final TelegramMessenger telegram;
-    private final SmsGateway sms;
+    private final Outbox outbox;
     private final WebOrigins origins;
+    private final OwnerLock ownerLock;
+    private final TransactionTemplate transaction;
     private final SecurityClock clock;
 
     KeyCheckReminders(PersonRepository persons, PersonNotices notices, InvitationLinks links,
-            TelegramMessenger telegram, SmsGateway sms, WebOrigins origins, SecurityClock clock) {
+            Outbox outbox, WebOrigins origins, OwnerLock ownerLock, TransactionTemplate transaction, SecurityClock clock) {
         this.persons = persons;
         this.notices = notices;
         this.links = links;
-        this.telegram = telegram;
-        this.sms = sms;
+        this.outbox = outbox;
+        this.ownerLock = ownerLock;
+        this.transaction = transaction;
         this.origins = origins;
         this.clock = clock;
     }
@@ -71,24 +80,36 @@ public class KeyCheckReminders {
     }
 
     private void step(PersonRepository.KeyCheckStep step, PersonRepository.KeyHolder holder) {
-        Instant now = clock.now();
-        if (!persons.claimKeyCheckStep(step, holder.contactId(), now)) {
-            return;
-        }
-        KeyCheckTexts texts = KeyCheckTexts.of(holder.language());
-        switch (step) {
-            case ASK -> tell(holder, texts.request, texts);
-            case REMIND -> tell(holder, texts.reminder, texts);
-            case TELL_OWNERS -> persons.linksBeforeTheRequest(holder.contactId()).forEach(notices::keyCheckMissed);
+        UUID message = transaction.execute(status -> take(step, holder));
+        if (message != null) {
+            outbox.send(message);
         }
     }
 
-    // Telegram first; an SMS with the bot link when Telegram does not take the message (section 13.1).
-    private void tell(PersonRepository.KeyHolder holder, String text, KeyCheckTexts texts) {
-        boolean accepted = telegram.sendWithAppButton(holder.telegramUserId(), text, texts.button,
-                origins.primary() + MINI_APP_PATH);
-        if (!accepted && holder.phone() != null) {
-            sms.send(holder.phone(), text + texts.smsBot.formatted(links.bot()));
+    // Claims the step and stores its message; null when nothing is left to send here.
+    private @Nullable UUID take(PersonRepository.KeyCheckStep step, PersonRepository.KeyHolder holder) {
+        if (step == PersonRepository.KeyCheckStep.TELL_OWNERS) {
+            // Before the contact, as in PersonKeys: a stored notice locks the row of its owner. The other steps write
+            // to the person only.
+            ownerLock.lockAll(persons.links(holder.contactId()).stream().map(PersonRepository.Link::ownerId).toList());
         }
+        if (!persons.claimKeyCheckStep(step, holder.contactId(), clock.now())) {
+            return null;
+        }
+        if (step == PersonRepository.KeyCheckStep.TELL_OWNERS) {
+            persons.linksBeforeTheRequest(holder.contactId()).forEach(notices::keyCheckMissed);
+            return null;
+        }
+        KeyCheckTexts texts = KeyCheckTexts.of(holder.language());
+        String text = step == PersonRepository.KeyCheckStep.ASK ? texts.request : texts.reminder;
+        // Telegram first; an SMS with the bot link when Telegram does not take the message (section 13.1).
+        List<Content> contents = new ArrayList<>();
+        contents.add(Content.telegramApp(text, texts.button, origins.primary() + MINI_APP_PATH));
+        if (holder.phone() != null) {
+            contents.add(Content.sms(text + texts.smsBot.formatted(links.bot())));
+        }
+        Message message = Message.toContact(TrustDeliveries.KEY_CHECK, holder.contactId());
+        outbox.store(message, contents);
+        return message.id();
     }
 }

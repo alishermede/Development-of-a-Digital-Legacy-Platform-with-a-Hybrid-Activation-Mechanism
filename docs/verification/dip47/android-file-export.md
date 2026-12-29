@@ -41,6 +41,10 @@ The success screenshot also exposed redundant save actions: on this client both 
 
 ![Android Mini App after successful TXT download, before duplicate-action cleanup](android-file-export/android-download-success-before-cleanup.jpg)
 
+## Pending regression on the integrated build
+
+Track the real-phone rerun in [issue #103](https://github.com/alishermede/Development-of-a-Digital-Legacy-Platform-with-a-Hybrid-Activation-Mechanism/issues/103), using the deployed backend and frontend commit together. On Android, save a released capsule's TXT through the single save action and compare its SHA-256 with the original. On iPhone, repeat native sharing where supported. Record OS, Telegram version, commit and PASS/FAIL/BLOCKED for each phone; also check a non-text file and an expired/used export link. These checks remain pending and the 24 December result does not validate the later authorization/deadline changes.
+
 ## Validation log
 
 Review-fix local checks: 349 frontend tests in 37 files, TypeScript and the production build passed. OpenAPI parsed/generated successfully with openapi-typescript 7.13.0 after merging main and retaining both invalid-shares and file-export paths. Backend/real HTTP tests are run by GitHub CI; Docker and shared bots were not started locally. This is not a new phone check.
