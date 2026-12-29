@@ -1,5 +1,6 @@
 import { restoreOwnerSession } from "./restore-owner-session";
 import { SessionRestoreScreen } from "./components/SessionRestoreScreen";
+import { SessionUnlockScreen } from "./components/SessionUnlockScreen";
 import { confirmationFromFragment } from "./owner-launch";
 import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -169,6 +170,26 @@ function App() {
           setEmail("");
           setMessageError(false);
           setMessage("Аккаунт и все его данные удалены.");
+        }}
+      />
+    );
+  if (locked && !recovering)
+    return (
+      <SessionUnlockScreen
+        fragment={location.hash}
+        email={locked.email}
+        password={password}
+        busy={busy}
+        message={message}
+        error={messageError}
+        onPassword={setPassword}
+        onSubmit={submit}
+        onLogout={logout}
+        onRecover={() => {
+          setRecovering(true);
+          setPassword("");
+          setMessage("");
+          setMessageError(false);
         }}
       />
     );
