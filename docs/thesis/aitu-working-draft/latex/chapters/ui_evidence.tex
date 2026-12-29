@@ -1,0 +1,32 @@
+\clearpage
+\section{Product interface evidence}\label{sec:ui-evidence}
+
+The owner web application and recipient Mini App expose different parts of the protocol. The owner prepares capsules and manages the transfer conditions. The recipient opens material released to their identity. The figures below distinguish a disconnected interface demonstration from screens captured during the manual integrated trial~\cite{projectdevice}. Russian interface labels are retained as captured; the accompanying explanation is in English.
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=.88\linewidth,height=.50\textheight,keepaspectratio]{figures/ui-owner-demo.png}
+\caption{Owner dashboard in disconnected demo mode: check-in action, capsule summary and configured threshold. This screenshot illustrates the interface and does not prove server integration.}\label{fig:ui-owner}
+\end{figure}
+
+The dashboard groups the current activity check with capsule and trusted-person summaries. Its visible demo banner states that changes reset on reload. The displayed seven-day interval and sample counts are fixture values, not evidence of a participant's final configuration. Build identity was not recorded for this earlier local screenshot.
+
+\clearpage
+\begin{figure}[htbp]\centering
+\includegraphics[width=.77\linewidth]{figures/ui-recipient-capsule-list.png}
+\caption{Recipient Mini App on iPhone during the manual trial: one released capsule is available to open. Source: recorded device-session evidence.}\label{fig:ui-recipient-list}
+\end{figure}
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=.77\linewidth]{figures/ui-recipient-content-controls.png}
+\caption{Opened capsule: decrypted test text and attachment controls. The source evidence omits the personal image.}\label{fig:ui-recipient-content}
+\end{figure}
+
+The first screen establishes that a capsule was offered to the recipient. The second shows the opened text and controls to hide the image and save the file. Successful preview and saving were reported by the participant in the session record. The screenshots alone do not establish native save completion, nor do they cover every attachment type.
+
+\clearpage
+\begin{figure}[htbp]\centering
+\includegraphics[width=.92\linewidth,height=.59\textheight,keepaspectratio]{figures/ui-cancelled-owner-state.png}
+\caption{Owner transfer page after cancellation in the manual trial. The interface requires capsule-key renewal before another activation.}\label{fig:ui-cancellation}
+\end{figure}
+
+The status returns to ``On contact'' and the transfer panel reports the remaining key-renewal condition. The next-check date belongs to the stand's model clock. This screen documents cancellation feedback; it does not show that renewal was completed. Section~\ref{sec:device-trial} records the outcome and limits of the associated test.

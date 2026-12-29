@@ -1,0 +1,30 @@
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[
+  state/.style={draw,rounded corners=3pt,minimum width=4.9cm,minimum height=.95cm,font=\small\sffamily},
+  note/.style={font=\footnotesize\sffamily,align=left},
+  >={Stealth[length=2.2mm]},line width=.6pt]
+\node[state] (na) at (0,0) {NOT ARMED};
+\node[state] (ac) at (0,-2) {ACTIVE};
+\node[state] (cp) at (0,-4) {CHECK-IN PENDING};
+\node[state] (aw) at (0,-6) {AWAITING CONFIRMATION};
+\node[state] (wp) at (0,-8) {WAITING PERIOD};
+\node[state] (re) at (0,-10) {RELEASED};
+\node[state,minimum width=3cm] (ca) at (8,-6) {CANCELLED};
+\draw[->] (na) -- node[note,right] {Configuration ready} (ac);
+\draw[->] (ac) -- node[note,right] {Check-in unanswered} (cp);
+\draw[->] (cp) -- node[note,right] {Final check-in unanswered} (aw);
+\draw[->] (aw) -- node[note,right] {\emph{k} counted confirmations} (wp);
+\draw[->] (wp) -- node[note,right] {Period ends, all notices delivered} (re);
+\draw[->] (cp.west) -- ++(-.7,0) |- node[note,pos=.25,rotate=90,above] {Owner answers} ([yshift=-2mm]ac.west);
+\draw[->] ([yshift=2mm]aw.west) -- ++(-1.7,0) |- node[note,pos=.25,rotate=90,above] {Report not confirmed for 24 h} ([yshift=2mm]ac.west);
+\draw (cp.east) -- (4.9,-4);
+\draw[->] ([yshift=-2mm]ac.east) -- (4.9,-2.2) -- (4.9,-5.8) -- ([yshift=2mm]aw.east);
+\node[note,anchor=west] at (5,-3.4) {Report by a\\trusted person};
+\draw[->] ([yshift=-2mm]aw.east) -- node[note,below] {Owner cancels} ([yshift=-2mm]ca.west);
+\draw[->] (wp.east) -| (ca.south);
+\draw[->] (ca.north) |- node[note,pos=.7,above] {New capsule keys required} ([yshift=2mm]ac.east);
+\end{tikzpicture}
+\caption{Abbreviated account activation flow. The trusted persons are asked after silence or after a report by one of them; both ways need the same confirmations and the same waiting period. Delivery faults pause progression. The return to NOT ARMED when too few persons can confirm is not drawn. The transition table defines the full guards. Capsule-specific delays follow account release.}
+\label{fig:activation}
+\end{figure}

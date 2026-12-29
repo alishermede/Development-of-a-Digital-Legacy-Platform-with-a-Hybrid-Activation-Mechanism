@@ -1,0 +1,140 @@
+[
+  {
+    "path": "docs/02-relevance-evidence/interviews/I-01.md",
+    "sha256": "7112a066c7c5dc053c44b54bbdaa08c5fed5872b20551b1bbe2b5747f0e34b6b",
+    "collected": "2026-12-12",
+    "source": "GitHub default branch via connected file API"
+  },
+  {
+    "path": "docs/02-relevance-evidence/interviews/I-02.md",
+    "sha256": "bf6ffa2733fb9513b82ce53c08d7e99bed1962479a737618d182f4bf95b9a1c6",
+    "collected": "2026-12-12",
+    "source": "GitHub default branch via connected file API"
+  },
+  {
+    "path": "docs/02-relevance-evidence/interviews/I-03.md",
+    "sha256": "a6869331e4f9ab64f7101b6b5925978ba58754009bcbdbba8d923af89a5eede5",
+    "collected": "2026-12-12",
+    "source": "GitHub default branch via connected file API"
+  },
+  {
+    "path": "docs/02-relevance-evidence/README.md",
+    "sha256": "de7e5e8296ca80394f067b1a2333158c4b952b68f114670536ee426ebc59b781",
+    "collected": "2026-12-12",
+    "source": "GitHub default branch via connected file API"
+  },
+  {
+    "path": "docs/03-literature-review.md",
+    "sha256": "da4c714288553868a8f9b37e467a8837ca4e918034e9e7ad63871273957c3acb",
+    "collected": "2026-12-12",
+    "source": "GitHub default branch via connected file API"
+  },
+  {
+    "path": "docs/04-existing-systems.md",
+    "sha256": "610cd39de05ad653e89157745c32a97f4e1a8262ddedc0a2145bd7aafc1af4aa",
+    "collected": "2026-12-12",
+    "source": "GitHub default branch via connected file API"
+  },
+  {
+    "path": "docs/05-technology-comparison.md",
+    "sha256": "eb90800173129e1766309fe3c87d726a1666a2ec947bd82980364c0860f06a85",
+    "collected": "2026-12-12",
+    "source": "GitHub default branch via connected file API"
+  },
+  {
+    "path": "docs/06-requirements.md",
+    "sha256": "4e133d9ccc0e343dd21fefddd43656763f2541b2817ac7452d2bec157f833201",
+    "collected": "2026-12-12",
+    "source": "GitHub default branch via connected file API"
+  },
+  {
+    "path": "docs/07-architecture.md",
+    "sha256": "beec347acc49bb3afe154fb279be232f5e5719d2d6b7bd2889a73777e25425d5",
+    "collected": "2026-12-12",
+    "source": "GitHub default branch via connected file API"
+  },
+  {
+    "path": "docs/08-prototype.md",
+    "sha256": "dc8ee52a66698a4250c44713ae2a836449f02a18482ce77fdd3851683ac529f0",
+    "collected": "2026-12-12",
+    "source": "GitHub default branch via connected file API"
+  },
+  {
+    "path": "docs/09-verification-plan.md",
+    "sha256": "19ec16519d1281ad57e0e0033001d6d0c637104b66e89b203775f279af812e21",
+    "collected": "2026-12-12",
+    "source": "GitHub default branch via connected file API"
+  },
+  {
+    "path": "docs/10-project-management.md",
+    "sha256": "364c1a080f8043a26f0a473d1d8baaf457d647932d19b8a3421f2c9bce0f64e4",
+    "collected": "2026-12-12",
+    "source": "GitHub default branch via connected file API"
+  },
+  {
+    "path": "docs/12-legal-analysis.md",
+    "sha256": "0101a060960bf8b99591cefafd0e41ac16bcc4d7a97424ff9f88019b1d8279ef",
+    "collected": "2026-12-12",
+    "source": "GitHub default branch via connected file API"
+  },
+  {
+    "path": "docs/13-notification-reliability.md",
+    "sha256": "1c2eaddbdfd4c0ea5954b5f5e02557f0afeb893e6b6328c556555ab3e6635475",
+    "collected": "2026-12-12",
+    "source": "GitHub default branch via connected file API"
+  },
+  {
+    "path": "docs/14-threat-model.md",
+    "sha256": "d4a96a604dde3839fc1aa5d524cf7447a9514431b2771f9b08cbeedaae32c9c1",
+    "collected": "2026-12-12",
+    "source": "GitHub default branch via connected file API"
+  },
+  {
+    "path": "docs/verification/dip29/device-benchmark-report.md",
+    "sha256": "46528079ff1c32c1c0c59fb5fecbb32f3db87ab27fa69675e07846671c0d62a2",
+    "collected": "2026-12-12",
+    "source": "GitHub default branch via connected file API"
+  },
+  {
+    "path": "docs/verification/dip32/h1-summary.md",
+    "sha256": "6917e6dc276d2f7534be165b33ca25b77c7be9177e081d2f2d0e9b5be1385138",
+    "collected": "2026-12-12",
+    "source": "GitHub default branch via connected file API"
+  },
+  {
+    "path": "docs/verification/dip32/sources-and-h1.md",
+    "sha256": "aaed9728f456ea597f25c7e206297c52557b0f203abcf99090762817d20c5f4e",
+    "collected": "2026-12-12",
+    "source": "GitHub default branch via connected file API"
+  },
+  {
+    "path": "docs/verification/pre-defense-model-results.md",
+    "sha256": "bdaab9a35c080bf8560106f7d67f2b317943b5d074061ac22d132d13790eb8cc",
+    "collected": "2026-12-12",
+    "source": "GitHub default branch via connected file API"
+  },
+  {
+    "path": "README.md",
+    "sha256": "1a7af6ac6225df13aa4a1992696135c9cc3a9d866cec7cd05b31e6463e214dd4",
+    "collected": "2026-12-12",
+    "source": "GitHub default branch via connected file API"
+  },
+  {
+    "path": "src/backend/README.md",
+    "sha256": "7024b44b7eea44466879c84acf6edd7dca0b91fb342a1e18cda5510576435d26",
+    "collected": "2026-12-12",
+    "source": "GitHub default branch via connected file API"
+  },
+  {
+    "path": "src/crypto-core/README.md",
+    "sha256": "458dd5befdeaff5bdcead2f67c1f84f9f904cd4c50554a9da349ef5dd62cf4e5",
+    "collected": "2026-12-12",
+    "source": "GitHub default branch via connected file API"
+  },
+  {
+    "path": "src/frontend/README.md",
+    "sha256": "57497291a60ccffd9eed233847be76e19b17b9396df805ace5eec2119e7d1417",
+    "collected": "2026-12-12",
+    "source": "GitHub default branch via connected file API"
+  }
+]

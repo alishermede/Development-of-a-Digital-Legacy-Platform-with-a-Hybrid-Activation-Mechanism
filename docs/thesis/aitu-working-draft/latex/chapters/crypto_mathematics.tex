@@ -1,0 +1,67 @@
+\clearpage
+\section{Mathematical description of the implemented operations}\label{sec:crypto-mathematics}
+
+The following notation describes the calls made by the client cryptographic module. It uses the established algorithms implemented by WebCrypto and libsodium. The equations specify inputs, outputs and the order of operations; they do not define a new cipher. The implementation mapping is recorded in the evidence manifest accompanying this report.
+
+\subsection{Password derivation and key separation}
+Let $P$ be the master password and $s$ the account's random 16-byte salt. The client normalises the password using NFKC and encodes it as UTF-8 before deriving a 32-byte master key:
+\begin{equation}\label{eq:master-key}
+ K_M=\operatorname{Argon2id}_{m,t,p,32}
+       \bigl(\operatorname{UTF8}(\operatorname{NFKC}(P)),s\bigr).
+\end{equation}
+Here $m$ denotes memory, $t$ the iteration count and $p$ parallelism. The configured default is $m=64$ MiB, $t=3$, $p=1$. These parameters describe the current implementation and the measured candidate in Section~\ref{sec:measured-figures}; Argon2id is specified in RFC 9106~\cite{rfc9106}.
+
+The client derives two 32-byte outputs with HKDF-SHA-256~\cite{hkdf}:
+\begin{align}
+ K_E&=\operatorname{HKDF}_{32}(K_M,\epsilon,L_E),\label{eq:encryption-kdf}\\
+ K_A&=\operatorname{HKDF}_{32}(K_M,\epsilon,L_A).\label{eq:authentication-kdf}
+\end{align}
+The empty byte string $\epsilon$ is the HKDF salt argument. The labels are \texttt{dl/v1/owner-encryption-key} and \texttt{dl/v1/owner-authentication-key}, respectively. $K_E$ protects the account-key wrapper locally; $K_A$ is used for authentication. They have different purposes and must not be substituted for one another. The password and raw intermediate master key are cleared by the module after derivation. This is a code-level memory-handling measure, not a guarantee about every copy made by a browser runtime.
+
+\clearpage
+\subsection{Authenticated capsule encryption and decryption}
+For each capsule, the client samples a random 32-byte capsule key $K_C$. Each encryption call samples a fresh 12-byte nonce $N$. Let $M$ be the plaintext container, including the manifest and attachment bytes. Context $A$ binds the format version, purpose, object identifier and field. AES-256-GCM~\cite{gcm} produces ciphertext $C$ and a 16-byte authentication tag $T$:
+\begin{equation}\label{eq:capsule-encryption}
+ (C,T)=\operatorname{AES\text{-}GCM.Enc}(K_C,N,M,A).
+\end{equation}
+The receiver supplies the same context when opening the stored object:
+\begin{equation}\label{eq:capsule-decryption}
+ \operatorname{AES\text{-}GCM.Dec}(K_C,N,C,T,A)=
+ \begin{cases}M,&\text{if authentication succeeds},\\
+ \bot,&\text{otherwise}.
+ \end{cases}
+\end{equation}
+The symbol $\bot$ denotes failure: no plaintext is returned to the caller. The client uses the library's authenticated-decryption operation; it does not compare a homemade tag or display unauthenticated output. A fresh nonce is required for every encryption under a given key. Associated data is authenticated but is not itself encrypted.
+
+The on-disk byte layout is
+\begin{equation}\label{eq:ciphertext-format}
+ B=v\,\Vert\,N\,\Vert\,C\,\Vert\,T,
+ \qquad |B|=|M|+1+12+16=|M|+29.
+\end{equation}
+Here $\Vert$ means concatenation and lengths are in bytes. The 29-byte overhead applies to one encrypted field or container. It excludes HTTP encoding, database metadata and separately wrapped keys. The same AEAD interface wraps an account or capsule key, with the purpose and field changed to the relevant wrapper context.
+
+\clearpage
+\subsection{Threshold reconstruction and release eligibility}
+For $k\geq2$, the sharing library represents each secret byte as the constant term of a polynomial over $\mathrm{GF}(2^8)$. In the notation of Shamir's scheme~\cite{shamir},
+\begin{equation}\label{eq:share-polynomial}
+ f(x)=a_0+a_1x+\cdots+a_{k-1}x^{k-1},\qquad a_0=\text{secret byte}.
+\end{equation}
+For a set $S$ of $k$ distinct share coordinates, reconstruction evaluates the interpolated polynomial at zero:
+\begin{equation}\label{eq:share-reconstruction}
+ a_0=\sum_{i\in S}y_i
+       \prod_{\substack{j\in S\\j\ne i}}\frac{x_j}{x_j-x_i}.
+\end{equation}
+All arithmetic in these two equations is finite-field arithmetic. Applying the operation to the capsule-key bytes reconstructs $K_C$. The application calls the sharing library rather than implementing this equation itself. For the supported special case $k=1$, the module distributes protected copies instead of using a degree-zero sharing API. This special case matters when interpreting the manual device trial in Section~\ref{sec:device-trial}.
+
+The share threshold alone does not express application timing. Let $Q_a$ contain the distinct trusted people whose valid confirmation packages belong to activation $a$. Let $w_a$ be the waiting deadline and $d_c$ the additional delay for capsule $c$. The server's release decision also requires the current activation to remain valid and the notification gates to be satisfied:
+\begin{equation}\label{eq:release-eligibility}
+ R(c,a,\tau)=
+ \mathbf{1}\!\left[
+ \begin{gathered}
+ |Q_a|\geq k\ \land\ \tau\geq w_a+d_c\\
+ {}\land\ \operatorname{Current}(a)
+ \land\neg\operatorname{Cancelled}(a)\\
+ {}\land\ \operatorname{NotificationGatesSatisfied}(a)
+ \end{gathered}\right].
+\end{equation}
+The indicator equals one when all listed conditions hold. This is a compact description of the server policy, not a cryptographic time lock. Recipient authorization and matching capsule/key versions remain mandatory checks. Repeated requests by one trusted person must not increase $|Q_a|$.

@@ -1,0 +1,410 @@
+{
+  "provenance": "User-supplied benchmark JSON and settings screenshots, 2026-12-09. Normalized transcription; timing samples unchanged.",
+  "url": "https://alishermede.github.io/Development-of-a-Digital-Legacy-Platform-with-a-Hybrid-Activation-Mechanism/",
+  "runs": 10,
+  "capsuleBytes": 10000000,
+  "telegram": null,
+  "testOrder": [
+    "Argon2id 19 MiB / 2 iterations",
+    "Argon2id 32 MiB / 2 iterations",
+    "Argon2id 64 MiB / 3 iterations",
+    "Argon2id 128 MiB / 3 iterations",
+    "10 MB encryption + split 2 of 3 + seal"
+  ],
+  "devices": [
+    {
+      "device": "POCO F6",
+      "os": "Android 16; HyperOS 3.0.303.0",
+      "cpu": "Snapdragon 8s Gen 3",
+      "physicalRamGb": 12,
+      "date": "2026-12-09T15:13:17.558Z",
+      "userAgent": "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Mobile Safari/537.36",
+      "hardwareConcurrency": 8,
+      "deviceMemoryGb": 8,
+      "reportedMediansMs": [
+        33,
+        59,
+        267,
+        553,
+        33
+      ],
+      "samplesMs": [
+        [
+          32,
+          29,
+          32,
+          42,
+          38,
+          39,
+          31,
+          34,
+          29,
+          36
+        ],
+        [
+          51,
+          70,
+          56,
+          61,
+          62,
+          54,
+          53,
+          68,
+          62,
+          57
+        ],
+        [
+          153,
+          159,
+          263,
+          265,
+          262,
+          269,
+          290,
+          286,
+          271,
+          278
+        ],
+        [
+          549,
+          559,
+          556,
+          552,
+          547,
+          552,
+          546,
+          555,
+          557,
+          558
+        ],
+        [
+          21,
+          39,
+          27,
+          43,
+          21,
+          44,
+          23,
+          39,
+          33,
+          32
+        ]
+      ]
+    },
+    {
+      "device": "iPhone 15 Pro",
+      "os": "iOS 27.2.1 (user-supplied settings screenshot)",
+      "physicalRamGb": null,
+      "date": "2026-12-09T15:14:04.532Z",
+      "userAgent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Mobile/15E148 Safari/604.1",
+      "hardwareConcurrency": 4,
+      "deviceMemoryGb": null,
+      "reportedMediansMs": [
+        16,
+        28,
+        92,
+        193,
+        12
+      ],
+      "samplesMs": [
+        [
+          22,
+          20,
+          18,
+          17,
+          16,
+          16,
+          16,
+          16,
+          16,
+          16
+        ],
+        [
+          29,
+          28,
+          28,
+          27,
+          27,
+          28,
+          28,
+          28,
+          29,
+          28
+        ],
+        [
+          92,
+          93,
+          93,
+          93,
+          92,
+          90,
+          91,
+          92,
+          92,
+          91
+        ],
+        [
+          191,
+          195,
+          195,
+          192,
+          195,
+          194,
+          193,
+          192,
+          192,
+          193
+        ],
+        [
+          14,
+          11,
+          11,
+          10,
+          10,
+          11,
+          12,
+          14,
+          18,
+          16
+        ]
+      ]
+    },
+    {
+      "device": "Redmi 10C",
+      "os": "Android 13; MIUI Global 14.0.9 (14.0.9.0 TGEMIXM)",
+      "cpu": "Snapdragon 680",
+      "physicalRamGb": 4,
+      "date": "2026-12-09T15:36:58.121Z",
+      "userAgent": "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Mobile Safari/537.36",
+      "hardwareConcurrency": 8,
+      "deviceMemoryGb": 4,
+      "reportedMediansMs": [
+        133,
+        217,
+        648,
+        1280,
+        62
+      ],
+      "samplesMs": [
+        [
+          117,
+          119,
+          129,
+          131,
+          141,
+          144,
+          140,
+          134,
+          135,
+          132
+        ],
+        [
+          198,
+          216,
+          220,
+          217,
+          212,
+          222,
+          217,
+          221,
+          210,
+          217
+        ],
+        [
+          643,
+          647,
+          647,
+          649,
+          648,
+          654,
+          627,
+          649,
+          653,
+          624
+        ],
+        [
+          1280,
+          1918,
+          1378,
+          1257,
+          1280,
+          1279,
+          1256,
+          1283,
+          1274,
+          1279
+        ],
+        [
+          64,
+          39,
+          61,
+          64,
+          67,
+          59,
+          65,
+          38,
+          61,
+          63
+        ]
+      ]
+    },
+    {
+      "device": "ASUS Vivobook K6602ZC",
+      "os": "Windows 11 IoT Enterprise LTSC 24H2; build 26100.9974",
+      "cpu": "Intel Core i5-12500H",
+      "physicalRamGb": 16,
+      "date": "2026-12-09T15:44:14.68Z",
+      "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:161.0) Gecko/20100101 Firefox/161.0",
+      "hardwareConcurrency": 16,
+      "deviceMemoryGb": null,
+      "reportedMediansMs": [
+        97,
+        167,
+        517,
+        1068,
+        28
+      ],
+      "samplesMs": [
+        [
+          96,
+          90,
+          91,
+          92,
+          94,
+          100,
+          97,
+          103,
+          97,
+          101
+        ],
+        [
+          166,
+          162,
+          165,
+          161,
+          169,
+          165,
+          225,
+          168,
+          173,
+          171
+        ],
+        [
+          518,
+          558,
+          530,
+          532,
+          519,
+          514,
+          491,
+          508,
+          499,
+          516
+        ],
+        [
+          1075,
+          1066,
+          1070,
+          784,
+          1057,
+          1071,
+          852,
+          1049,
+          1080,
+          1087
+        ],
+        [
+          23,
+          27,
+          31,
+          28,
+          32,
+          29,
+          24,
+          19,
+          23,
+          37
+        ]
+      ]
+    },
+    {
+      "device": "ASUS Vivobook K6602ZC (Chrome session)",
+      "os": "Windows 11 IoT Enterprise LTSC 24H2; build 26100.9974",
+      "cpu": "Intel Core i5-12500H",
+      "physicalRamGb": 16,
+      "date": "2026-12-09T16:00:01.125Z",
+      "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
+      "hardwareConcurrency": 16,
+      "deviceMemoryGb": 16,
+      "reportedMediansMs": [
+        79,
+        139,
+        438,
+        891,
+        28
+      ],
+      "samplesMs": [
+        [
+          79,
+          81,
+          82,
+          81,
+          83,
+          74,
+          75,
+          77,
+          76,
+          78
+        ],
+        [
+          68,
+          140,
+          141,
+          139,
+          140,
+          137,
+          139,
+          140,
+          140,
+          136
+        ],
+        [
+          440,
+          435,
+          437,
+          434,
+          435,
+          439,
+          434,
+          447,
+          445,
+          459
+        ],
+        [
+          916,
+          924,
+          943,
+          792,
+          888,
+          828,
+          895,
+          866,
+          912,
+          885
+        ],
+        [
+          30,
+          28,
+          27,
+          23,
+          23,
+          25,
+          28,
+          32,
+          32,
+          30
+        ]
+      ]
+    }
+  ]
+}
