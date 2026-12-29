@@ -318,6 +318,14 @@
   padding-top: 20px;
   border-top: 1px solid #e7ebe3;
 }
+.mini-shell .mini-card > button[hidden] {
+  display: none;
+}
+.mini-shell .mini-confirm > .mini-confirm-action {
+  display: flex;
+  width: 100%;
+  justify-content: center;
+}
 .mini-message {
   display: flex;
   align-items: flex-start;
