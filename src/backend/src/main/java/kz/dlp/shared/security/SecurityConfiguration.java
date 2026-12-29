@@ -111,6 +111,12 @@ class SecurityConfiguration {
                                 "/api/v1/dev/owner-clock/next-event")
                         .hasRole(OwnerAuthentication.ROLE)
                         // Invitations in the Mini App (DIP-41).
+                        .requestMatchers(HttpMethod.POST, "/api/v1/mini/file-exports")
+                        .hasRole(TelegramAuthentication.ROLE)
+                        // Opaque ciphertext only, one read, five real minutes; token is the capability.
+                        .requestMatchers(HttpMethod.GET, "/api/v1/mini/file-exports/*").permitAll()
+                        .requestMatchers(HttpMethod.HEAD, "/api/v1/mini/file-exports/*").permitAll()
+                        .requestMatchers(HttpMethod.DELETE, "/api/v1/mini/file-exports/*").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/mini/me", "/api/v1/mini/invitations/*")
                         .hasRole(TelegramAuthentication.ROLE)
                         .requestMatchers(HttpMethod.POST, "/api/v1/mini/invitations/*/accept",

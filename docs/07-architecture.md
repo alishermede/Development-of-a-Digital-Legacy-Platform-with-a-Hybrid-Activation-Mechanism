@@ -1,5 +1,9 @@
 # 7. Architecture and Diagrams
 
+### Selected-file browser export
+
+Android Telegram clients that cannot save a local file use `POST /api/v1/mini/file-exports` and `GET /api/v1/mini/file-exports/{token}` through `save-file.html`. Only an accepted recipient of an already available released capsule may upload, authenticated with Telegram initData. The Mini App encrypts one selected attachment with a fresh export-only key; the relay stores bounded temporary ciphertext for five real minutes and consumes the capability on one GET. The browser receives the token, export ID and fresh key in the fragment, removes it before fetching, and decrypts locally without cookies or initData. Upload uses nonblocking reads and a two-minute total deadline. HEAD does not consume; DELETE discards. Link exposure risk: section 14, selected-file export.
+
 | Section | Responsible |
 |---|---|
 | 7.1 System context | Alisher Medebaev (DIP-16) |

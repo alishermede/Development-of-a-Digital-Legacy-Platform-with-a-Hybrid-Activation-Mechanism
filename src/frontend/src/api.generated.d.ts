@@ -1112,6 +1112,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/mini/file-exports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Relay separately encrypted selected-file bytes to an external browser
+         * @description The Mini App encrypts just the selected file with a fresh export-only key before upload.
+         *     No plaintext, filename, device key, capsule key or export key is sent to this endpoint.
+         *     Temporary ciphertext files only; five minutes of real time, one GET, latest export per Telegram user.
+         *     At most four stored/in-flight exports globally and six creation attempts per user per minute.
+         *     Creation requires an accepted recipient with at least one released capsule whose availability date has passed.
+         *     Authorization is checked before reading the upload. The whole upload has a two-minute timeout; an unfinished
+         *     upload is deleted and its slot freed. Replacing one's own export reuses its slot.
+         *     Restart drops exports. A lost download requires preparing a new export in the Mini App.
+         */
+        post: operations["prepareFileExport"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/mini/file-exports/{token}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * Consume a one-read encrypted export capability
+         * @description The random token authorizes ciphertext only. No cookies or Telegram initData are required.
+         *     The export key travels separately in the static save page's URL fragment, which is cleared
+         *     before fetching this endpoint. HEAD checks existence/size without consuming the export.
+         */
+        get: operations["consumeFileExport"];
+        put?: never;
+        post?: never;
+        /** Discard an encrypted export capability (idempotent) */
+        delete: operations["discardFileExport"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/telegram/webhook": {
         parameters: {
             query?: never;
@@ -4037,6 +4089,118 @@ export interface operations {
             };
             422: components["responses"]["Invalid"];
             429: components["responses"]["RateLimited"];
+        };
+    };
+    prepareFileExport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/octet-stream": string;
+            };
+        };
+        responses: {
+            /** @description One-read capability, never the encryption key; Cache-Control no-store */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        token: string;
+                        /** Format: date-time */
+                        expiresAt: string;
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description No available released capsule for this recipient (EXPORT_NOT_ALLOWED) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Total upload deadline exceeded (UPLOAD_TIMEOUT) */
+            408: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Encrypted export exceeds the limit */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Content-Type must be application/octet-stream */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            422: components["responses"]["Invalid"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    consumeFileExport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Opaque ciphertext; Cache-Control no-store */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Invalid"];
+        };
+    };
+    discardFileExport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Discarded or already absent */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: components["responses"]["Invalid"];
         };
     };
     telegramWebhook: {

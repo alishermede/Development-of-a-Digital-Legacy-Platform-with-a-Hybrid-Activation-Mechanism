@@ -30,6 +30,8 @@
 
 3. **Controllers.** One controller per tag implements the generated interface. A controller does not add paths that are not in the contract.
 
+   Exception: `FileExportController` maps the contracted `file-exports` endpoints directly. A generated binary-body parameter would be materialized before authorization, size/capacity checks and the total upload deadline. POST therefore uses servlet nonblocking `ReadListener`/`AsyncContext` instead; paths, request/response shapes and status codes stay defined in OpenAPI and covered by HTTP tests. The capability GET/HEAD/DELETE are in the same small controller.
+
 4. **Contract tests.** `openapi-request-validator-mockmvc` 3.0.0 (test scope) checks real responses against the same file. Each endpoint gets at least one such test when it is implemented.
 
 5. **Order of work.** An API change is first a pull request to `openapi.yaml`, then code. Because the interfaces are generated in every build, code that does not match the contract does not compile.

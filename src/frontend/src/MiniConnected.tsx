@@ -27,6 +27,8 @@ import {
 } from "lucide-react";
 import { LegacyLetter } from "./components/LegacyLetter";
 import { DecryptedFile } from "./components/DecryptedFile";
+import { prepareFileExport } from "./file-export";
+import { openLink } from "@tma.js/sdk-react";
 export function MiniConnected({
   initData,
   storage,
@@ -74,6 +76,7 @@ export function MiniConnected({
   const [ownerToConfirm, setOwnerToConfirm] = useState<string>();
   useEffect(() => {
     if (ownerToConfirm) confirmationPanel.current?.focus();
+    else if (document.visibilityState === "visible") actionOrigin.current?.focus();
   }, [ownerToConfirm]);
   const [reportPrompt, setReportPrompt] = useState<string>();
   const [lossPrompt, setLossPrompt] = useState(false);
@@ -501,6 +504,7 @@ export function MiniConnected({
                         )}
                       </p>
                       <button
+                        hidden={ownerToConfirm === role.ownerId}
                         disabled={busy}
                         onClick={(event) => {
                           actionOrigin.current = event.currentTarget;
@@ -615,7 +619,6 @@ export function MiniConnected({
                       onKeyDown={(event) => {
                         if (event.key === "Escape" && !busy) {
                           setOwnerToConfirm(undefined);
-                          actionOrigin.current?.focus();
                         }
                       }}
                     >
@@ -633,6 +636,7 @@ export function MiniConnected({
                         )}
                       </p>
                       <button
+                        className="mini-confirm-action"
                         disabled={busy}
                         onClick={() =>
                           run(async () => {
@@ -645,19 +649,19 @@ export function MiniConnected({
                         {tr("Я подтверждаю событие")}
                       </button>
                       <button
-                        className="mini-secondary"
+                        className="mini-secondary mini-confirm-action"
                         disabled={busy}
                         onClick={() => {
                           setOwnerToConfirm(undefined);
-                          actionOrigin.current?.focus();
                         }}
                       >
-                        {tr("Назад")}
+                        {tr("Пока не подтверждать")}
                       </button>
                     </div>
                   )}
                   <button
                     className="mini-secondary"
+                    hidden={ownerToConfirm === role.ownerId}
                     disabled={busy}
                     onClick={() => setDeclinePrompt(role.ownerId)}
                   >
@@ -764,7 +768,13 @@ export function MiniConnected({
                   <h2>{opened.title}</h2>
                   <p className="mini-plaintext">{opened.bundle.text}</p>
                   {opened.bundle.files.map((f, i) => (
-                    <DecryptedFile key={i} file={f} />
+                    <DecryptedFile key={i} file={f}
+                      browserExport={(signal) => prepareFileExport(f,
+                        (ciphertext) => api.exportFile(ciphertext, signal), location.origin, i18n.language)}
+                      openBrowser={(url) => {
+                        if (!openLink.isAvailable()) throw new Error("BROWSER_UNAVAILABLE");
+                        openLink(url, { tryBrowser: "chrome" });
+                      }} />
                   ))}
                   {opened.invalidShares > 0 && (
                     <p>
