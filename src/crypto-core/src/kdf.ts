@@ -98,19 +98,26 @@ export interface OwnerKeys {
 export async function deriveOwnerKeys(password: string, salt: Uint8Array, params: KdfParams): Promise<OwnerKeys> {
   assertKdfParams(params);
   const passwordBytes = utf8(password.normalize("NFKC"));
-  const master = await argon2id(passwordBytes, salt, params);
+  let master: Uint8Array | undefined;
+  let encRaw: Uint8Array | undefined;
+  let authenticationKey: Uint8Array | undefined;
   try {
+    master = await argon2id(passwordBytes, salt, params);
     const empty = new Uint8Array(0);
-    const encRaw = await hkdfSha256(master, empty, utf8(INFO_ENCRYPTION), 32);
-    const authenticationKey = await hkdfSha256(master, empty, utf8(INFO_AUTHENTICATION), 32);
+    encRaw = await hkdfSha256(master, empty, utf8(INFO_ENCRYPTION), 32);
+    authenticationKey = await hkdfSha256(master, empty, utf8(INFO_AUTHENTICATION), 32);
     const encryptionKey = await crypto.subtle.importKey("raw", encRaw, { name: "AES-GCM" }, false, [
       "encrypt",
       "decrypt",
     ]);
-    wipe(encRaw);
-    return { encryptionKey, authenticationKey };
+    const keys = { encryptionKey, authenticationKey };
+    // The authentication key is returned on success; otherwise it is another temporary buffer.
+    authenticationKey = undefined;
+    return keys;
   } finally {
-    wipe(master);
+    if (master) wipe(master);
+    if (encRaw) wipe(encRaw);
+    if (authenticationKey) wipe(authenticationKey);
     wipe(passwordBytes);
   }
 }

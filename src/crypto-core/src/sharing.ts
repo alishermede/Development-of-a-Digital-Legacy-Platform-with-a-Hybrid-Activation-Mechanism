@@ -67,7 +67,7 @@ export async function splitKey(key: Uint8Array, k: number, n: number): Promise<U
   }
 }
 
-/** Checks whether a candidate key is correct, normally by decrypting a known ciphertext of the capsule. */
+/** Checks a borrowed candidate buffer, normally by decrypting a known ciphertext. It is cleared after use. */
 export type KeyCheck = (candidate: Uint8Array) => Promise<boolean>;
 
 export interface Reconstruction {
@@ -90,6 +90,7 @@ function* combinations(count: number, size: number, start = 0, prefix: number[] 
  * Rebuilds the capsule key from the available share packages and verifies it.
  * Tries k-subsets in a fixed order until one passes the check, then tests each
  * remaining share against the verified key to identify invalid ones.
+ * Temporary combine outputs are cleared; input shares and the returned key belong to the caller.
  */
 export async function reconstructKey(encoded: Uint8Array[], check: KeyCheck): Promise<Reconstruction> {
   if (encoded.length === 0) throw new ReconstructionError("No shares available", 0, 0);
@@ -125,20 +126,27 @@ export async function reconstructKey(encoded: Uint8Array[], check: KeyCheck): Pr
     } catch {
       continue; // duplicate or malformed shares in this subset
     }
-    if (candidate.length !== 32 || !(await check(candidate))) continue;
+    try {
+      if (candidate.length !== 32 || !(await check(candidate))) continue;
 
-    const invalid: number[] = [];
-    for (let j = 0; j < packages.length; j++) {
-      if (subset.includes(j)) continue;
-      let probe: Uint8Array | undefined;
-      try {
-        probe = await combine([...subset.slice(1).map((i) => packages[i].data), packages[j].data]);
-      } catch {
-        probe = undefined;
+      const invalid: number[] = [];
+      for (let j = 0; j < packages.length; j++) {
+        if (subset.includes(j)) continue;
+        let probe: Uint8Array | undefined;
+        try {
+          probe = await combine([...subset.slice(1).map((i) => packages[i].data), packages[j].data]);
+          if (!constantTimeEqual(probe, candidate)) invalid.push(j);
+        } catch {
+          invalid.push(j);
+        } finally {
+          if (probe) wipe(probe);
+        }
       }
-      if (!probe || !constantTimeEqual(probe, candidate)) invalid.push(j);
+      // Only the returned copy belongs to the caller; all combine outputs stay temporary.
+      return { key: candidate.slice(), used: subset, invalid };
+    } finally {
+      wipe(candidate);
     }
-    return { key: candidate, used: subset, invalid };
   }
   throw new ReconstructionError(
     `No ${k} of the ${packages.length} available shares rebuild a valid key`,

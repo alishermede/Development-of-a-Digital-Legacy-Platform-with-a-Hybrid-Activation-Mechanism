@@ -99,20 +99,24 @@ export async function openShares(
   const opened: Uint8Array[] = [];
   const index: number[] = [];
   const unopened: number[] = [];
-  for (let i = 0; i < sealedShares.length; i++) {
-    try {
-      opened.push(await openSealed(identity, sealedShares[i]));
-      index.push(i);
-    } catch {
-      unopened.push(i);
+  try {
+    for (let i = 0; i < sealedShares.length; i++) {
+      try {
+        opened.push(await openSealed(identity, sealedShares[i]));
+        index.push(i);
+      } catch {
+        unopened.push(i);
+      }
     }
+    const result = await reconstructKey(opened, async (candidate) =>
+      canDecrypt(await importAesKey(candidate), encryptedTitle, { purpose: "capsule", objectId: capsuleId, field: "title" }),
+    );
+    return {
+      key: result.key,
+      used: result.used.map((i) => index[i]),
+      invalid: [...unopened, ...result.invalid.map((i) => index[i])].sort((a, b) => a - b),
+    };
+  } finally {
+    opened.forEach(wipe);
   }
-  const result = await reconstructKey(opened, async (candidate) =>
-    canDecrypt(await importAesKey(candidate), encryptedTitle, { purpose: "capsule", objectId: capsuleId, field: "title" }),
-  );
-  return {
-    key: result.key,
-    used: result.used.map((i) => index[i]),
-    invalid: [...unopened, ...result.invalid.map((i) => index[i])].sort((a, b) => a - b),
-  };
 }
